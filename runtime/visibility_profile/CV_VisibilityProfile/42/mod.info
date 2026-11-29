@@ -1,0 +1,8 @@
+name=Central Valley Native Visibility Profile
+id=CV_VisibilityProfile
+versionMin=42.22.2
+versionMax=42.22.2
+javaJarFile=media/java/client/cv-visibility-profile.jar
+javaPkgName=cvterrain.visprofile.entry
+zbVersionMin=2.3.4
+zbVersionMax=2.3.4

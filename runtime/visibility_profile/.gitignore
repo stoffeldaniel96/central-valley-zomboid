@@ -1,0 +1,4 @@
+development/tests/fixture/
+development/delivery/
+__pycache__/
+*.jar
