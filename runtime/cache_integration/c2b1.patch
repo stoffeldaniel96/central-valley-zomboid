@@ -1,0 +1,265 @@
+diff --git a/build_and_test.py b/build_and_test.py
+index 4180e9c..beb46a7 100644
+--- a/build_and_test.py
++++ b/build_and_test.py
+@@ -12 +12 @@ with tempfile.TemporaryDirectory() as d:
+- run('java','-Xmx512m',f'-javaagent:{agent}','-cp',os.pathsep.join(map(str,[mock,zb])),'Run',engine,jar)
++ run('java','-Xmx512m',f'-Duser.home={t}',f'-javaagent:{agent}','-cp',os.pathsep.join(map(str,[mock,zb])),'Run',engine,jar)
+@@ -18 +18 @@ with tempfile.TemporaryDirectory() as d:
+-  (target/'mod.info').write_text('name=Central Valley Cache Residency C2A3\nid=CV_CacheResidency\nversionMin=42.22.2\nversionMax=42.22.2\njavaJarFile=media/java/client/cv-cache-residency.jar\njavaPkgName=cvterrain.cachekeep.entry\nzbVersionMin=2.3.4\nzbVersionMax=2.3.4\n')
++  (target/'mod.info').write_text('name=Central Valley Cache Residency C2B1\nid=CV_CacheResidency\nversionMin=42.22.2\nversionMax=42.22.2\njavaJarFile=media/java/client/cv-cache-residency.jar\njavaPkgName=cvterrain.cachekeep.entry\nzbVersionMin=2.3.4\nzbVersionMax=2.3.4\n')
+diff --git a/src/cvterrain/cachediff/Audit.java b/src/cvterrain/cachediff/Audit.java
+index 89b8c43..04495bc 100644
+--- a/src/cvterrain/cachediff/Audit.java
++++ b/src/cvterrain/cachediff/Audit.java
+@@ -28 +28 @@ public final class Audit {
+-        final Owner owner;final Snapshot snapshot;long flags;int causes;boolean concealed;long seq;
++        final Owner owner;final Snapshot snapshot;long flags;int causes;boolean concealed,deferred;long seq,localFlags,screenFlags,datumFlags,otherFlags;Reuse.Ground ground;Object colorTexture,depthTexture;
+@@ -35,0 +36,19 @@ public final class Audit {
++    private static final TreeMap<String,Long> revealReasons=new TreeMap<>();
++    private static void reasonSample(Baseline b,long nativeFlags,Snapshot current){
++        int sideMask=0;for(int j=0;j<b.snapshot.side.length;j++)if(!Snapshot.refs(b.snapshot.side[j],current.side[j]))sideMask|=1<<j;
++        String key="native="+nativeFlags+"/observed="+b.flags+"/cause="+b.causes+"/local="+b.localFlags+"/screen="+b.screenFlags+"/datum="+b.datumFlags+"/other="+b.otherFlags+"/side="+sideMask;
++        if(!revealReasons.containsKey(key)&&revealReasons.size()>=32)key="overflow";revealReasons.merge(key,1L,Long::sum);
++    }
++    public static synchronized boolean hasConcealed(Object r){Baseline b=bases.get(r);return enabled&&b!=null&&b.concealed;}
++    static synchronized boolean defer(Object r,Object group)throws ReflectiveOperationException{
++        Baseline prior=bases.get(r);if(!enabled||prior==null||!prior.concealed||Thread.currentThread().getId()!=ownerThread)return false;
++        if(prior.deferred){Reuse.leaseRejected++;return false;}
++        Owner a=owner(r);if(!prior.owner.same(a)||a.group!=group||i(group,"renderedSquareCount")<=0||prior.colorTexture!=o(r,"tex")||prior.depthTexture!=o(r,"depth")){Reuse.ownerRejected++;return false;}
++        long nativeFlags=f(a.slot,"dirtyFlags").getLong(a.slot);
++        if(!b(a.slot,"dirty")||nativeFlags!=prior.flags||nativeFlags!=3072L||prior.causes!=(Cause.DATUM|Cause.SCREEN)||prior.datumFlags!=2048L||prior.screenFlags!=1024L){Reuse.historyRejected++;return false;}
++        if(prior.ground==null){Reuse.groundRejected++;return false;}
++        Snapshot now=snapshot(a);if(prior.snapshot.delta(now)!=0){Reuse.inputsRejected++;return false;}
++        if(!prior.ground.same(Reuse.safeGround(a,now))){Reuse.groundRejected++;return false;}
++        // Preserve all pending reasons and never extend a lease, even across a new crossing.
++        prior.deferred=true;return true;
++    }
+@@ -42 +61 @@ public final class Audit {
+-    static final class Flight {final Owner owner;final Snapshot before;final long reasons;final Baseline old;boolean dirtied;Flight(Owner o,Snapshot s,long r,Baseline old){owner=o;before=s;reasons=r;this.old=old;}}
++    static final class Flight {final Owner owner;final Snapshot before;final long reasons;final Baseline old;Reuse.Ground groundBefore;boolean dirtied;Flight(Owner o,Snapshot s,long r,Baseline old){owner=o;before=s;reasons=r;this.old=old;}}
+@@ -96 +115 @@ public final class Audit {
+-                if(d==0)revealMatch++;
++                reasonSample(prior,nativeFlags,s);if(d==0)revealMatch++;
+@@ -101 +120 @@ public final class Audit {
+-        if(byGroup.containsKey(a.group)){unknown++;return;}Flight flight=new Flight(a,s,f(a.slot,"dirtyFlags").getLong(a.slot),prior);flights.put(r,flight);byGroup.put(a.group,flight);sampled++;
++        if(byGroup.containsKey(a.group)){unknown++;return;}Flight flight=new Flight(a,s,f(a.slot,"dirtyFlags").getLong(a.slot),prior);flight.groundBefore=Reuse.beforeGround(a,s);flights.put(r,flight);byGroup.put(a.group,flight);sampled++;
+@@ -104 +123 @@ public final class Audit {
+-        Baseline[] slots=pending.get(g);if(slots!=null)for(Baseline b:slots)if(b!=null){b.flags|=reason;b.causes|=c;}}
++        Baseline[] slots=pending.get(g);if(slots!=null)for(Baseline b:slots)if(b!=null){b.flags|=reason;b.causes|=c;if(c==Cause.LOCAL)b.localFlags|=reason;else if(c==Cause.SCREEN)b.screenFlags|=reason;else if(c==Cause.DATUM)b.datumFlags|=reason;else b.otherFlags|=reason;}}
+@@ -117 +136,3 @@ public final class Audit {
+-        if(bases.size()>=CAP){Baseline victim=null;for(Baseline b:bases.values())if(!b.concealed&&(victim==null||b.seq<victim.seq))victim=b;if(victim==null)return;removeBase(victim.owner.resource);}putBase(new Baseline(a,after));
++        if(bases.size()>=CAP){Baseline victim=null;for(Baseline b:bases.values())if(!b.concealed&&(victim==null||b.seq<victim.seq))victim=b;if(victim==null)return;removeBase(victim.owner.resource);}Baseline baseline=new Baseline(a,after);
++        if(f.groundBefore!=null&&b(r,"isInit")){Reuse.Ground g=Reuse.safeGround(a,after);if(f.groundBefore.same(g)){baseline.ground=g;baseline.colorTexture=o(r,"tex");baseline.depthTexture=o(r,"depth");}}
++        putBase(baseline);
+@@ -121,2 +142,2 @@ public final class Audit {
+-    public static synchronized void frame(){interval();frameSamples=otherSamples=0;if(++frames%300==0)System.out.println("[CV_C2A3_AUDIT] "+summary());}
+-    public static synchronized String summary(){return "enabled="+enabled+" starts="+starts+" sampled="+sampled+" compared="+compared+" matched="+matched+" presentationCandidates="+presentationCandidates+" unstable="+unstable+" unknown="+unknown+" scopeSkipped="+scopeSkipped+" budgetSkipped="+budgetSkipped+" tracked="+bases.size()+" probeNs="+nanos+" delta="+Arrays.toString(deltas)+" datumOnlyCompared="+datumOnlyCompared+" datumOnlyMatched="+datumOnlyMatched+" mixedDatumCompared="+mixedDatumCompared+" unattributedCompared="+unattributedCompared+" datumSide="+Arrays.toString(datumSide)+" datumSideMatched="+Arrays.toString(datumSideMatched)+" datumDelta="+Arrays.toString(datumDelta)+" concealNoted="+concealNoted+" concealWithoutBaseline="+concealWithoutBaseline+" revealCompared="+revealCompared+" revealMatch="+revealMatch+" revealMixed="+revealMixed+" revealCandidate="+revealCandidate+" revealRejected="+revealRejected+" revealDelta="+Arrays.toString(revealDelta)+" revealPostCompared="+revealPostCompared+" revealPostMatch="+revealPostMatch+" revealSideRestored="+revealSideRestored+" revealPostDelta="+Arrays.toString(revealPostDelta)+" frameIntervals="+Arrays.deepToString(intervals)+Cause.summary();}
++    public static synchronized void frame(){Reuse.frame();interval();frameSamples=otherSamples=0;if(++frames%300==0)System.out.println("[CV_C2B1_AUDIT] "+summary());}
++    public static synchronized String summary(){return "enabled="+enabled+" starts="+starts+" sampled="+sampled+" compared="+compared+" matched="+matched+" presentationCandidates="+presentationCandidates+" unstable="+unstable+" unknown="+unknown+" scopeSkipped="+scopeSkipped+" budgetSkipped="+budgetSkipped+" tracked="+bases.size()+" probeNs="+nanos+" delta="+Arrays.toString(deltas)+" datumOnlyCompared="+datumOnlyCompared+" datumOnlyMatched="+datumOnlyMatched+" mixedDatumCompared="+mixedDatumCompared+" unattributedCompared="+unattributedCompared+" datumSide="+Arrays.toString(datumSide)+" datumSideMatched="+Arrays.toString(datumSideMatched)+" datumDelta="+Arrays.toString(datumDelta)+" concealNoted="+concealNoted+" concealWithoutBaseline="+concealWithoutBaseline+" revealCompared="+revealCompared+" revealMatch="+revealMatch+" revealMixed="+revealMixed+" revealCandidate="+revealCandidate+" revealRejected="+revealRejected+" revealDelta="+Arrays.toString(revealDelta)+" revealPostCompared="+revealPostCompared+" revealPostMatch="+revealPostMatch+" revealSideRestored="+revealSideRestored+" revealPostDelta="+Arrays.toString(revealPostDelta)+" frameIntervals="+Arrays.deepToString(intervals)+Cause.summary()+Reuse.summary()+" revealReasons="+revealReasons;}
+diff --git a/src/cvterrain/cachediff/Reuse.java b/src/cvterrain/cachediff/Reuse.java
+new file mode 100644
+index 0000000..adcb778
+--- /dev/null
++++ b/src/cvterrain/cachediff/Reuse.java
+@@ -0,0 +1,93 @@
++package cvterrain.cachediff;
++
++import java.lang.reflect.*;
++import java.nio.file.*;
++import java.util.*;
++
++/** Experimental one-decision lease. Never clears native dirty flags or reconstructs side lists. */
++public final class Reuse {
++    private static final String P="zombie.iso.fboRenderChunk.";
++    private static final StackWalker WALK=StackWalker.getInstance();
++    private static final String[] EMPTY_LISTS={"specialObjects","worldObjects","staticMovingObjects","movingObjects"};
++    private static final String[] NULL_OBJECT={"overlaySprite","overlaySpriteColor","container","customColor","windRenderEffects","objectRenderEffects","spriteModel","lightSource","onOverlay","renderSquareOverride","renderSquareOverride2","clockScript"};
++    private static Field manager,camera,world;
++    private static Method getChunk,getSnowTarget;
++    private static Path opt,force;
++    private static boolean armed;
++    static long accepted,historyRejected,inputsRejected,groundRejected,ownerRejected,forceRejected,leaseRejected,errors,checkBudgetSkipped,groundBudgetSkipped,admissionBudgetSkipped,checkNs;
++    private static final int MAX_PER_FRAME=4;
++    private static int used,checks,captures;
++    public static void init(ClassLoader cl)throws ReflectiveOperationException {
++        manager=Class.forName(P+"FBORenderChunkManager",false,cl).getField("instance");
++        camera=Class.forName("zombie.iso.IsoCamera",false,cl).getField("frameState");
++        world=Class.forName("zombie.iso.IsoWorld",false,cl).getField("instance");
++        Class<?> cell=Class.forName("zombie.iso.IsoCell",false,cl);
++        getChunk=cell.getMethod("getChunk",int.class,int.class);getSnowTarget=cell.getMethod("getSnowTarget");
++        Path root=Path.of(System.getProperty("user.home"),"Zomboid");opt=root.resolve("CV_cache_reuse.enable");force=root.resolve("CV_cache_reuse.force");
++        armed=Files.isRegularFile(opt)&&!Files.exists(force);
++        System.out.println("[CV_C2B1] one-frame reuse armed="+armed+" (native dirty preserved)");
++    }
++    static void frame(){used=checks=captures=0;}
++    static boolean armed(){return armed;}
++    static String summary(){return " reuseArmed="+armed+" reuseAccepted="+accepted+" reuseHistoryRejected="+historyRejected+" reuseInputsRejected="+inputsRejected+" reuseGroundRejected="+groundRejected+" reuseOwnerRejected="+ownerRejected+" reuseForceRejected="+forceRejected+" reuseLeaseRejected="+leaseRejected+" reuseErrors="+errors+" reuseCheckBudgetSkipped="+checkBudgetSkipped+" reuseGroundBudgetSkipped="+groundBudgetSkipped+" reuseAdmissionBudgetSkipped="+admissionBudgetSkipped+" reuseCheckNs="+checkNs;}
++    private static Object o(Object a,String n)throws ReflectiveOperationException{return Audit.o(a,n);}
++    private static boolean b(Object a,String n)throws ReflectiveOperationException{return Audit.b(a,n);}
++    private static int i(Object a,String n)throws ReflectiveOperationException{return Audit.i(a,n);}
++    private static int fl(Object a,String n)throws ReflectiveOperationException{return Audit.fl(a,n);}
++    private static boolean empty(Object a){return a==null||(a instanceof Collection<?> c&&c.isEmpty());}
++    private static boolean noBlood(Object c)throws ReflectiveOperationException{
++        Object q=o(c,"floorBloodSplats");return q!=null&&((Number)q.getClass().getMethod("size").invoke(q)).intValue()==0&&empty(o(c,"floorBloodSplatsFade"));
++    }
++    record Ground(Object[] refs,int[] bits) {
++        boolean same(Ground g){return g!=null&&Audit.Snapshot.refs(refs,g.refs)&&Arrays.equals(bits,g.bits);}
++    }
++    /** Additional conservative source guard, not a general content-equivalence detector. */
++    static Ground ground(Audit.Owner a,Audit.Snapshot s)throws ReflectiveOperationException{
++        if(!armed||a.lo()!=0||a.hi()!=0||i(a.chunk(),"maxLevel")!=0||b(a.group(),"delayedLoading")||!empty(o(a.levels(),"treeSquares")))return null;
++        for(Object[] side:s.side())if(side.length!=0)return null;
++        Object cell=o(world.get(null),"currentCell");if(cell==null||((Number)getSnowTarget.invoke(cell)).intValue()!=0)return null;
++        ArrayList<Object> refs=new ArrayList<>();ArrayList<Integer> bits=new ArrayList<>();
++        // Blood can be baked from eight neighboring chunks; do not assume the local list is sufficient.
++        for(int dx=-1;dx<=1;dx++)for(int dy=-1;dy<=1;dy++){
++            Object c=getChunk.invoke(cell,a.x()+dx,a.y()+dy);if(c==null||!noBlood(c)||(dx==0&&dy==0&&c!=a.chunk()))return null;refs.add(c);
++        }
++        boolean any=false;
++        for(int j=0;j<s.squares().length;j++){
++            Object q=s.squares()[j];if(q==null)continue;any=true;
++            if((s.flags()[j]&1)==0||o(q,"associatedBuilding")!=null||o(q,"room")!=null||b(q,"propertiesDirty")||o(q,"water")!=null)return null;
++            for(String n:EMPTY_LISTS)if(!(o(q,n) instanceof Collection<?> c)||!c.isEmpty())return null;
++            List<?> list=(List<?>)o(q,"objects");if(list.size()!=1)return null;Object ob=list.get(0);
++            if(!ob.getClass().getName().equals("zombie.iso.IsoObject")||o(ob,"square")!=q)return null;
++            for(String n:NULL_OBJECT)if(o(ob,n)!=null)return null;
++            if(!empty(o(ob,"attachedAnimSprite"))||!empty(o(ob,"wallBloodSplats"))||b(ob,"animating")||b(ob,"alphaForced"))return null;
++            Object sp=o(ob,"sprite");if(sp==null||!b(sp,"solidfloor")||b(sp,"moveWithWind")||b(sp,"invisible")||b(sp,"forceRender")||b(sp,"alwaysDraw")||b(sp,"isBush"))return null;
++            String name=(String)o(sp,"name");if(name==null||!(name.startsWith("blends_natural_01_")||name.startsWith("blends_street_01_")))return null;
++            Object anim=o(sp,"currentAnim");if(anim==null)return null;List<?> fs=(List<?>)o(anim,"frames");if(fs.size()!=1)return null;Object frame=fs.get(0);Object[] dirs=(Object[])o(frame,"directions");if(dirs.length!=8)return null;
++            Object ri=((Object[])o(ob,"renderInfo"))[0];if(ri==null||!"Floor".equals(String.valueOf(o(ri,"layer")))||b(ri,"cutaway")||b(ri,"cutawayOutline")||fl(ri,"targetAlpha")!=Float.floatToRawIntBits(1f))return null;
++            refs.add(q);refs.add(ob);refs.add(sp);refs.add(name);refs.add(anim);refs.add(frame);Collections.addAll(refs,dirs);refs.add(o(sp,"properties"));refs.add(o(ob,"dir"));
++            bits.add(i(q,"objectsSyncCount"));bits.add(i(sp,"id"));bits.add(fl(ri,"targetAlpha"));
++            for(String n:new String[]{"tintr","tintg","tintb","offsetX","offsetY","renderYOffset","renderDepthAdjust"})bits.add(fl(ob,n));
++            for(String n:new String[]{"alpha","targetAlpha"})bits.add(Float.floatToRawIntBits(((float[])o(ob,n))[0]));
++            Object tint=o(sp,"tintMod");for(String n:new String[]{"r","g","b","a"})bits.add(fl(tint,n));
++            Object def=o(sp,"def");if(def==null)return null;refs.add(def);for(String n:new String[]{"tintr","tintg","tintb","frame","alpha","targetAlpha","offX","offY","offZ","scaleX","scaleY"})bits.add(fl(def,n));bits.add(b(def,"flip")?1:0);
++        }
++        if(!any)return null;
++        return new Ground(refs.toArray(),bits.stream().mapToInt(Integer::intValue).toArray());
++    }
++    static Ground beforeGround(Audit.Owner a,Audit.Snapshot s){if(!armed||a.lo()!=0||a.hi()!=0)return null;if(captures>=4){groundBudgetSkipped++;return null;}captures++;return safeGround(a,s);}
++    static Ground safeGround(Audit.Owner a,Audit.Snapshot s){try{return ground(a,s);}catch(Exception|LinkageError e){return null;}}
++    /** Only the exact native manager dirty decision is allowed to use this lease. */
++    public static boolean maybeDefer(Object group){if(!armed)return false;long started=0;try{
++        Object m=manager.get(null);if(m==null||b(m,"caching"))return false;Object r=o(m,"renderChunk");if(r==null)return false;
++        if(!Audit.hasConcealed(r))return false;
++        started=System.nanoTime();
++        boolean caller=WALK.walk(s->{var a=s.dropWhile(f->!f.getClassName().equals(P+"FBORenderLevels$NLevels")||!f.getMethodName().equals("isDirty")).skip(1).limit(2).toList();return a.size()==2&&a.get(0).getClassName().equals(P+"FBORenderLevels")&&a.get(0).getMethodName().equals("isDirty")&&a.get(1).getClassName().equals(P+"FBORenderChunkManager")&&a.get(1).getMethodName().equals("beginRenderChunkLevel");});
++        if(!caller)return false;
++        if(used>=MAX_PER_FRAME){admissionBudgetSkipped++;return false;}
++        if(checks>=8){checkBudgetSkipped++;return false;}checks++;
++        if(!Files.isRegularFile(opt)||Files.exists(force)){forceRejected++;return false;}
++        Object cam=camera.get(null);if(i(cam,"playerIndex")!=0||!(Float.intBitsToFloat(fl(cam,"camCharacterZ"))>=0))return false;
++        if(!b(r,"isInit")||o(r,"tex")==null||o(r,"depth")==null||((Map<?,?>)o(m,"chunks")).get(i(r,"index"))!=r){ownerRejected++;return false;}
++        if(Audit.defer(r,group)){used++;accepted++;return true;}
++    }catch(Exception|LinkageError e){errors++;armed=false;System.err.println("[CV_C2B1] reuse disabled: "+e);}finally{if(started!=0)checkNs+=System.nanoTime()-started;}return false;}
++}
+diff --git a/src/cvterrain/cachediff/hooks/ReuseDecision.java b/src/cvterrain/cachediff/hooks/ReuseDecision.java
+new file mode 100644
+index 0000000..ce26a7a
+--- /dev/null
++++ b/src/cvterrain/cachediff/hooks/ReuseDecision.java
+@@ -0,0 +1,7 @@
++package cvterrain.cachediff.hooks;
++import cvterrain.cachediff.Reuse;
++import me.zed_0xff.zombie_buddy.Patch;
++@Patch(className="zombie.iso.fboRenderChunk.FBORenderLevels$NLevels",methodName="isDirty",strictMatch=true)
++public final class ReuseDecision {
++ @Patch.OnExit(suppress=Throwable.class) public static void exit(@Patch.This Object self,@Patch.Argument(0) float zoom,@Patch.Return(readOnly=false) boolean dirty){if(dirty&&Reuse.maybeDefer(self))dirty=false;}
++}
+diff --git a/src/cvterrain/cachekeep/Keep.java b/src/cvterrain/cachekeep/Keep.java
+index 7c08b32..a910850 100644
+--- a/src/cvterrain/cachekeep/Keep.java
++++ b/src/cvterrain/cachekeep/Keep.java
+@@ -80 +80 @@ public final class Keep {
+-    private static void fail(Throwable e){if(enabled)System.err.println("[CV_C2A3] retention disabled: "+e);enabled=false;}
++    private static void fail(Throwable e){if(enabled)System.err.println("[CV_C2B1] retention disabled: "+e);enabled=false;}
+@@ -147 +147 @@ public final class Keep {
+-    }if(frames%300==0)System.out.println("[CV_C2A3] "+summary());}catch(Exception|LinkageError e){fail(e);}}
++    }if(frames%300==0)System.out.println("[CV_C2B1] "+summary());}catch(Exception|LinkageError e){fail(e);}}
+diff --git a/src/cvterrain/cachekeep/entry/Main.java b/src/cvterrain/cachekeep/entry/Main.java
+index 2bb3992..51275ee 100644
+--- a/src/cvterrain/cachekeep/entry/Main.java
++++ b/src/cvterrain/cachekeep/entry/Main.java
+@@ -23 +23,9 @@ public final class Main {
+-        Map.entry("zombie.iso.LightingJNI$JNILighting","c0d4cab4a935947655e524bed30679e9a05c84b6076673ab794da31f1000771d"));
++        Map.entry("zombie.iso.LightingJNI$JNILighting","c0d4cab4a935947655e524bed30679e9a05c84b6076673ab794da31f1000771d"),
++        Map.entry("zombie.iso.IsoObject","7a99d06875c19ff132940d7192b414496537076e83474db0abc0cb38de6be70a"),
++        Map.entry("zombie.iso.sprite.IsoSprite","498f94e38b171ed0eb528b3ab3b90cbf0d152cc81bfe9a3e1345825a627a04ce"),
++        Map.entry("zombie.iso.sprite.IsoAnim","ce0a061040a02c9a8adc8c0fb4267f2b49f42322d496cc80fe5e9ba379de74db"),
++        Map.entry("zombie.iso.sprite.IsoDirectionFrame","deed8ece976fc65c628a77ccedae436e7fa9288a3d58fca00c7ac5d3ca01bd02"),
++        Map.entry("zombie.iso.sprite.IsoSpriteInstance","a1babc9ed32ea54583f871539657919ce96a802fd62b01c035a03c82d4c2b9c4"),
++        Map.entry("zombie.iso.fboRenderChunk.ObjectRenderInfo","6d5a5f038841efc875b9f9e29d7dbdba4eb8ac0547adb00d3775bbbd4aa2abbd"),
++        Map.entry("zombie.iso.IsoWorld","e17f9d3266154e7715237656612832123a9032e7bb9ff73ae7a29ecdf73374df"),
++        Map.entry("zombie.iso.IsoCell","6c261778f1fac0c660ba8b6167b9bf5d318e8bd126378e3c1b3667c9469910ab"));
+@@ -25,2 +33,2 @@ public final class Main {
+-    public static boolean register(ClassLoader l)throws ReflectiveOperationException {for(String n:HASHES.keySet())Class.forName(n,false,l);String pkg="cvterrain.cachekeep.hooks";String audit="cvterrain.cachediff.hooks";if(PatchEngine.collectPatches(pkg,null).size()!=6||PatchEngine.collectPatches(audit,null).size()!=5)return false;Keep.init(l);cvterrain.cachediff.Cause.init(l);PatchEngine.applyPatches(pkg,null);PatchEngine.applyPatches(audit,null);return true;}
+-    public static void main(String[] args){try{ClassLoader l=Main.class.getClassLoader();if(!verify(l)||!register(l)){System.err.println("[CV_C2A3] refused registration");return;}System.out.println("[CV_C2A3] eleven retention/audit hooks requested; native reentry redraw retained");}catch(Throwable e){System.err.println("[CV_C2A3] registration failure: "+e);}}
++    public static boolean register(ClassLoader l)throws ReflectiveOperationException {for(String n:HASHES.keySet())Class.forName(n,false,l);String pkg="cvterrain.cachekeep.hooks";String audit="cvterrain.cachediff.hooks";if(PatchEngine.collectPatches(pkg,null).size()!=6||PatchEngine.collectPatches(audit,null).size()!=6)return false;Keep.init(l);cvterrain.cachediff.Cause.init(l);cvterrain.cachediff.Reuse.init(l);PatchEngine.applyPatches(pkg,null);PatchEngine.applyPatches(audit,null);return true;}
++    public static void main(String[] args){try{ClassLoader l=Main.class.getClassLoader();if(!verify(l)||!register(l)){System.err.println("[CV_C2B1] refused registration");return;}System.out.println("[CV_C2B1] twelve retention/audit/reuse hooks requested; default native redraw");}catch(Throwable e){System.err.println("[CV_C2B1] registration failure: "+e);}}
+diff --git a/tests/Run.java b/tests/Run.java
+index b636b13..ec8f30b 100644
+--- a/tests/Run.java
++++ b/tests/Run.java
+@@ -16 +16 @@ public class Run {
+-  var cl=Run.class.getClassLoader();ok(!Main.verify(cl));Main.main(new String[0]);try(var exact=new java.net.URLClassLoader(new java.net.URL[]{Path.of(a[0]).toUri().toURL()},null)){ok(Main.verify(exact));}ok(Main.register(cl));
++  var home=Path.of(System.getProperty("user.home"),"Zomboid");Files.createDirectories(home);var cl=Run.class.getClassLoader();ok(!Main.verify(cl));Main.main(new String[0]);try(var exact=new java.net.URLClassLoader(new java.net.URL[]{Path.of(a[0]).toUri().toURL()},null)){ok(Main.verify(exact));}ok(Main.register(cl));
+@@ -76,0 +77,28 @@ public class Run {
++  // Opt-in real clean-cache branch. Native dirty state is preserved for the next demand.
++  ok(Audit.summary().contains("reuseArmed=false"));Files.createFile(home.resolve("CV_cache_reuse.enable"));cvterrain.cachediff.Reuse.init(cl);ok(Audit.summary().contains("reuseArmed=true"));
++  pose(40,56,0,0);var uc=new IsoChunk(5,7);var cell=IsoWorld.instance.currentCell;for(int dx=-1;dx<=1;dx++)for(int dy=-1;dy<=1;dy++)cell.add(dx==0&&dy==0?uc:new IsoChunk(5+dx,7+dy));
++  var sq=new IsoGridSquare();uc.squares[0][0]=sq;var ob=new IsoObject(sq);sq.objects.add(ob);var ul=new FBORenderLevels(uc,0);var ur=ul.attach(0,0,7000);var uu=new FBORenderCell(ul,0);uu.show=true;uu.tick(0);var ug=ul.g(0);var uf=uc.cutawayData.levelData.data.squareFlags[0];uf[0]=1;build(ur,ug);
++  for(int n=0;n<1000;n++){
++    pose(40,56,-.2f,0);uu.renderTilesInternal(0);uf[0]=0;ug.renderedSquareCount=0;uu.datumZero();ok(Keep.count()==1);
++    pose(40,56,0,0);uu.renderTilesInternal(0);uu.tick(0);uf[0]=1;ug.renderedSquareCount=1;int prev=ur.starts;M.renderChunk=ur;ok(ul.isDirty(0,1));M.renderChunk=null;
++    ok(!M.beginRenderChunkLevel(uc,0,1,true,true));M.endRenderChunkLevel(uc,0,1,false);ok(ur.starts==prev&&ug.zoomInfo[0].dirty&&ug.zoomInfo[0].dirtyFlags==3072&&M.toRenderThisFrame.contains(ur));M.toRenderThisFrame.clear();M.endFrame();
++    ok(M.beginRenderChunkLevel(uc,0,1,true,true));M.endRenderChunkLevel(uc,0,1,true);M.toRenderThisFrame.clear();M.endFrame();ok(ur.starts==prev+1&&!ug.zoomInfo[0].dirty);
++  }
++  ok(count("reuseAccepted")==1000&&count("reuseLeaseRejected")==1000);
++  // Force marker, lighting mutation, mixed cause, object mutation and missing side list all fall through.
++  for(int n=0;n<5;n++){
++    pose(40,56,-.2f,0);uu.renderTilesInternal(0);uf[0]=0;ug.renderedSquareCount=0;uu.datumZero();ok(Keep.count()==1);
++    if(n==0)Files.createFile(home.resolve("CV_cache_reuse.force"));if(n==1)sq.lighting[0].cacheVertLight[0]++;if(n==2)ug.setDirty(64);if(n==3)ob.offsetX++;if(n==4)ug.puddleSquares.add(sq);
++    pose(40,56,0,0);uu.renderTilesInternal(0);uu.tick(0);uf[0]=1;ug.renderedSquareCount=1;ok(M.beginRenderChunkLevel(uc,0,1,true,true));if(n==4)ug.puddleSquares.clear();M.endRenderChunkLevel(uc,0,1,true);M.toRenderThisFrame.clear();M.endFrame();if(n==0)Files.delete(home.resolve("CV_cache_reuse.force"));
++  }
++  ok(count("reuseAccepted")==1000&&count("reuseForceRejected")==1&&count("reuseHistoryRejected")==1&&count("reuseInputsRejected")==2&&count("reuseGroundRejected")==1);
++  ok(count("reuseErrors")==0);M.clearCache();ok(count("tracked")==0);
++  // Five independently warmed eligible groups, same frame: at most four can defer.
++  cell.chunks.clear();for(int x=4;x<=10;x++)for(int y=6;y<=8;y++)cell.add(new IsoChunk(x,y));
++  var cells=new java.util.ArrayList<FBORenderCell>();var resources=new java.util.ArrayList<FBORenderChunk>();
++  for(int x=5;x<=9;x++){var ch=cell.getChunk(x,7);var q=new IsoGridSquare();q.objects.add(new IsoObject(q));ch.squares[0][0]=q;var lev=new FBORenderLevels(ch,0);var rr0=lev.attach(0,0,8000+x);var fcell=new FBORenderCell(lev,0);fcell.show=true;fcell.tick(0);ch.cutawayData.levelData.data.squareFlags[0][0]=1;build(rr0,lev.g(0));cells.add(fcell);resources.add(rr0);}
++  for(int n=0;n<5;n++){var ch=cell.getChunk(5+n,7);var fc=cells.get(n);var gg=fc.levels.g(0);pose(40,56,-.2f,0);fc.renderTilesInternal(0);ch.cutawayData.levelData.data.squareFlags[0][0]=0;gg.renderedSquareCount=0;fc.datumZero();pose(40,56,0,0);fc.renderTilesInternal(0);fc.tick(0);ch.cutawayData.levelData.data.squareFlags[0][0]=1;gg.renderedSquareCount=1;boolean rebuilt=M.beginRenderChunkLevel(ch,0,1,true,true);ok(rebuilt==(n==4));M.endRenderChunkLevel(ch,0,1,rebuilt);M.toRenderThisFrame.clear();}
++  ok(count("reuseAccepted")==1004&&count("reuseAdmissionBudgetSkipped")==1);M.endFrame();
++  for(int n=0;n<4;n++){var ch=cell.getChunk(5+n,7);ok(M.beginRenderChunkLevel(ch,0,1,true,true));M.endRenderChunkLevel(ch,0,1,true);M.toRenderThisFrame.clear();}
++  // Removing opt-in or placing force marker cannot lose the pending native dirty state.
++  Files.delete(home.resolve("CV_cache_reuse.enable"));var ch=cell.getChunk(5,7);var fc=cells.get(0);var gg=fc.levels.g(0);pose(40,56,-.2f,0);fc.renderTilesInternal(0);ch.cutawayData.levelData.data.squareFlags[0][0]=0;gg.renderedSquareCount=0;fc.datumZero();pose(40,56,0,0);fc.renderTilesInternal(0);fc.tick(0);ch.cutawayData.levelData.data.squareFlags[0][0]=1;gg.renderedSquareCount=1;M.endFrame();ok(M.beginRenderChunkLevel(ch,0,1,true,true));M.endRenderChunkLevel(ch,0,1,true);ok(count("reuseAccepted")==1004&&count("reuseForceRejected")==2);M.clearCache();ok(count("tracked")==0);
+@@ -78 +106 @@ public class Run {
+-  System.out.println("C2A3 fixture PASS checks="+checks+" "+Keep.summary());
++  System.out.println("C2B1 fixture PASS checks="+checks+" "+Keep.summary());
+diff --git a/tests/build_fixture.py b/tests/build_fixture.py
+index b29a842..c2776fc 100644
+--- a/tests/build_fixture.py
++++ b/tests/build_fixture.py
+@@ -4,0 +5,9 @@ classes={
++'zombie.iso.IsoWorld': 'public static final IsoWorld instance=new IsoWorld();public final IsoCell currentCell=new IsoCell();',
++'zombie.iso.IsoCell': 'public int snow;public int getSnowTarget(){return snow;}public final java.util.Map<String,IsoChunk> chunks=new java.util.HashMap<>();public IsoChunk getChunk(int x,int y){return chunks.get(x+","+y);}public void add(IsoChunk c){chunks.put(c.wx+","+c.wy,c);}',
++'zombie.iso.sprite.IsoDirectionFrame': 'public final Object[] directions=new Object[8];',
++'zombie.iso.sprite.IsoAnim': 'public final java.util.ArrayList<IsoDirectionFrame> frames=new java.util.ArrayList<>(java.util.List.of(new IsoDirectionFrame()));',
++'zombie.iso.sprite.IsoSpriteInstance': 'public float tintr=1,tintg=1,tintb=1,frame,alpha=1,targetAlpha=1,offX,offY,offZ,scaleX=1,scaleY=1;public boolean flip;',
++'zombie.iso.sprite.IsoSprite': 'public boolean solidfloor=true,moveWithWind,invisible,forceRender,alwaysDraw,isBush;public String name="blends_natural_01_0";public final IsoAnim currentAnim=new IsoAnim();public final IsoSpriteInstance def=new IsoSpriteInstance();public final Object properties=new Object();public int id=1;public final zombie.core.textures.ColorInfo tintMod=new zombie.core.textures.ColorInfo();',
++'zombie.iso.fboRenderChunk.ObjectRenderInfo': 'public String layer="Floor";public float targetAlpha=1;public boolean cutaway,cutawayOutline;',
++'zombie.iso.IsoObject': 'public IsoGridSquare square;public Object overlaySprite,overlaySpriteColor,container,customColor,windRenderEffects,objectRenderEffects,spriteModel,lightSource,onOverlay,renderSquareOverride,renderSquareOverride2,clockScript,attachedAnimSprite,wallBloodSplats,dir;public boolean animating,alphaForced;public zombie.iso.sprite.IsoSprite sprite=new zombie.iso.sprite.IsoSprite();public float tintr=1,tintg=1,tintb=1,offsetX,offsetY,renderYOffset,renderDepthAdjust;public float[] alpha={1},targetAlpha={1};public zombie.iso.fboRenderChunk.ObjectRenderInfo[] renderInfo={new zombie.iso.fboRenderChunk.ObjectRenderInfo()};public IsoObject(IsoGridSquare q){square=q;}',
++
+@@ -9 +18 @@ classes={
+-'zombie.iso.IsoGridSquare': '''public int z;public Object associatedBuilding,room;public final byte[] playerCutawayFlags=new byte[4],targetPlayerCutawayFlags=new byte[4];public final LightingJNI.JNILighting[] lighting={new LightingJNI.JNILighting()};public final zombie.core.textures.ColorInfo[] lightInfo={lighting[0].lightInfo};''',
++'zombie.iso.IsoGridSquare': '''public int z;public Object associatedBuilding,room,water;public boolean propertiesDirty;public int objectsSyncCount;public final java.util.List<IsoObject> objects=new java.util.ArrayList<>();public final java.util.List<Object> specialObjects=new java.util.ArrayList<>(),worldObjects=new java.util.ArrayList<>(),staticMovingObjects=new java.util.ArrayList<>(),movingObjects=new java.util.ArrayList<>();public final byte[] playerCutawayFlags=new byte[4],targetPlayerCutawayFlags=new byte[4];public final LightingJNI.JNILighting[] lighting={new LightingJNI.JNILighting()};public final zombie.core.textures.ColorInfo[] lightInfo={lighting[0].lightInfo};''',
+@@ -11 +20 @@ classes={
+- 'zombie.iso.IsoChunk': '''public int wx=5,wy=7,minLevel=0,maxLevel=0;public IsoGridSquare[][] squares={new IsoGridSquare[64]};public zombie.iso.fboRenderChunk.FBORenderLevels[] renderLevels=new zombie.iso.fboRenderChunk.FBORenderLevels[4];public zombie.iso.fboRenderChunk.FBORenderCutaways.ChunkLevelsData cutawayData=new zombie.iso.fboRenderChunk.FBORenderCutaways.ChunkLevelsData();public IsoChunk(){}public IsoChunk(int x,int y){wx=x;wy=y;}''',
++ 'zombie.iso.IsoChunk': '''public int wx=5,wy=7,minLevel=0,maxLevel=0;public final java.util.ArrayList<Object> floorBloodSplats=new java.util.ArrayList<>(),floorBloodSplatsFade=new java.util.ArrayList<>();public IsoGridSquare[][] squares={new IsoGridSquare[64]};public zombie.iso.fboRenderChunk.FBORenderLevels[] renderLevels=new zombie.iso.fboRenderChunk.FBORenderLevels[4];public zombie.iso.fboRenderChunk.FBORenderCutaways.ChunkLevelsData cutawayData=new zombie.iso.fboRenderChunk.FBORenderCutaways.ChunkLevelsData();public IsoChunk(){}public IsoChunk(int x,int y){wx=x;wy=y;}''',
+@@ -13,2 +22,2 @@ p+'FBORenderChunk': '''public zombie.iso.IsoChunk chunk;private FBORenderLevels
+-p+'FBORenderChunkManager': '''public static final FBORenderChunkManager instance=new FBORenderChunkManager(); public final java.util.HashMap<Integer,FBORenderChunk> chunks=new java.util.HashMap<>();public final java.util.HashSet<zombie.iso.IsoChunk> chunkFullMap=new java.util.HashSet<>();public final java.util.ArrayList<FBORenderChunk> toRenderThisFrame=new java.util.ArrayList<>();public final java.util.ArrayList<FBORenderChunk> toRecycle=new java.util.ArrayList<>();public boolean caching;public FBORenderChunk renderChunk;public int resets,frames;public void endFrame(){frames++;}public void clearCache(){resets++;chunks.clear();chunkFullMap.clear();toRenderThisFrame.clear();}''',
+-p+'FBORenderLevels': '''private final int playerIndex;public final zombie.iso.IsoChunk chunk;public final java.util.ArrayList<Object> treeSquares=new java.util.ArrayList<>();private final NLevels[] fbos=new NLevels[32];public int frees,groupFrees;public FBORenderLevels(zombie.iso.IsoChunk c,int p){chunk=c;playerIndex=p;c.renderLevels[p]=this;for(int n=0;n<32;n++)fbos[n]=new NLevels(n*2-32);}public NLevels g(int z){return fbos[(Math.floorDiv(z,2)*2+32)/2];}public static final class ZoomInfo {public FBORenderChunk renderChunk;public boolean dirty;public long dirtyFlags;}public static final class NLevels {final int minLevel;public boolean onScreen,delayedLoading;public int renderedSquareCount;public final java.util.List<Object> animatedAttachments=new java.util.ArrayList<>();public final java.util.List<Object> corpseSquares=new java.util.ArrayList<>();public final java.util.List<Object> cutawayWindowFrames=new java.util.ArrayList<>();public final java.util.List<Object> fliesSquares=new java.util.ArrayList<>();public final java.util.List<Object> itemSquares=new java.util.ArrayList<>();public final java.util.List<Object> puddleSquares=new java.util.ArrayList<>();public final java.util.List<Object> translucentFloor=new java.util.ArrayList<>();public final java.util.List<Object> translucentNonFloor=new java.util.ArrayList<>();public final java.util.List<Object> waterSquares=new java.util.ArrayList<>();public final java.util.List<Object> waterShoreSquares=new java.util.ArrayList<>();public final java.util.List<Object> waterAttachSquares=new java.util.ArrayList<>();public final ZoomInfo[] zoomInfo={new ZoomInfo(),new ZoomInfo()};NLevels(int z){minLevel=z;}public void setDirty(long r){for(var s:zoomInfo){s.dirty=true;s.dirtyFlags|=r;}}} public FBORenderChunk attach(int z,int s,int idx){var r=new FBORenderChunk(this,chunk,z,idx);g(z).zoomInfo[s].renderChunk=r;g(z).onScreen=true;var m=FBORenderChunkManager.instance;m.chunks.put(idx,r);m.chunkFullMap.add(chunk);return r;} public boolean projected;public boolean calculateOnScreen(int z){return projected;}public void setOnScreen(int z,boolean b){g(z).onScreen=b;}public void invalidateLevel(int z,long r){g(z).setDirty(r);}public void freeFBOsForLevel(int z){groupFrees++;for(var s:g(z).zoomInfo)if(s.renderChunk!=null)freeFBO(s.renderChunk);}public void freeFBO(FBORenderChunk r){frees++;var m=FBORenderChunkManager.instance;m.chunks.remove(r.index);m.toRenderThisFrame.remove(r);for(var s:g(r.minLevel).zoomInfo)if(s.renderChunk==r){s.renderChunk=null;s.dirty=true;s.dirtyFlags=0;}g(r.minLevel).onScreen=false;m.toRecycle.add(r);}public void freeChunk(){for(var g:fbos)for(var s:g.zoomInfo)if(s.renderChunk!=null)freeFBO(s.renderChunk);}''',
++p+'FBORenderChunkManager': '''public static final FBORenderChunkManager instance=new FBORenderChunkManager(); public final java.util.HashMap<Integer,FBORenderChunk> chunks=new java.util.HashMap<>();public final java.util.HashSet<zombie.iso.IsoChunk> chunkFullMap=new java.util.HashSet<>();public final java.util.ArrayList<FBORenderChunk> toRenderThisFrame=new java.util.ArrayList<>();public final java.util.ArrayList<FBORenderChunk> toRecycle=new java.util.ArrayList<>();public boolean caching;public FBORenderChunk renderChunk;public int resets,frames;public boolean beginRenderChunkLevel(zombie.iso.IsoChunk c,int z,float zoom,boolean a,boolean b){var l=c.renderLevels[0];renderChunk=l.g(z).zoomInfo[zoom<.75f?1:0].renderChunk;if(l.isDirty(z,zoom)){caching=true;renderChunk.beginMainThread(true);return true;}return false;}public void endRenderChunkLevel(zombie.iso.IsoChunk c,int z,float zoom,boolean clear){if(caching){if(clear){var s=c.renderLevels[0].g(z).zoomInfo[zoom<.75f?1:0];s.dirty=false;s.dirtyFlags=0;}renderChunk.endMainThread();caching=false;}toRenderThisFrame.add(renderChunk);renderChunk=null;}public void endFrame(){frames++;}public void clearCache(){resets++;chunks.clear();chunkFullMap.clear();toRenderThisFrame.clear();}''',
++p+'FBORenderLevels': '''private final int playerIndex;public final zombie.iso.IsoChunk chunk;public final java.util.ArrayList<Object> treeSquares=new java.util.ArrayList<>();private final NLevels[] fbos=new NLevels[32];public int frees,groupFrees;public FBORenderLevels(zombie.iso.IsoChunk c,int p){chunk=c;playerIndex=p;c.renderLevels[p]=this;for(int n=0;n<32;n++)fbos[n]=new NLevels(n*2-32);}public NLevels g(int z){return fbos[(Math.floorDiv(z,2)*2+32)/2];}public static final class ZoomInfo {public FBORenderChunk renderChunk;public boolean dirty;public long dirtyFlags;}public static final class NLevels {final int minLevel;public boolean onScreen,delayedLoading;public int renderedSquareCount;public final java.util.List<Object> animatedAttachments=new java.util.ArrayList<>();public final java.util.List<Object> corpseSquares=new java.util.ArrayList<>();public final java.util.List<Object> cutawayWindowFrames=new java.util.ArrayList<>();public final java.util.List<Object> fliesSquares=new java.util.ArrayList<>();public final java.util.List<Object> itemSquares=new java.util.ArrayList<>();public final java.util.List<Object> puddleSquares=new java.util.ArrayList<>();public final java.util.List<Object> translucentFloor=new java.util.ArrayList<>();public final java.util.List<Object> translucentNonFloor=new java.util.ArrayList<>();public final java.util.List<Object> waterSquares=new java.util.ArrayList<>();public final java.util.List<Object> waterShoreSquares=new java.util.ArrayList<>();public final java.util.List<Object> waterAttachSquares=new java.util.ArrayList<>();public final ZoomInfo[] zoomInfo={new ZoomInfo(),new ZoomInfo()};NLevels(int z){minLevel=z;}public boolean isDirty(float zoom){return zoomInfo[zoom<.75f?1:0].dirty;}public void setDirty(long r){for(var s:zoomInfo){s.dirty=true;s.dirtyFlags|=r;}}} public FBORenderChunk attach(int z,int s,int idx){var r=new FBORenderChunk(this,chunk,z,idx);g(z).zoomInfo[s].renderChunk=r;g(z).onScreen=true;var m=FBORenderChunkManager.instance;m.chunks.put(idx,r);m.chunkFullMap.add(chunk);return r;} public boolean isDirty(int z,float zoom){return g(z).isDirty(zoom);}public boolean projected;public boolean calculateOnScreen(int z){return projected;}public void setOnScreen(int z,boolean b){g(z).onScreen=b;}public void invalidateLevel(int z,long r){g(z).setDirty(r);}public void freeFBOsForLevel(int z){groupFrees++;for(var s:g(z).zoomInfo)if(s.renderChunk!=null)freeFBO(s.renderChunk);}public void freeFBO(FBORenderChunk r){frees++;var m=FBORenderChunkManager.instance;m.chunks.remove(r.index);m.toRenderThisFrame.remove(r);for(var s:g(r.minLevel).zoomInfo)if(s.renderChunk==r){s.renderChunk=null;s.dirty=true;s.dirtyFlags=0;}g(r.minLevel).onScreen=false;m.toRecycle.add(r);}public void freeChunk(){for(var g:fbos)for(var s:g.zoomInfo)if(s.renderChunk!=null)freeFBO(s.renderChunk);}''',
