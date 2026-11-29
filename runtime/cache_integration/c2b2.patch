@@ -1,0 +1,195 @@
+diff --git a/build_and_test.py b/build_and_test.py
+index beb46a7..72ee0d9 100644
+--- a/build_and_test.py
++++ b/build_and_test.py
+@@ -18 +18 @@ with tempfile.TemporaryDirectory() as d:
+-  (target/'mod.info').write_text('name=Central Valley Cache Residency C2B1\nid=CV_CacheResidency\nversionMin=42.22.2\nversionMax=42.22.2\njavaJarFile=media/java/client/cv-cache-residency.jar\njavaPkgName=cvterrain.cachekeep.entry\nzbVersionMin=2.3.4\nzbVersionMax=2.3.4\n')
++  (target/'mod.info').write_text('name=Central Valley Cache Residency C2B2\nid=CV_CacheResidency\nversionMin=42.22.2\nversionMax=42.22.2\njavaJarFile=media/java/client/cv-cache-residency.jar\njavaPkgName=cvterrain.cachekeep.entry\nzbVersionMin=2.3.4\nzbVersionMax=2.3.4\n')
+diff --git a/src/cvterrain/cachediff/Audit.java b/src/cvterrain/cachediff/Audit.java
+index 04495bc..377cb5d 100644
+--- a/src/cvterrain/cachediff/Audit.java
++++ b/src/cvterrain/cachediff/Audit.java
+@@ -28 +28 @@ public final class Audit {
+-        final Owner owner;final Snapshot snapshot;long flags;int causes;boolean concealed,deferred;long seq,localFlags,screenFlags,datumFlags,otherFlags;Reuse.Ground ground;Object colorTexture,depthTexture;
++        final Owner owner;final Snapshot snapshot;long flags;int causes;boolean concealed,deferred;long seq,localFlags,screenFlags,datumFlags,otherFlags;Reuse.Ground ground;Object colorTexture,depthTexture;final TreeMap<String,Long> localHistory=new TreeMap<>();
+@@ -36 +36,9 @@ public final class Audit {
+-    private static final TreeMap<String,Long> revealReasons=new TreeMap<>();
++    private static final TreeMap<String,Long> revealReasons=new TreeMap<>(), localCallers=new TreeMap<>();
++    private static final StackWalker WALK=StackWalker.getInstance();
++    private static int callerSamples;
++    private static long callerSkipped;
++    private static String localCaller(long reason){
++        if(callerSamples>=16){callerSkipped++;return "unsampled";}callerSamples++;
++        String site=WALK.walk(s->s.dropWhile(f->!f.getClassName().equals("zombie.iso.fboRenderChunk.FBORenderLevels$NLevels")||!f.getMethodName().equals("setDirty")).skip(1).filter(f->!f.getClassName().startsWith("zombie.iso.fboRenderChunk.FBORenderLevels")).findFirst().map(f->f.getClassName()+"."+f.getMethodName()).orElse("unknown"));
++        return reason+":"+site;
++    }
+@@ -40,0 +49 @@ public final class Audit {
++        b.localHistory.forEach((site,n)->{String k=localCallers.containsKey(site)||localCallers.size()<32?site:"overflow";localCallers.merge(k,n,Long::sum);});
+@@ -46 +55,3 @@ public final class Audit {
+-        Owner a=owner(r);if(!prior.owner.same(a)||a.group!=group||i(group,"renderedSquareCount")<=0||prior.colorTexture!=o(r,"tex")||prior.depthTexture!=o(r,"depth")){Reuse.ownerRejected++;return false;}
++        Owner a=owner(r);if(!prior.owner.same(a)||a.group!=group||prior.colorTexture!=o(r,"tex")||prior.depthTexture!=o(r,"depth")){Reuse.ownerRejected++;return false;}
++        if(i(group,"renderedSquareCount")<=0){Reuse.demandRejected++;return false;}
++        if(prior.ground==null){Reuse.certificateMissing++;return false;}
+@@ -49 +59,0 @@ public final class Audit {
+-        if(prior.ground==null){Reuse.groundRejected++;return false;}
+@@ -61 +71 @@ public final class Audit {
+-    static final class Flight {final Owner owner;final Snapshot before;final long reasons;final Baseline old;Reuse.Ground groundBefore;boolean dirtied;Flight(Owner o,Snapshot s,long r,Baseline old){owner=o;before=s;reasons=r;this.old=old;}}
++    static final class Flight {final Owner owner;final Snapshot before;final long reasons;final Baseline old;Reuse.Ground groundBefore;SidePlan.Plan sidePlan;boolean dirtied;Flight(Owner o,Snapshot s,long r,Baseline old){owner=o;before=s;reasons=r;this.old=old;}}
+@@ -120 +130 @@ public final class Audit {
+-        if(byGroup.containsKey(a.group)){unknown++;return;}Flight flight=new Flight(a,s,f(a.slot,"dirtyFlags").getLong(a.slot),prior);flight.groundBefore=Reuse.beforeGround(a,s);flights.put(r,flight);byGroup.put(a.group,flight);sampled++;
++        if(byGroup.containsKey(a.group)){unknown++;return;}Flight flight=new Flight(a,s,f(a.slot,"dirtyFlags").getLong(a.slot),prior);flight.groundBefore=Reuse.beforeGround(a,s);if(Reuse.armed()&&prior!=null&&prior.concealed&&prior.owner.same(a))flight.sidePlan=SidePlan.predict(a,prior.snapshot,s);flights.put(r,flight);byGroup.put(a.group,flight);sampled++;
+@@ -123 +133,3 @@ public final class Audit {
+-        Baseline[] slots=pending.get(g);if(slots!=null)for(Baseline b:slots)if(b!=null){b.flags|=reason;b.causes|=c;if(c==Cause.LOCAL)b.localFlags|=reason;else if(c==Cause.SCREEN)b.screenFlags|=reason;else if(c==Cause.DATUM)b.datumFlags|=reason;else b.otherFlags|=reason;}}
++        Baseline[] slots=pending.get(g);String site=null;
++        if(c==Cause.LOCAL&&slots!=null&&((slots[0]!=null&&slots[0].owner.lo==0&&slots[0].owner.hi==0)||(slots[1]!=null&&slots[1].owner.lo==0&&slots[1].owner.hi==0)))site=localCaller(reason);
++        if(slots!=null)for(Baseline b:slots)if(b!=null){b.flags|=reason;b.causes|=c;if(c==Cause.LOCAL){b.localFlags|=reason;if(site!=null){String k=b.localHistory.containsKey(site)||b.localHistory.size()<8?site:"overflow";b.localHistory.merge(k,1L,Long::sum);}}else if(c==Cause.SCREEN)b.screenFlags|=reason;else if(c==Cause.DATUM)b.datumFlags|=reason;else b.otherFlags|=reason;}}
+@@ -127,0 +140 @@ public final class Audit {
++        SidePlan.compare(f.sidePlan,after);
+@@ -137 +150,2 @@ public final class Audit {
+-        if(f.groundBefore!=null&&b(r,"isInit")){Reuse.Ground g=Reuse.safeGround(a,after);if(f.groundBefore.same(g)){baseline.ground=g;baseline.colorTexture=o(r,"tex");baseline.depthTexture=o(r,"depth");}}
++        if(b(r,"isInit")){baseline.colorTexture=o(r,"tex");baseline.depthTexture=o(r,"depth");}
++        if(f.groundBefore!=null&&baseline.colorTexture!=null&&baseline.depthTexture!=null){Reuse.Ground g=Reuse.safeGround(a,after);if(f.groundBefore.same(g))baseline.ground=g;}
+@@ -142,2 +156,2 @@ public final class Audit {
+-    public static synchronized void frame(){Reuse.frame();interval();frameSamples=otherSamples=0;if(++frames%300==0)System.out.println("[CV_C2B1_AUDIT] "+summary());}
+-    public static synchronized String summary(){return "enabled="+enabled+" starts="+starts+" sampled="+sampled+" compared="+compared+" matched="+matched+" presentationCandidates="+presentationCandidates+" unstable="+unstable+" unknown="+unknown+" scopeSkipped="+scopeSkipped+" budgetSkipped="+budgetSkipped+" tracked="+bases.size()+" probeNs="+nanos+" delta="+Arrays.toString(deltas)+" datumOnlyCompared="+datumOnlyCompared+" datumOnlyMatched="+datumOnlyMatched+" mixedDatumCompared="+mixedDatumCompared+" unattributedCompared="+unattributedCompared+" datumSide="+Arrays.toString(datumSide)+" datumSideMatched="+Arrays.toString(datumSideMatched)+" datumDelta="+Arrays.toString(datumDelta)+" concealNoted="+concealNoted+" concealWithoutBaseline="+concealWithoutBaseline+" revealCompared="+revealCompared+" revealMatch="+revealMatch+" revealMixed="+revealMixed+" revealCandidate="+revealCandidate+" revealRejected="+revealRejected+" revealDelta="+Arrays.toString(revealDelta)+" revealPostCompared="+revealPostCompared+" revealPostMatch="+revealPostMatch+" revealSideRestored="+revealSideRestored+" revealPostDelta="+Arrays.toString(revealPostDelta)+" frameIntervals="+Arrays.deepToString(intervals)+Cause.summary()+Reuse.summary()+" revealReasons="+revealReasons;}
++    public static synchronized void frame(){Reuse.frame();SidePlan.frame();callerSamples=0;interval();frameSamples=otherSamples=0;if(++frames%300==0)System.out.println("[CV_C2B2_AUDIT] "+summary());}
++    public static synchronized String summary(){return "enabled="+enabled+" starts="+starts+" sampled="+sampled+" compared="+compared+" matched="+matched+" presentationCandidates="+presentationCandidates+" unstable="+unstable+" unknown="+unknown+" scopeSkipped="+scopeSkipped+" budgetSkipped="+budgetSkipped+" tracked="+bases.size()+" probeNs="+nanos+" delta="+Arrays.toString(deltas)+" datumOnlyCompared="+datumOnlyCompared+" datumOnlyMatched="+datumOnlyMatched+" mixedDatumCompared="+mixedDatumCompared+" unattributedCompared="+unattributedCompared+" datumSide="+Arrays.toString(datumSide)+" datumSideMatched="+Arrays.toString(datumSideMatched)+" datumDelta="+Arrays.toString(datumDelta)+" concealNoted="+concealNoted+" concealWithoutBaseline="+concealWithoutBaseline+" revealCompared="+revealCompared+" revealMatch="+revealMatch+" revealMixed="+revealMixed+" revealCandidate="+revealCandidate+" revealRejected="+revealRejected+" revealDelta="+Arrays.toString(revealDelta)+" revealPostCompared="+revealPostCompared+" revealPostMatch="+revealPostMatch+" revealSideRestored="+revealSideRestored+" revealPostDelta="+Arrays.toString(revealPostDelta)+" frameIntervals="+Arrays.deepToString(intervals)+Cause.summary()+Reuse.summary()+SidePlan.summary()+" localCallers="+localCallers+" localCallerSkipped="+callerSkipped+" revealReasons="+revealReasons;}
+diff --git a/src/cvterrain/cachediff/Reuse.java b/src/cvterrain/cachediff/Reuse.java
+index adcb778..0f101d6 100644
+--- a/src/cvterrain/cachediff/Reuse.java
++++ b/src/cvterrain/cachediff/Reuse.java
+@@ -17 +17 @@ public final class Reuse {
+-    static long accepted,historyRejected,inputsRejected,groundRejected,ownerRejected,forceRejected,leaseRejected,errors,checkBudgetSkipped,groundBudgetSkipped,admissionBudgetSkipped,checkNs;
++    static long certificateMissing,demandRejected,accepted,historyRejected,inputsRejected,groundRejected,ownerRejected,forceRejected,leaseRejected,errors,checkBudgetSkipped,groundBudgetSkipped,admissionBudgetSkipped,checkNs;
+@@ -25,0 +26 @@ public final class Reuse {
++        SidePlan.init(cl);
+@@ -28 +29 @@ public final class Reuse {
+-        System.out.println("[CV_C2B1] one-frame reuse armed="+armed+" (native dirty preserved)");
++        System.out.println("[CV_C2B2] one-frame reuse armed="+armed+" (native dirty preserved)");
+@@ -32 +33 @@ public final class Reuse {
+-    static String summary(){return " reuseArmed="+armed+" reuseAccepted="+accepted+" reuseHistoryRejected="+historyRejected+" reuseInputsRejected="+inputsRejected+" reuseGroundRejected="+groundRejected+" reuseOwnerRejected="+ownerRejected+" reuseForceRejected="+forceRejected+" reuseLeaseRejected="+leaseRejected+" reuseErrors="+errors+" reuseCheckBudgetSkipped="+checkBudgetSkipped+" reuseGroundBudgetSkipped="+groundBudgetSkipped+" reuseAdmissionBudgetSkipped="+admissionBudgetSkipped+" reuseCheckNs="+checkNs;}
++    static String summary(){return " reuseArmed="+armed+" reuseAccepted="+accepted+" reuseHistoryRejected="+historyRejected+" reuseInputsRejected="+inputsRejected+" reuseGroundRejected="+groundRejected+" reuseCertificateMissing="+certificateMissing+" reuseDemandRejected="+demandRejected+" reuseOwnerRejected="+ownerRejected+" reuseForceRejected="+forceRejected+" reuseLeaseRejected="+leaseRejected+" reuseErrors="+errors+" reuseCheckBudgetSkipped="+checkBudgetSkipped+" reuseGroundBudgetSkipped="+groundBudgetSkipped+" reuseAdmissionBudgetSkipped="+admissionBudgetSkipped+" reuseCheckNs="+checkNs;}
+@@ -92 +93 @@ public final class Reuse {
+-    }catch(Exception|LinkageError e){errors++;armed=false;System.err.println("[CV_C2B1] reuse disabled: "+e);}finally{if(started!=0)checkNs+=System.nanoTime()-started;}return false;}
++    }catch(Exception|LinkageError e){errors++;armed=false;System.err.println("[CV_C2B2] reuse disabled: "+e);}finally{if(started!=0)checkNs+=System.nanoTime()-started;}return false;}
+diff --git a/src/cvterrain/cachediff/SidePlan.java b/src/cvterrain/cachediff/SidePlan.java
+new file mode 100644
+index 0000000..8d27452
+--- /dev/null
++++ b/src/cvterrain/cachediff/SidePlan.java
+@@ -0,0 +1,52 @@
++package cvterrain.cachediff;
++
++import java.lang.reflect.*;
++import java.util.*;
++
++/** Reconstruct proposed membership in native square iteration order; shadow only, never installs lists. */
++final class SidePlan {
++    private static Field quality;
++    private static Method occlusionInstance,occluded;
++    private static final ClassValue<Method> SHOULD=new ClassValue<>(){
++        protected Method computeValue(Class<?> c){try{return c.getMethod("shouldRender");}catch(ReflectiveOperationException e){throw new IllegalStateException(e);}}
++    };
++    static void init(ClassLoader l)throws ReflectiveOperationException{
++        quality=Class.forName("zombie.core.PerformanceSettings",false,l).getField("puddlesQuality");
++        Class<?> c=Class.forName("zombie.iso.fboRenderChunk.FBORenderOcclusion",false,l);
++        occlusionInstance=c.getMethod("getInstance");occluded=c.getMethod("isOccluded",int.class,int.class,int.class);
++    }
++    private static long proposed,matched,changed,unknown,baked,translucent,other,budget,checkedNs;
++    private static int count;
++    static void frame(){count=0;}
++    record Plan(Object[] puddles,int quality){}
++    static Plan predict(Audit.Owner a,Audit.Snapshot old,Audit.Snapshot now){
++        if(old.side()[5].length==0&&now.side()[5].length==0)return null;
++        if(count>=4){budget++;return null;}count++;
++        long t=System.nanoTime();try{
++            if(a.lo()!=0||a.hi()!=0||(old.delta(now)&7)!=0){unknown++;return null;}
++            int q=quality.getInt(null);if(q<0||q>=2){baked++;return null;}
++            if(old.side()[7].length!=0||now.side()[7].length!=0){translucent++;return null;}
++            for(int j=0;j<old.side().length;j++)if(j!=5&&(old.side()[j].length!=0||now.side()[j].length!=0)){other++;return null;}
++            Object occ=occlusionInstance.invoke(null);if(occ==null){unknown++;return null;}
++            ArrayList<Object> out=new ArrayList<>();
++            for(int n=0;n<now.squares().length;n++){
++                Object sq=now.squares()[n];if(sq==null)continue;
++                int x=Audit.i(sq,"x"),y=Audit.i(sq,"y"),z=Audit.i(sq,"z");
++                if(z!=0||Audit.o(sq,"chunk")!=a.chunk()||x-a.x()*8!=n%8||y-a.y()*8!=n/8){unknown++;return null;}
++                if((now.flags()[n]&1)==0||Boolean.TRUE.equals(occluded.invoke(occ,x,y,z)))continue;
++                if(!(Audit.o(sq,"objects") instanceof List<?> obs)){unknown++;return null;}if(obs.isEmpty())continue;
++                Object geom=Audit.o(sq,"puddles");
++                // getPuddles() lazily allocates. Never call it here, never trigger a known pending recalc.
++                if(geom==null||!geom.getClass().getName().equals("zombie.iso.IsoPuddlesGeometry")||Audit.o(geom,"square")!=sq||Audit.b(geom,"recalc")){unknown++;return null;}
++                boolean visible=Boolean.TRUE.equals(SHOULD.get(geom.getClass()).invoke(geom));
++                if(Audit.b(geom,"recalc")||Audit.o(geom,"square")!=sq){unknown++;return null;}
++                if(visible)out.add(sq);
++            }
++            proposed++;return new Plan(out.toArray(),q);
++        }catch(Exception|LinkageError e){unknown++;return null;}finally{checkedNs+=System.nanoTime()-t;}
++    }
++    static void compare(Plan plan,Audit.Snapshot after){if(plan==null)return;try{
++        if(quality.getInt(null)==plan.quality&&Audit.Snapshot.refs(plan.puddles,after.side()[5]))matched++;else changed++;
++    }catch(Exception e){unknown++;}}
++    static String summary(){return " sidePlanProposed="+proposed+" sidePlanMatched="+matched+" sidePlanChanged="+changed+" sidePlanUnknown="+unknown+" sidePlanBaked="+baked+" sidePlanTranslucent="+translucent+" sidePlanOther="+other+" sidePlanBudget="+budget+" sidePlanNs="+checkedNs;}
++}
+diff --git a/src/cvterrain/cachekeep/Keep.java b/src/cvterrain/cachekeep/Keep.java
+index a910850..d58dd10 100644
+--- a/src/cvterrain/cachekeep/Keep.java
++++ b/src/cvterrain/cachekeep/Keep.java
+@@ -80 +80 @@ public final class Keep {
+-    private static void fail(Throwable e){if(enabled)System.err.println("[CV_C2B1] retention disabled: "+e);enabled=false;}
++    private static void fail(Throwable e){if(enabled)System.err.println("[CV_C2B2] retention disabled: "+e);enabled=false;}
+@@ -147 +147 @@ public final class Keep {
+-    }if(frames%300==0)System.out.println("[CV_C2B1] "+summary());}catch(Exception|LinkageError e){fail(e);}}
++    }if(frames%300==0)System.out.println("[CV_C2B2] "+summary());}catch(Exception|LinkageError e){fail(e);}}
+diff --git a/src/cvterrain/cachekeep/entry/Main.java b/src/cvterrain/cachekeep/entry/Main.java
+index 51275ee..53948ca 100644
+--- a/src/cvterrain/cachekeep/entry/Main.java
++++ b/src/cvterrain/cachekeep/entry/Main.java
+@@ -8,0 +9,2 @@ public final class Main {
++        Map.entry("zombie.core.PerformanceSettings","2a3e15fb32a4ee926306c61e1762e26a2d39b5332d2ce0ee0d441ac87091924e"),
++        Map.entry("zombie.iso.fboRenderChunk.FBORenderOcclusion","34d38d05bea65414f8ced82de2b65bb3ff68dfe788122364dbb7402cb2af4cc9"),
+@@ -34 +36 @@ public final class Main {
+-    public static void main(String[] args){try{ClassLoader l=Main.class.getClassLoader();if(!verify(l)||!register(l)){System.err.println("[CV_C2B1] refused registration");return;}System.out.println("[CV_C2B1] twelve retention/audit/reuse hooks requested; default native redraw");}catch(Throwable e){System.err.println("[CV_C2B1] registration failure: "+e);}}
++    public static void main(String[] args){try{ClassLoader l=Main.class.getClassLoader();if(!verify(l)||!register(l)){System.err.println("[CV_C2B2] refused registration");return;}System.out.println("[CV_C2B2] twelve retention/audit/reuse hooks requested; default native redraw");}catch(Throwable e){System.err.println("[CV_C2B2] registration failure: "+e);}}
+diff --git a/tests/Run.java b/tests/Run.java
+index ec8f30b..fb68bbb 100644
+--- a/tests/Run.java
++++ b/tests/Run.java
+@@ -104,0 +105,24 @@ public class Run {
++  // Side-only shadow plan: no list writes or visible reuse, actual native rebuild remains authoritative.
++  Files.createFile(home.resolve("CV_cache_reuse.enable"));cvterrain.cachediff.Reuse.init(cl);pose(40,56,0,0);
++  var dc=new IsoChunk(5,7);cell.add(dc);var ds=new IsoGridSquare();ds.x=40;ds.y=56;ds.chunk=dc;ds.objects.add(new IsoObject(ds));ds.puddles=new IsoPuddlesGeometry();ds.puddles.square=ds;dc.squares[0][0]=ds;
++  var dl=new FBORenderLevels(dc,0);var dr=dl.attach(0,0,9000);var df=new FBORenderCell(dl,0);df.show=true;df.tick(0);var dg=dl.g(0);var flags=dc.cutawayData.levelData.data.squareFlags[0];flags[0]=1;dg.puddleSquares.add(ds);build(dr,dg);
++  long missing=count("reuseCertificateMissing"),owners=count("reuseOwnerRejected"),plans=count("sidePlanProposed"),hits=count("sidePlanMatched");
++  for(int n=0;n<100;n++){
++    pose(40,56,-.2f,0);df.renderTilesInternal(0);flags[0]=0;dg.renderedSquareCount=0;dg.puddleSquares.clear();df.datumZero();ok(Keep.count()==1);
++    pose(40,56,0,0);df.renderTilesInternal(0);df.tick(0);flags[0]=1;dg.renderedSquareCount=1;ok(M.beginRenderChunkLevel(dc,0,1,true,true));ok(dg.puddleSquares.isEmpty());dg.puddleSquares.add(ds);M.endRenderChunkLevel(dc,0,1,true);M.toRenderThisFrame.clear();M.endFrame();ok(count("sidePlanMatched")==hits+n+1);
++  }
++  ok(count("sidePlanProposed")==plans+100&&count("reuseCertificateMissing")==missing+100&&count("reuseOwnerRejected")==owners);
++  for(int n=0;n<3;n++){
++    if(n==0)dg.setDirty(1024);
++    pose(40,56,-.2f,0);df.renderTilesInternal(0);flags[0]=0;dg.renderedSquareCount=0;dg.puddleSquares.clear();df.datumZero();if(n!=0)dg.setDirty(1024);
++    pose(40,56,0,0);df.renderTilesInternal(0);df.tick(0);flags[0]=1;dg.renderedSquareCount=1;
++    if(n==0)zombie.core.PerformanceSettings.puddlesQuality=2;else if(n==1)ds.puddles.recalc=true;else ds.puddles.visible=false;
++    ok(M.beginRenderChunkLevel(dc,0,1,true,true));dg.puddleSquares.add(ds);M.endRenderChunkLevel(dc,0,1,true);M.toRenderThisFrame.clear();M.endFrame();zombie.core.PerformanceSettings.puddlesQuality=0;ds.puddles.recalc=false;ds.puddles.visible=true;
++  }
++  ok(count("sidePlanBaked")==1&&count("sidePlanUnknown")==2&&count("sidePlanChanged")==1);ok(Audit.summary().contains("1024:Run.main=3"));ok(count("reuseAccepted")==1004);
++  // Same resource with replaced texture is a real identity rejection, not a missing certificate.
++  pose(40,56,-.2f,0);df.renderTilesInternal(0);flags[0]=0;dg.renderedSquareCount=0;dg.puddleSquares.clear();df.datumZero();dr.tex=new Object();
++  pose(40,56,0,0);df.renderTilesInternal(0);df.tick(0);flags[0]=1;dg.renderedSquareCount=1;ok(M.beginRenderChunkLevel(dc,0,1,true,true));dg.puddleSquares.add(ds);dg.translucentNonFloor.add(ds);M.endRenderChunkLevel(dc,0,1,true);M.toRenderThisFrame.clear();M.endFrame();ok(count("reuseOwnerRejected")==owners+1);
++  pose(40,56,-.2f,0);df.renderTilesInternal(0);flags[0]=0;dg.renderedSquareCount=0;dg.puddleSquares.clear();dg.translucentNonFloor.clear();df.datumZero();
++  pose(40,56,0,0);df.renderTilesInternal(0);df.tick(0);flags[0]=1;dg.renderedSquareCount=1;ok(M.beginRenderChunkLevel(dc,0,1,true,true));dg.puddleSquares.add(ds);dg.translucentNonFloor.add(ds);M.endRenderChunkLevel(dc,0,1,true);M.toRenderThisFrame.clear();M.endFrame();ok(count("sidePlanTranslucent")==1);
++  M.clearCache();ok(count("tracked")==0);
+@@ -106 +130 @@ public class Run {
+-  System.out.println("C2B1 fixture PASS checks="+checks+" "+Keep.summary());
++  System.out.println("C2B2 fixture PASS checks="+checks+" "+Keep.summary());
+diff --git a/tests/build_fixture.py b/tests/build_fixture.py
+index c2776fc..a975a71 100644
+--- a/tests/build_fixture.py
++++ b/tests/build_fixture.py
+@@ -4,0 +5,3 @@ classes={
++'zombie.core.PerformanceSettings':'public static int puddlesQuality=0;',
++'zombie.iso.IsoPuddlesGeometry':'public IsoGridSquare square;public boolean recalc,visible=true;public boolean shouldRender(){return visible;}',
++p+'FBORenderOcclusion':'public static final FBORenderOcclusion instance=new FBORenderOcclusion();public static FBORenderOcclusion getInstance(){return instance;}public boolean hide;public boolean isOccluded(int x,int y,int z){return hide;}', 
+@@ -18 +21 @@ classes={
+-'zombie.iso.IsoGridSquare': '''public int z;public Object associatedBuilding,room,water;public boolean propertiesDirty;public int objectsSyncCount;public final java.util.List<IsoObject> objects=new java.util.ArrayList<>();public final java.util.List<Object> specialObjects=new java.util.ArrayList<>(),worldObjects=new java.util.ArrayList<>(),staticMovingObjects=new java.util.ArrayList<>(),movingObjects=new java.util.ArrayList<>();public final byte[] playerCutawayFlags=new byte[4],targetPlayerCutawayFlags=new byte[4];public final LightingJNI.JNILighting[] lighting={new LightingJNI.JNILighting()};public final zombie.core.textures.ColorInfo[] lightInfo={lighting[0].lightInfo};''',
++'zombie.iso.IsoGridSquare': '''public int x,y,z;public IsoChunk chunk;public IsoPuddlesGeometry puddles;public Object associatedBuilding,room,water;public boolean propertiesDirty;public int objectsSyncCount;public final java.util.List<IsoObject> objects=new java.util.ArrayList<>();public final java.util.List<Object> specialObjects=new java.util.ArrayList<>(),worldObjects=new java.util.ArrayList<>(),staticMovingObjects=new java.util.ArrayList<>(),movingObjects=new java.util.ArrayList<>();public final byte[] playerCutawayFlags=new byte[4],targetPlayerCutawayFlags=new byte[4];public final LightingJNI.JNILighting[] lighting={new LightingJNI.JNILighting()};public final zombie.core.textures.ColorInfo[] lightInfo={lighting[0].lightInfo};''',
