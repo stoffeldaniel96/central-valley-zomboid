@@ -33,6 +33,15 @@ public class Run {
   // Total byte cap: 4 MiB per fixture texture, only 32 of 40 may be retained.
   for(int n=0;n<40;n++){var q=new FBORenderLevels(new IsoChunk(5+n%5,7+n/5),0);q.attach(0,0,100+n);c.levels=q;c.tick(0);}
   ok(Keep.count()==32);ok(Keep.summary().contains("estimatedBytes=134217728"));ok(Keep.summary().contains("budgetRefused="));M.clearCache();ok(Keep.count()==0&&M.resets==1);
-  System.out.println("C1C fixture PASS checks="+checks+" "+Keep.summary());
+  // New datum branch: native zero-count path, prior dirty reasons survive clear.
+  pose(40,56,0,0);var qc=new IsoChunk();qc.squares[0][0]=new IsoGridSquare();var ql=new FBORenderLevels(qc,0);var qr=ql.attach(0,0,999);var qr2=ql.attach(0,1,1000);var cc=new FBORenderCell(ql,0);cc.show=true;cc.tick(0);ql.invalidateLevel(0,2048|32);ql.g(0).zoomInfo[1].dirtyFlags|=64;M.toRenderThisFrame.add(qr);M.toRenderThisFrame.add(qr2);pose(40,56,-.2f,0);cc.datumZero();ok(Keep.count()==2&&ql.frees==0);ok(!ql.g(0).onScreen&&M.toRenderThisFrame.isEmpty());ok(ql.g(0).zoomInfo[0].dirtyFlags==(2048|32|1024)&&ql.g(0).zoomInfo[1].dirtyFlags==(2048|32|64|1024));ok(ql.g(0).zoomInfo[0].dirty&&ql.g(0).zoomInfo[1].dirty);
+  pose(40,56,0,0);cc.tick(0);ok(Keep.count()==0&&ql.g(0).zoomInfo[0].renderChunk==qr&&ql.g(0).zoomInfo[0].dirty);
+  for(int n=0;n<1000;n++){pose(40,56,-.2f,0);cc.datumZero();ok(Keep.count()==2&&ql.frees==0);pose(40,56,0,0);cc.tick(0);ok(Keep.count()==0&&ql.g(0).zoomInfo[0].dirty);}
+  pose(40,56,-.2f,0);qc.squares[0][0].associatedBuilding=new Object();cc.datumZero();ok(ql.frees==2&&Keep.count()==0);qc.squares[0][0].associatedBuilding=null;
+  qr=ql.attach(0,0,1001);qc.cutawayData.levelData.data.squareFlags[0][0]=1;cc.datumZero();ok(ql.frees==3&&Keep.count()==0);qc.cutawayData.levelData.data.squareFlags[0][0]=0;
+  qr=ql.attach(0,0,1002);ql.g(0).itemSquares.add(qc.squares[0][0]);cc.datumZero();ok(ql.frees==4&&Keep.count()==0);ql.g(0).itemSquares.clear();
+  qr=ql.attach(0,0,1003);ql.g(0).renderedSquareCount=1;cc.datumZero();ok(ql.frees==5&&Keep.count()==0);ql.g(0).renderedSquareCount=0;
+  qr=ql.attach(0,0,1004);pose(40,56,0,0);cc.datumZero();ok(ql.frees==6&&Keep.count()==0);
+  System.out.println("C2A fixture PASS checks="+checks+" "+Keep.summary());
  }
 }

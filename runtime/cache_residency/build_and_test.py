@@ -15,5 +15,5 @@ with tempfile.TemporaryDirectory() as d:
   target=Path(sys.argv[3]).resolve()/'CV_CacheResidency'/ '42';dest=target/'media/java/client/cv-cache-residency.jar';dest.parent.mkdir(parents=True,exist_ok=True)
   import shutil
   shutil.copyfile(jar,dest)
-  (target/'mod.info').write_text('name=Central Valley Cache Residency C1C\nid=CV_CacheResidency\nversionMin=42.22.2\nversionMax=42.22.2\njavaJarFile=media/java/client/cv-cache-residency.jar\njavaPkgName=cvterrain.cachekeep.entry\nzbVersionMin=2.3.4\nzbVersionMax=2.3.4\n')
+  (target/'mod.info').write_text('name=Central Valley Cache Residency C2A\nid=CV_CacheResidency\nversionMin=42.22.2\nversionMax=42.22.2\njavaJarFile=media/java/client/cv-cache-residency.jar\njavaPkgName=cvterrain.cachekeep.entry\nzbVersionMin=2.3.4\nzbVersionMax=2.3.4\n')
   print('JAR SHA256',hashlib.sha256(dest.read_bytes()).hexdigest())
