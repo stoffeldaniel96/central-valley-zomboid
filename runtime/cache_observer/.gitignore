@@ -1,0 +1,4 @@
+src/cvterrain/cacheobserve/hooks/
+__pycache__/
+*.class
+*.jar
