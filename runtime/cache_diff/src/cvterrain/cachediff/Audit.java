@@ -24,7 +24,16 @@ public final class Audit {
         static boolean refs(Object[] a,Object[] b){if(a.length!=b.length)return false;for(int j=0;j<a.length;j++)if(a[j]!=b[j])return false;return true;}
         int delta(Snapshot s){int d=0;if(!Arrays.equals(flags,s.flags)||!refs(squares,s.squares))d|=1;if(!Arrays.equals(occlusion,s.occlusion)||!Arrays.equals(cut,s.cut))d|=2;if(!Arrays.equals(light,s.light))d|=4;for(int j=0;j<side.length;j++)if(!refs(side[j],s.side[j])){d|=8;break;}return d;}
     }
-    record Baseline(Owner owner,Snapshot snapshot){}
+    static final class Baseline {
+        final Owner owner;final Snapshot snapshot;long flags;int causes;
+        Baseline(Owner owner,Snapshot snapshot){this.owner=owner;this.snapshot=snapshot;}
+    }
+    private static final IdentityHashMap<Object,Baseline[]> pending=new IdentityHashMap<>();
+    private static Baseline removeBase(Object r){Baseline old=bases.remove(r);if(old!=null){Baseline[] slots=pending.get(old.owner.group);if(slots!=null){slots[old.owner.scale-1]=null;if(slots[0]==null&&slots[1]==null)pending.remove(old.owner.group);}}return old;}
+    private static void putBase(Baseline v){bases.put(v.owner.resource,v);pending.computeIfAbsent(v.owner.group,g->new Baseline[2])[v.owner.scale-1]=v;}
+    private static void clearBases(){bases.clear();pending.clear();}
+    private static long datumOnlyCompared,datumOnlyMatched,mixedDatumCompared,unattributedCompared;
+    private static final long[] datumSide=new long[2],datumSideMatched=new long[2],datumDelta=new long[16];
     static final class Flight {final Owner owner;final Snapshot before;final long reasons;final Baseline old;boolean dirtied;Flight(Owner o,Snapshot s,long r,Baseline old){owner=o;before=s;reasons=r;this.old=old;}}
     private static final IdentityHashMap<Object,Baseline> bases=new IdentityHashMap<>();
     private static final IdentityHashMap<Object,Flight> flights=new IdentityHashMap<>();
@@ -61,23 +70,29 @@ public final class Audit {
         Object[][] side=new Object[LISTS.length][];for(int j=0;j<side.length;j++){List<?> list=(List<?>)o(a.group,LISTS[j]);if(list.size()>128)throw new IllegalStateException("side list bound");side[j]=list.toArray();}
         return new Snapshot(flags,occ,sqs,cut,light,side);
     }
-    public static synchronized void start(Object r,boolean clear){if(!enabled||!clear)return;long t=System.nanoTime();starts++;Baseline prior=bases.remove(r);try{
+    public static synchronized void start(Object r,boolean clear){if(!enabled||!clear)return;long t=System.nanoTime();starts++;Baseline prior=removeBase(r);try{
         long thread=Thread.currentThread().getId();if(ownerThread==-1)ownerThread=thread;if(ownerThread!=thread){enabled=false;reset();return;}
         Owner a=owner(r);if(a==null){unknown++;return;} // stable coordinate sample, not a census
         if(Math.floorMod(a.x*31+a.y*17+a.lo*13+a.scale,8)!=0){scopeSkipped++;return;}
         if(frameSamples>=PER_FRAME||flights.size()>=PER_FRAME){budgetSkipped++;return;}frameSamples++;
         Snapshot s=snapshot(a);if(byGroup.containsKey(a.group)){unknown++;return;}Flight flight=new Flight(a,s,f(a.slot,"dirtyFlags").getLong(a.slot),prior);flights.put(r,flight);byGroup.put(a.group,flight);sampled++;
     }catch(Exception|LinkageError e){unknown++;}finally{nanos+=System.nanoTime()-t;}}
-    public static synchronized void dirty(Object g,long reason){Flight f=byGroup.get(g);if(f!=null)f.dirtied=true;}
+    public static synchronized void dirty(Object g,long reason){int c=Cause.dirty(reason);Flight f=byGroup.get(g);if(f!=null)f.dirtied=true;
+        Baseline[] slots=pending.get(g);if(slots!=null)for(Baseline b:slots)if(b!=null){b.flags|=reason;b.causes|=c;}}
     public static synchronized void end(Object r){Flight f=flights.remove(r);if(f==null)return;byGroup.remove(f.owner.group);long t=System.nanoTime();try{
         Owner a=owner(r);if(!f.owner.same(a)||b(a.slot,"dirty")||f.dirtied){unstable++;return;}
         Snapshot after=snapshot(a);int changedDuring=f.before.delta(after); // side data is rebuilt by design; all other observed input must stay stable
         if((changedDuring&7)!=0){unstable++;return;}
-        if(f.old!=null&&f.old.owner.same(a)){int diff=f.old.snapshot.delta(f.before)|f.old.snapshot.delta(after);compared++;deltas[diff]++;if(diff==0){matched++;if(f.reasons!=0&&(f.reasons&~(1024L|2048L))==0)presentationCandidates++;}}
-        if(bases.size()>=CAP)bases.clear();bases.put(r,new Baseline(a,after));
+        if(f.old!=null&&f.old.owner.same(a)){int diff=f.old.snapshot.delta(f.before)|f.old.snapshot.delta(after);compared++;deltas[diff]++;
+            boolean datumOnly=f.old.causes==Cause.DATUM&&f.old.flags==2048L&&f.reasons==2048L;
+            if(datumOnly){int side=a.lo<0?0:1;datumOnlyCompared++;datumSide[side]++;datumDelta[diff]++;if(diff==0){datumOnlyMatched++;datumSideMatched[side]++;}}
+            else if((f.old.causes&Cause.DATUM)!=0)mixedDatumCompared++;
+            else if(f.old.causes==0||f.old.flags!=f.reasons)unattributedCompared++;
+            if(diff==0){matched++;if(f.reasons!=0&&(f.reasons&~(1024L|2048L))==0)presentationCandidates++;}}
+        if(bases.size()>=CAP)clearBases();putBase(new Baseline(a,after));
     }catch(Exception|LinkageError e){unknown++;}finally{nanos+=System.nanoTime()-t;}}
-    public static synchronized void release(Object r){bases.remove(r);Flight f=flights.remove(r);if(f!=null)byGroup.remove(f.owner.group);}
-    public static synchronized void reset(){bases.clear();flights.clear();byGroup.clear();frameSamples=0;ownerThread=-1;}
+    public static synchronized void release(Object r){removeBase(r);Flight f=flights.remove(r);if(f!=null)byGroup.remove(f.owner.group);}
+    public static synchronized void reset(){clearBases();flights.clear();byGroup.clear();frameSamples=0;ownerThread=-1;}
     public static synchronized void frame(){frameSamples=0;if(++frames%300==0)System.out.println("[CV_C1D] "+summary());}
-    public static synchronized String summary(){return "enabled="+enabled+" starts="+starts+" sampled="+sampled+" compared="+compared+" matched="+matched+" presentationCandidates="+presentationCandidates+" unstable="+unstable+" unknown="+unknown+" scopeSkipped="+scopeSkipped+" budgetSkipped="+budgetSkipped+" tracked="+bases.size()+" probeNs="+nanos+" delta="+Arrays.toString(deltas);}
+    public static synchronized String summary(){return "enabled="+enabled+" starts="+starts+" sampled="+sampled+" compared="+compared+" matched="+matched+" presentationCandidates="+presentationCandidates+" unstable="+unstable+" unknown="+unknown+" scopeSkipped="+scopeSkipped+" budgetSkipped="+budgetSkipped+" tracked="+bases.size()+" probeNs="+nanos+" delta="+Arrays.toString(deltas)+" datumOnlyCompared="+datumOnlyCompared+" datumOnlyMatched="+datumOnlyMatched+" mixedDatumCompared="+mixedDatumCompared+" unattributedCompared="+unattributedCompared+" datumSide="+Arrays.toString(datumSide)+" datumSideMatched="+Arrays.toString(datumSideMatched)+" datumDelta="+Arrays.toString(datumDelta)+Cause.summary();}
 }

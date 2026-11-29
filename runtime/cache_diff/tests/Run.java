@@ -29,6 +29,18 @@ public class Run {
   mgr.clearCache();ok(count("tracked")==0);build(f,g,2048,noop);ok(count("tracked")==1);
   c.cutawayData.levelData.data[32]=null;build(f,g,2048,noop);ok(count("unknown")==1&&count("tracked")==0);
   c.cutawayData.levelData.data[32]=d;int starts=f.starts;for(int n=0;n<9;n++){g.setDirty(2048);f.beginMainThread(true);g.zoomInfo[0].dirty=false;f.endMainThread();}ok(count("budgetSkipped")==1);ok(f.starts==starts+9&&f.ends==f.starts);mgr.endFrame();
-  System.out.println("C1D fixture PASS checks="+checks+" "+Audit.summary());
+  // Isolated attribution checks: actual global call through native-shaped fixture.
+  mgr.clearCache();build(f,g,512,noop);var cell=new FBORenderCell();cell.group=g;
+  cell.perPlayerData[0].lastZ=0;IsoCamera.frameState.camCharacterZ=-.2f;cell.renderTilesInternal(0);
+  f.beginMainThread(true);g.zoomInfo[0].dirty=false;g.zoomInfo[0].dirtyFlags=0;f.endMainThread();mgr.endFrame();
+  ok(count("datumCalls")==1&&count("datumGroups")==1);ok(count("datumOnlyCompared")==1&&count("datumOnlyMatched")==1);ok(Audit.summary().contains("datumSide=[0, 1] datumSideMatched=[0, 1]"));
+  IsoCamera.frameState.camCharacterZ=0;cell.weather=true;cell.renderTilesInternal(0);cell.weather=false;
+  f.beginMainThread(true);g.zoomInfo[0].dirty=false;g.zoomInfo[0].dirtyFlags=0;f.endMainThread();mgr.endFrame();
+  ok(count("datumCalls")==2&&count("otherGlobalCalls")==1);ok(count("mixedDatumCompared")==1&&count("datumOnlyMatched")==1);
+  cell.checkPuddlesQualityOption();cell.unknown();ok(count("otherGlobalCalls")==2&&count("unknownGlobalCalls")==1);
+  cell.perPlayerData[0].lastZ=Integer.MAX_VALUE;IsoCamera.frameState.camCharacterZ=-1;cell.renderTilesInternal(0);ok(count("unknownGlobalCalls")==2);
+  cell.throwGlobal=true;try{cell.unknown();throw new AssertionError();}catch(IllegalStateException expected){ok(true);}cell.throwGlobal=false;
+  long local=count("localGroups");g.setDirty(32);ok(count("localGroups")==local+1);
+  System.out.println("C1D2 fixture PASS checks="+checks+" "+Audit.summary());
  }
 }

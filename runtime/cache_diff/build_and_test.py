@@ -15,5 +15,5 @@ with tempfile.TemporaryDirectory() as d:
   target=Path(sys.argv[3]).resolve()/'CV_CacheDiff'/ '42';dest=target/'media/java/client/cv-cache-diff.jar';dest.parent.mkdir(parents=True,exist_ok=True)
   import shutil
   shutil.copyfile(jar,dest)
-  (target/'mod.info').write_text('name=Central Valley Cache Input Audit C1D\nid=CV_CacheDiff\nversionMin=42.22.2\nversionMax=42.22.2\njavaJarFile=media/java/client/cv-cache-diff.jar\njavaPkgName=cvterrain.cachediff.entry\nzbVersionMin=2.3.4\nzbVersionMax=2.3.4\n')
+  (target/'mod.info').write_text('name=Central Valley Cache Input Audit C1D2\nid=CV_CacheDiff\nversionMin=42.22.2\nversionMax=42.22.2\njavaJarFile=media/java/client/cv-cache-diff.jar\njavaPkgName=cvterrain.cachediff.entry\nzbVersionMin=2.3.4\nzbVersionMax=2.3.4\n')
   print('JAR SHA256',hashlib.sha256(dest.read_bytes()).hexdigest())
