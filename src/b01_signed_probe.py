@@ -98,6 +98,19 @@ def trace(route):
 local seen,ticks={},0
 local function safe(fn) local ok,v=pcall(fn); return ok and tostring(v) or 'ERR:'..tostring(v) end
 local function log(s) print('[CV_SIGNED] '..s) end
+local function floorName(q)
+ if not q then return 'NO_SQUARE' end
+ local floor=q:getFloor()
+ if not floor then return 'NO_FLOOR' end
+ local sprite=floor:getSprite()
+ if not sprite then return 'NO_SPRITE' end
+ return tostring(sprite:getName())
+end
+local function currentZ(p)
+ local q=p:getCurrentSquare()
+ if not q then return 'NO_SQUARE' end
+ return tostring(q:getZ())
+end
 local function height(s,u,v) return (s[4]*(1-u)*(1-v)+s[5]*u*(1-v)+s[6]*(1-u)*v+s[7]*u*v)/100 end
 local function query(s,q,u,v)
  return string.format(' expectedAbs=%.5f expectedLocal=%.5f',height(s,u,v),height(s,u,v)-s[3])..' slope='..safe(function() return q:getSlopedSurfaceHeight(u,v) end)..' apparent='..safe(function() return q:getApparentZ(u,v) end)
@@ -108,18 +121,24 @@ Events.OnPlayerUpdate.Add(function(p)
  for _,s in ipairs(samples) do
   if math.abs(x-s[1])<6 and math.abs(y-s[2])<6 then
    local key=s[1]..','..s[2]..','..s[3]; local q=cell:getGridSquare(s[1],s[2],s[3]); local other=cell:getGridSquare(s[1],s[2],s[3]==0 and -1 or 0)
-   if q and not seen[key] then
-    seen[key]=true; log('SQUARE '..key..' floor='..safe(function() return q:getFloor():getSprite():getName() end)..' otherFloor='..safe(function() return other:getFloor():getSprite():getName() end)..' min='..safe(function() return q:getSlopedSurfaceHeightMin() end)..' max='..safe(function() return q:getSlopedSurfaceHeightMax() end))
-    for _,v in ipairs({.05,.5,.95}) do for _,u in ipairs({.05,.5,.95}) do log('GRID '..key..' u='..u..' v='..v..query(s,q,u,v)) end end
-    for _,d in ipairs({'N','E','S','W'}) do log('EDGE '..key..' '..d..' blocked='..safe(function() return q:isSlopedSurfaceEdgeBlocked(IsoDirections[d]) end)) end
+   local floor,otherFloor=floorName(q),floorName(other)
+   local hasFloor=q and q:getFloor()~=nil
+   local state=floor..'/'..otherFloor
+   if seen[key]~=state then
+    seen[key]=state; log('SQUARE '..key..' floor='..floor..' otherFloor='..otherFloor)
+    if hasFloor then
+     log('PROPERTIES '..key..' min='..safe(function() return q:getSlopedSurfaceHeightMin() end)..' max='..safe(function() return q:getSlopedSurfaceHeightMax() end))
+     for _,v in ipairs({.05,.5,.95}) do for _,u in ipairs({.05,.5,.95}) do log('GRID '..key..' u='..u..' v='..v..query(s,q,u,v)) end end
+     for _,d in ipairs({'N','E','S','W'}) do log('EDGE '..key..' '..d..' blocked='..safe(function() return q:isSlopedSurfaceEdgeBlocked(IsoDirections[d]) end)) end
+    end
    end
    if math.floor(x)==s[1] and math.floor(y)==s[2] then
-    log('PLAYER '..key..' xyz='..x..','..y..','..z..' currentSquareZ='..safe(function() return p:getCurrentSquare():getZ() end)..(q and query(s,q,x-s[1],y-s[2]) or ' MISSING_TARGET_SQUARE'))
+    log('PLAYER '..key..' xyz='..x..','..y..','..z..' currentSquareZ='..currentZ(p)..(hasFloor and query(s,q,x-s[1],y-s[2]) or ' MISSING_TARGET_FLOOR'))
    end
   end
  end
 end)
-log('installed; signed absolute and local heights recorded separately')
+log('installed v2; null-safe signed absolute and local height trace')
 '''
 
 if __name__=='__main__':
