@@ -20,7 +20,7 @@ public final class Occupancy {
             return in!=null && expected.equals(HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(in.readAllBytes())));
         }
     }
-    private static final ClassValue<Boolean> VERIFIED=new ClassValue<>() {
+    static final ClassValue<Boolean> VERIFIED=new ClassValue<>() {
         protected Boolean computeValue(Class<?> c) {
             if(!c.getName().equals("zombie.characters.IsoPlayer"))return false;
             try {
