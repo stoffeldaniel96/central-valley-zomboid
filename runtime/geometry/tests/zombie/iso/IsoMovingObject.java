@@ -1,6 +1,6 @@
 package zombie.iso;
 public class IsoMovingObject {
-    public IsoGridSquare current; public IsoCell cell=new IsoCell();
+    public IsoGridSquare current,last; public float lastX,lastY; public IsoGridSquare getLastSquare(){return last;} public float getLastX(){return lastX;} public float getLastY(){return lastY;} public IsoCell cell=new IsoCell();
     public float x=13175.5f,y=10835.5f,z=-.01f;
     public void setCurrent(IsoGridSquare q){current=q;} public void setCurrentSquareFromPosition(float x,float y,float z){setCurrent(null);} public IsoGridSquare getCurrentSquare(){return current;}
     public void setCurrentSquare(IsoGridSquare q){current=q;}
