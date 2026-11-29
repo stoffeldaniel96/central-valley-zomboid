@@ -1,0 +1,236 @@
+--- a/build_and_test.py
++++ b/build_and_test.py
+@@ -17,3 +17,3 @@
+   shutil.copyfile(jar,dest)
+-  (target/'mod.info').write_text('name=Central Valley Cache Residency C2A2\nid=CV_CacheResidency\nversionMin=42.22.2\nversionMax=42.22.2\njavaJarFile=media/java/client/cv-cache-residency.jar\njavaPkgName=cvterrain.cachekeep.entry\nzbVersionMin=2.3.4\nzbVersionMax=2.3.4\n')
++  (target/'mod.info').write_text('name=Central Valley Cache Residency C2A3\nid=CV_CacheResidency\nversionMin=42.22.2\nversionMax=42.22.2\njavaJarFile=media/java/client/cv-cache-residency.jar\njavaPkgName=cvterrain.cachekeep.entry\nzbVersionMin=2.3.4\nzbVersionMax=2.3.4\n')
+   print('JAR SHA256',hashlib.sha256(dest.read_bytes()).hexdigest())
+--- a/src/cvterrain/cachediff/Audit.java
++++ b/src/cvterrain/cachediff/Audit.java
+@@ -7,3 +7,3 @@
+ public final class Audit {
+-    private static final int CAP=256, PER_FRAME=8, STRIDE=16;
++    private static final int CAP=256, PER_FRAME=24, STRIDE=16;
+     private static final String[] LISTS={"animatedAttachments","corpseSquares","cutawayWindowFrames","fliesSquares","itemSquares","puddleSquares","translucentFloor","translucentNonFloor","waterSquares","waterShoreSquares","waterAttachSquares"};
+@@ -27,3 +27,3 @@
+     static final class Baseline {
+-        final Owner owner;final Snapshot snapshot;long flags;int causes;boolean concealed;
++        final Owner owner;final Snapshot snapshot;long flags;int causes;boolean concealed;long seq;
+         Baseline(Owner owner,Snapshot snapshot){this.owner=owner;this.snapshot=snapshot;}
+@@ -32,6 +32,8 @@
+     private static Baseline removeBase(Object r){Baseline old=bases.remove(r);if(old!=null){Baseline[] slots=pending.get(old.owner.group);if(slots!=null){slots[old.owner.scale-1]=null;if(slots[0]==null&&slots[1]==null)pending.remove(old.owner.group);}}return old;}
+-    private static void putBase(Baseline v){bases.put(v.owner.resource,v);pending.computeIfAbsent(v.owner.group,g->new Baseline[2])[v.owner.scale-1]=v;}
++    private static long sequence;
++    private static void putBase(Baseline v){v.seq=++sequence;bases.put(v.owner.resource,v);pending.computeIfAbsent(v.owner.group,g->new Baseline[2])[v.owner.scale-1]=v;}
+     private static void clearBases(){bases.clear();pending.clear();}
+     private static long concealNoted,concealWithoutBaseline,revealCompared,revealMatch,revealMixed,revealCandidate,revealRejected;
+-    private static final long[] revealDelta=new long[16];
++    private static final long[] revealDelta=new long[16],revealPostDelta=new long[16];
++    private static long revealPostCompared,revealPostMatch,revealSideRestored;
+     public static synchronized void concealed(Object r){Baseline b=bases.get(r);if(b==null){concealWithoutBaseline++;return;}if(!b.concealed){b.concealed=true;b.flags|=1024L;concealNoted++;}}
+@@ -45,4 +47,11 @@
+     private static long frames,starts,sampled,compared,unstable,unknown,scopeSkipped,budgetSkipped,matched,presentationCandidates,nanos;
+-    private static int frameSamples;
+-    private static long ownerThread=-1;
++    private static int frameSamples,otherSamples;
++    private static long ownerThread=-1,previousFrameNs;
++    // CPU-side endFrame intervals, not GPU times or controlled A/B results.
++    private static final long[][] intervals=new long[2][5]; // count,sum,max,>25ms,>50ms
++    static int intervalClass(long previous,long now,long datum){return datum<=now&&datum>=previous-150_000_000L?1:0;}
++    private static void interval(){long now=System.nanoTime(),previous=previousFrameNs;previousFrameNs=now;
++        if(previous==0||frames<300||now<=previous)return;
++        long dt=now-previous;long[] a=intervals[intervalClass(previous,now,Cause.lastDatumNs)];a[0]++;a[1]+=dt;a[2]=Math.max(a[2],dt);if(dt>25_000_000)a[3]++;if(dt>50_000_000)a[4]++;
++    }
+     private static boolean enabled=true;
+@@ -78,4 +87,5 @@
+         Owner a=owner(r);if(a==null){unknown++;return;} // stable coordinate sample, not a census
+-        if(Math.floorMod(a.x*31+a.y*17+a.lo*13+a.scale,8)!=0){scopeSkipped++;return;}
+-        if(frameSamples>=PER_FRAME||flights.size()>=PER_FRAME){budgetSkipped++;return;}frameSamples++;
++        boolean targeted=(prior!=null&&prior.concealed)||(a.lo==0&&a.hi==0);
++        if(!targeted&&Math.floorMod(a.x*31+a.y*17+a.lo*13+a.scale,8)!=0){scopeSkipped++;return;}
++        if(frameSamples>=PER_FRAME||flights.size()>=PER_FRAME||(!targeted&&otherSamples>=8)){budgetSkipped++;return;}frameSamples++;if(!targeted)otherSamples++;
+         Snapshot s=snapshot(a);
+@@ -98,3 +108,5 @@
+         if((changedDuring&7)!=0){unstable++;return;}
+-        if(f.old!=null&&f.old.owner.same(a)){int diff=f.old.snapshot.delta(f.before)|f.old.snapshot.delta(after);compared++;deltas[diff]++;
++        if(f.old!=null&&f.old.owner.same(a)){
++            if(f.old.concealed){int pre=f.old.snapshot.delta(f.before),post=f.old.snapshot.delta(after);revealPostCompared++;revealPostDelta[post]++;if(post==0)revealPostMatch++;if((pre&8)!=0&&(post&8)==0)revealSideRestored++;}
++            int diff=f.old.snapshot.delta(f.before)|f.old.snapshot.delta(after);compared++;deltas[diff]++;
+             boolean datumOnly=f.old.causes==Cause.DATUM&&f.old.flags==2048L&&f.reasons==2048L;
+@@ -104,8 +116,8 @@
+             if(diff==0){matched++;if(f.reasons!=0&&(f.reasons&~(1024L|2048L))==0)presentationCandidates++;}}
+-        if(bases.size()>=CAP)clearBases();putBase(new Baseline(a,after));
++        if(bases.size()>=CAP){Baseline victim=null;for(Baseline b:bases.values())if(!b.concealed&&(victim==null||b.seq<victim.seq))victim=b;if(victim==null)return;removeBase(victim.owner.resource);}putBase(new Baseline(a,after));
+     }catch(Exception|LinkageError e){unknown++;}finally{nanos+=System.nanoTime()-t;}}
+     public static synchronized void release(Object r){removeBase(r);Flight f=flights.remove(r);if(f!=null)byGroup.remove(f.owner.group);}
+-    public static synchronized void reset(){clearBases();flights.clear();byGroup.clear();frameSamples=0;ownerThread=-1;}
+-    public static synchronized void frame(){frameSamples=0;if(++frames%300==0)System.out.println("[CV_C2A2_AUDIT] "+summary());}
+-    public static synchronized String summary(){return "enabled="+enabled+" starts="+starts+" sampled="+sampled+" compared="+compared+" matched="+matched+" presentationCandidates="+presentationCandidates+" unstable="+unstable+" unknown="+unknown+" scopeSkipped="+scopeSkipped+" budgetSkipped="+budgetSkipped+" tracked="+bases.size()+" probeNs="+nanos+" delta="+Arrays.toString(deltas)+" datumOnlyCompared="+datumOnlyCompared+" datumOnlyMatched="+datumOnlyMatched+" mixedDatumCompared="+mixedDatumCompared+" unattributedCompared="+unattributedCompared+" datumSide="+Arrays.toString(datumSide)+" datumSideMatched="+Arrays.toString(datumSideMatched)+" datumDelta="+Arrays.toString(datumDelta)+" concealNoted="+concealNoted+" concealWithoutBaseline="+concealWithoutBaseline+" revealCompared="+revealCompared+" revealMatch="+revealMatch+" revealMixed="+revealMixed+" revealCandidate="+revealCandidate+" revealRejected="+revealRejected+" revealDelta="+Arrays.toString(revealDelta)+Cause.summary();}
++    public static synchronized void reset(){clearBases();flights.clear();byGroup.clear();frameSamples=otherSamples=0;ownerThread=-1;previousFrameNs=0;}
++    public static synchronized void frame(){interval();frameSamples=otherSamples=0;if(++frames%300==0)System.out.println("[CV_C2A3_AUDIT] "+summary());}
++    public static synchronized String summary(){return "enabled="+enabled+" starts="+starts+" sampled="+sampled+" compared="+compared+" matched="+matched+" presentationCandidates="+presentationCandidates+" unstable="+unstable+" unknown="+unknown+" scopeSkipped="+scopeSkipped+" budgetSkipped="+budgetSkipped+" tracked="+bases.size()+" probeNs="+nanos+" delta="+Arrays.toString(deltas)+" datumOnlyCompared="+datumOnlyCompared+" datumOnlyMatched="+datumOnlyMatched+" mixedDatumCompared="+mixedDatumCompared+" unattributedCompared="+unattributedCompared+" datumSide="+Arrays.toString(datumSide)+" datumSideMatched="+Arrays.toString(datumSideMatched)+" datumDelta="+Arrays.toString(datumDelta)+" concealNoted="+concealNoted+" concealWithoutBaseline="+concealWithoutBaseline+" revealCompared="+revealCompared+" revealMatch="+revealMatch+" revealMixed="+revealMixed+" revealCandidate="+revealCandidate+" revealRejected="+revealRejected+" revealDelta="+Arrays.toString(revealDelta)+" revealPostCompared="+revealPostCompared+" revealPostMatch="+revealPostMatch+" revealSideRestored="+revealSideRestored+" revealPostDelta="+Arrays.toString(revealPostDelta)+" frameIntervals="+Arrays.deepToString(intervals)+Cause.summary();}
+ }
+--- a/src/cvterrain/cachediff/Cause.java
++++ b/src/cvterrain/cachediff/Cause.java
+@@ -15,2 +15,3 @@
+     private static Field camera;
++    static volatile long lastDatumNs=Long.MIN_VALUE;
+     private static long datum,other,unknown,datumGroups,otherGroups,localGroups,unknownGroups,screenGroups;
+@@ -29,3 +30,3 @@
+     }catch(Exception|LinkageError e){return UNKNOWN;}}
+-    public static void enter(Object cell,int p){ArrayDeque<Integer> q=scopes.get();if(q==null){q=new ArrayDeque<>();scopes.set(q);}int cause=q.isEmpty()?classify(cell,p):UNKNOWN;q.push(cause);synchronized(Cause.class){if(cause==DATUM)datum++;else if(cause==OTHER_GLOBAL)other++;else unknown++;}}
++    public static void enter(Object cell,int p){ArrayDeque<Integer> q=scopes.get();if(q==null){q=new ArrayDeque<>();scopes.set(q);}int cause=q.isEmpty()?classify(cell,p):UNKNOWN;q.push(cause);synchronized(Cause.class){if(cause==DATUM){datum++;lastDatumNs=System.nanoTime();}else if(cause==OTHER_GLOBAL)other++;else unknown++;}}
+     public static void exit(){var q=scopes.get();if(q!=null){if(!q.isEmpty())q.pop();if(q.isEmpty())scopes.remove();}}
+--- a/src/cvterrain/cachediff/hooks/Dirty.java
++++ b/src/cvterrain/cachediff/hooks/Dirty.java
+@@ -5,3 +5,3 @@
+ public final class Dirty {
+- @Patch.OnExit(suppress=Throwable.class) public static void exit(@Patch.This Object self,@Patch.Argument(0) long reason){Audit.dirty(self,reason);}
++ @Patch.OnExit(suppress=Throwable.class) public static void exit(@Patch.This Object self,@Patch.Argument(0) long reason){cvterrain.cachekeep.Keep.invalidate(self);Audit.dirty(self,reason);}
+ }
+--- a/src/cvterrain/cachekeep/Keep.java
++++ b/src/cvterrain/cachekeep/Keep.java
+@@ -11,2 +11,3 @@
+     private static final IdentityHashMap<Object,Held> held=new IdentityHashMap<>();
++    private static final IdentityHashMap<Object,Integer> heldChunks=new IdentityHashMap<>();
+     private record Held(Object levels,Object group,Object slot,Object resource,Object chunk,int x,int y,int z,int index,long bytes){}
+@@ -26,2 +27,25 @@
+     private static Zero zero;
++    private static final IdentityHashMap<Object,Boolean> concealed=new IdentityHashMap<>();
++    private static long screenHeld,renderHeld,revoked,rankEvicted;
++    public static synchronized void invalidate(Object group){if(concealed.remove(group)!=null)revoked++;}
++    private static boolean allHeld(Object l,Object g,Object m)throws ReflectiveOperationException{
++        if(b(m,"caching"))return false;
++        boolean any=false;
++        Object[] slots=(Object[])o(g,"zoomInfo");if(slots.length!=2)return false;
++        for(Object slot:slots){Object q=o(slot,"renderChunk");if(q==null)continue;any=true;Held h=held.get(q);
++            if(h==null||h.levels!=l||h.group!=g||h.slot!=slot||!owner(h,m)||h.bytes!=estimate(q)||o(m,"renderChunk")==q||!b(q,"isInit")||o(q,"tex")==null||o(q,"depth")==null)return false;}
++        return any;
++    }
++    /** Called after native projected bounds calculation, only during the screen-check traversal. */
++    public static synchronized boolean keepConcealed(Object l,int z){if(!enabled||!scope||z!=0||concealed.isEmpty()||Thread.currentThread().getId()!=renderThread)return false;
++        try{Object g=group(l,z);if(!concealed.containsKey(g))return false;Object c=o(l,"chunk"),m=mgr();
++            if(i(camera.get(null),"playerIndex")!=0||i(l,"playerIndex")!=0||b(g,"onScreen")||!inside(i(c,"wx"),i(c,"wy"),0)||i(g,"renderedSquareCount")!=0||!exterior(l,g,c)||!allHeld(l,g,m)){invalidate(g);return false;}
++            screenHeld++;return true;
++        }catch(Exception|LinkageError e){fail(e);return false;}}
++    /** Native offscreen renderOneLevel would only call freeFBOsForLevel and return. */
++    public static synchronized boolean skipOffscreen(Object c,int z,int p){if(!enabled||!anchored||p!=0||c==null||!heldChunks.containsKey(c)||Thread.currentThread().getId()!=renderThread)return false;
++        try{if(i(camera.get(null),"playerIndex")!=0)return false;Object l=((Object[])o(c,"renderLevels"))[p];if(l==null)return false;Object g=group(l,z);if(b(g,"onScreen")||!inside(i(c,"wx"),i(c,"wy"),i(g,"minLevel")))return false;Object m=mgr();if(!allHeld(l,g,m))return false;
++            List<?> list=(List<?>)o(m,"toRenderThisFrame");for(Object slot:(Object[])o(g,"zoomInfo")){Object q=o(slot,"renderChunk");if(q!=null)list.remove(q);}renderHeld++;return true;
++        }catch(Exception|LinkageError e){fail(e);return false;}}
++
+     private static long zeroKept,zeroRejected;
+@@ -40,3 +64,6 @@
+         if(zero==null||zero.levels!=l||zero.group!=g||zero.chunk!=chunk||z!=0||i(g,"renderedSquareCount")!=0||b(g,"delayedLoading"))return false;
+-        if(!(fl(camera.get(null),"camCharacterZ")<0)||i(chunk,"maxLevel")!=0||!((List<?>)o(l,"treeSquares")).isEmpty())return false;
++        return exterior(l,g,chunk);
++    }
++    private static boolean exterior(Object l,Object g,Object chunk)throws ReflectiveOperationException{
++        if(!(fl(camera.get(null),"camCharacterZ")<0)||i(chunk,"maxLevel")!=0||b(g,"delayedLoading")||!((List<?>)o(l,"treeSquares")).isEmpty())return false;
+         for(String name:SIDE)if(!((List<?>)o(g,name)).isEmpty())return false;
+@@ -52,3 +79,3 @@
+     private static int ax,ay,az; private static boolean anchored,scope,enabled=true;
+-    private static void fail(Throwable e){if(enabled)System.err.println("[CV_C2A2] retention disabled: "+e);enabled=false;}
++    private static void fail(Throwable e){if(enabled)System.err.println("[CV_C2A3] retention disabled: "+e);enabled=false;}
+     public static synchronized void init(ClassLoader l)throws ReflectiveOperationException{
+@@ -66,3 +93,18 @@
+     }
+-    private static void forget(Object r){Held h=held.remove(r);if(h!=null)bytes-=h.bytes;}
++    private static void forget(Object r){Held h=held.remove(r);if(h!=null){bytes-=h.bytes;concealed.remove(h.group);heldChunks.computeIfPresent(h.chunk,(k,n)->n==1?null:n-1);}}
++    private static long rank(Held h){long dx=(long)h.x-ax,dy=(long)h.y-ay;return dx*dx+dy*dy+4*Math.abs((long)h.z-az);}
++    /** Rank by anchored proximity, not view permission. Free a whole farther hidden group only if enough room results. */
++    private static boolean makeRoom(List<Held> add,long extra,Object m,boolean conceal)throws ReflectiveOperationException{
++        if(held.size()+add.size()<=LIMIT_SLOTS&&extra<=LIMIT_BYTES-bytes)return true;
++        if(!conceal||add.isEmpty()||extra>LIMIT_BYTES)return false;
++        long incoming=rank(add.get(0));Object incomingGroup=add.get(0).group;
++        IdentityHashMap<Object,List<Held>> candidates=new IdentityHashMap<>();
++        for(Held h:held.values())if(h.group!=incomingGroup&&!b(h.group,"onScreen")&&rank(h)>incoming)candidates.computeIfAbsent(h.group,k->new ArrayList<>()).add(h);
++        List<List<Held>> ordered=new ArrayList<>();List<?> draw=(List<?>)o(m,"toRenderThisFrame");
++        for(List<Held> a:candidates.values()){Held h=a.get(0);if(!allHeld(h.levels,h.group,m))continue;boolean busy=false;for(Held v:a)if(!owner(v,m)||draw.contains(v.resource)){busy=true;break;}if(!busy)ordered.add(a);}
++        ordered.sort(Comparator.comparingLong((List<Held> a)->rank(a.get(0))).reversed().thenComparingInt(a->a.get(0).x).thenComparingInt(a->a.get(0).y).thenComparingInt(a->a.get(0).z));
++        List<Held> victims=new ArrayList<>();long reclaimed=0;for(List<Held> a:ordered){victims.addAll(a);for(Held h:a)reclaimed+=h.bytes;if(held.size()-victims.size()+add.size()<=LIMIT_SLOTS&&extra<=LIMIT_BYTES-bytes+reclaimed)break;}
++        if(held.size()-victims.size()+add.size()>LIMIT_SLOTS||extra>LIMIT_BYTES-bytes+reclaimed)return false;
++        for(Held h:victims){free.invoke(h.levels,h.resource);forget(h.resource);rankEvicted++;}return true;
++    }
+     public static synchronized void begin(int p){scope=false;if(p!=0||camera==null)return;try{
+@@ -90,3 +132,3 @@
+         }
+-        if(held.size()+add.size()>LIMIT_SLOTS||extra>LIMIT_BYTES-bytes){refused++;return false;}
++        if(!makeRoom(add,extra,m,conceal)){refused++;return false;}
+         // Native freeFBO removes this resource from the current draw list. Preserve that exact presentation side effect.
+@@ -96,3 +138,3 @@
+         List<?> list=(List<?>)o(m,"toRenderThisFrame");if(r0!=null)list.remove(r0);if(r1!=null)list.remove(r1);
+-        for(Held h:add){held.put(h.resource,h);bytes+=h.bytes;kept++;}if(conceal){if(r0!=null)cvterrain.cachediff.Audit.concealed(r0);if(r1!=null)cvterrain.cachediff.Audit.concealed(r1);}if(add.isEmpty())repeated++;highBytes=Math.max(highBytes,bytes);
++        for(Held h:add){held.put(h.resource,h);heldChunks.merge(h.chunk,1,Integer::sum);bytes+=h.bytes;kept++;}if(conceal){concealed.put(g,Boolean.TRUE);if(r0!=null)cvterrain.cachediff.Audit.concealed(r0);if(r1!=null)cvterrain.cachediff.Audit.concealed(r1);}if(add.isEmpty())repeated++;highBytes=Math.max(highBytes,bytes);
+         return true;
+@@ -104,6 +146,6 @@
+         if(!enabled||!inside(h.x,h.y,h.z)){if(b(m,"caching")||o(m,"renderChunk")==h.resource)continue;free.invoke(h.levels,h.resource);forget(h.resource);evicted++;}
+-    }if(frames%300==0)System.out.println("[CV_C2A2] "+summary());}catch(Exception|LinkageError e){fail(e);}}
++    }if(frames%300==0)System.out.println("[CV_C2A3] "+summary());}catch(Exception|LinkageError e){fail(e);}}
+     public static synchronized void release(Object r){if(held.containsKey(r)){forget(r);nativeReleased++;}}
+-    public static synchronized void reset(){held.clear();zero=null;bytes=0;scope=false;anchored=false;renderThread=-1;}
+-    public static synchronized String summary(){return "enabled="+enabled+" frames="+frames+" retained="+held.size()+" estimatedBytes="+bytes+" highBytes="+highBytes+" kept="+kept+" repeated="+repeated+" reentered="+reentered+" evicted="+evicted+" nativeReleased="+nativeReleased+" budgetRefused="+refused+" zeroKept="+zeroKept+" zeroRejected="+zeroRejected;}
++    public static synchronized void reset(){held.clear();heldChunks.clear();concealed.clear();zero=null;bytes=0;scope=false;anchored=false;renderThread=-1;}
++    public static synchronized String summary(){return "enabled="+enabled+" frames="+frames+" retained="+held.size()+" estimatedBytes="+bytes+" highBytes="+highBytes+" kept="+kept+" repeated="+repeated+" reentered="+reentered+" evicted="+evicted+" nativeReleased="+nativeReleased+" budgetRefused="+refused+" zeroKept="+zeroKept+" zeroRejected="+zeroRejected+" persistent="+concealed.size()+" screenHeld="+screenHeld+" renderHeld="+renderHeld+" revoked="+revoked+" rankEvicted="+rankEvicted;}
+     public static synchronized int count(){return held.size();}
+--- a/src/cvterrain/cachekeep/entry/Main.java
++++ b/src/cvterrain/cachekeep/entry/Main.java
+@@ -24,4 +24,4 @@
+     public static boolean verify(ClassLoader l){for(var e:HASHES.entrySet())try(InputStream in=l.getResourceAsStream(e.getKey().replace('.','/')+".class")){if(in==null||!e.getValue().equals(HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(in.readAllBytes()))))return false;}catch(Exception ex){return false;}return true;}
+-    public static boolean register(ClassLoader l)throws ReflectiveOperationException {for(String n:HASHES.keySet())Class.forName(n,false,l);String pkg="cvterrain.cachekeep.hooks";String audit="cvterrain.cachediff.hooks";if(PatchEngine.collectPatches(pkg,null).size()!=5||PatchEngine.collectPatches(audit,null).size()!=5)return false;Keep.init(l);cvterrain.cachediff.Cause.init(l);PatchEngine.applyPatches(pkg,null);PatchEngine.applyPatches(audit,null);return true;}
+-    public static void main(String[] args){try{ClassLoader l=Main.class.getClassLoader();if(!verify(l)||!register(l)){System.err.println("[CV_C2A2] refused registration");return;}System.out.println("[CV_C2A2] ten retention/audit hooks requested; native reentry redraw retained");}catch(Throwable e){System.err.println("[CV_C2A2] registration failure: "+e);}}
++    public static boolean register(ClassLoader l)throws ReflectiveOperationException {for(String n:HASHES.keySet())Class.forName(n,false,l);String pkg="cvterrain.cachekeep.hooks";String audit="cvterrain.cachediff.hooks";if(PatchEngine.collectPatches(pkg,null).size()!=6||PatchEngine.collectPatches(audit,null).size()!=5)return false;Keep.init(l);cvterrain.cachediff.Cause.init(l);PatchEngine.applyPatches(pkg,null);PatchEngine.applyPatches(audit,null);return true;}
++    public static void main(String[] args){try{ClassLoader l=Main.class.getClassLoader();if(!verify(l)||!register(l)){System.err.println("[CV_C2A3] refused registration");return;}System.out.println("[CV_C2A3] eleven retention/audit hooks requested; native reentry redraw retained");}catch(Throwable e){System.err.println("[CV_C2A3] registration failure: "+e);}}
+ }
+--- a/src/cvterrain/cachekeep/hooks/Level.java
++++ b/src/cvterrain/cachekeep/hooks/Level.java
+@@ -5,3 +5,3 @@
+ public final class Level {
+- @Patch.OnEnter public static void enter(@Patch.Argument(0) Object chunk,@Patch.Argument(1) int z,@Patch.Argument(3) int player){Keep.beforeLevel(chunk,z,player);}
++ @Patch.OnEnter(skipOn=true) public static boolean enter(@Patch.Argument(0) Object chunk,@Patch.Argument(1) int z,@Patch.Argument(3) int player){Keep.beforeLevel(chunk,z,player);return Keep.skipOffscreen(chunk,z,player);}
+  @Patch.OnExit(onThrowable=Throwable.class,suppress=Throwable.class) public static void exit(){Keep.afterLevel();}
+--- /dev/null
++++ b/src/cvterrain/cachekeep/hooks/Projected.java
+@@ -0,0 +1,7 @@
++package cvterrain.cachekeep.hooks;
++import me.zed_0xff.zombie_buddy.Patch;
++import cvterrain.cachekeep.Keep;
++@Patch(className="zombie.iso.fboRenderChunk.FBORenderLevels",methodName="calculateOnScreen",strictMatch=true)
++public final class Projected {
++ @Patch.OnExit public static void exit(@Patch.This Object self,@Patch.Argument(0) int z,@Patch.Return(readOnly=false) boolean visible){if(visible&&Keep.keepConcealed(self,z))visible=false;}
++}
+--- a/tests/Run.java
++++ b/tests/Run.java
+@@ -58,4 +58,22 @@
+   pose(0,56,0,0);rr=rl.attach(0,0,2000);rc.cutawayData.levelData.data.squareFlags[0][0]=1;build(rr,rg);ok(count("revealCompared")==1001);M.clearCache();ok(count("tracked")==0);
++  // Persistent suppression, revocation, reveal and out-of-scope native projected query.
++  pose(0,56,0,0);var pc=new IsoChunk(0,7);pc.squares[0][0]=new IsoGridSquare();var pl=new FBORenderLevels(pc,0);var pr=pl.attach(0,0,3000);var sc=new FBORenderCell(pl,0);sc.show=true;sc.tick(0);build(pr,pl.g(0));
++  pose(0,56,-.2f,0);sc.renderTilesInternal(0);sc.datumZero();ok(Keep.count()==1&&!pl.g(0).onScreen);
++  sc.nativeScreenEdges=true;int groupFrees=pl.groupFrees;for(int n=0;n<1000;n++){sc.tick(0);ok(!pl.g(0).onScreen&&Keep.count()==1);int before=pl.groupFrees;sc.heldOffscreen();ok(pl.groupFrees==before);}
++  ok(pl.groupFrees==groupFrees);ok(pl.calculateOnScreen(0));
++  pl.g(0).setDirty(64);sc.tick(0);ok(pl.g(0).onScreen&&Keep.count()==0);sc.datumZero();ok(Keep.count()==1);
++  pc.squares[0][0].associatedBuilding=new Object();sc.tick(0);ok(pl.g(0).onScreen&&Keep.count()==0);pc.squares[0][0].associatedBuilding=null;
++  sc.datumZero();ok(Keep.count()==1);pose(0,56,0,0);sc.tick(0);ok(pl.g(0).onScreen&&Keep.count()==0&&pl.g(0).zoomInfo[0].dirty);
++  M.clearCache();ok(Keep.count()==0);
++  // Audit non-spatial-sample exterior and temporary auxiliary-list clear/restoration.
++  pose(40,56,0,0);var ac=new IsoChunk(5,7);ac.squares[0][0]=new IsoGridSquare();var al=new FBORenderLevels(ac,0);var ar=al.attach(0,0,4000);var asc=new FBORenderCell(al,0);asc.show=true;asc.tick(0);var ag=al.g(0);ag.itemSquares.add(ac.squares[0][0]);build(ar,ag);ok(count("tracked")==1);
++  pose(40,56,-.2f,0);asc.renderTilesInternal(0);ag.itemSquares.clear();asc.datumZero();ok(Keep.count()==1);pose(40,56,0,0);asc.renderTilesInternal(0);asc.tick(0);
++  long preMatch=count("revealMatch"),postMatch=count("revealPostMatch"),restored=count("revealSideRestored");ar.beginMainThread(true);ag.itemSquares.add(ac.squares[0][0]);ag.zoomInfo[0].dirty=false;ag.zoomInfo[0].dirtyFlags=0;ar.endMainThread();M.endFrame();ok(count("revealMatch")==preMatch&&count("revealPostMatch")==postMatch+1&&count("revealSideRestored")==restored+1);
++  M.clearCache();ok(Keep.count()==0);
++  // Full budget of distant offscreen groups; a nearer concealed group replaces one whole victim.
++  pose(40,56,0,0);var far=new java.util.ArrayList<FBORenderLevels>();for(int n=0;n<32;n++){var fl=new FBORenderLevels(new IsoChunk(6+n%8,8+n/8),0);fl.attach(0,0,5000+n);far.add(fl);var fc=new FBORenderCell(fl,0);fc.tick(0);}ok(Keep.count()==32);
++  var nc=new IsoChunk(5,7);nc.squares[0][0]=new IsoGridSquare();var nl=new FBORenderLevels(nc,0);nl.attach(0,0,6000);var near=new FBORenderCell(nl,0);near.show=true;near.tick(0);pose(40,56,-.2f,0);near.datumZero();ok(Keep.count()==32&&nl.frees==0);ok(far.stream().mapToInt(x->x.frees).sum()==1);ok(Keep.summary().contains("rankEvicted=1"));
++  M.clearCache();ok(Keep.count()==0);
+   System.out.println(Audit.summary());
+-  System.out.println("C2A2 fixture PASS checks="+checks+" "+Keep.summary());
++  System.out.println("C2A3 fixture PASS checks="+checks+" "+Keep.summary());
+  }
+--- a/tests/build_fixture.py
++++ b/tests/build_fixture.py
+@@ -13,4 +13,4 @@
+ p+'FBORenderChunkManager': '''public static final FBORenderChunkManager instance=new FBORenderChunkManager(); public final java.util.HashMap<Integer,FBORenderChunk> chunks=new java.util.HashMap<>();public final java.util.HashSet<zombie.iso.IsoChunk> chunkFullMap=new java.util.HashSet<>();public final java.util.ArrayList<FBORenderChunk> toRenderThisFrame=new java.util.ArrayList<>();public final java.util.ArrayList<FBORenderChunk> toRecycle=new java.util.ArrayList<>();public boolean caching;public FBORenderChunk renderChunk;public int resets,frames;public void endFrame(){frames++;}public void clearCache(){resets++;chunks.clear();chunkFullMap.clear();toRenderThisFrame.clear();}''',
+-p+'FBORenderLevels': '''private final int playerIndex;public final zombie.iso.IsoChunk chunk;public final java.util.ArrayList<Object> treeSquares=new java.util.ArrayList<>();private final NLevels[] fbos=new NLevels[32];public int frees,groupFrees;public FBORenderLevels(zombie.iso.IsoChunk c,int p){chunk=c;playerIndex=p;c.renderLevels[p]=this;for(int n=0;n<32;n++)fbos[n]=new NLevels(n*2-32);}public NLevels g(int z){return fbos[(Math.floorDiv(z,2)*2+32)/2];}public static final class ZoomInfo {public FBORenderChunk renderChunk;public boolean dirty;public long dirtyFlags;}public static final class NLevels {final int minLevel;public boolean onScreen,delayedLoading;public int renderedSquareCount;public final java.util.List<Object> animatedAttachments=new java.util.ArrayList<>();public final java.util.List<Object> corpseSquares=new java.util.ArrayList<>();public final java.util.List<Object> cutawayWindowFrames=new java.util.ArrayList<>();public final java.util.List<Object> fliesSquares=new java.util.ArrayList<>();public final java.util.List<Object> itemSquares=new java.util.ArrayList<>();public final java.util.List<Object> puddleSquares=new java.util.ArrayList<>();public final java.util.List<Object> translucentFloor=new java.util.ArrayList<>();public final java.util.List<Object> translucentNonFloor=new java.util.ArrayList<>();public final java.util.List<Object> waterSquares=new java.util.ArrayList<>();public final java.util.List<Object> waterShoreSquares=new java.util.ArrayList<>();public final java.util.List<Object> waterAttachSquares=new java.util.ArrayList<>();public final ZoomInfo[] zoomInfo={new ZoomInfo(),new ZoomInfo()};NLevels(int z){minLevel=z;}public void setDirty(long r){for(var s:zoomInfo){s.dirty=true;s.dirtyFlags|=r;}}} public FBORenderChunk attach(int z,int s,int idx){var r=new FBORenderChunk(this,chunk,z,idx);g(z).zoomInfo[s].renderChunk=r;g(z).onScreen=true;var m=FBORenderChunkManager.instance;m.chunks.put(idx,r);m.chunkFullMap.add(chunk);return r;} public void setOnScreen(int z,boolean b){g(z).onScreen=b;}public void invalidateLevel(int z,long r){g(z).setDirty(r);}public void freeFBOsForLevel(int z){groupFrees++;for(var s:g(z).zoomInfo)if(s.renderChunk!=null)freeFBO(s.renderChunk);}public void freeFBO(FBORenderChunk r){frees++;var m=FBORenderChunkManager.instance;m.chunks.remove(r.index);m.toRenderThisFrame.remove(r);for(var s:g(r.minLevel).zoomInfo)if(s.renderChunk==r){s.renderChunk=null;s.dirty=true;s.dirtyFlags=0;}g(r.minLevel).onScreen=false;m.toRecycle.add(r);}public void freeChunk(){for(var g:fbos)for(var s:g.zoomInfo)if(s.renderChunk!=null)freeFBO(s.renderChunk);}''',
+-p+'FBORenderCell': '''public static class PerPlayerData {public int lastZ=0;}public final PerPlayerData[] perPlayerData={new PerPlayerData()};private void invalidateAll(int p){levels.g(z).setDirty(2048);}public void renderTilesInternal(int p){int now=(int)Math.floor(zombie.iso.IsoCamera.frameState.camCharacterZ);if((now<0)!=(perPlayerData[0].lastZ<0))invalidateAll(p);perPlayerData[0].lastZ=now;}public FBORenderLevels levels;public int z;public boolean show,whole=true;public int runs;public FBORenderCell(FBORenderLevels l,int z){levels=l;this.z=z;}private boolean checkNewlyOnScreenChunks(int p){runs++;if(levels!=null){if(show){if(!levels.g(z).onScreen){levels.setOnScreen(z,true);levels.invalidateLevel(z,1024);}}else{levels.setOnScreen(z,false);levels.freeFBOsForLevel(z);if(whole)levels.freeFBOsForLevel(z+1);}}return true;}public boolean tick(int p){return checkNewlyOnScreenChunks(p);}private void renderOneLevel(zombie.iso.IsoChunk c,int level,Object a,int p,long t,Object b,Object d){if(c!=null&&levels.g(level).onScreen){levels.g(level).zoomInfo[0].dirty=false;levels.g(level).zoomInfo[0].dirtyFlags=0;}levels.freeFBOsForLevel(level);}public void offscreen(){renderOneLevel(null,z,null,0,0,null,null);}public void zeroCount(){levels.setOnScreen(z,true);renderOneLevel(null,z,null,0,0,null,null);}public void datumZero(){levels.setOnScreen(z,true);renderOneLevel(levels.chunk,z,null,0,0,null,null);}'''
++p+'FBORenderLevels': '''private final int playerIndex;public final zombie.iso.IsoChunk chunk;public final java.util.ArrayList<Object> treeSquares=new java.util.ArrayList<>();private final NLevels[] fbos=new NLevels[32];public int frees,groupFrees;public FBORenderLevels(zombie.iso.IsoChunk c,int p){chunk=c;playerIndex=p;c.renderLevels[p]=this;for(int n=0;n<32;n++)fbos[n]=new NLevels(n*2-32);}public NLevels g(int z){return fbos[(Math.floorDiv(z,2)*2+32)/2];}public static final class ZoomInfo {public FBORenderChunk renderChunk;public boolean dirty;public long dirtyFlags;}public static final class NLevels {final int minLevel;public boolean onScreen,delayedLoading;public int renderedSquareCount;public final java.util.List<Object> animatedAttachments=new java.util.ArrayList<>();public final java.util.List<Object> corpseSquares=new java.util.ArrayList<>();public final java.util.List<Object> cutawayWindowFrames=new java.util.ArrayList<>();public final java.util.List<Object> fliesSquares=new java.util.ArrayList<>();public final java.util.List<Object> itemSquares=new java.util.ArrayList<>();public final java.util.List<Object> puddleSquares=new java.util.ArrayList<>();public final java.util.List<Object> translucentFloor=new java.util.ArrayList<>();public final java.util.List<Object> translucentNonFloor=new java.util.ArrayList<>();public final java.util.List<Object> waterSquares=new java.util.ArrayList<>();public final java.util.List<Object> waterShoreSquares=new java.util.ArrayList<>();public final java.util.List<Object> waterAttachSquares=new java.util.ArrayList<>();public final ZoomInfo[] zoomInfo={new ZoomInfo(),new ZoomInfo()};NLevels(int z){minLevel=z;}public void setDirty(long r){for(var s:zoomInfo){s.dirty=true;s.dirtyFlags|=r;}}} public FBORenderChunk attach(int z,int s,int idx){var r=new FBORenderChunk(this,chunk,z,idx);g(z).zoomInfo[s].renderChunk=r;g(z).onScreen=true;var m=FBORenderChunkManager.instance;m.chunks.put(idx,r);m.chunkFullMap.add(chunk);return r;} public boolean projected;public boolean calculateOnScreen(int z){return projected;}public void setOnScreen(int z,boolean b){g(z).onScreen=b;}public void invalidateLevel(int z,long r){g(z).setDirty(r);}public void freeFBOsForLevel(int z){groupFrees++;for(var s:g(z).zoomInfo)if(s.renderChunk!=null)freeFBO(s.renderChunk);}public void freeFBO(FBORenderChunk r){frees++;var m=FBORenderChunkManager.instance;m.chunks.remove(r.index);m.toRenderThisFrame.remove(r);for(var s:g(r.minLevel).zoomInfo)if(s.renderChunk==r){s.renderChunk=null;s.dirty=true;s.dirtyFlags=0;}g(r.minLevel).onScreen=false;m.toRecycle.add(r);}public void freeChunk(){for(var g:fbos)for(var s:g.zoomInfo)if(s.renderChunk!=null)freeFBO(s.renderChunk);}''',
++p+'FBORenderCell': '''public static class PerPlayerData {public int lastZ=0;}public final PerPlayerData[] perPlayerData={new PerPlayerData()};private void invalidateAll(int p){levels.g(z).setDirty(2048);}public void renderTilesInternal(int p){int now=(int)Math.floor(zombie.iso.IsoCamera.frameState.camCharacterZ);if((now<0)!=(perPlayerData[0].lastZ<0))invalidateAll(p);perPlayerData[0].lastZ=now;}public FBORenderLevels levels;public int z;public boolean show,whole=true,nativeScreenEdges;public int runs;public FBORenderCell(FBORenderLevels l,int z){levels=l;this.z=z;}private boolean checkNewlyOnScreenChunks(int p){runs++;if(levels!=null){levels.projected=show;if(levels.calculateOnScreen(z)){if(!levels.g(z).onScreen){levels.setOnScreen(z,true);levels.invalidateLevel(z,1024);}}else if(!nativeScreenEdges||levels.g(z).onScreen){levels.setOnScreen(z,false);levels.freeFBOsForLevel(z);if(whole)levels.freeFBOsForLevel(z+1);}}return true;}public boolean tick(int p){return checkNewlyOnScreenChunks(p);}private void renderOneLevel(zombie.iso.IsoChunk c,int level,Object a,int p,long t,Object b,Object d){if(c!=null&&levels.g(level).onScreen){levels.g(level).zoomInfo[0].dirty=false;levels.g(level).zoomInfo[0].dirtyFlags=0;}levels.freeFBOsForLevel(level);}public void offscreen(){renderOneLevel(null,z,null,0,0,null,null);}public void heldOffscreen(){renderOneLevel(levels.chunk,z,null,0,0,null,null);}public void zeroCount(){levels.setOnScreen(z,true);renderOneLevel(null,z,null,0,0,null,null);}public void datumZero(){levels.setOnScreen(z,true);renderOneLevel(levels.chunk,z,null,0,0,null,null);}'''
+ }
