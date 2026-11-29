@@ -38,22 +38,26 @@ public final class Probe {
     };
     private static void warn(Exception e) {if(WARNED.compareAndSet(false,true)) System.out.println("[CV_GEOMETRY] guard failed; preserving native result: "+e);}
     private static Object call(Object o,String name)throws ReflectiveOperationException {return o.getClass().getMethod(name).invoke(o);}
-    public static float correct(Object square,float u,float v,float original) {
-        if(original!=0f || square==null || !Float.isFinite(u)||!Float.isFinite(v)) return original;
+    public static Surface boundSurface(Object square) {
+        if(square==null)return null;
         try {
-            Access a=ACCESS.get(square.getClass());if(a==null)return original;
-            if((Integer)a.z.invoke(square)!=0)return original;
+            Access a=ACCESS.get(square.getClass());if(a==null)return null;
+            if((Integer)a.z.invoke(square)!=0)return null;
             int x=(Integer)a.x.invoke(square),y=(Integer)a.y.invoke(square);
             Tile t=null;for(Tile candidate:TILES)if(candidate.x==x&&candidate.y==y){t=candidate;break;}
-            if(t==null || (Boolean)a.stairs.invoke(square) || a.room.invoke(square)!=null)return original;
-            Object floor=a.floor.invoke(square);if(floor==null)return original;
+            if(t==null || (Boolean)a.stairs.invoke(square) || a.room.invoke(square)!=null)return null;
+            Object floor=a.floor.invoke(square);if(floor==null)return null;
             // Refuse altered/occupied test squares rather than applying terrain to a construction.
-            Object objects=a.objects.invoke(square);if(!(objects instanceof List<?> l)||l.size()!=1||l.get(0)!=floor)return original;
-            Object sprite=call(floor,"getSprite");if(sprite==null||!t.sprite.equals(call(sprite,"getName")))return original;
-            Object dir=a.direction.invoke(square);if(!(dir instanceof Enum<?> e)||!t.direction.equals(e.name()))return original;
-            float result=t.surface.height(u,v);
+            Object objects=a.objects.invoke(square);if(!(objects instanceof List<?> l)||l.size()!=1||l.get(0)!=floor)return null;
+            Object sprite=call(floor,"getSprite");if(sprite==null||!t.sprite.equals(call(sprite,"getName")))return null;
+            Object dir=a.direction.invoke(square);if(!(dir instanceof Enum<?> e)||!t.direction.equals(e.name()))return null;
             if(t.announced.compareAndSet(false,true))System.out.println("[CV_GEOMETRY] bound "+t.sprite+" at "+x+","+y+",0");
-            return result;
-        }catch(Exception e){warn(e);return original;}
+            return t.surface;
+        }catch(Exception e){warn(e);return null;}
+    }
+    public static float correct(Object square,float u,float v,float original) {
+        if(original!=0f || !Float.isFinite(u)||!Float.isFinite(v)) return original;
+        Surface surface=boundSurface(square);
+        return surface==null?original:surface.height(u,v);
     }
 }
