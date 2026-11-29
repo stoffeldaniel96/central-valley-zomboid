@@ -34,8 +34,19 @@ public final class Main {
         }catch(Exception ex){ok=false;System.err.println("[CV_VIS_PROFILE] hash refusal "+name+" "+ex);}
     }return ok;}
     public static void resolve(ClassLoader l)throws ClassNotFoundException {for(String n:HASHES.keySet())Class.forName(n,false,l);}
+    public static boolean registerHooks(ClassLoader l) throws ClassNotFoundException {
+        resolve(l);
+        // ZombieBuddy appends approved jars to system search; its null-loader scanner
+        // explicitly enumerates known JARs rather than the original classpath.
+        String pkg="cvterrain.visprofile.hooks";
+        int discovered=PatchEngine.collectPatches(pkg,null).size();
+        if(discovered!=34){System.err.println("[CV_VIS_PROFILE] registration refused: expected 34 hooks, found "+discovered);return false;}
+        PatchEngine.applyPatches(pkg,null);
+        System.out.println("[CV_VIS_PROFILE] discovered 34 hooks; registration requested (P1A)");
+        return true;
+    }
     public static void main(String[] args){ClassLoader l=Main.class.getClassLoader();if(!verify(l)){System.err.println("[CV_VIS_PROFILE] refused all hooks; baseline unchanged");return;}
         // Loader auto-scans entry only. Register sibling hooks only after exact-class verification.
-        try{resolve(l);PatchEngine.applyPatches("cvterrain.visprofile.hooks",l);Trace.start(l);}catch(Throwable e){System.err.println("[CV_VIS_PROFILE] registration failed: "+e);}
+        try{if(registerHooks(l))Trace.start(l);}catch(Throwable e){System.err.println("[CV_VIS_PROFILE] registration failed: "+e);}
     }
 }

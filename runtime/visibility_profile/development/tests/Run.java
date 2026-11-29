@@ -15,7 +15,7 @@ public final class Run {
         // Exercise actual ZombieBuddy advice transformation on loaded and unloaded fixture classes.
         cvterrain.visprofile.entry.Main.resolve(cl);
         if(args[2].equals("legacy-first"))PatchEngine.applyPatches("cvterrain.legacy",cl);
-        PatchEngine.applyPatches("cvterrain.visprofile.hooks",cl);
+        ok(cvterrain.visprofile.entry.Main.registerHooks(cl));
         if(args[2].equals("profile-first"))PatchEngine.applyPatches("cvterrain.legacy",cl);
         long start=System.nanoTime();var capture=new Trace.Capture("fixture",start,60_000_000_000L,true,true);Trace.active=capture;
         cell.renderInternal();ok(cell.calls==2);ok(cell.levels.reasons==(32L|2048L));

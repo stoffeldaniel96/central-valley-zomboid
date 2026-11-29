@@ -14,3 +14,11 @@ Measures 34 hook observations, actual fresh cache start (beginMainThread(true)),
 
 Build: python development/build_and_test.py <normalized engine class dir> <ZombieBuddy 2.3.4 jar> --out <directory>. Java 21 --release 17; game uses JDK25. Fixture tests 112 checks each advice ordering, exact archive hash gate and mismatch refusal, analyzer fixture passed. Game/Windows script not yet exercised. Proprietary engine classes, binary mod JAR and raw traces are not committed. The supplied ZIP contains runnable JAR and full source. 
 Analysis: python development/analyze_capture.py <trace.csv.gz> --mode native --out <directory> (or --mode m2).
+
+## P1A supersedes P1 (2026-11-29)
+
+Native console showed zero hooks scanned yet capture ready/complete; discard P1 performance traces. ZombieBuddy dynamically appends approved mod JARs to system search and tracks known JAR paths; explicit loader scanning missed the dynamically appended package. Use its null-loader path, which enumerates known JARs. Require 34 discovered hooks before starting controller, and at least two completed frame events before reporting capture complete. Offline fixture now reproduces the discovery-relevant append and known-JAR steps, old scan 0 / corrected 34; 113 checks per advice order. Real game still unverified.
+
+User screenshot and observation: closed windowless Z0 room leaves exterior static geometry visible; Z-level transitions do produce broad exterior concealment/revelation. This is consistent with native render eligibility inspection, not proof of bug or intent. Native comparison is now a real basement staircase from -1 to 0, repeated ascent/descent. Same native label, same 35-second duration (5 stationary / 25 motion / 5 stationary). No need to repeat same-level doorway test. Analyzer records native anchor and room changes separately. M2 test unchanged. Preserve actual basement semantics and do not treat integer Z as physical LOS.
+
+P1A ZIP SHA256 225d60f98cbb9b36ba0187883f8c8ec26e1b1be801c5260b8a7d1feb74b1f599; JAR SHA256 4d00e00469b5ab40bc736aa595fe3d155a52faeb8d2ec03ddcea2b9691c43c1f. No gameplay modifications.

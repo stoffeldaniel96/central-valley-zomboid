@@ -12,4 +12,9 @@ with tempfile.TemporaryDirectory() as d:
     with gzip.open(p,'wt',newline='') as f:
         w=csv.writer(f);w.writerow('thread_id,time_ns,duration_ns,event,x,y,z,player,arg,extra'.split(','));w.writerows(rows)
     s=analyze(p,'m2',Path(d)/'out');assert len(s['transition_s'])==1;assert s['phase_stats']['transition']['dirty_groups']['max']==1;assert s['phase_stats']['transition']['rebuilt_groups']['max']==1;assert s['phase_stats']['transition']['r5b_dirty_groups']['max']==1;assert s['events']['invalidate']==40
+    for row in rows:
+        if row[3]=='actor_pose' and row[1]>=4_160_000_000:row[9]=0
+    with gzip.open(p,'wt',newline='') as f:
+        w=csv.writer(f);w.writerow('thread_id,time_ns,duration_ns,event,x,y,z,player,arg,extra'.split(','));w.writerows(rows)
+    s=analyze(p,'native',Path(d)/'native');assert len(s['native_level_transition_s'])==1;assert not s['native_room_transition_s'];assert len(s['transition_s'])==1
 print('ANALYZER FIXTURE PASS')

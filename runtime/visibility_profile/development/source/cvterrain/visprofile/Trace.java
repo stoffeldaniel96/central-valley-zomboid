@@ -123,6 +123,8 @@ public final class Trace {
         try(BufferedWriter w=Files.newBufferedWriter(meta)){w.write("format=1\nlabel="+c.label+"\nduration_ns="+(c.end-c.start)+"\ndeep="+c.deep+"\ncallers="+c.callers+"\nrefused_threads="+c.refusedThreads+"\n");
             for(var e:c.options.entrySet())w.write(e.getKey()+"="+e.getValue()+"\n");
             for(Buffer b:c.snapshot())w.write("thread="+b.tid+" name="+b.name+" events="+b.published+" dropped="+b.dropped+" errors="+b.errors+"\n");}
-        System.out.println("[CV_VIS_PROFILE] complete "+data+"; "+meta);
+        long frames=0; for(Buffer b:c.snapshot()) for(int n=0;n<b.published;n++) if(b.kind[n]==FRAME) frames++;
+        if(frames<2) System.err.println("[CV_VIS_PROFILE] INVALID capture: fewer than two frame events; do not use "+data+"; "+meta);
+        else System.out.println("[CV_VIS_PROFILE] complete frames="+frames+" "+data+"; "+meta);
     }
 }

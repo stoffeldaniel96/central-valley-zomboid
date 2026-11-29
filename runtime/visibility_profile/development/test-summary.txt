@@ -1,4 +1,5 @@
-PROFILE FIXTURE PASS checks=112
-PROFILE FIXTURE PASS checks=112
-ANALYZER FIXTURE PASS
-JAR SHA256 55cd27f4f04ebb6ae294eb574f3d00a8ca751daad44f0a4a5d6340cd7bb0788a
+DYNAMIC JAR SCAN old=0 corrected=34 (both orders)
+PROFILE FIXTURE PASS checks=113 (both orders)
+INVALID capture diagnostic verified on one-frame fixture
+ANALYZER FIXTURE PASS (M2 and native anchor crossing)
+JAR SHA256 4d00e00469b5ab40bc736aa595fe3d155a52faeb8d2ec03ddcea2b9691c43c1f
