@@ -1,0 +1,10 @@
+# R8G live acceptance — 2026-11-30
+
+Tested runtime: 0be95bada6f2722b8be0cd423abd65900c81e4d4. Source: console(20261130-130445).txt, user reports "Works great" and only unexpected refusal when dropping into an area occupied by a vehicle. Accept R8G for tested player traversal; preserve R8E native vehicle physics and R7C observer/cache architecture. No runtime changes in this checkpoint.
+
+- Native mesh registration 20/20, wall map proof true, expected movement hooks transformed; no gameplay ERROR lines, clean save/exit.
+- 12 logged completed STEP transitions, including f1037 -0.12646 to 0 and f1920 0 to +0.11436. Normal intent restoration counter reaches 64 (not completed steps).
+- Ten drop initiations; four explicit landings, six release to native fallback. f1222 through f1260 demonstrates full Z0 to Z-1 fall; f739 through f773 lands on fractional surface -0.7638672. Z+1 to Z0 departures f3320 and f4083 release proof outside monitored terrain. Native fallback landings not independently sampled; do not claim ten certified landings or fall damage certification.
+- Expected rise_limit refusals and actor_or_map during flight; vehicle_overlap at f3190 onward, final support BLOCKED f3194, Z+1 edge near x13161.472 y10920. Keep conservative vehicle guard; vehicle-top standing/climbing outside scope. No evidence of corner escape in this run; individual locomotion modes not tagged in log.
+- R7B summary f1452: 879 samples, 4 >50ms, max 93.8647ms; f1260 first scope activation after full drop had 63 dirty, prepare 79.296ms. f1507 79.7247ms, 50 dirty; f1502 eyeline crossing itself 17.686ms. Different routes and new falling transitions, not controlled R7C regression evidence. 235 DirtFloor SpriteConfig warnings at f1256–1258. Preserve measurements for later focused investigation, no broad cache reopening.
+- Next: terrain cutaway/lighting and outdoor environmental rendering below Z0. Elevation and enclosure distinct; preserve all accepted traversal and physics. AI pathfinding, ordinary demolition live verification, thrown-object broader physics, damage, multiplayer and Viewpoint compatibility remain open.
