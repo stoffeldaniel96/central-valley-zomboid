@@ -1,0 +1,13 @@
+# M2 R7C — coherent observer state, accepted performance baseline
+
+User live feedback: "That fixed all the stuttering that I can see, so great!" Subjective live acceptance of smooth traversal; no new console log or matched native staircase benchmark supplied. Do not claim quantified speedup or prove which individual change caused the result. Preserve exact R7C as working performance baseline. Continue separate terrain-owned wall/collision and outdoor fog work without regressing it. Existing observer-dependent rebuilds remain possible; no general cache promotion.
+
+R7C replaces View only, five baseline mods + ZB2.3.4; no markers; disable NativeFaces, FaceDebug, cache and Viewpoint for isolation. Shared native camera frame snapshot between refresh and floor admission; validate source and adjacent live binding, structure, map, pose. Narrow first-sample stale-height recovery only at same-anchor continuous flat/ramp seam with previously proven height, both current and previous structural proofs and bounded motion. Never writes camera/actor Z, does not enlarge global height tolerance, does not suppress native dirty calls. Persistent mismatch and real structure/geometry changes fall back. Repeated observer validation during native preparation avoided. R7C_SEAM logs recovery; R7C_REFUSE reports actual rejected sample; R7B_EVENT adds prepareNs/proofNs. No physics/fog/wall changes. Fixture passed 112 original acceptance/refusal, 28 refresh/reset, 21 seam transition and 50,000 LOS parity checks. Simulated transient seam mismatches in both directions cause no additional invalidations. Actual in-game timings not yet supplied.
+
+Reconstruct on exact R7B development source root (the source layout inside R7B delivery's development folder), then apply R7C:
+```sh
+gzip -dc /path/to/r7c.patch.gz | git apply --unidiff-zero --check
+gzip -dc /path/to/r7c.patch.gz | git apply --unidiff-zero
+python build_and_test.py <original baseline mod directory> <exact ZB jar> <original R3 development/source>
+```
+Patch blob aaae622c8c1521fcc9e4ddb043b064538d2b3be3; gzip SHA256 01929ac320bc474b98ba73c1e0f20cd9c5456ae46d659bd0964e6510a6eec1fb; plain SHA256 1c6dc91cea7aaa1d8ee7344fb4bc7bb301da594e78a54fbe3afd48cb0d2742e8. Package CV_M2_R7C_coherent_observer.zip SHA256 b9f71d5ba8eb30e87670a94489f74a078272ccd6c76b57f827c8262ecbc75c7e; deployed View JAR SHA256 84b24cf4ea634ddaf31224140badcca3760e2ec371b4dc4f807e90044583256e. Source and fixtures in delivery. No proprietary resources committed. Retain exact package for rollback. Native staircase parity, wider terrain, visibility correctness, weather, wall rendering/collision and Viewpoint interoperability still require validation.
