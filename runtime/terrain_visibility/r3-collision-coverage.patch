@@ -1,0 +1,26 @@
+--- a/development/tests/zombie/iso/IsoMovingObject.java
++++ b/development/tests/zombie/iso/IsoMovingObject.java
+@@ -6,5 +6,5 @@
+     public void setCurrentSquare(IsoGridSquare q){current=q;}
+     public IsoCell getCell(){return cell;}
+     private void handleSlopedSurface(){if(current!=null){float h=current.getSlopedSurfaceHeight(x-current.x,y-current.y);if(h>0)z=current.z+h;}} public void runSlopePhase(){handleSlopedSurface();} public float setZ(float v){z=v;return z;}
+-    public float nx,ny; public float getNextX(){return nx;} public float getNextY(){return ny;} private boolean DoCollide(int k){setCurrentSquareFromPosition(nx,ny,z);if(current==null)return true;return last.testCollideAdjacent(this,current.x-last.x,current.y-last.y,current.z-last.z);} public boolean runCollision(){return DoCollide(1);} public float getX(){return x;} public float getY(){return y;} public float getZ(){return z;}
++    public float nx,ny; public float getNextX(){return nx;} public float getNextY(){return ny;} public IsoGridSquare feeler; public boolean missingAfterRetry; private boolean DoCollide(int k){if(k==3){current=last;return current.testCollideAdjacent(this,feeler.x-current.x,feeler.y-current.y,feeler.z-current.z);}if(k==4){setCurrentSquareFromPosition(nx,ny,z);if(current!=null&&!current.TreatAsSolidFloor()&&missingAfterRetry){current=null;return false;}}setCurrentSquareFromPosition(nx,ny,z);if(current==null)return true;return last.testCollideAdjacent(this,current.x-last.x,current.y-last.y,current.z-last.z);} public boolean runCollision(){return DoCollide(1);} public boolean runFeelerCollision(){return DoCollide(3);} public boolean runMissingRetry(){return DoCollide(4);} public float getX(){return x;} public float getY(){return y;} public float getZ(){return z;}
+ }
+--- a/development/tests/RunM2.java
++++ b/development/tests/RunM2.java
+@@ -6,6 +6,14 @@
+  static IsoPlayer boundary(int x,int y,int dx,int dy){var a=Registry.get(x,y);var p=new IsoPlayer();p.current=p.last=square(a);p.last.nativeBlocked=false;p.cell.put(p.current);p.x=x+.5f;p.y=y+(dy<0?.01f:.99f);p.z=Traversal.h(a,p.x,p.y);p.nx=x+dx+.5f;p.ny=y+dy+(dy<0?.99f:.01f);var empty=new IsoGridSquare(x+dx,y+dy,-1,"empty",null);empty.floor=null;p.cell.put(empty);p.cell.put(new IsoGridSquare(x+dx,y+dy,0,"blends_street_01_80",null));return p;}
+  static void boundaryTests(boolean refuse){
+   for(int x=13124;x<13148;x++)for(int dy:new int[]{-1,1}){int y=dy<0?10912:10919;var p=boundary(x,y,0,dy);ok(p.runCollision()!=refuse);p=boundary(x,y,0,dy);p.noClip=true;ok(!p.runCollision());p=boundary(x,y,0,dy);p.local=false;ok(!p.runCollision());p=boundary(x,y,0,dy);p.cell.getGridSquare(x,y+dy,0).floor=null;ok(!p.runCollision());p=boundary(x,y,0,dy);p.cell.getGridSquare(x,y+dy,-1).floor=new IsoGridSquare.Floor(new IsoGridSquare.Sprite("other"));ok(!p.runCollision());p=boundary(x,y,0,dy);ok(!p.last.testCollideAdjacent(p,0,dy,0));}
++  // Native-shaped coverage probes: feeler crosses the side while next position is still on terrain,
++  // and a retry after an empty destination produces null before testCollideAdjacent is invoked.
++  // These characterize known holes in the old patch, NOT successful blocking.
++  for(int dy:new int[]{-1,1}){int y=dy<0?10912:10919;
++   var p=boundary(13138,y,0,dy);p.feeler=p.cell.getGridSquare(13138,y+dy,-1);p.ny=p.y;ok(!p.runFeelerCollision());
++   p=boundary(13138,y,0,dy);p.missingAfterRetry=true;ok(!p.runMissingRetry());
++  }
++  System.out.println("R3 coverage-gap probes: native-shaped feeler and missing retry both escape old veto; not live reproduction");
+   // Diagonal crossing, with verified source face and destination exterior columns.
+   for(int dy:new int[]{-1,1}){int y=dy<0?10912:10919;var p=boundary(13135,y,1,dy);p.cell.put(square(Registry.get(13136,y)));p.cell.put(new IsoGridSquare(13135,y+dy,0,"blends_street_01_80",null));ok(p.runCollision()!=refuse);}
+  }
