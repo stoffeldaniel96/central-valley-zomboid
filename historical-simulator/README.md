@@ -1,4 +1,4 @@
-# Historical / Live Simulator — H3B
+# Historical / Live Simulator — H3C
 
 An independent, headless simulation engine. Central Valley and Project Zomboid are its first consumers, not its dependencies. This workstream is independent of the terrain/elevation branch of development.
 
@@ -346,6 +346,33 @@ Normal operation: all four survive through tick 20, with ten production events, 
 
 The current network is single-writer and in-memory. It has no general mass/energy accounting, ecological regeneration limits, workforce exclusivity, physical routing, transit inventories, multi-network global condition ownership, checkpoint recovery or per-dependency activation invalidation. Derived condition propagation still scans configured rules, and the scheduler still rebuilds its heap. Indexed graph traversal is implemented but incremental processing remains a later optimization. Region/group/citizen identity refinement, births, encounters and macro-to-host leases remain outstanding. Exhaustion records identify the actual exhausted requirement; they do not yet prove every upstream cause of deprivation. The fixture's causal stock and condition chains are independently inspectable. Keep environmental and institutional rules reusable and avoid assuming all world interactions are economic.
 
+## H3C — Co-location interactions and persistent creation
+
+The interaction registry defines reusable multi-role occurrences independently of voluntary opportunity choice. An occurrence may be cooperative, involuntary, biological or mechanical. Role selectors share the force/opportunity tag syntax and currently match template tags and state, not contextual individual traits. A lifecycle may declare an explicit `interaction` transition edge. Templates may declare `creationStates` to permit new identities in particular states; no runtime creation is allowed by default.
+
+- `InteractionEngine.preview` discovers candidate role cohorts within one owning leaf container, subject to optional container-kind restrictions and explicit local/remote condition requirements. No interaction crosses leaf boundaries by default. Co-location is an abstract contact condition, not proof of physical contact; choose a suitable contact container scale or an explicit calibrated domain model.
+- Each role requires an integer number of participants per batch. The matcher searches template/state combinations, pooling demand when roles share a cohort, to maximize feasible batches up to a declared cap and stock limits. Search is bounded (4096 candidate visits by default, configurable); exceeding the bound throws rather than silently truncating. Each selected role uses one homogeneous template/state combination, but can span reserve signatures. It does not enumerate individual pairs or optimize participant preferences.
+- The world selects exact disjoint identity ranges from pre-event state, validates transition channels, creation permission, resource debits, conditions, causal references and revision, and prepares the new state before committing a single event. New identities append to the world ordinal space with initialized reserves. The total represents all identities, including dead ones; living population counts must be read from state summaries. Created ranges may merge with equivalent adjacent ranges without erasing their creation history.
+- A rule can change multiple roles, create multiple cohorts and debit local resource stocks in one occurrence. Parent/source roles and created identity ranges are recorded; the event is aggregate ancestry, not a fully specified per-child genealogy. Reserve restoration, exchange of goods between participants, and exclusive action durations are not yet implemented for interactions.
+- The scheduler discovers currently eligible interactions across existing leaves (including newly partitioned leaves), at a fixed cadence anchored to the rule's initial tick. At most one batch occurrence per rule/leaf/cadence is attempted; it cannot repeatedly use newly converted or created entities at the same tick within that rule. Different rules can interact at the same tick according to explicit scheduler priority. Ineligible tasks do not generate events. Tie-breaks are deterministic, not calibrated fairness. Direct engine execution is a low-level commit and does not enforce cadence.
+- `entityHistory(ordinal, after)` queries actual recorded identity ranges, including historical interactions, creation, movement, lifecycle, activities and workforce participation, even after ranges coalesce. It scans the in-memory event ledger, not a durable index; it does not infer missing individual events or parent-child pairings.
+
+### Reproduce
+
+```sh
+node historical-simulator/interactions.test.mjs
+node historical-simulator/interactions.demo.mjs
+node historical-simulator/interactions.demo.mjs --travel --budget=1
+```
+
+The synthetic contact fixture starts with one infected and three susceptible identities in region A, plus four susceptible identities in region B. Without movement, A ends with four infected, while B remains unaffected. With one explicit movement at tick 3, the new contact cohort in B resolves transmission events at ticks 3, 4 and 5; A ends with three infected and B with five. All eight original identities remain accounted for. These are artificial deterministic contact rules, not an epidemiological or Knox calibration.
+
+A separate creation fixture uses five eligible adults, two distinct adults per batch and a limited food stock. Two offspring are created with new ordinals, no parent is duplicated across roles, and the stock debit and creation commit together. A synthetic test also doubles an aggregate population of 10^24 identities in one occurrence without individual allocation. This measures compact representation, not biological plausibility or heterogeneous throughput.
+
+### Remaining H3 work
+
+Contact discovery currently scans leaves and summaries, not geometric collision or spatial proximity indexes. Shared-region eligibility can overstate encounters without appropriate spatial/demographic constraints. Rates are fixed batch caps, not probability distributions, age/sex/fertility models or heterogeneous contact networks. No force-driven pair negotiation, gestation, maturation timer, ecological carrying capacity, predation reserve replenishment, host realization or independently simulated dense local identities yet. Scheduler cadence state is in memory. Historical event references include stock/condition ancestry and optional explicit causes; entity histories preserve participant identity but do not automatically establish every causal edge. The original H1 scheduler and human dense synthesis remain separate reference components. Continue toward reversible refinement, incremental activation, geography and host ownership before claiming planetary production readiness.
+
 ## Next delivery gates
 
 | Gate | Acceptance |
@@ -354,7 +381,8 @@ The current network is single-writer and in-memory. It has no general mass/energ
 | H2 | Planetary root and nested container cohorts, mixed-template populations and groups, shared forces, explicit opportunity resolution and lifecycle constraints, stable identity ranges, conservation, deterministic local synthesis; benchmark dense local storage independently of aggregate population scale |
 | H3A | Implemented: authoritative macro clock, explicit and planned activations, automatic maintenance, deterministic bounded work and end-to-end autonomous history fixture |
 | H3B | Implemented: directed region and condition dependencies, bounded resource production and transport, worker capacity, causal stock references, connected-world normal/outage/recovery fixtures |
-| H3C+ | Unified template-neutral macro/local identity and state ownership, container/group lifecycles, indexed spatial partitions and activation dependencies, encounter batches, reversible refinement, geographic adapters and birth/creation |
+| H3C | Implemented: generic co-location interactions, disjoint multi-role selection, atomic transitions and creation, resource costs and identity history queries |
+| H3D+ | Unified template-neutral macro/local identity and state ownership, reversible refinement, container/group lifecycles, indexed spatial partitions and activation dependencies, geographic adapters and host realization |
 | H4 | Typed event rules and effects, force/opportunity resolution with causal evidence, resource accounting, hooks, constrained historical elaboration, independently discoverable residue |
 | H5 | Configurable Knox scenario and non-apocalyptic control; infection, mortality, reanimation, evacuation and convergence constraints |
 | H6 | Standalone inspector: regional populations, time controls, citizen/event traces and horde flows |
