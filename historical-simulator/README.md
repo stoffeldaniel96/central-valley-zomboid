@@ -1,4 +1,4 @@
-# Historical / Live Simulator — H3A
+# Historical / Live Simulator — H3B
 
 An independent, headless simulation engine. Central Valley and Project Zomboid are its first consumers, not its dependencies. This workstream is independent of the terrain/elevation branch of development.
 
@@ -316,13 +316,45 @@ H3A is a reference scheduler, not yet the production incremental scheduler. Plan
 
 Trusted planner and context callbacks must be pure; revision checks detect but cannot roll back unauthorized independent writes. Activation handlers must use atomic world operations, and an exception after a handler writes is not rolled back. No-op wake signals should be causally grounded. Explicit/planned tasks are mandatory scheduled simulation work; discretionary historical elaboration and wall-time budgets need separate queues and policies so hardware speed does not change committed world history. Tie-breaking is deterministic and can favor earlier lexical keys; fairness and heterogeneous tolerance policies are not calibrated. Resource access in the demo is an explicitly supplied fixture fact, not a geographic or institutional model.
 
+## H3B — Connected worlds, production and resource flows
+
+`network.mjs` adds a directed, typed region dependency graph alongside the existing containment hierarchy. Arbitrary lateral and cross-level edges can be registered and traversed in either direction; downstream queries are cycle-safe and optionally filter edge kind. The general adjacency graph is informational unless a domain rule consumes it. Resource routes use directed edges, while derived service conditions have their own indexed condition dependency graph. These are explicit scenario definitions, not inferred roads or actual utility infrastructure.
+
+### Authoritative resource and condition contracts
+
+- `MacroWorld.commitResourceFlow` validates all declared stocks, integer quantities, units, conditions, available workers, causal references and revision before applying the net stock transaction and recording a single occurrence. Same-resource transport conserves quantity exactly. Production uses a configured input/output recipe or an explicitly named boundary source. A boundary inflow is an abstraction of a domain source (e.g., renewable harvest); it is not a claim of physically conserving material or energy across species and processes.
+- Stock changes record the previous and new balance, debit, credit and latest prior event references. Opportunity consumption also links to prior stock change events. This supports inspection of supply chains, but the references are stock-history ancestry, not exact lot-level provenance.
+- Boolean conditions can be initialized on any container, including an ancestor region. An external condition change is a committed event. Derived condition rules compute AND/OR requirements across arbitrary containers, reject logical dependency cycles and duplicate target writers within a network, and record changed conditions with references to upstream condition events. Flow gating evaluates explicit conditions, not implicit geographic proximity. The planner settles upstream derived conditions before downstream ones using topological priorities.
+- Production recipes are capped by batch capacity, available inputs, optional output target stocks, and optional worker availability. Worker participants are selected from existing eligible identity ranges; workforce availability is a capacity constraint, not an exclusive time reservation, assignment or autonomous decision to work.
+- Routes have capacity, source stock floor, destination target, resource identity, period and conditions. A transfer moves stock instantaneously at its configured execution tick. Transit times, in-transit inventories, travel routes and physical delivery vehicles are not modeled yet.
+- The network installs periodic tasks in H3A's scheduler; production, delivery and maintenance can execute in that order using explicit priorities. Derived conditions must have precedence over configured flows; scenario external signals should use an earlier priority. An infeasible flow does not create a resource event. Periodic flows still recheck on their configured cadence; no-op flow retries are not yet dependency-indexed. Configuration freezes after installation. Direct `execute` is a low-level synchronous operation and does not enforce the scheduler cadence; use scheduled execution for time-based simulations.
+
+### Reproducible connected-world fixture
+
+`network.fixture.mjs` defines two regions with two people each, shared energy requirements, a renewable source abstraction, a bounded farm production recipe, a stock-conserving farm-to-town route and a planetary grid → farm power → town delivery condition chain. The scheduler discovers consumption opportunities. No mortality events are authored.
+
+```sh
+node historical-simulator/network.test.mjs
+node historical-simulator/network.demo.mjs
+node historical-simulator/network.demo.mjs --outage
+node historical-simulator/network.demo.mjs --outage --budget=1
+```
+
+Normal operation: all four survive through tick 20, with ten production events, ten transports and twenty consumption events. The fixture produces and consumes 160 food quanta. Outage: an explicitly scheduled grid failure at tick 5 causes two derived condition transitions at the same tick, stops production and delivery after tick 4, and all four exhaust reserves at tick 9. Restoring power before exhaustion can resume supply. These quantities and time scales are intentionally artificial and the source is inexhaustible for the fixture; this is a test of coupled systems, not a real mortality prediction.
+
+### Remaining work
+
+The current network is single-writer and in-memory. It has no general mass/energy accounting, ecological regeneration limits, workforce exclusivity, physical routing, transit inventories, multi-network global condition ownership, checkpoint recovery or per-dependency activation invalidation. Derived condition propagation still scans configured rules, and the scheduler still rebuilds its heap. Indexed graph traversal is implemented but incremental processing remains a later optimization. Region/group/citizen identity refinement, births, encounters and macro-to-host leases remain outstanding. Exhaustion records identify the actual exhausted requirement; they do not yet prove every upstream cause of deprivation. The fixture's causal stock and condition chains are independently inspectable. Keep environmental and institutional rules reusable and avoid assuming all world interactions are economic.
+
 ## Next delivery gates
 
 | Gate | Acceptance |
 | --- | --- |
 | H1 | Deterministic ordering, bounded progression, identity conservation, event causality references, regional queries, exclusive host ownership, regression tests |
 | H2 | Planetary root and nested container cohorts, mixed-template populations and groups, shared forces, explicit opportunity resolution and lifecycle constraints, stable identity ranges, conservation, deterministic local synthesis; benchmark dense local storage independently of aggregate population scale |
-| H3A | Implemented: authoritative macro clock, explicit and planned activations, automatic maintenance, deterministic bounded work and end-to-end autonomous history fixture |\n| H3B+ | Unified template-neutral macro/local identity and state ownership, container and group lifecycles, indexed spatial partitions and activation dependencies, cascading regional effects, encounter batches, reversible refinement, cross-region dependencies and geographic adapters |
+| H3A | Implemented: authoritative macro clock, explicit and planned activations, automatic maintenance, deterministic bounded work and end-to-end autonomous history fixture |
+| H3B | Implemented: directed region and condition dependencies, bounded resource production and transport, worker capacity, causal stock references, connected-world normal/outage/recovery fixtures |
+| H3C+ | Unified template-neutral macro/local identity and state ownership, container/group lifecycles, indexed spatial partitions and activation dependencies, encounter batches, reversible refinement, geographic adapters and birth/creation |
 | H4 | Typed event rules and effects, force/opportunity resolution with causal evidence, resource accounting, hooks, constrained historical elaboration, independently discoverable residue |
 | H5 | Configurable Knox scenario and non-apocalyptic control; infection, mortality, reanimation, evacuation and convergence constraints |
 | H6 | Standalone inspector: regional populations, time controls, citizen/event traces and horde flows |
