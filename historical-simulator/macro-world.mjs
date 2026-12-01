@@ -282,7 +282,7 @@ class MacroWorld {
   setCondition({region,id,value,reason,causes=[]}){
     name(reason,"reason");const before=this.condition(region,id);
     if(!before||typeof value!=="boolean"||before.value===value)throw new Error("Invalid condition change");
-    const links=this.#validateCauses([...causes,...(before.lastEvent===null?[]:[before.lastEvent])]);
+    const links=this.#validateCauses([...this.#validateCauses(causes),...(before.lastEvent===null?[]:[before.lastEvent])]);
     const event=this.#record("condition",reason,{region,condition:id,before:before.value,after:value,causes:links});
     this.#conditions.set(JSON.stringify([region,id]),{value,lastEvent:event.id});return event;
   }
