@@ -7,7 +7,7 @@ An independent, headless simulation engine. Central Valley and Project Zomboid a
 - **World first:** Simulation De Jure supplies a frozen authored baseline, free of Knox, native tableaux and randomized scenario variance. De Facto is the realized historical/live state. Native De Jure remains separately playable under native assumptions.
 - **Causal reality:** No blind meta-events. A sound, report, tableau or other observable effect must derive from an occurrence with consistent participants, state changes and discoverable or interactable consequences. Abstract resolution is valid; the absence of visible evidence is not evidence that an event was fake.
 - **Proactive generation:** Establish the population and its initial history before observation. Lazy physical realization and constrained elaboration are optimizations, not the primary source of initial history.
-- **Persistent identity:** Each citizen is an individual particle, even when processing is batched. Relationships, locations, biological state and history remain associated with that identity.
+- **Persistent identity:** Each entity is an individual particle or a member of an aggregate identity range, even when processing is batched. Humans are a template, not a privileged engine type. Relationships, locations, template-defined state and history remain associated with that identity.
 - **Adaptive fidelity:** Schedule meaningful activations and evaluate local opportunities/encounters through spatial and causal indexes. Distant populations can be processed in batches; proximity is not the only relevance signal.
 - **Continuous execution:** Historical acceleration and live execution use the same world rules and event semantics. Required progress must not depend on spare frame budget; optional elaboration can be preempted.
 - **Runtime convergence:** Scenario configuration may constrain the starting distribution of living, infected, reanimated, deceased and migrated populations to match host capabilities. This is not arbitrary despawning or a generic requirement for non-apocalyptic scenarios.
@@ -64,15 +64,15 @@ console.log(sim.population("turlock"), sim.events());
 
 The maximum macro scope is **the entire planet and its population**, represented by the root region of one world. Regions nest and cascade without a prescribed administrative depth: world → continent → country → state/province → municipality → district → local site, or another scenario-defined hierarchy. Multiple playable and non-playable regions belong to the same world. A map boundary is a host realization boundary, not a simulation boundary.
 
-Start at the root and progressively refine only where causal relevance, scenario detail or host activity warrants it. Regional aggregates are authoritative commitments, not an illusion awaiting player discovery. A citizen may have a stable identity without an allocated individual record. Cohorts can split, move, transition and merge contiguous compatible identity ranges; finer history must respect prior aggregate commitments. Regional totals and individual identities must be conserved. A future scheduler must cascade external events and regional effects downward, and propagate aggregate changes upward without double application. Explicit cross-region dependencies (trade, power, transport, migration) are not constrained to the hierarchy.
+Start at the root and progressively refine only where causal relevance, scenario detail or host activity warrants it. Regional aggregates are authoritative commitments, not an illusion awaiting player discovery. An entity may have a stable identity without an allocated individual record. Cohorts can split, move, transition and merge contiguous compatible identity ranges; finer history must respect prior aggregate commitments. Container totals, per-template totals and individual identities must be conserved across transfers and refinement. A future scheduler must cascade external events and regional effects downward, and propagate aggregate changes upward without double application. Explicit cross-region dependencies (trade, power, transport, migration) are not constrained to the hierarchy.
 
 ### Implemented components
 
-- `macro-world.mjs`: an arbitrary-depth regional tree, BigInt population counts and stable world-relative citizen ordinals, represented as half-open ranges. Supports subdivision, aggregate state transitions, cross-leaf transfers, identity lookup, range queries and compact event records. Compatible adjacent ranges coalesce. Counts have no fixed-width limit; practical complexity depends on region/range/event fragmentation, not solely on total population.
+- `macro-world.mjs`: an arbitrary-depth regional tree, BigInt population counts and stable world-relative entity ordinals, represented as half-open ranges. Supports subdivision, aggregate state transitions, cross-leaf transfers, identity lookup, range queries and compact event records. Compatible adjacent ranges coalesce. Counts have no fixed-width limit; practical complexity depends on region/range/event fragmentation, not solely on total population.
 - `population.mjs`: seeded local dense synthesis for citizens, households, work/school establishments and daily routine anchors. Uses typed-array columns and shared household ranges; no per-citizen object allocation at rest. Region-local synthetic demographics and establishment capacities are illustrative, not calibrated census inputs.
 - `kernel.mjs`: H1 individual scheduling/host lease reference, unchanged.
 
-The three prototypes are not yet integrated. H3 must establish a refinement/aggregation contract mapping a macro identity to its local record, a single authoritative state and reconciliation of host leases, including migration across differently detailed regions. Dense local IDs currently depend on configuration ordering and must not be substituted for global ordinals. Macro state labels are generic, not a validated biological transition model. The current macro algorithms select ranges in traversal/ordinal order, not geographically or demographically calibrated sampling; splitting an already affected region preserves range identities but does not infer realistic local distributions. Region definitions are explicit, and no automatic refinement, cross-region event propagation, time scheduler, population births/deaths accounting, durable persistence or reversible geographic aggregation is implemented in the macro layer yet. BigInt data requires explicit encoding at serialization boundaries.
+The three prototypes are not yet integrated. H3 must establish a refinement/aggregation contract mapping a macro identity to its local record, a single authoritative state and reconciliation of host leases, including migration across differently detailed regions. Dense local IDs currently depend on configuration ordering and must not be substituted for global ordinals. Macro states are template-scoped labels, optionally restricted to a declared vocabulary, not a validated biological transition graph. The current macro algorithms select ranges in traversal/ordinal order, not geographically or demographically calibrated sampling; splitting an already affected region preserves range identities but does not infer realistic local distributions. Region definitions are explicit, and no automatic refinement, cross-region event propagation, time scheduler, population births/deaths accounting, durable persistence or reversible geographic aggregation is implemented in the macro layer yet. BigInt data requires explicit encoding at serialization boundaries.
 
 ### Example: one planetary world, multiple nested regions
 
@@ -128,13 +128,56 @@ JavaScript execution environment, December 1, 2026; timings are single runs, not
 
 Column bytes omit establishment objects, runtime overhead, mutable state, events and historical residue. A synthetic macro fixture representing 10^18 citizens used three ranges after a partition and cohort state transition; the regression suite also represents 10^24 identities without dense allocation. Neither result measures live simulation throughput. The dense benchmark is a local-detail stress test, not the world's capacity ceiling.
 
+## H2.1 — Template-neutral populations and containers
+
+Humans, nonhuman animals, plants, microorganisms and hypothetical entity types can coexist in one simulation. A template identifies the domain-specific schema and eventual rule providers; the generic kernel handles identities, scheduling, containment, ownership, events and fidelity. The current template registry supports IDs and optional state vocabularies only; behavior, traits, reproduction, material/energy accounting and rule providers remain future work. Human-specific household, employment and routine synthesis is an optional local-detail generator, not part of the macro core.
+
+**Containment and membership are separate axes.** Every identity belongs to exactly one owning leaf container at a time. Container kinds are application-defined (region, site, enclosure, vehicle, etc.); child containers partition their parent's population. Overlapping non-owning groups reference stable identity ranges and may mix templates (households with pets, herds, institutions, symbiotic communities). Group membership is not an additional population and does not change when the member moves or changes state. Group queries resolve current state; current membership definitions are static, with no nested group references or mutation yet. No requirement that an entire group occupy the same container.
+
+Mixed-template partitions must explicitly allocate populations by template, optionally by state. State changes and transfers with ambiguous template selection are rejected. Adjacent ranges merge only if template and state match. An aggregate count across templates is only a count of represented entities, not a meaningful demographic or biological measure by itself; consult per-template counts. The legacy count constructor still supplies an unconstrained human template for existing H1/H2 experiments. New worlds should declare their own templates.
+
+```js
+import { MacroWorld } from "./historical-simulator/macro-world.mjs";
+
+const world = new MacroWorld({
+  id: "mixed-world",
+  templates: [
+    { id: "human", states: ["living", "infected", "dead"] },
+    { id: "dog", states: ["living", "dead"] },
+    { id: "cow", states: ["living", "dead"] }
+  ],
+  populations: [
+    { template: "human", count: 10n, state: "living" },
+    { template: "dog", count: 5n, state: "living" },
+    { template: "cow", count: 30n, state: "living" }
+  ]
+});
+world.partition("world", [
+  { id: "farm", kind: "site", populations: [
+    { template: "human", count: 2n },
+    { template: "dog", count: 1n },
+    { template: "cow", count: 30n }
+  ] },
+  { id: "elsewhere", populations: [
+    { template: "human", count: 8n },
+    { template: "dog", count: 4n }
+  ] }
+]);
+world.defineGroup({ id: "farm-household", kind: "household", members: [
+  { start: 0n, end: 2n }, { start: 10n, end: 11n }
+] });
+console.log(world.summary("farm").byTemplate, world.group("farm-household"));
+```
+
+H3 must retain template identity throughout refinement, ownership, scheduling and host realization. Birth/creation, lifecycle rules, nested/dynamic groups, moving containers, interactions across templates, independent geographic graphs, scalable group indexing and reversible refinement remain unimplemented. The H1 individual kernel still uses a human/Knox-specific state graph and must be generalized during integration. Do not infer that each organism must be individually activated; templates should support cohort-level rules and domain-specific fidelity policies.
+
 ## Next delivery gates
 
 | Gate | Acceptance |
 | --- | --- |
 | H1 | Deterministic ordering, bounded progression, identity conservation, event causality references, regional queries, exclusive host ownership, regression tests |
-| H2 | Planetary root and nested region cohorts, stable identity ranges, conservation, deterministic local synthesis; benchmark dense local storage independently of aggregate population scale |
-| H3 | Unified macro/local identity and state ownership, spatial partitions, cascading regional effects, sparse activations and encounter batches, reversible refinement, cross-region dependencies and geographic adapters |
+| H2 | Planetary root and nested container cohorts, mixed-template populations and groups, stable identity ranges, conservation, deterministic local synthesis; benchmark dense local storage independently of aggregate population scale |
+| H3 | Unified template-neutral macro/local identity and state ownership, container and group lifecycles, spatial partitions, cascading regional effects, sparse activations and encounter batches, reversible refinement, cross-region dependencies and geographic adapters |
 | H4 | Typed event rules and effects, causal graphs, hooks, constrained historical elaboration, independently discoverable residue |
 | H5 | Configurable Knox scenario and non-apocalyptic control; infection, mortality, reanimation, evacuation and convergence constraints |
 | H6 | Standalone inspector: regional populations, time controls, citizen/event traces and horde flows |
