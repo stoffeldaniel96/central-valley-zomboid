@@ -118,9 +118,11 @@ function createMaintenanceRule({id="maintenance",region,resolver,registry,contex
           if(delta>=(reserve+req.drain-1n)/req.drain)continue;
           // Other active requirements may expire earlier.
           if(t.lifecycle.requirements.some(q=>q.states.includes(r.state)&&delta>=(r.reserves[q.id]+q.drain-1n)/q.drain))continue;
-          const key=JSON.stringify([r.region,r.template,r.state,d.id]),at=time+delta;
+          const dueReserves=Object.fromEntries(t.lifecycle.requirements.filter(q=>q.states.includes(r.state)).map(q=>[q.id,r.reserves[q.id]-q.drain*delta]));
+          const signature=Object.entries(dueReserves).sort(([a],[b])=>a<b?-1:a>b?1:0).map(([k,v])=>[k,String(v)]);
+          const key=JSON.stringify([r.region,r.template,r.state,d.id,signature]),at=time+delta;
           const prior=tasks.get(key);
-          if(!prior||at<prior.at)tasks.set(key,{key,at,priority,payload:{region:r.region,template:r.template,state:r.state,opportunity:d.id}});
+          if(!prior||at<prior.at)tasks.set(key,{key,at,priority,payload:{region:r.region,template:r.template,state:r.state,opportunity:d.id,reserveSignature:dueReserves}});
         }
       }
       return [...tasks.values()];
@@ -128,7 +130,7 @@ function createMaintenanceRule({id="maintenance",region,resolver,registry,contex
     execute({world,time,activation}){
       const p=activation.payload,s=world.summary(p.region),max=s.byTemplate[p.template]?.counts[p.state]??0n;
       if(!max)return;
-      return resolver.resolve({region:p.region,template:p.template,state:p.state,maxCount:max,offers:[{id:p.opportunity}],provider:input=>context({...input,time,world})});
+      return resolver.resolve({region:p.region,template:p.template,state:p.state,maxCount:max,reserveSignature:p.reserveSignature,offers:[{id:p.opportunity}],provider:input=>context({...input,time,world})});
     }
   };
 }
