@@ -30,6 +30,7 @@ class OpportunityRegistry {
     if(!facts.length)throw new Error("Explicit feasibility facts required");
     if(!def.effect||!["transition","transfer","activity"].includes(def.effect.kind))throw new Error("Invalid effect");
     const effect=def.effect.kind==="transition"?{kind:"transition",to:oppName(def.effect.to)}:{kind:def.effect.kind};
+    if(def.effect.restore!==undefined){if(effect.kind!=="activity")throw new Error("Restore requires activity");effect.restore={requirement:oppName(def.effect.restore.requirement),amount:oppCount(def.effect.restore.amount,1n)};}
     if(def.costs!==undefined&&!Array.isArray(def.costs))throw new Error("Invalid costs");
     const costs=(def.costs??[]).map(c=>{
       const where=c.where??"source";if(!["source","destination"].includes(where)||(where==="destination"&&effect.kind!=="transfer"))throw new Error("Invalid cost location");
@@ -61,7 +62,7 @@ class OpportunityResolver {
         effect.to=oppName(offer.destination);
         if(effect.to===region||w.summary(effect.to).children.length)block("invalid destination");
       }
-      if(effect.kind==="transition"&&(effect.to===state||(t.states&&!t.states.includes(effect.to))))block("invalid state transition");
+      if(effect.kind==="transition"&&!w.canTransition(template,state,effect.to,"opportunity"))block("invalid state transition");
       const combined=new Map();
       for(const c of d.costs){
         const location=c.where==="source"?region:effect.to,key=JSON.stringify([location,c.id]);
@@ -75,9 +76,14 @@ class OpportunityResolver {
         candidate.count=oppMin(candidate.count,stock.amount/c.perEntity);
       }
       if(!candidate.count&&maximum)block("insufficient resources");
+      let batch=null;
+      if(!candidate.reasons.length){
+        try{batch=w.opportunityBatch({region,template,state,maxCount:candidate.count,effect});candidate.count=batch.count;if(!candidate.count)block("no compatible reserve cohort");}
+        catch(e){block("invalid lifecycle opportunity: "+e.message)}
+      }
       candidate.costs=[...combined.values()].map(c=>({region:c.region,id:c.id,unit:c.unit,amount:c.perEntity*candidate.count}));
       if(!candidate.reasons.length){
-        const input={region,template,state,tags:[...t.tags],count:candidate.count,opportunity:oppCopy(d),effect:oppCopy(effect),costs:oppCopy(candidate.costs)};
+        const input={region,template,state,tags:[...t.tags],count:candidate.count,reserves:oppCopy(batch.reserves),opportunity:oppCopy(d),effect:oppCopy(effect),costs:oppCopy(candidate.costs)};
         const context=provider(input)??{};
         const subject={template,state,tags:[...new Set([...t.tags,...oppNames(context.tags)])]};
         if(!matches(d.selector,subject))block("selector mismatch");
@@ -87,7 +93,7 @@ class OpportunityResolver {
           Object.defineProperty(facts,fact,{value:value===true?true:value===false?false:null,enumerable:true});
           if(value!==true)block((value===false?"failed fact: ":"unknown fact: ")+fact);
         }
-        const comparison=this.#forces.compare(subject,context.current??{},context.after??{});
+        const comparison=this.#forces.compare(subject,{...(context.current??{}),...batch.current},{...(context.after??{}),...batch.after});
         if(!comparison.complete)block("unknown force comparison");
         for(const [id,limit] of Object.entries(p.limits)){
           const f=comparison.forces.find(f=>f.forceId===id);
