@@ -4,26 +4,12 @@ import { OpportunityRegistry, OpportunityResolver } from "./opportunities.mjs";
 import { ActivationScheduler, createMaintenanceRule } from "./activation.mjs";
 import { DependencyGraph, ResourceNetwork } from "./network.mjs";
 
+import { createSupplyFixture as fixture } from "./network.fixture.mjs";
+
 function runNetworkTests(){
   let passed=0;const eq=(a,b)=>{if(a!==b)throw new Error(`Expected ${b}, got ${a}`)},a=x=>{if(!x)throw new Error("Assertion failed")},throws=f=>{let ok=false;try{f()}catch{ok=true}a(ok)},test=f=>{f();passed++};
   const json=x=>JSON.stringify(x,(_,v)=>typeof v==="bigint"?String(v):v);
-  const fixture=({outage=false}={})=>{
-    const w=new MacroWorld({id:"supply",templates:[{id:"human",tags:["requires:energy"],states:["living","dead"],lifecycle:{transitions:[{from:"living",to:"dead",via:"exhaustion"},{from:"living",to:"dead",via:"external"}],requirements:[{id:"energy",forceId:"viability.energy",metric:"energyBalance",states:["living"],capacity:10,drain:2,onExhaustion:"dead",resource:{id:"food",unit:"quantum",perReserve:1}}]}}],populations:[{template:"human",state:"living",count:4}]});
-    w.partition("world",[{id:"farm",count:2},{id:"town",count:2}]);
-    w.defineResource({region:"farm",id:"food",unit:"quantum",amount:0});w.defineResource({region:"town",id:"food",unit:"quantum",amount:0});
-    w.defineCondition({region:"world",id:"grid",value:true});w.defineCondition({region:"farm",id:"power",value:true});w.defineCondition({region:"town",id:"delivery",value:true});
-    const network=new ResourceNetwork({world:w});
-    network.addDerivedCondition({id:"z-farm-power",target:{region:"farm",id:"power"},sources:[{region:"world",id:"grid",value:true}]});
-    network.addDerivedCondition({id:"a-town-delivery",target:{region:"town",id:"delivery"},sources:[{region:"farm",id:"power",value:true}]});
-    network.addProduction({id:"harvest",boundary:"fixture renewable source",outputs:[{region:"farm",id:"food",unit:"quantum",perBatch:1,target:16}],workers:{region:"farm",template:"human",state:"living",batchesPerWorker:8},requirements:[{region:"farm",id:"power",value:true}],maxBatches:16,period:2,priority:-20});
-    network.addRoute({id:"farm-town",from:"farm",to:"town",resource:"food",unit:"quantum",target:8,capacity:8,sourceFloor:8,period:2,priority:-10,requirements:[{region:"town",id:"delivery",value:true}]});
-    const registry=new OpportunityRegistry();registry.register({id:"eat",selector:{all:["requires:energy","phase:metabolic"]},facts:["accessible"],effect:{kind:"activity",restore:{requirement:"energy",amount:4}},costs:[{id:"food",unit:"quantum",perEntity:4}]});
-    const scheduler=new ActivationScheduler({world:w}),resolver=new OpportunityResolver({world:w,registry,forces:registerReferenceForces()});
-    network.install(scheduler);
-    scheduler.register(createMaintenanceRule({registry,resolver,context:()=>({tags:["phase:metabolic"],facts:{accessible:true}})}));
-    if(outage){scheduler.register({id:"external",execute:()=>w.setCondition({region:"world",id:"grid",value:false,reason:"fixture grid outage"})});scheduler.schedule("external",{key:"outage",at:5,priority:-2000})}
-    return {w,network,scheduler};
-  };
+
   test(()=>{const g=new DependencyGraph();g.add({id:"ab",from:"a",to:"b",kind:"road"});g.add({id:"bc",from:"b",to:"c",kind:"road"});g.add({id:"ca",from:"c",to:"a",kind:"road"});g.add({id:"bd",from:"b",to:"d",kind:"power"});eq(json(g.downstream("a",{kind:"road"})),json(["b","c"]));eq(json(g.downstream("a")),json(["b","c","d"]));eq(g.incoming("a")[0].id,"ca");throws(()=>g.add({id:"ab",from:"a",to:"d"}))});
   test(()=>{const {w,network,scheduler}=fixture();eq(network.preview("farm-town").eligible,false);eq(network.preview("harvest").batches,16n);scheduler.advance(20);eq(w.summary().counts.living,4n);eq(w.summary().counts.dead,undefined);eq(w.resource("farm","food").amount,0n);eq(w.resource("town","food").amount,0n);eq(w.events().filter(e=>e.flowKind==="production").length,10);eq(w.events().filter(e=>e.flowKind==="transport").length,10);eq(w.events().filter(e=>e.kind==="activity").length,20);eq(w.events().filter(e=>e.flowKind==="production").reduce((n,e)=>n+e.resources[0].credit,0n),160n);eq(network.downstream("farm")[0],"town")});
   test(()=>{const {w,network,scheduler}=fixture({outage:true});scheduler.advance(12);eq(w.summary().counts.dead,4n);eq(w.events().filter(e=>e.flowKind==="production").length,2);eq(w.events().filter(e=>e.flowKind==="transport").length,2);const c=w.events().filter(e=>e.kind==="condition");eq(c.length,3);eq(c[0].condition,"grid");eq(c[1].condition,"power");eq(c[2].condition,"delivery");eq(c[1].causes[0],c[0].id);eq(c[2].causes[0],c[1].id);eq(c[2].at,5n);eq(w.events().filter(e=>e.via==="exhaustion").every(e=>e.at===9n),true);eq(network.preview("harvest").eligible,false);eq(network.conditionDownstream("world","grid").length,2)});
