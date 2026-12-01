@@ -47,7 +47,7 @@ class OpportunityRegistry {
 class OpportunityResolver {
   #world; #forces; #registry;
   constructor({world,forces,registry}){this.#world=world;this.#forces=forces;this.#registry=registry}
-  preview({region,template,state,maxCount,offers,provider,policy={}}){
+  preview({region,template,state,maxCount,offers,provider,policy={},reserveSignature}){
     if(typeof provider!=="function"||!Array.isArray(offers))throw new Error("Offers and context provider required");
     const w=this.#world,revision=w.revision,p=oppPolicy(policy),t=w.templates().find(t=>t.id===template),s=w.summary(region);
     if(!t||s.children.length)throw new Error("Unknown template or nonleaf container");
@@ -78,7 +78,7 @@ class OpportunityResolver {
       if(!candidate.count&&maximum)block("insufficient resources");
       let batch=null;
       if(!candidate.reasons.length){
-        try{batch=w.opportunityBatch({region,template,state,maxCount:candidate.count,effect});candidate.count=batch.count;if(!candidate.count)block("no compatible reserve cohort");}
+        try{batch=w.opportunityBatch({region,template,state,maxCount:candidate.count,effect,reserveSignature});candidate.count=batch.count;if(!candidate.count)block("no compatible reserve cohort");}
         catch(e){block("invalid lifecycle opportunity: "+e.message)}
       }
       candidate.costs=[...combined.values()].map(c=>({region:c.region,id:c.id,unit:c.unit,amount:c.perEntity*candidate.count}));
@@ -105,7 +105,7 @@ class OpportunityResolver {
           else if(Math.abs(delta)>1e-12){if(!Object.hasOwn(p.weights,channel))block("missing channel weight: "+channel);else score+=delta*p.weights[channel]}
         }
         if(!Number.isFinite(score)||score<=1e-12)block("no demonstrated improvement");
-        candidate.score=score;candidate.evidence={facts,comparison,policy:oppCopy(p),reference:typeof context.evidence==="string"?context.evidence:null};
+        candidate.reserveSignature=oppCopy(batch.reserves);candidate.score=score;candidate.evidence={facts,comparison,policy:oppCopy(p),reference:typeof context.evidence==="string"?context.evidence:null};
         candidate.causes=oppCopy(context.causes??[]);
       }
       if(!candidate.reasons.length)candidate.status="eligible";
@@ -118,7 +118,7 @@ class OpportunityResolver {
   resolve(request){
     const preview=this.preview(request),c=preview.selected;
     if(!c)return {preview,event:null};
-    const event=this.#world.commitOpportunity({expectedRevision:preview.revision,region:preview.region,template:preview.template,state:preview.state,count:c.count,effect:c.effect,costs:c.costs,opportunityId:c.id,reason:"Resolved opportunity: "+c.id,evidence:c.evidence,causes:c.causes});
+    const event=this.#world.commitOpportunity({expectedRevision:preview.revision,region:preview.region,template:preview.template,state:preview.state,count:c.count,effect:c.effect,reserveSignature:c.reserveSignature,costs:c.costs,opportunityId:c.id,reason:"Resolved opportunity: "+c.id,evidence:c.evidence,causes:c.causes});
     return {preview,event};
   }
 }
