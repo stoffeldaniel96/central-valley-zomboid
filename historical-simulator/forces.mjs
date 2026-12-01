@@ -63,14 +63,14 @@ class ForceRegistry {
     if(typeof measure!=="function")throw new TypeError("Measurement provider required");
     const templates=new Map(world.templates().map(t=>[t.id,t])),cohorts=new Map();
     for(const r of world.ranges(region)){
-      const key=JSON.stringify([r.region,r.template,r.state]);
-      if(!cohorts.has(key))cohorts.set(key,{region:r.region,template:r.template,state:r.state,count:0n});
+      const key=JSON.stringify([r.region,r.template,r.state,Object.entries(r.reserves??{}).sort().map(([k,v])=>[k,String(v)])]);
+      if(!cohorts.has(key))cohorts.set(key,{region:r.region,template:r.template,state:r.state,reserves:{...r.reserves},count:0n});
       cohorts.get(key).count+=r.end-r.start;
     }
     return [...cohorts.values()].map(c=>{
       const t=templates.get(c.template),context=measure({...c,tags:[...t.tags]})??{};
       const subject={template:c.template,state:c.state,tags:[...new Set([...t.tags,...strings(context.tags,"context tags")])]};
-      return {...c,...this.evaluate(subject,context.measurements??{})};
+      return {...c,...this.evaluate(subject,{...(context.measurements??{}),...world.reserveMeasurements(c.template,c.state,c.reserves)})};
     });
   }
 }
