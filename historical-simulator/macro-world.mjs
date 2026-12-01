@@ -13,7 +13,7 @@ function structuredCopy(v){if(Array.isArray(v))return v.map(structuredCopy);if(v
 
 class MacroWorld {
   #id; #root; #nodes=new Map(); #events=[]; #total=0n;
-  #templates=new Map(); #groups=new Map();
+  #templates=new Map(); #groups=new Map(); #resources=new Map(); #revision=0;
 
   constructor({id,root="world",count,initialState="living",templates,populations}){
     this.#id=name(id,"world id"); this.#root=name(root,"root");
@@ -48,6 +48,7 @@ class MacroWorld {
 
   get id(){return this.#id}
   get total(){return this.#total}
+  get revision(){return this.#revision}
   templates(){return [...this.#templates.values()].map(t=>({id:t.id,states:t.states?[...t.states]:null,tags:[...t.tags]}))}
   #checkState(template,state){
     const t=this.#templates.get(template);
@@ -76,6 +77,7 @@ class MacroWorld {
   }
   partition(region,children){
     const node=this.#node(region);
+    if(this.#resources.has(region))throw new Error("Partition with resource stocks requires explicit redistribution");
     if(node.children.length||!Array.isArray(children)||children.length<2)throw new Error("Partition requires an unsplit leaf and at least two children");
     const seen=new Set(),mixed=new Set(node.runs.map(r=>r.template)).size>1;
     let total=0n;
@@ -108,6 +110,7 @@ class MacroWorld {
       prepared.push({id:c.id,kind:c.kind,parent:region,children:[],runs:normalize(selected)});
     }
     node.children=prepared.map(c=>c.id);node.runs=[];for(const c of prepared)this.#nodes.set(c.id,c);
+    this.#revision++;
     return this.summary(region);
   }
   #plan(node,count,predicate){
@@ -121,12 +124,12 @@ class MacroWorld {
     if(remaining)throw new Error("Insufficient matching population");
     return plans;
   }
-  #record(kind,reason,details){const event={id:this.#events.length+1,kind,reason,...details};this.#events.push(event);return structuredCopy(event)}
+  #record(kind,reason,details){const event=structuredCopy({id:this.#events.length+1,kind,reason,...details});this.#events.push(event);this.#revision++;return structuredCopy(event)}
   #predicate(template,state){
     if(template!==undefined&&!this.#templates.has(template))throw new Error("Unknown template");
     return r=>(template===undefined||r.template===template)&&(state===undefined||r.state===state);
   }
-  transition({region,template,from,to,count,reason}){
+  transition({region,template,from,to,count,reason,opportunity}){
     name(from,"source state");name(to,"target state");name(reason,"reason");
     const n=quantity(count);if(!n||from===to)throw new Error("Empty transition");
     const node=this.#node(region),predicate=this.#predicate(template,from);
@@ -137,16 +140,16 @@ class MacroWorld {
       p.leaf.runs=normalize([...p.rest,...p.selected.map(r=>({...r,state:to}))]);
       effects.push({region:p.leaf.id,ranges:p.selected.map(r=>({...r}))});
     }
-    return this.#record("transition",reason,{region,template:template??null,from,to,count:n,effects});
+    return this.#record("transition",reason,{region,template:template??null,from,to,count:n,effects,...(opportunity?{opportunity}: {})});
   }
-  transfer({from,to,template,state,count,reason}){
+  transfer({from,to,template,state,count,reason,opportunity}){
     name(state,"state");name(reason,"reason");
     const source=this.#node(from),target=this.#node(to),n=quantity(count);
     if(!n||source===target||source.children.length||target.children.length)throw new Error("Transfer requires two different leaf containers");
     if(template===undefined&&new Set([...this.ranges(from,state)].map(r=>r.template)).size>1)throw new Error("Mixed transfer requires template");
     const [p]=this.#plan(source,n,this.#predicate(template,state));
     const merged=normalize([...target.runs,...p.selected]);source.runs=p.rest;target.runs=merged;
-    return this.#record("transfer",reason,{from,to,template:template??null,state,count:n,ranges:p.selected.map(r=>({...r}))});
+    return this.#record("transfer",reason,{from,to,template:template??null,state,count:n,ranges:p.selected.map(r=>({...r})),...(opportunity?{opportunity}: {})});
   }
   locate(ordinal){
     const id=quantity(ordinal,"entity ordinal");
@@ -157,6 +160,59 @@ class MacroWorld {
   *ranges(region=this.#root,state,template){
     const predicate=this.#predicate(template,state);
     for(const l of this.#leaves(this.#node(region)))for(const r of l.runs)if(predicate(r))yield {region:l.id,...r};
+  }
+
+
+  // Stock quantities are integer quanta in a declared unit. Initialization only.
+  defineResource({region,id,unit,amount}){
+    const node=this.#node(region);
+    if(node.children.length||this.#events.length)throw new Error("Resource setup requires a leaf before history begins");
+    name(id,"resource id");name(unit,"resource unit");const n=quantity(amount);
+    let stocks=this.#resources.get(region);
+    if(!stocks){stocks=new Map();this.#resources.set(region,stocks)}
+    if(stocks.has(id))throw new Error("Duplicate resource stock");
+    stocks.set(id,{unit,amount:n});this.#revision++;
+    return this.resource(region,id);
+  }
+  resource(region,id){
+    this.#node(region);name(id,"resource id");const s=this.#resources.get(region)?.get(id);
+    return s?{region,id,unit:s.unit,amount:s.amount}:null;
+  }
+
+  // Synchronous single-writer transaction: one population effect and zero or
+  // more stock debits. All feasibility checks occur before any mutation.
+  commitOpportunity({expectedRevision,region,template,state,count,effect,costs=[],opportunityId,reason,evidence,causes=[]}){
+    if(expectedRevision!==this.#revision)throw new Error("Stale opportunity");
+    name(opportunityId,"opportunity id");name(reason,"reason");
+    const node=this.#node(region),n=quantity(count);
+    if(node.children.length||!n)throw new Error("Opportunity requires positive leaf cohort");
+    this.#checkState(template,state);
+    const plans=this.#plan(node,n,this.#predicate(template,state));
+    if(!Array.isArray(causes)||causes.some(c=>!Number.isSafeInteger(c)||c<1||c>this.#events.length))throw new Error("Unknown causal event");
+    if(!effect||!["transition","transfer","activity"].includes(effect.kind))throw new Error("Invalid opportunity effect");
+    if(effect.kind==="transition"){this.#checkState(template,name(effect.to,"target state"));if(effect.to===state)throw new Error("Empty transition")}
+    if(effect.kind==="transfer"){const target=this.#node(effect.to);if(target===node||target.children.length)throw new Error("Invalid transfer destination")}
+    if(!Array.isArray(costs))throw new Error("Invalid costs");
+    const combined=new Map();
+    for(const c of costs){
+      const stock=this.resource(c.region,c.id),amount=quantity(c.amount);
+      if(!stock||stock.unit!==c.unit||!amount)throw new Error("Invalid resource debit");
+      const key=JSON.stringify([c.region,c.id]);
+      if(!combined.has(key))combined.set(key,{...stock,debit:0n});
+      combined.get(key).debit+=amount;
+    }
+    const changes=[...combined.values()].map(s=>{
+      if(s.amount<s.debit)throw new Error("Insufficient resources");
+      return {region:s.region,id:s.id,unit:s.unit,before:s.amount,after:s.amount-s.debit,debit:s.debit};
+    });
+    if(effect.kind==="activity"&&!changes.length)throw new Error("Activity requires a committed effect");
+    const detail=structuredCopy({id:opportunityId,causes:[...new Set(causes)],evidence,resources:changes});
+    let event;
+    if(effect.kind==="transition")event=this.transition({region,template,from:state,to:effect.to,count:n,reason,opportunity:detail});
+    else if(effect.kind==="transfer")event=this.transfer({from:region,to:effect.to,template,state,count:n,reason,opportunity:detail});
+    else event=this.#record("activity",reason,{region,template,state,count:n,ranges:plans[0].selected,opportunity:detail});
+    for(const c of changes)this.#resources.get(c.region).get(c.id).amount=c.after;
+    return event;
   }
 
   // Groups reference identity ranges; they never own or duplicate population.
@@ -174,7 +230,7 @@ class MacroWorld {
       if(last&&last.end>r.start)throw new Error("Overlapping group membership");
       if(last&&last.end===r.start)last.end=r.end;else ranges.push({...r});
     }
-    this.#groups.set(id,{id,kind,ranges});
+    this.#groups.set(id,{id,kind,ranges});this.#revision++;
     return this.group(id);
   }
   group(id){
