@@ -1,4 +1,4 @@
-# Historical / Live Simulator — H2.3
+# Historical / Live Simulator — H2.4
 
 An independent, headless simulation engine. Central Valley and Project Zomboid are its first consumers, not its dependencies. This workstream is independent of the terrain/elevation branch of development.
 
@@ -224,7 +224,7 @@ The force registry establishes pressures. An opportunity defines a possible resp
 - Default selection requires nonnegative improvement in every evaluated channel and positive total improvement. Explicit positive channel weights permit tradeoffs; a changed channel without a specified weight is blocked. Optional maximum per-force pressures are hard bounds. This is a reference policy over channel totals, not a universal utility model or per-force Pareto guarantee. Ranking uses per-member projected pressure relief, then stable opportunity/destination tie-breaks; not aggregate welfare.
 - `preview` is read-only for trusted pure providers. `resolve` reevaluates offers, selects an eligible one and commits at the observed world revision. A revision check detects reentrant world mutation, but does not undo a misbehaving provider's independent writes.
 - The world owns stocks, validates all debits and participant availability before applying one transition, transfer or resource-consuming activity, and records exact affected identity ranges, costs, evidence and causal references in the same macro event. No successful resolution means no event/debit. Cohort membership and overall identity accounting are retained.
-- Projected force measurements are not committed facts. The event's evidence captures the projection and its basis, whereas actual population changes and stock debits are authoritative effects. A resource-only activity does not itself persist a hydration/energy variable; a domain provider must account for actual consumption and prior participant ranges before subsequent offers. Do not interpret a favorable forecast as a fulfilled requirement.
+- Projected force measurements are not committed facts. The event's evidence captures the projection and its basis, whereas actual population changes and stock debits are authoritative effects. H2.4 adds explicit committed reserve restoration when an activity declares it. A resource-only activity without an explicit H2.4 restoration effect does not itself persist a hydration/energy variable; a domain provider must account for actual consumption and prior participant ranges before subsequent offers. Do not interpret a favorable forecast as a fulfilled requirement.
 
 Reference definitions: consuming accessible water and relocation along an available route. Tests also define a coarse state transition paid for by a resource stock. They are intentionally simple domain fixtures, not a biological simulation.
 
@@ -240,12 +240,60 @@ H2.3 is single-writer, synchronous and in-memory; the provider is a trusted appl
 
 H3 should establish unified identity and state ownership, a generic sparse activation queue, reversible refinement and committed resource/requirement state with history and domain-defined effects. H4 should use those facilities for autonomous opportunity discovery, causally grounded interactions and multi-effect events.
 
+## H2.4 — Lifecycle constraints and persistent requirements
+
+A force explains a pressure; a lifecycle constraint explains what happens when the underlying requirement cannot be satisfied. Involuntary transitions do not require opportunity selection, positive utility, or conscious motivation. Templates can declare a lifecycle graph and requirements. The generic world validates transition edges by source state, destination state, and channel: external, opportunity, or exhaustion. Templates without a lifecycle schema retain the earlier permissive transition behavior for compatibility.
+
+A requirement defines active states, capacity, starting reserve, depletion per simulation tick, exhaustion state, force ID, metric, deterministic tie priority, and an optional resource-to-reserve conversion. All arithmetic uses exact BigInt quanta. For example (fictional calibration only):
+
+```js
+const human = {
+  id: "human",
+  tags: ["requires:energy", "can:consume-food"],
+  states: ["living", "dead"],
+  lifecycle: {
+    transitions: [
+      { from: "living", to: "dead", via: "exhaustion" }
+    ],
+    requirements: [{
+      id: "energy",
+      forceId: "viability.energy",
+      metric: "energyBalance",
+      states: ["living"],
+      capacity: 10n,
+      drain: 2n,
+      onExhaustion: "dead",
+      resource: { id: "food", unit: "quantum", perReserve: 2n }
+    }]
+  }
+};
+```
+
+- Reserve balances belong to authoritative identity ranges, not an external forecast. Transfers and container subdivision preserve them; adjacent ranges coalesce only when all balances and other cohort properties match. Changing state preserves balances of requirements shared by both states and initializes newly activated requirements.
+- `advanceLifecycle(target)` advances one global monotonic integer clock. It jumps to the next exhaustion deadline or requested target, applies elapsed depletion, resolves mandatory exhaustion transitions and records actual simulation tick, affected ranges, prior state, destination state, exhausted requirement/force IDs and other simultaneous exhaustion conditions. Lower priority number wins a simultaneous primary cause; ties use requirement ID order. All simultaneously exhausted requirements remain in the event evidence.
+- Resource-backed opportunities may declare `effect: { kind: "activity", restore: { requirement: "energy", amount: 4n } }`. A restoration of four reserve quanta in the example requires eight food quanta per participant. The commit verifies exact conversion, availability, headroom, eligible identity ranges, and world revision; it debits resources and updates those same participants in one synchronous operation.
+- Opportunity selection uses a homogeneous reserve cohort, not an average of incompatible populations. It can select a smaller batch than the requested count. The current deterministic selection chooses the first compatible range signature; future policies must handle fairness, urgency and realistic selection.
+- `ForceRegistry.evaluateWorld` differentiates reserve signatures. Registered force metrics can use committed reserve/capacity ratios (rounded down to six decimal places) rather than caller-supplied values. Opportunity comparison uses actual current reserve ratios and projected ratios for the explicit reserve restoration. A relocation does not magically replenish a reserve. Context providers remain responsible for non-reserve measurements and applicable phase tags.
+
+### Demonstration
+
+In a synthetic fixture of ten humans with ten energy quanta each and depletion of two quanta per tick, three humans consume eight food quanta each at tick two, replenishing four energy quanta per participant. The remaining seven exhaust their energy at tick five; the replenished three exhaust at tick seven if no further food is acquired. A plant cohort can simultaneously have a different requirement, drain rate and exhaustion deadline. These are deliberately artificial test quantities, not physiological survival times.
+
+Run:
+```sh
+node historical-simulator/lifecycle.test.mjs
+```
+
+### Limitations and next integration
+
+The lifecycle model is a first-pass deterministic constraint system, not a calibrated biology or universal lifecycle ontology. Depletion is constant during active states; no variable rates, environmental exposure integration, reproduction, age progression (except a configurable non-replenishable reserve as a proxy), multi-stage physiological damage, recovery during time advance, resource regeneration, or probabilistic tolerance distributions yet. A requirement's force ID is an explanatory reference; the world does not require that a separate force registry has been loaded. The exhaustion record preserves causal evidence but does not automatically link all prior contributing events by ID. The clock is currently a full range scan at each deadline, not the eventual sparse activation scheduler; it does not autonomously discover or execute opportunities between deadlines. A caller must interleave opportunities with clock advancement. All state is in memory. Current units and rates are scenario-defined. No fixed biological times are implied.
+
 ## Next delivery gates
 
 | Gate | Acceptance |
 | --- | --- |
 | H1 | Deterministic ordering, bounded progression, identity conservation, event causality references, regional queries, exclusive host ownership, regression tests |
-| H2 | Planetary root and nested container cohorts, mixed-template populations and groups, shared forces and explicit opportunity resolution, stable identity ranges, conservation, deterministic local synthesis; benchmark dense local storage independently of aggregate population scale |
+| H2 | Planetary root and nested container cohorts, mixed-template populations and groups, shared forces, explicit opportunity resolution and lifecycle constraints, stable identity ranges, conservation, deterministic local synthesis; benchmark dense local storage independently of aggregate population scale |
 | H3 | Unified template-neutral macro/local identity and state ownership, container and group lifecycles, spatial partitions, cascading regional effects, sparse activations and encounter batches, reversible refinement, cross-region dependencies and geographic adapters |
 | H4 | Typed event rules and effects, force/opportunity resolution with causal evidence, resource accounting, hooks, constrained historical elaboration, independently discoverable residue |
 | H5 | Configurable Knox scenario and non-apocalyptic control; infection, mortality, reanimation, evacuation and convergence constraints |
