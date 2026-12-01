@@ -1,10 +1,12 @@
+import { lifecycleSchema, lifecycleAllows, lifecycleReserves, lifecycleEqual, lifecycleDrain, lifecycleDeadline, lifecycleExhausted, lifecycleMeasurements } from "./lifecycle.mjs";
+
 // H2 macro-first identity ranges; counts are BigInt, end exclusive.
 
 function quantity(v,label="quantity"){if(typeof v==="number"&&!Number.isSafeInteger(v))throw new RangeError(`Unsafe ${label}`);if(typeof v!=="bigint"&&typeof v!=="number"&&!(typeof v==="string"&&/^\d+$/.test(v)))throw new TypeError(`Invalid ${label}`);const n=BigInt(v);if(n<0n)throw new RangeError(`Negative ${label}`);return n}
 
 function name(v,label="name"){if(typeof v!=="string"||!v.trim())throw new TypeError(`Invalid ${label}`);return v}
 
-function normalize(runs){const result=[];for(const r of runs.sort((a,b)=>a.start<b.start?-1:a.start>b.start?1:0)){const last=result.at(-1);if(last&&last.end>r.start)throw new Error("Overlapping entity ranges");if(last&&last.end===r.start&&last.state===r.state&&last.template===r.template)last.end=r.end;else result.push({...r})}return result}
+function normalize(runs){const result=[];for(const r of runs.sort((a,b)=>a.start<b.start?-1:a.start>b.start?1:0)){const last=result.at(-1);if(last&&last.end>r.start)throw new Error("Overlapping entity ranges");if(last&&last.end===r.start&&last.state===r.state&&last.template===r.template&&lifecycleEqual(last.reserves,r.reserves))last.end=r.end;else result.push({...r})}return result}
 
 function take(runs,count,predicate=()=>true){const selected=[],rest=[];let remaining=count;for(const r of runs){if(remaining>0n&&predicate(r)){const len=r.end-r.start,n=remaining<len?remaining:len;selected.push({...r,end:r.start+n});if(n<len)rest.push({...r,start:r.start+n});remaining-=n}else rest.push({...r})}return {selected,rest,remaining}}
 
@@ -13,7 +15,7 @@ function structuredCopy(v){if(Array.isArray(v))return v.map(structuredCopy);if(v
 
 class MacroWorld {
   #id; #root; #nodes=new Map(); #events=[]; #total=0n;
-  #templates=new Map(); #groups=new Map(); #resources=new Map(); #revision=0;
+  #templates=new Map(); #groups=new Map(); #resources=new Map(); #revision=0; #time=0n;
 
   constructor({id,root="world",count,initialState="living",templates,populations}){
     this.#id=name(id,"world id"); this.#root=name(root,"root");
@@ -32,7 +34,7 @@ class MacroWorld {
       const tags=t.tags??[];
       if(!Array.isArray(tags)) throw new Error("Invalid template tags");
       const normalizedTags=[...new Set(tags.map(tag=>name(tag,"tag")))].sort();
-      this.#templates.set(key,{id:key,states,tags:normalizedTags});
+      this.#templates.set(key,{id:key,states,tags:normalizedTags,lifecycle:lifecycleSchema(t.lifecycle,states)});
     }
     if(populations===undefined) populations=[{template:"human",count,state:initialState}];
     if(!Array.isArray(populations)) throw new Error("Invalid populations");
@@ -40,7 +42,7 @@ class MacroWorld {
     for(const p of populations){
       const template=name(p.template,"template"),state=name(p.state,"state"),n=quantity(p.count);
       this.#checkState(template,state);
-      if(n) runs.push({start:this.#total,end:this.#total+n,template,state});
+      if(n){const life=this.#templates.get(template).lifecycle; runs.push({start:this.#total,end:this.#total+n,template,state,...(life?{reserves:lifecycleReserves(life,state)}:{})});}
       this.#total+=n;
     }
     this.#nodes.set(root,{id:root,kind:"world",parent:null,children:[],runs:normalize(runs)});
@@ -49,7 +51,8 @@ class MacroWorld {
   get id(){return this.#id}
   get total(){return this.#total}
   get revision(){return this.#revision}
-  templates(){return [...this.#templates.values()].map(t=>({id:t.id,states:t.states?[...t.states]:null,tags:[...t.tags]}))}
+  get time(){return this.#time}
+  templates(){return [...this.#templates.values()].map(t=>({id:t.id,states:t.states?[...t.states]:null,tags:[...t.tags],lifecycle:structuredCopy(t.lifecycle)}))}
   #checkState(template,state){
     const t=this.#templates.get(template);
     if(!t) throw new Error("Unknown template: "+template);
@@ -124,23 +127,27 @@ class MacroWorld {
     if(remaining)throw new Error("Insufficient matching population");
     return plans;
   }
-  #record(kind,reason,details){const event=structuredCopy({id:this.#events.length+1,kind,reason,...details});this.#events.push(event);this.#revision++;return structuredCopy(event)}
+  #record(kind,reason,details){const event=structuredCopy({id:this.#events.length+1,at:this.#time,kind,reason,...details});this.#events.push(event);this.#revision++;return structuredCopy(event)}
   #predicate(template,state){
     if(template!==undefined&&!this.#templates.has(template))throw new Error("Unknown template");
     return r=>(template===undefined||r.template===template)&&(state===undefined||r.state===state);
   }
-  transition({region,template,from,to,count,reason,opportunity}){
+  transition(args){return this.#transition(args,"external")}
+  canTransition(template,from,to,via="external"){
+    const t=this.#templates.get(template);return !!t&&from!==to&&(!t.states||(t.states.has(from)&&t.states.has(to)))&&lifecycleAllows(t.lifecycle,from,to,via);
+  }
+  #transition({region,template,from,to,count,reason,opportunity},via){
     name(from,"source state");name(to,"target state");name(reason,"reason");
     const n=quantity(count);if(!n||from===to)throw new Error("Empty transition");
     const node=this.#node(region),predicate=this.#predicate(template,from);
     if(template===undefined&&new Set([...this.ranges(region,from)].map(r=>r.template)).size>1)throw new Error("Mixed transition requires template");
     const plans=this.#plan(node,n,predicate),effects=[];
-    for(const p of plans)for(const r of p.selected)this.#checkState(r.template,to);
+    for(const p of plans)for(const r of p.selected){this.#checkState(r.template,to);if(!this.canTransition(r.template,from,to,via))throw new Error("Lifecycle transition forbidden");}
     for(const p of plans){
-      p.leaf.runs=normalize([...p.rest,...p.selected.map(r=>({...r,state:to}))]);
+      p.leaf.runs=normalize([...p.rest,...p.selected.map(r=>this.#changedState(r,to))]);
       effects.push({region:p.leaf.id,ranges:p.selected.map(r=>({...r}))});
     }
-    return this.#record("transition",reason,{region,template:template??null,from,to,count:n,effects,...(opportunity?{opportunity}: {})});
+    return this.#record("transition",reason,{region,template:template??null,from,to,count:n,effects,via,...(opportunity?{opportunity}: {})});
   }
   transfer({from,to,template,state,count,reason,opportunity}){
     name(state,"state");name(reason,"reason");
@@ -154,14 +161,80 @@ class MacroWorld {
   locate(ordinal){
     const id=quantity(ordinal,"entity ordinal");
     if(id>=this.#total)throw new RangeError("Unknown entity");
-    for(const r of this.ranges())if(id>=r.start&&id<r.end)return {world:this.#id,ordinal:id,region:r.region,template:r.template,state:r.state};
+    for(const r of this.ranges())if(id>=r.start&&id<r.end)return {world:this.#id,ordinal:id,region:r.region,template:r.template,state:r.state,...(r.reserves?{reserves:{...r.reserves}}:{})};
     throw new Error("Entity conservation failure");
   }
   *ranges(region=this.#root,state,template){
     const predicate=this.#predicate(template,state);
-    for(const l of this.#leaves(this.#node(region)))for(const r of l.runs)if(predicate(r))yield {region:l.id,...r};
+    for(const l of this.#leaves(this.#node(region)))for(const r of l.runs)if(predicate(r))yield {region:l.id,...structuredCopy(r)};
   }
 
+
+
+  #changedState(r,to){
+    const life=this.#templates.get(r.template).lifecycle;
+    return {...r,state:to,...(life?{reserves:lifecycleReserves(life,to,r.reserves)}:{})};
+  }
+  #applySelectedTransition(plans,{region,template,from,to,count,reason,opportunity}){
+    const effects=[];
+    for(const p of plans){p.leaf.runs=normalize([...p.rest,...p.selected.map(r=>this.#changedState(r,to))]);effects.push({region:p.leaf.id,ranges:p.selected});}
+    return this.#record("transition",reason,{region,template,from,to,count,via:"opportunity",effects,opportunity});
+  }
+  #requirement(template,state,id){
+    const req=this.#templates.get(template)?.lifecycle?.requirements.find(r=>r.id===id&&r.states.includes(state));
+    if(!req)throw new Error("Inactive or unknown requirement");
+    return req;
+  }
+  reserveMeasurements(template,state,reserves){return lifecycleMeasurements(this.#templates.get(template)?.lifecycle,state,reserves??{})}
+  opportunityBatch({region,template,state,maxCount,effect}){
+    const node=this.#node(region),max=quantity(maxCount);
+    if(node.children.length)throw new Error("Opportunity requires a leaf");
+    let req=null,amount=0n;
+    if(effect?.restore){req=this.#requirement(template,state,effect.restore.requirement);amount=quantity(effect.restore.amount);if(!amount||!req.resource)throw new Error("Invalid restoration")}
+    let signature=null,count=0n;
+    for(const r of node.runs){
+      if(r.template!==template||r.state!==state)continue;
+      if(req&&r.reserves[req.id]+amount>req.capacity)continue;
+      if(signature===null)signature={...r.reserves};
+      if(!lifecycleEqual(signature,r.reserves))continue;
+      count+=r.end-r.start;if(count>=max){count=max;break}
+    }
+    const reserves=signature??{},after={...reserves};
+    if(req&&count)after[req.id]+=amount;
+    return {count,reserves,current:count?this.reserveMeasurements(template,state,reserves):{},after:count?this.reserveMeasurements(template,state,after):{}};
+  }
+  advanceLifecycle(target){
+    target=quantity(target,"target time");
+    if(target<this.#time)throw new Error("Cannot reverse lifecycle time");
+    const cursor=this.#events.length;
+    while(this.#time<target){
+      let step=target-this.#time;
+      for(const leaf of this.#leaves(this.#node(this.#root)))for(const r of leaf.runs){
+        const next=lifecycleDeadline(this.#templates.get(r.template).lifecycle,r.state,r.reserves);
+        if(next!==null&&next<step)step=next;
+      }
+      if(step===0n)throw new Error("Unresolved lifecycle exhaustion");
+      for(const leaf of this.#leaves(this.#node(this.#root))){
+        leaf.runs=leaf.runs.map(r=>r.reserves?{...r,reserves:lifecycleDrain(this.#templates.get(r.template).lifecycle,r.state,r.reserves,step)}:r);
+      }
+      this.#time+=step;this.#revision++;
+      for(const leaf of this.#leaves(this.#node(this.#root))){
+        const next=[];
+        for(const original of leaf.runs){
+          let r=original;
+          const life=this.#templates.get(r.template).lifecycle;
+          let req;
+          while((req=lifecycleExhausted(life,r.state,r.reserves))){
+            const before=r;r=this.#changedState(r,req.onExhaustion);
+            this.#record("transition","Requirement exhausted: "+req.id,{region:leaf.id,template:before.template,from:before.state,to:r.state,count:before.end-before.start,via:"exhaustion",effects:[{region:leaf.id,ranges:[before]}],lifecycle:{requirement:req.id,forceId:req.forceId,metric:req.metric,reserve:0n,drain:req.drain}});
+          }
+          next.push(r);
+        }
+        leaf.runs=normalize(next);
+      }
+    }
+    return {time:this.#time,events:this.events(cursor)};
+  }
 
   // Stock quantities are integer quanta in a declared unit. Initialization only.
   defineResource({region,id,unit,amount}){
@@ -187,10 +260,13 @@ class MacroWorld {
     const node=this.#node(region),n=quantity(count);
     if(node.children.length||!n)throw new Error("Opportunity requires positive leaf cohort");
     this.#checkState(template,state);
-    const plans=this.#plan(node,n,this.#predicate(template,state));
+    const selected=this.opportunityBatch({region,template,state,maxCount:n,effect});
+    if(selected.count!==n)throw new Error("Opportunity participants unavailable or heterogeneous");
+    const plans=this.#plan(node,n,r=>r.template===template&&r.state===state&&lifecycleEqual(r.reserves,selected.reserves));
     if(!Array.isArray(causes)||causes.some(c=>!Number.isSafeInteger(c)||c<1||c>this.#events.length))throw new Error("Unknown causal event");
     if(!effect||!["transition","transfer","activity"].includes(effect.kind))throw new Error("Invalid opportunity effect");
-    if(effect.kind==="transition"){this.#checkState(template,name(effect.to,"target state"));if(effect.to===state)throw new Error("Empty transition")}
+    if(effect.kind==="transition"){this.#checkState(template,name(effect.to,"target state"));if(!this.canTransition(template,state,effect.to,"opportunity"))throw new Error("Lifecycle transition forbidden")}
+    if(effect.restore&&effect.kind!=="activity")throw new Error("Reserve restoration requires activity");
     if(effect.kind==="transfer"){const target=this.#node(effect.to);if(target===node||target.children.length)throw new Error("Invalid transfer destination")}
     if(!Array.isArray(costs))throw new Error("Invalid costs");
     const combined=new Map();
@@ -206,11 +282,26 @@ class MacroWorld {
       return {region:s.region,id:s.id,unit:s.unit,before:s.amount,after:s.amount-s.debit,debit:s.debit};
     });
     if(effect.kind==="activity"&&!changes.length)throw new Error("Activity requires a committed effect");
-    const detail=structuredCopy({id:opportunityId,causes:[...new Set(causes)],evidence,resources:changes});
+    let restoration=null;
+    if(effect.restore){
+      const req=this.#requirement(template,state,effect.restore.requirement),amount=quantity(effect.restore.amount);
+      if(!amount||!req.resource)throw new Error("Invalid restoration");
+      const paid=changes.find(c=>c.region===region&&c.id===req.resource.id&&c.unit===req.resource.unit);
+      if(!paid||paid.debit!==amount*req.resource.perReserve*n)throw new Error("Restoration requires exact resource conversion");
+      restoration={requirement:req.id,before:selected.reserves[req.id],after:selected.reserves[req.id]+amount,perEntity:amount};
+    }
+    const detail=structuredCopy({id:opportunityId,causes:[...new Set(causes)],evidence,resources:changes,...(restoration?{restoration}:{})});
     let event;
-    if(effect.kind==="transition")event=this.transition({region,template,from:state,to:effect.to,count:n,reason,opportunity:detail});
-    else if(effect.kind==="transfer")event=this.transfer({from:region,to:effect.to,template,state,count:n,reason,opportunity:detail});
-    else event=this.#record("activity",reason,{region,template,state,count:n,ranges:plans[0].selected,opportunity:detail});
+    if(effect.kind==="transition")event=this.#applySelectedTransition(plans,{region,template,from:state,to:effect.to,count:n,reason,opportunity:detail});
+    else if(effect.kind==="transfer"){
+      const target=this.#node(effect.to),p=plans[0];target.runs=normalize([...target.runs,...p.selected]);p.leaf.runs=p.rest;
+      event=this.#record("transfer",reason,{from:region,to:effect.to,template,state,count:n,ranges:p.selected,opportunity:detail});
+    }
+    else {
+      const p=plans[0];
+      if(restoration)p.leaf.runs=normalize([...p.rest,...p.selected.map(r=>({...r,reserves:{...r.reserves,[restoration.requirement]:restoration.after}}))]);
+      event=this.#record("activity",reason,{region,template,state,count:n,ranges:p.selected,opportunity:detail});
+    }
     for(const c of changes)this.#resources.get(c.region).get(c.id).amount=c.after;
     return event;
   }
