@@ -15,7 +15,7 @@ function structuredCopy(v){if(Array.isArray(v))return v.map(structuredCopy);if(v
 
 class MacroWorld {
   #id; #root; #nodes=new Map(); #events=[]; #total=0n;
-  #templates=new Map(); #groups=new Map(); #resources=new Map(); #revision=0; #time=0n;
+  #templates=new Map(); #groups=new Map(); #resources=new Map(); #revision=0; #effectRevision=0; #time=0n;
 
   constructor({id,root="world",count,initialState="living",templates,populations}){
     this.#id=name(id,"world id"); this.#root=name(root,"root");
@@ -53,6 +53,7 @@ class MacroWorld {
   get revision(){return this.#revision}
   get time(){return this.#time}
   get eventCount(){return this.#events.length}
+  get effectRevision(){return this.#effectRevision}
   templates(){return [...this.#templates.values()].map(t=>({id:t.id,states:t.states?[...t.states]:null,tags:[...t.tags],lifecycle:structuredCopy(t.lifecycle)}))}
   #checkState(template,state){
     const t=this.#templates.get(template);
@@ -114,7 +115,7 @@ class MacroWorld {
       prepared.push({id:c.id,kind:c.kind,parent:region,children:[],runs:normalize(selected)});
     }
     node.children=prepared.map(c=>c.id);node.runs=[];for(const c of prepared)this.#nodes.set(c.id,c);
-    this.#revision++;
+    this.#revision++;this.#effectRevision++;
     return this.summary(region);
   }
   #plan(node,count,predicate){
@@ -128,7 +129,7 @@ class MacroWorld {
     if(remaining)throw new Error("Insufficient matching population");
     return plans;
   }
-  #record(kind,reason,details){const event=structuredCopy({id:this.#events.length+1,at:this.#time,kind,reason,...details});this.#events.push(event);this.#revision++;return structuredCopy(event)}
+  #record(kind,reason,details){const event=structuredCopy({id:this.#events.length+1,at:this.#time,kind,reason,...details});this.#events.push(event);this.#revision++;this.#effectRevision++;return structuredCopy(event)}
   #predicate(template,state){
     if(template!==undefined&&!this.#templates.has(template))throw new Error("Unknown template");
     return r=>(template===undefined||r.template===template)&&(state===undefined||r.state===state);
@@ -253,7 +254,7 @@ class MacroWorld {
     let stocks=this.#resources.get(region);
     if(!stocks){stocks=new Map();this.#resources.set(region,stocks)}
     if(stocks.has(id))throw new Error("Duplicate resource stock");
-    stocks.set(id,{unit,amount:n});this.#revision++;
+    stocks.set(id,{unit,amount:n});this.#revision++;this.#effectRevision++;
     return this.resource(region,id);
   }
   resource(region,id){
@@ -330,7 +331,7 @@ class MacroWorld {
       if(last&&last.end>r.start)throw new Error("Overlapping group membership");
       if(last&&last.end===r.start)last.end=r.end;else ranges.push({...r});
     }
-    this.#groups.set(id,{id,kind,ranges});this.#revision++;
+    this.#groups.set(id,{id,kind,ranges});this.#revision++;this.#effectRevision++;
     return this.group(id);
   }
   group(id){
