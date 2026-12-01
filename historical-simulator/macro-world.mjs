@@ -34,7 +34,9 @@ class MacroWorld {
       const tags=t.tags??[];
       if(!Array.isArray(tags)) throw new Error("Invalid template tags");
       const normalizedTags=[...new Set(tags.map(tag=>name(tag,"tag")))].sort();
-      this.#templates.set(key,{id:key,states,tags:normalizedTags,lifecycle:lifecycleSchema(t.lifecycle,states)});
+      const creationStates=t.creationStates??[];
+      if(!Array.isArray(creationStates)||creationStates.some(s=>typeof s!=="string"||!s.trim()||(states&&!states.has(s))))throw new Error("Invalid creation states");
+      this.#templates.set(key,{id:key,states,tags:normalizedTags,creationStates:[...new Set(creationStates)],lifecycle:lifecycleSchema(t.lifecycle,states)});
     }
     if(populations===undefined) populations=[{template:"human",count,state:initialState}];
     if(!Array.isArray(populations)) throw new Error("Invalid populations");
@@ -54,7 +56,7 @@ class MacroWorld {
   get time(){return this.#time}
   get eventCount(){return this.#events.length}
   get effectRevision(){return this.#effectRevision}
-  templates(){return [...this.#templates.values()].map(t=>({id:t.id,states:t.states?[...t.states]:null,tags:[...t.tags],lifecycle:structuredCopy(t.lifecycle)}))}
+  templates(){return [...this.#templates.values()].map(t=>({id:t.id,states:t.states?[...t.states]:null,tags:[...t.tags],creationStates:[...t.creationStates],lifecycle:structuredCopy(t.lifecycle)}))}
   #checkState(template,state){
     const t=this.#templates.get(template);
     if(!t) throw new Error("Unknown template: "+template);
@@ -65,6 +67,7 @@ class MacroWorld {
     const stack=[node];
     while(stack.length){const n=stack.pop();if(!n.children.length)yield n;else for(let i=n.children.length-1;i>=0;i--)stack.push(this.#node(n.children[i]))}
   }
+  leafIds(region=this.#root){return [...this.#leaves(this.#node(region))].map(n=>n.id)}
   #size(node){let n=0n;for(const leaf of this.#leaves(node))for(const r of leaf.runs)n+=r.end-r.start;return n}
   #summarize(runs){
     const counts=new Map(),types=new Map();let total=0n,segments=0;
@@ -325,6 +328,63 @@ class MacroWorld {
     if(changes.every(s=>s.before===s.after))throw new Error("Empty resource flow");
     const event=this.#record("resource-flow",reason,{flowId,flowKind:kind,resources:changes,boundary:boundary??null,requirements:checks,participants,causes:[...links].sort((a,b)=>a-b),evidence});
     for(const change of changes){const stock=this.#resources.get(change.region).get(change.id);stock.amount=change.after;stock.lastEvent=event.id;}
+    return event;
+  }
+
+  // A co-located multi-party occurrence. Each role gets a disjoint identity
+  // selection from the pre-event state, and all effects are prepared first.
+  commitInteraction({expectedRevision,region,interactionId,batches,roles,creation=[],costs=[],requirements=[],reason,causes=[],evidence}){
+    if(expectedRevision!==this.#revision)throw new Error("Stale interaction");
+    name(interactionId,"interaction id");name(reason,"reason");const n=quantity(batches);
+    const node=this.#node(region);
+    if(!n||node.children.length||!Array.isArray(roles)||!roles.length||!Array.isArray(creation)||!Array.isArray(costs)||!Array.isArray(requirements))throw new Error("Invalid interaction");
+    const links=new Set(this.#validateCauses(causes)),checks=[];
+    for(const req of requirements){
+      const c=this.condition(req.region,req.id);
+      if(!c||typeof req.value!=="boolean"||c.value!==req.value)throw new Error("Unsatisfied interaction condition");
+      if(c.lastEvent!==null)links.add(c.lastEvent);checks.push(c);
+    }
+    let rest=node.runs;const participants=[],effects=[],ids=new Set();
+    for(const role of roles){
+      const id=name(role.id,"role id"),count=quantity(role.count);
+      if(!count||ids.has(id))throw new Error("Invalid or duplicate role");
+      ids.add(id);this.#checkState(role.template,role.state);
+      if(role.to!==undefined&&!this.canTransition(role.template,role.state,role.to,"interaction"))throw new Error("Interaction transition forbidden");
+      const part=take(rest,count,this.#predicate(role.template,role.state));
+      if(part.remaining)throw new Error("Insufficient distinct participants");
+      rest=part.rest;
+      participants.push({id,template:role.template,state:role.state,count,ranges:part.selected});
+      const changed=role.to===undefined?part.selected:part.selected.map(r=>this.#changedState(r,role.to));
+      if(role.to!==undefined)effects.push({role:id,from:role.state,to:role.to,ranges:part.selected,count});
+      // Do not expose selected identities to any subsequent role.
+      participants.at(-1).result=changed;
+    }
+    const created=[];let total=this.#total;
+    for(const entry of creation){
+      const template=name(entry.template,"creation template"),state=name(entry.state,"creation state"),count=quantity(entry.count);
+      this.#checkState(template,state);const t=this.#templates.get(template);
+      if(!count||!t.creationStates.includes(state))throw new Error("Creation state not allowed");
+      const r={start:total,end:total+count,template,state,...(t.lifecycle?{reserves:lifecycleReserves(t.lifecycle,state)}:{})};
+      created.push(r);total+=count;
+    }
+    const combined=new Map();
+    for(const cost of costs){
+      const stock=this.resource(cost.region,cost.id),amount=quantity(cost.amount);
+      if(cost.region!==region||!stock||stock.unit!==cost.unit||!amount)throw new Error("Invalid interaction cost");
+      const key=JSON.stringify([cost.region,cost.id]);if(!combined.has(key))combined.set(key,{...stock,debit:0n});
+      combined.get(key).debit+=amount;
+      const last=this.resourceLastEvent(cost.region,cost.id);if(last!==null)links.add(last);
+    }
+    const resources=[...combined.values()].map(s=>{
+      if(s.amount<s.debit)throw new Error("Insufficient interaction stock");
+      return {region:s.region,id:s.id,unit:s.unit,before:s.amount,after:s.amount-s.debit,debit:s.debit};
+    });
+    if(!effects.length&&!created.length&&!resources.length)throw new Error("Interaction has no committed effect");
+    const runs=normalize([...rest,...participants.flatMap(p=>p.result),...created]);
+    const detail=structuredCopy({region,interactionId,batches:n,participants:participants.map(({result,...p})=>p),effects,created,resources,requirements:checks,causes:[...links].sort((a,b)=>a-b),evidence});
+    const event=this.#record("interaction",reason,detail);
+    node.runs=runs;this.#total=total;
+    for(const s of resources){const stock=this.#resources.get(s.region).get(s.id);stock.amount=s.after;stock.lastEvent=event.id;}
     return event;
   }
 
