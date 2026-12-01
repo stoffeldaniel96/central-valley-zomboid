@@ -38,13 +38,14 @@ class ActivationScheduler {
     this.#explicit.set(k,t);this.#dirty=true;return simCopy(t);
   }
   cancel(rule,key){const removed=this.#explicit.delete(JSON.stringify([rule,key]));if(removed)this.#dirty=true;return removed}
+  wake(rule,key){if(!this.#rules.has(rule))throw new Error("Unknown activation rule");const removed=this.#blocked.delete(JSON.stringify([rule,key]));this.#dirty=true;return removed}
   #refresh(){
     const rev=this.#world.revision;
     if(!this.#dirty&&this.#cacheRevision===rev)return;
     const effectRev=this.#world.effectRevision;
     if(this.#effectRevision!==effectRev)this.#blocked.clear();
     const q=new ActivationHeap(),seen=new Set();
-    for(const [k,t] of this.#explicit){q.push(t);seen.add(k)}
+    for(const [k,t] of this.#explicit){if(t.at<this.time)throw new Error("Explicit activation was bypassed by external clock advancement");q.push(t);seen.add(k)}
     for(const rule of this.#rules.values()){
       if(!rule.plan)continue;
       const tasks=rule.plan({world:this.#world,time:this.time})??[];
@@ -85,7 +86,7 @@ class ActivationScheduler {
         const t=this.#queue.pop(),key=this.#key(t),rule=this.#rules.get(t.rule),rev=this.#world.revision;
         const before=this.#world.eventCount;
         if(t.source==="explicit")this.#explicit.delete(key);
-        try{rule.execute({world:this.#world,time:this.time,activation:simCopy(t),schedule:(id,raw)=>this.schedule(id,raw)});}
+        try{rule.execute({world:this.#world,time:this.time,activation:simCopy(t),schedule:(id,raw)=>this.schedule(id,raw),wake:(id,key)=>this.wake(id,key)});}
         catch(e){this.#dirty=true;throw e}
         if(this.#world.revision===rev&&t.source==="planned")this.#blocked.set(key,this.#world.effectRevision);
         commits+=this.#world.eventCount-before;activations++;units++;this.#dirty=true;
