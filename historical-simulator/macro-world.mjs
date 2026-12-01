@@ -15,7 +15,7 @@ function structuredCopy(v){if(Array.isArray(v))return v.map(structuredCopy);if(v
 
 class MacroWorld {
   #id; #root; #nodes=new Map(); #events=[]; #total=0n;
-  #templates=new Map(); #groups=new Map(); #resources=new Map(); #revision=0; #effectRevision=0; #time=0n;
+  #templates=new Map(); #groups=new Map(); #resources=new Map(); #conditions=new Map(); #revision=0; #effectRevision=0; #time=0n;
 
   constructor({id,root="world",count,initialState="living",templates,populations}){
     this.#id=name(id,"world id"); this.#root=name(root,"root");
@@ -254,12 +254,78 @@ class MacroWorld {
     let stocks=this.#resources.get(region);
     if(!stocks){stocks=new Map();this.#resources.set(region,stocks)}
     if(stocks.has(id))throw new Error("Duplicate resource stock");
-    stocks.set(id,{unit,amount:n});this.#revision++;this.#effectRevision++;
+    stocks.set(id,{unit,amount:n,lastEvent:null});this.#revision++;this.#effectRevision++;
     return this.resource(region,id);
   }
   resource(region,id){
     this.#node(region);name(id,"resource id");const s=this.#resources.get(region)?.get(id);
     return s?{region,id,unit:s.unit,amount:s.amount}:null;
+  }
+
+  resourceLastEvent(region,id){this.#node(region);return this.#resources.get(region)?.get(id)?.lastEvent??null}
+  defineCondition({region,id,value}){
+    this.#node(region);name(id,"condition id");
+    if(typeof value!=="boolean"||this.#time!==0n||this.#events.length)throw new Error("Invalid condition initialization");
+    const key=JSON.stringify([region,id]);if(this.#conditions.has(key))throw new Error("Duplicate condition");
+    this.#conditions.set(key,{value,lastEvent:null});this.#revision++;this.#effectRevision++;
+    return this.condition(region,id);
+  }
+  condition(region,id){
+    this.#node(region);name(id,"condition id");
+    const s=this.#conditions.get(JSON.stringify([region,id]));
+    return s?{region,id,...s}:null;
+  }
+  #validateCauses(causes){
+    if(!Array.isArray(causes)||causes.some(c=>!Number.isSafeInteger(c)||c<1||c>this.#events.length))throw new Error("Unknown causal event");
+    return [...new Set(causes)].sort((a,b)=>a-b);
+  }
+  setCondition({region,id,value,reason,causes=[]}){
+    name(reason,"reason");const before=this.condition(region,id);
+    if(!before||typeof value!=="boolean"||before.value===value)throw new Error("Invalid condition change");
+    const links=this.#validateCauses([...causes,...(before.lastEvent===null?[]:[before.lastEvent])]);
+    const event=this.#record("condition",reason,{region,condition:id,before:before.value,after:value,causes:links});
+    this.#conditions.set(JSON.stringify([region,id]),{value,lastEvent:event.id});return event;
+  }
+
+  // One atomic stock transaction. A transfer preserves stock identity and quantity.
+  // Production is a declared domain conversion or an explicit boundary inflow.
+  commitResourceFlow({expectedRevision,flowId,kind,inputs=[],outputs=[],boundary,requirements=[],workers=null,reason,causes=[],evidence}){
+    if(expectedRevision!==this.#revision)throw new Error("Stale resource flow");
+    name(flowId,"flow id");name(reason,"reason");
+    if(!["production","transport"].includes(kind)||!Array.isArray(inputs)||!Array.isArray(outputs)||!outputs.length)throw new Error("Invalid flow");
+    if(kind==="production"&&!inputs.length&&!boundary)throw new Error("Production requires inputs or declared boundary source");
+    if(boundary!==undefined){name(boundary,"boundary source");if(kind!=="production"||inputs.length)throw new Error("Invalid boundary source");}
+    if(kind==="transport"&&(inputs.length!==1||outputs.length!==1||inputs[0].region===outputs[0].region||inputs[0].id!==outputs[0].id||inputs[0].unit!==outputs[0].unit||quantity(inputs[0].amount)!==quantity(outputs[0].amount)))throw new Error("Transport must conserve stock");
+    const refs=this.#validateCauses(causes),links=new Set(refs),checks=[];
+    if(!Array.isArray(requirements))throw new Error("Invalid requirements");
+    for(const req of requirements){
+      const c=this.condition(req.region,req.id);if(!c||typeof req.value!=="boolean"||c.value!==req.value)throw new Error("Unsatisfied flow dependency");
+      if(c.lastEvent!==null)links.add(c.lastEvent);checks.push(c);
+    }
+    let participants=null;
+    if(workers!==null){
+      const n=quantity(workers.count),node=this.#node(workers.region);
+      if(!n||node.children.length)throw new Error("Invalid worker cohort");
+      this.#checkState(workers.template,workers.state);
+      const [plan]=this.#plan(node,n,this.#predicate(workers.template,workers.state));
+      participants={region:workers.region,template:workers.template,state:workers.state,count:n,ranges:plan.selected};
+    }
+    const combined=new Map();
+    for(const [side,entries] of [["debit",inputs],["credit",outputs]])for(const entry of entries){
+      const stock=this.resource(entry.region,entry.id),n=quantity(entry.amount);
+      if(!stock||stock.unit!==entry.unit||!n)throw new Error("Invalid flow stock");
+      const key=JSON.stringify([entry.region,entry.id]);if(!combined.has(key))combined.set(key,{...stock,debit:0n,credit:0n});
+      combined.get(key)[side]+=n;
+      const last=this.resourceLastEvent(entry.region,entry.id);if(last!==null)links.add(last);
+    }
+    const changes=[...combined.values()].map(s=>{
+      if(s.amount<s.debit)throw new Error("Insufficient flow inputs");
+      return {region:s.region,id:s.id,unit:s.unit,before:s.amount,after:s.amount-s.debit+s.credit,debit:s.debit,credit:s.credit};
+    });
+    if(changes.every(s=>s.before===s.after))throw new Error("Empty resource flow");
+    const event=this.#record("resource-flow",reason,{flowId,flowKind:kind,resources:changes,boundary:boundary??null,requirements:checks,participants,causes:[...links].sort((a,b)=>a-b),evidence});
+    for(const change of changes){const stock=this.#resources.get(change.region).get(change.id);stock.amount=change.after;stock.lastEvent=event.id;}
+    return event;
   }
 
   // Synchronous single-writer transaction: one population effect and zero or
@@ -300,7 +366,8 @@ class MacroWorld {
       if(!paid||paid.debit!==amount*req.resource.perReserve*n)throw new Error("Restoration requires exact resource conversion");
       restoration={requirement:req.id,before:selected.reserves[req.id],after:selected.reserves[req.id]+amount,perEntity:amount};
     }
-    const detail=structuredCopy({id:opportunityId,causes:[...new Set(causes)],evidence,resources:changes,...(restoration?{restoration}:{})});
+    const stockCauses=changes.map(c=>this.resourceLastEvent(c.region,c.id)).filter(id=>id!==null);
+    const detail=structuredCopy({id:opportunityId,causes:[...new Set([...causes,...stockCauses])].sort((a,b)=>a-b),evidence,resources:changes,...(restoration?{restoration}:{})});
     let event;
     if(effect.kind==="transition")event=this.#applySelectedTransition(plans,{region,template,from:state,to:effect.to,count:n,reason,opportunity:detail});
     else if(effect.kind==="transfer"){
@@ -312,7 +379,7 @@ class MacroWorld {
       if(restoration)p.leaf.runs=normalize([...p.rest,...p.selected.map(r=>({...r,reserves:{...r.reserves,[restoration.requirement]:restoration.after}}))]);
       event=this.#record("activity",reason,{region,template,state,count:n,ranges:p.selected,opportunity:detail});
     }
-    for(const c of changes)this.#resources.get(c.region).get(c.id).amount=c.after;
+    for(const c of changes){const stock=this.#resources.get(c.region).get(c.id);stock.amount=c.after;stock.lastEvent=event.id;}
     return event;
   }
 
