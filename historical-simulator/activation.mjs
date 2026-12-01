@@ -17,7 +17,7 @@ class ActivationHeap {
 }
 
 class ActivationScheduler {
-  #world; #rules=new Map(); #explicit=new Map(); #queue=new ActivationHeap(); #blocked=new Map(); #cacheRevision=null; #dirty=true; #running=false;
+  #world; #rules=new Map(); #explicit=new Map(); #queue=new ActivationHeap(); #blocked=new Map(); #cacheRevision=null; #effectRevision=null; #dirty=true; #running=false;
   constructor({world}){if(!world||typeof world.nextLifecycleDeadline!=="function")throw new Error("Macro world required");this.#world=world}
   get time(){return this.#world.time}
   register({id,plan,execute}){
@@ -41,7 +41,8 @@ class ActivationScheduler {
   #refresh(){
     const rev=this.#world.revision;
     if(!this.#dirty&&this.#cacheRevision===rev)return;
-    if(this.#cacheRevision!==rev)this.#blocked.clear();
+    const effectRev=this.#world.effectRevision;
+    if(this.#effectRevision!==effectRev)this.#blocked.clear();
     const q=new ActivationHeap(),seen=new Set();
     for(const [k,t] of this.#explicit){q.push(t);seen.add(k)}
     for(const rule of this.#rules.values()){
@@ -52,12 +53,12 @@ class ActivationScheduler {
         const t=this.#task(rule.id,raw,"planned"),k=this.#key(t);
         if(seen.has(k))throw new Error("Duplicate activation key");
         seen.add(k);
-        if(t.at===this.time&&this.#blocked.get(k)===rev)continue;
+        if(this.#blocked.get(k)===effectRev)continue;
         q.push(t);
       }
     }
     if(this.#world.revision!==rev)throw new Error("Planner mutated world");
-    this.#queue=q;this.#cacheRevision=rev;this.#dirty=false;
+    this.#queue=q;this.#cacheRevision=rev;this.#effectRevision=effectRev;this.#dirty=false;
   }
   next(){
     this.#refresh();
@@ -86,7 +87,7 @@ class ActivationScheduler {
         if(t.source==="explicit")this.#explicit.delete(key);
         try{rule.execute({world:this.#world,time:this.time,activation:simCopy(t),schedule:(id,raw)=>this.schedule(id,raw)});}
         catch(e){this.#dirty=true;throw e}
-        if(this.#world.revision===rev&&t.source==="planned")this.#blocked.set(key,rev);
+        if(this.#world.revision===rev&&t.source==="planned")this.#blocked.set(key,this.#world.effectRevision);
         commits+=this.#world.eventCount-before;activations++;units++;this.#dirty=true;
       }
     }finally{this.#running=false}
@@ -119,8 +120,7 @@ function createMaintenanceRule({id="maintenance",region,resolver,registry,contex
           // Other active requirements may expire earlier.
           if(t.lifecycle.requirements.some(q=>q.states.includes(r.state)&&delta>=(r.reserves[q.id]+q.drain-1n)/q.drain))continue;
           const dueReserves=Object.fromEntries(t.lifecycle.requirements.filter(q=>q.states.includes(r.state)).map(q=>[q.id,r.reserves[q.id]-q.drain*delta]));
-          const signature=Object.entries(dueReserves).sort(([a],[b])=>a<b?-1:a>b?1:0).map(([k,v])=>[k,String(v)]);
-          const key=JSON.stringify([r.region,r.template,r.state,d.id,signature]),at=time+delta;
+          const key=JSON.stringify([r.region,r.template,r.state,d.id,String(r.start)]),at=time+delta;
           const prior=tasks.get(key);
           if(!prior||at<prior.at)tasks.set(key,{key,at,priority,payload:{region:r.region,template:r.template,state:r.state,opportunity:d.id,reserveSignature:dueReserves}});
         }
