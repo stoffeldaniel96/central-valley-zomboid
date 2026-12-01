@@ -225,8 +225,8 @@ class MacroWorld {
           const life=this.#templates.get(r.template).lifecycle;
           let req;
           while((req=lifecycleExhausted(life,r.state,r.reserves))){
-            const before=r;r=this.#changedState(r,req.onExhaustion);
-            this.#record("transition","Requirement exhausted: "+req.id,{region:leaf.id,template:before.template,from:before.state,to:r.state,count:before.end-before.start,via:"exhaustion",effects:[{region:leaf.id,ranges:[before]}],lifecycle:{requirement:req.id,forceId:req.forceId,metric:req.metric,reserve:0n,drain:req.drain}});
+            const before=r,exhausted=life.requirements.filter(q=>q.states.includes(before.state)&&before.reserves[q.id]===0n).map(q=>({requirement:q.id,forceId:q.forceId,metric:q.metric}));r=this.#changedState(r,req.onExhaustion);
+            this.#record("transition","Requirement exhausted: "+req.id,{region:leaf.id,template:before.template,from:before.state,to:r.state,count:before.end-before.start,via:"exhaustion",effects:[{region:leaf.id,ranges:[before]}],lifecycle:{requirement:req.id,forceId:req.forceId,metric:req.metric,reserve:0n,drain:req.drain,exhausted}});
           }
           next.push(r);
         }
@@ -239,7 +239,7 @@ class MacroWorld {
   // Stock quantities are integer quanta in a declared unit. Initialization only.
   defineResource({region,id,unit,amount}){
     const node=this.#node(region);
-    if(node.children.length||this.#events.length)throw new Error("Resource setup requires a leaf before history begins");
+    if(node.children.length||this.#events.length||this.#time!==0n)throw new Error("Resource setup requires a leaf before history begins");
     name(id,"resource id");name(unit,"resource unit");const n=quantity(amount);
     let stocks=this.#resources.get(region);
     if(!stocks){stocks=new Map();this.#resources.set(region,stocks)}
