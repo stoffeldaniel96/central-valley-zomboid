@@ -52,6 +52,7 @@ class MacroWorld {
   get total(){return this.#total}
   get revision(){return this.#revision}
   get time(){return this.#time}
+  get eventCount(){return this.#events.length}
   templates(){return [...this.#templates.values()].map(t=>({id:t.id,states:t.states?[...t.states]:null,tags:[...t.tags],lifecycle:structuredCopy(t.lifecycle)}))}
   #checkState(template,state){
     const t=this.#templates.get(template);
@@ -186,14 +187,14 @@ class MacroWorld {
     return req;
   }
   reserveMeasurements(template,state,reserves){return lifecycleMeasurements(this.#templates.get(template)?.lifecycle,state,reserves??{})}
-  opportunityBatch({region,template,state,maxCount,effect}){
+  opportunityBatch({region,template,state,maxCount,effect,reserveSignature}){
     const node=this.#node(region),max=quantity(maxCount);
     if(node.children.length)throw new Error("Opportunity requires a leaf");
     let req=null,amount=0n;
     if(effect?.restore){req=this.#requirement(template,state,effect.restore.requirement);amount=quantity(effect.restore.amount);if(!amount||!req.resource)throw new Error("Invalid restoration")}
     let signature=null,count=0n;
     for(const r of node.runs){
-      if(r.template!==template||r.state!==state)continue;
+      if(r.template!==template||r.state!==state||(reserveSignature!==undefined&&!lifecycleEqual(r.reserves,reserveSignature)))continue;
       if(req&&r.reserves[req.id]+amount>req.capacity)continue;
       if(signature===null)signature={...r.reserves};
       if(!lifecycleEqual(signature,r.reserves))continue;
@@ -262,13 +263,13 @@ class MacroWorld {
 
   // Synchronous single-writer transaction: one population effect and zero or
   // more stock debits. All feasibility checks occur before any mutation.
-  commitOpportunity({expectedRevision,region,template,state,count,effect,costs=[],opportunityId,reason,evidence,causes=[]}){
+  commitOpportunity({expectedRevision,region,template,state,count,effect,reserveSignature,costs=[],opportunityId,reason,evidence,causes=[]}){
     if(expectedRevision!==this.#revision)throw new Error("Stale opportunity");
     name(opportunityId,"opportunity id");name(reason,"reason");
     const node=this.#node(region),n=quantity(count);
     if(node.children.length||!n)throw new Error("Opportunity requires positive leaf cohort");
     this.#checkState(template,state);
-    const selected=this.opportunityBatch({region,template,state,maxCount:n,effect});
+    const selected=this.opportunityBatch({region,template,state,maxCount:n,effect,reserveSignature});
     if(selected.count!==n)throw new Error("Opportunity participants unavailable or heterogeneous");
     const plans=this.#plan(node,n,r=>r.template===template&&r.state===state&&lifecycleEqual(r.reserves,selected.reserves));
     if(!Array.isArray(causes)||causes.some(c=>!Number.isSafeInteger(c)||c<1||c>this.#events.length))throw new Error("Unknown causal event");
