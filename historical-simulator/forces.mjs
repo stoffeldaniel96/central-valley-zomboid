@@ -86,4 +86,4 @@ function registerReferenceForces(registry=new ForceRegistry()){
   for(const d of defs)registry.register(d);return registry;
 }
 
-export { ForceRegistry, registerReferenceForces };
+export { ForceRegistry, registerReferenceForces, selector, matches };
