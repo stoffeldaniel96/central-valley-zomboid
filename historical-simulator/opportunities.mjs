@@ -82,6 +82,7 @@ class OpportunityResolver {
         catch(e){block("invalid lifecycle opportunity: "+e.message)}
       }
       candidate.costs=[...combined.values()].map(c=>({region:c.region,id:c.id,unit:c.unit,amount:c.perEntity*candidate.count}));
+      if(effect.restore&&!candidate.reasons.length){const req=t.lifecycle?.requirements.find(q=>q.id===effect.restore.requirement&&q.states.includes(state));const stock=req?.resource;const paid=stock&&combined.get(JSON.stringify([region,stock.id]));if(!paid||paid.unit!==stock.unit||paid.perEntity!==effect.restore.amount*stock.perReserve)block("invalid reserve conversion");}
       if(!candidate.reasons.length){
         const input={region,template,state,tags:[...t.tags],count:candidate.count,reserves:oppCopy(batch.reserves),opportunity:oppCopy(d),effect:oppCopy(effect),costs:oppCopy(candidate.costs)};
         const context=provider(input)??{};
