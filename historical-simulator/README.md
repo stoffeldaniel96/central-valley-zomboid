@@ -1,4 +1,4 @@
-# Historical / Live Simulator — H1
+# Historical / Live Simulator — H2
 
 An independent, headless simulation engine. Central Valley and Project Zomboid are its first consumers, not its dependencies. This workstream is independent of the terrain/elevation branch of development.
 
@@ -60,13 +60,81 @@ console.log(sim.population("turlock"), sim.events());
 - Biological states and transitions are a minimal illustrative Knox profile, not a final generic domain schema or verified infection model. Destroyed citizens remain indexed for historical accounting; they are never eligible for realization.
 - No real citizen synthesis, scenario causality, movement/encounter simulation, horde dynamics, host adapters, graphics, concurrency or measured statewide performance yet. The prototype does not modify any native Zomboid mechanics.
 
+## H2 — Macro-first world and local population detail
+
+The maximum macro scope is **the entire planet and its population**, represented by the root region of one world. Regions nest and cascade without a prescribed administrative depth: world → continent → country → state/province → municipality → district → local site, or another scenario-defined hierarchy. Multiple playable and non-playable regions belong to the same world. A map boundary is a host realization boundary, not a simulation boundary.
+
+Start at the root and progressively refine only where causal relevance, scenario detail or host activity warrants it. Regional aggregates are authoritative commitments, not an illusion awaiting player discovery. A citizen may have a stable identity without an allocated individual record. Cohorts can split, move, transition and merge contiguous compatible identity ranges; finer history must respect prior aggregate commitments. Regional totals and individual identities must be conserved. A future scheduler must cascade external events and regional effects downward, and propagate aggregate changes upward without double application. Explicit cross-region dependencies (trade, power, transport, migration) are not constrained to the hierarchy.
+
+### Implemented components
+
+- `macro-world.mjs`: an arbitrary-depth regional tree, BigInt population counts and stable world-relative citizen ordinals, represented as half-open ranges. Supports subdivision, aggregate state transitions, cross-leaf transfers, identity lookup, range queries and compact event records. Compatible adjacent ranges coalesce. Counts have no fixed-width limit; practical complexity depends on region/range/event fragmentation, not solely on total population.
+- `population.mjs`: seeded local dense synthesis for citizens, households, work/school establishments and daily routine anchors. Uses typed-array columns and shared household ranges; no per-citizen object allocation at rest. Region-local synthetic demographics and establishment capacities are illustrative, not calibrated census inputs.
+- `kernel.mjs`: H1 individual scheduling/host lease reference, unchanged.
+
+The three prototypes are not yet integrated. H3 must establish a refinement/aggregation contract mapping a macro identity to its local record, a single authoritative state and reconciliation of host leases, including migration across differently detailed regions. Dense local IDs currently depend on configuration ordering and must not be substituted for global ordinals. Macro state labels are generic, not a validated biological transition model. The current macro algorithms select ranges in traversal/ordinal order, not geographically or demographically calibrated sampling; splitting an already affected region preserves range identities but does not infer realistic local distributions. Region definitions are explicit, and no automatic refinement, cross-region event propagation, time scheduler, population births/deaths accounting, durable persistence or reversible geographic aggregation is implemented in the macro layer yet. BigInt data requires explicit encoding at serialization boundaries.
+
+### Example: one planetary world, multiple nested regions
+
+The counts below are deliberately fictional scenario inputs, not population estimates.
+
+```js
+import { MacroWorld } from "./historical-simulator/macro-world.mjs";
+
+const world = new MacroWorld({ id: "earth-scenario", count: 8000000000n });
+world.partition("world", [
+  { id: "north-america", count: 600000000n },
+  { id: "rest-of-world", count: 7400000000n }
+]);
+world.partition("north-america", [
+  { id: "usa", count: 330000000n },
+  { id: "other-north-america", count: 270000000n }
+]);
+world.partition("usa", [
+  { id: "california", count: 40000000n },
+  { id: "other-usa", count: 290000000n }
+]);
+world.partition("california", [
+  { id: "turlock", count: 75000n },
+  { id: "other-california", count: 39925000n }
+]);
+console.log(world.summary("world"), world.summary("turlock"));
+```
+
+Remainder regions preserve coverage until more detailed geography is supplied; these are population partitions, not geographic polygons. Scenarios can refine multiple branches independently.
+
+### Reproduction
+
+```sh
+node historical-simulator/kernel.test.mjs
+node historical-simulator/population.test.mjs
+node historical-simulator/macro-world.test.mjs
+node historical-simulator/population.bench.mjs 100000 100
+node historical-simulator/population.bench.mjs 1000000 100
+node historical-simulator/population.bench.mjs 10000000 500
+node historical-simulator/population.bench.mjs 40000000 1000
+```
+
+### Measured reference results
+
+JavaScript execution environment, December 1, 2026; timings are single runs, not production benchmarks.
+
+| Dense citizens | Regions | Column bytes | Build ms | 100k lookup ms | Batch count | Batch ms |
+|---:|---:|---:|---:|---:|---:|---:|
+| 100,000 | 100 | 660,576 | 88 | 150 | 100,000 | 85 |
+| 1,000,000 | 100 | 6,590,088 | 794 | 209 | 100,000 | 79 |
+| 10,000,000 | 500 | 65,905,268 | 7,334 | 299 | 500,000 | 404 |
+| 40,000,000 | 1,000 | 263,615,408 | 29,610 | 372 | 1,000,000 | 876 |
+
+Column bytes omit establishment objects, runtime overhead, mutable state, events and historical residue. A synthetic macro fixture representing 10^18 citizens used three ranges after a partition and cohort state transition; the regression suite also represents 10^24 identities without dense allocation. Neither result measures live simulation throughput. The dense benchmark is a local-detail stress test, not the world's capacity ceiling.
+
 ## Next delivery gates
 
 | Gate | Acceptance |
 | --- | --- |
 | H1 | Deterministic ordering, bounded progression, identity conservation, event causality references, regional queries, exclusive host ownership, regression tests |
-| H2 | Seeded synthetic households/citizens and establishments, consistent regional assignments and schedules; repeatable population benchmark at 100k, 1M, then ~40M records; measure memory and throughput before committing to a runtime |
-| H3 | Spatial partitions and sparse activation scheduler, local collision/opportunity batches, batch transfer conservation and geographic adapters |
+| H2 | Planetary root and nested region cohorts, stable identity ranges, conservation, deterministic local synthesis; benchmark dense local storage independently of aggregate population scale |
+| H3 | Unified macro/local identity and state ownership, spatial partitions, cascading regional effects, sparse activations and encounter batches, reversible refinement, cross-region dependencies and geographic adapters |
 | H4 | Typed event rules and effects, causal graphs, hooks, constrained historical elaboration, independently discoverable residue |
 | H5 | Configurable Knox scenario and non-apocalyptic control; infection, mortality, reanimation, evacuation and convergence constraints |
 | H6 | Standalone inspector: regional populations, time controls, citizen/event traces and horde flows |
