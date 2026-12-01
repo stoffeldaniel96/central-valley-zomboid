@@ -348,7 +348,7 @@ class MacroWorld {
     for(const role of roles){
       const id=name(role.id,"role id"),count=quantity(role.count);
       if(!count||ids.has(id))throw new Error("Invalid or duplicate role");
-      ids.add(id);this.#checkState(role.template,role.state);
+      ids.add(id);name(role.template,"role template");name(role.state,"role state");this.#checkState(role.template,role.state);
       if(role.to!==undefined&&!this.canTransition(role.template,role.state,role.to,"interaction"))throw new Error("Interaction transition forbidden");
       const part=take(rest,count,this.#predicate(role.template,role.state));
       if(part.remaining)throw new Error("Insufficient distinct participants");
@@ -472,6 +472,13 @@ class MacroWorld {
       }
     }
     return {id:g.id,kind:g.kind,members:g.ranges.map(r=>({...r})),...this.#summarize(intersections)};
+  }
+  // Historical identity lookup is intentionally independent of current cohort merging.
+  entityHistory(ordinal,after=0){
+    const id=quantity(ordinal,"entity ordinal");
+    if(id>=this.#total||!Number.isSafeInteger(after)||after<0)throw new RangeError("Invalid history query");
+    const has=ranges=>(ranges??[]).some(r=>id>=r.start&&id<r.end);
+    return this.#events.slice(after).filter(e=>has(e.ranges)||has(e.created)||(e.effects??[]).some(p=>has(p.ranges))||(Array.isArray(e.participants)?e.participants.some(p=>has(p.ranges)):has(e.participants?.ranges))).map(structuredCopy);
   }
   events(after=0){if(!Number.isSafeInteger(after)||after<0)throw new RangeError("Invalid cursor");return this.#events.slice(after).map(structuredCopy)}
 }
