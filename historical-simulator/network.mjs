@@ -44,7 +44,7 @@ class ResourceNetwork {
   addProduction(def){
     this.#open();const id=netText(def.id,"flow id");if(this.#flows.has(id))throw new Error("Duplicate flow");
     const inputs=this.#recipe(def.inputs??[]),outputs=this.#recipe(def.outputs);
-    if(inputs.some(i=>i.target!==undefined)||!outputs.length||(!inputs.length&&!def.boundary)||(inputs.length&&def.boundary!==undefined))throw new Error("Invalid production recipe");
+    if(inputs.some(i=>i.target!==undefined||outputs.some(o=>netKey(i.region,i.id)===netKey(o.region,o.id)))||!outputs.length||(!inputs.length&&!def.boundary)||(inputs.length&&def.boundary!==undefined))throw new Error("Invalid production recipe");
     const boundary=def.boundary===undefined?undefined:netText(def.boundary,"boundary");
     let workers=null;if(def.workers){const w=def.workers;this.#leaf(w.region);const t=this.#world.templates().find(t=>t.id===w.template);if(!t||(t.states&&!t.states.includes(w.state)))throw new Error("Unknown worker template/state");workers={region:w.region,template:w.template,state:netText(w.state,"worker state"),batchesPerWorker:netInt(w.batchesPerWorker??1,"worker capacity",1n)}}
     const flow={id,kind:"production",inputs,outputs,boundary,workers,requirements:this.#conditions(def.requirements),maxBatches:netInt(def.maxBatches,"batch capacity",1n),...this.#schedule(def)};
@@ -72,6 +72,7 @@ class ResourceNetwork {
     const d={id,target:{region:target.region,id:target.id},sources:requirements,mode};this.#derived.set(id,d);return netCopy(d);
   }
   downstream(region,options){return this.#graph.downstream(region,options)}
+  conditionDownstream(region,id){return this.#conditionGraph.downstream(netKey(region,id)).map(k=>{const [region,id]=JSON.parse(k);return {region,id}})}
   outgoing(region){return this.#graph.outgoing(region)}
   incoming(region){return this.#graph.incoming(region)}
   preview(id){
@@ -99,14 +100,18 @@ class ResourceNetwork {
   }
   install(scheduler,{id="resource-network",conditionPriority=-1000}={}){
     this.#open();netText(id,"rule id");if(!Number.isSafeInteger(conditionPriority))throw new Error("Invalid condition priority");
-    if(scheduler.time!==this.#world.time)throw new Error("Scheduler clock mismatch");
+    if(scheduler.world!==this.#world)throw new Error("Scheduler world mismatch");
+    if([...this.#flows.values()].some(f=>f.priority<=conditionPriority+this.#derived.size))throw new Error("Flow priority must follow derived condition propagation");
+    const depths=new Map();
+    const depth=d=>{if(depths.has(d.id))return depths.get(d.id);const parents=[...this.#derived.values()].filter(p=>d.sources.some(s=>netKey(s.region,s.id)===netKey(p.target.region,p.target.id)));const n=parents.length?1+Math.max(...parents.map(depth)):0;depths.set(d.id,n);return n;};
+    for(const d of this.#derived.values())depth(d);
     const conditionRule=id+".conditions";
     const evaluate=d=>{
       const checks=d.sources.map(s=>({expected:s.value,condition:this.#world.condition(s.region,s.id)}));
       const value=d.mode==="all"?checks.every(c=>c.condition?.value===c.expected):checks.some(c=>c.condition?.value===c.expected);
       return {value,causes:checks.map(c=>c.condition?.lastEvent).filter(v=>v!=null)};
     };
-    scheduler.register({id:conditionRule,plan:({time})=>[...this.#derived.values()].filter(d=>this.#world.condition(d.target.region,d.target.id).value!==evaluate(d).value).map(d=>({key:d.id,at:time,priority:conditionPriority,payload:d.id})),execute:({activation})=>{const d=this.#derived.get(activation.payload),e=evaluate(d);if(this.#world.condition(d.target.region,d.target.id).value!==e.value)this.#world.setCondition({...d.target,value:e.value,causes:e.causes,reason:"Derived dependency: "+d.id})}});
+    scheduler.register({id:conditionRule,plan:({time})=>[...this.#derived.values()].filter(d=>this.#world.condition(d.target.region,d.target.id).value!==evaluate(d).value).map(d=>({key:d.id,at:time,priority:conditionPriority+depths.get(d.id),payload:d.id})),execute:({activation})=>{const d=this.#derived.get(activation.payload),e=evaluate(d);if(this.#world.condition(d.target.region,d.target.id).value!==e.value)this.#world.setCondition({...d.target,value:e.value,causes:e.causes,reason:"Derived dependency: "+d.id})}});
     scheduler.register({id,execute:({activation,time,schedule})=>{const f=this.#flows.get(activation.payload);this.execute(f.id);schedule(id,{key:f.id,at:time+f.period,priority:f.priority,payload:f.id})}});
     for(const f of this.#flows.values())scheduler.schedule(id,{key:f.id,at:f.first,priority:f.priority,payload:f.id});
     this.#installed=true;
