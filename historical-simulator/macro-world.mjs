@@ -203,6 +203,14 @@ class MacroWorld {
     if(req&&count)after[req.id]+=amount;
     return {count,reserves,current:count?this.reserveMeasurements(template,state,reserves):{},after:count?this.reserveMeasurements(template,state,after):{}};
   }
+  nextLifecycleDeadline(){
+    let earliest=null;
+    for(const leaf of this.#leaves(this.#node(this.#root)))for(const r of leaf.runs){
+      const remaining=lifecycleDeadline(this.#templates.get(r.template).lifecycle,r.state,r.reserves);
+      if(remaining!==null&&(earliest===null||this.#time+remaining<earliest))earliest=this.#time+remaining;
+    }
+    return earliest;
+  }
   advanceLifecycle(target){
     target=quantity(target,"target time");
     if(target<this.#time)throw new Error("Cannot reverse lifecycle time");
