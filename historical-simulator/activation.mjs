@@ -20,6 +20,7 @@ class ActivationScheduler {
   #world; #rules=new Map(); #explicit=new Map(); #queue=new ActivationHeap(); #blocked=new Map(); #cacheRevision=null; #effectRevision=null; #dirty=true; #running=false;
   constructor({world}){if(!world||typeof world.nextLifecycleDeadline!=="function")throw new Error("Macro world required");this.#world=world}
   get time(){return this.#world.time}
+  get world(){return this.#world}
   register({id,plan,execute}){
     if(this.#running)throw new Error("Cannot register during advance");
     simId(id);if(this.#rules.has(id)||typeof execute!=="function"||(plan!==undefined&&typeof plan!=="function"))throw new Error("Invalid activation rule");
