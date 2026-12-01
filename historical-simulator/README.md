@@ -1,4 +1,4 @@
-# Historical / Live Simulator — H2.4
+# Historical / Live Simulator — H3A
 
 An independent, headless simulation engine. Central Valley and Project Zomboid are its first consumers, not its dependencies. This workstream is independent of the terrain/elevation branch of development.
 
@@ -286,7 +286,35 @@ node historical-simulator/lifecycle.test.mjs
 
 ### Limitations and next integration
 
-The lifecycle model is a first-pass deterministic constraint system, not a calibrated biology or universal lifecycle ontology. Depletion is constant during active states; no variable rates, environmental exposure integration, reproduction, age progression (except a configurable non-replenishable reserve as a proxy), multi-stage physiological damage, recovery during time advance, resource regeneration, or probabilistic tolerance distributions yet. A requirement's force ID is an explanatory reference; the world does not require that a separate force registry has been loaded. The exhaustion record preserves causal evidence but does not automatically link all prior contributing events by ID. The clock is currently a full range scan at each deadline, not the eventual sparse activation scheduler; it does not autonomously discover or execute opportunities between deadlines. A caller must interleave opportunities with clock advancement. All state is in memory. Current units and rates are scenario-defined. No fixed biological times are implied.
+The lifecycle model is a first-pass deterministic constraint system, not a calibrated biology or universal lifecycle ontology. Depletion is constant during active states; no variable rates, environmental exposure integration, reproduction, age progression (except a configurable non-replenishable reserve as a proxy), multi-stage physiological damage, recovery during time advance, resource regeneration, or probabilistic tolerance distributions yet. A requirement's force ID is an explanatory reference; the world does not require that a separate force registry has been loaded. The exhaustion record preserves causal evidence but does not automatically link all prior contributing events by ID. The clock is currently a full range scan at each deadline, not the eventual sparse activation scheduler; it does not autonomously discover or execute opportunities between deadlines. H3A now provides an activation scheduler to interleave opportunities with clock advancement. All state is in memory. Current units and rates are scenario-defined. No fixed biological times are implied.
+
+## H3A — Autonomous activation scheduler
+
+`activation.mjs` integrates the macro world clock, lifecycle constraints and opportunity resolver. The authoritative world remains the sole owner of entity ranges, reserve state, stocks and committed history. No individual H1 kernel state is duplicated into it.
+
+- An activation rule has an ID, a trusted synchronous execution function and optionally a read-only planner returning absolute due ticks, stable task keys, integer priorities and payloads. It may target arbitrary containers, cohorts, groups, entities, environmental conditions or external signals; the scheduler does not impose a human-specific target model.
+- Explicit tasks may be scheduled, canceled or chained. Planned tasks are rediscovered from world state. The heap orders by absolute tick, then ascending priority, rule ID and key. Mandatory lifecycle exhaustion is resolved before any same-tick activation, regardless of its priority.
+- `advance(target, { budget })` advances the authoritative clock to the next due boundary, executes due work and returns whether the target is fully processed. One work unit is either a clock jump (including all simultaneous mandatory lifecycle effects) or a single activation. The budget is a deterministic work-count bound, **not** a CPU-time or frame-latency guarantee. Do not advance the macro clock independently after scheduling work; overdue explicit tasks are rejected rather than silently executed late.
+- A no-op planned task becomes dormant until an authoritative non-clock world change or an explicit targeted `wake(rule,key)`. Mere passage of time or an arbitrary caller advance boundary does not reattempt a dormant task. Providers must model time-dependent facts via future planned/explicit activations or committed changes rather than relying on repeated polling.
+- A default maintenance planner discovers registered reserve-restoration opportunities for existing template/state cohorts. It checks current stock, computes earliest headroom/optional pressure threshold from committed reserves and depletion rates, rejects deadlines at or after any active requirement's exhaustion, and targets the exact predicted reserve signature at execution. The opportunity resolver revalidates feasibility, selection and exact resource conversion. Same-signature ranges may be processed together. Actual consumption and mortality emerge from ordinary rules, not authored occurrences.
+
+### Run
+
+```sh
+node historical-simulator/activation.test.mjs
+node historical-simulator/activation.demo.mjs
+node historical-simulator/activation.demo.mjs 1
+```
+
+The optional demo argument is a positive work-unit budget per advance call. Both invocations produce identical event history. The demo contains four synthetic humans, three cattle and three plants with finite food and water stocks; the only configured behaviors are lifecycle requirements and discoverable replenishment opportunities. Its output has eight committed occurrences: three consumptions at tick 2, then mortality at ticks 5, 6, 7 and 8. These are deliberately fictional units and an intentionally closed, non-regenerating system, not an estimate of real-world mortality.
+
+Regression coverage includes ordering, same-tick exhaustion precedence, budget zero/one, sliced versus uninterrupted advancement, inaccessible opportunities, explicit wake signals, missed deadlines, exact cohort selection, malformed reserve conversion, state-change reactivation and aggregate lifecycle advancement for 10^24 identities. Tests exercise the source in the available JS execution environment; local Node module execution remains a separate verification step.
+
+### Remaining H3 work
+
+H3A is a reference scheduler, not yet the production incremental scheduler. Planners and lifecycle deadlines still scan existing ranges and the heap is rebuilt when world revision changes. No full-range scan per citizen or per elapsed tick is required, but range fragmentation and simultaneous deadline bursts are not bounded by the work-unit budget. Indexed per-region activation, dirty dependency tracking, regional event cascading, lateral dependency graph, autonomous encounters, resource regeneration and transport, lifecycle births, reversible geographic refinement, dense local identity mapping, durable snapshots, parallel execution and host leases on the macro world remain outstanding. The original H1 scheduler is still a separate reference prototype.
+
+Trusted planner and context callbacks must be pure; revision checks detect but cannot roll back unauthorized independent writes. Activation handlers must use atomic world operations, and an exception after a handler writes is not rolled back. No-op wake signals should be causally grounded. Explicit/planned tasks are mandatory scheduled simulation work; discretionary historical elaboration and wall-time budgets need separate queues and policies so hardware speed does not change committed world history. Tie-breaking is deterministic and can favor earlier lexical keys; fairness and heterogeneous tolerance policies are not calibrated. Resource access in the demo is an explicitly supplied fixture fact, not a geographic or institutional model.
 
 ## Next delivery gates
 
@@ -294,7 +322,7 @@ The lifecycle model is a first-pass deterministic constraint system, not a calib
 | --- | --- |
 | H1 | Deterministic ordering, bounded progression, identity conservation, event causality references, regional queries, exclusive host ownership, regression tests |
 | H2 | Planetary root and nested container cohorts, mixed-template populations and groups, shared forces, explicit opportunity resolution and lifecycle constraints, stable identity ranges, conservation, deterministic local synthesis; benchmark dense local storage independently of aggregate population scale |
-| H3 | Unified template-neutral macro/local identity and state ownership, container and group lifecycles, spatial partitions, cascading regional effects, sparse activations and encounter batches, reversible refinement, cross-region dependencies and geographic adapters |
+| H3A | Implemented: authoritative macro clock, explicit and planned activations, automatic maintenance, deterministic bounded work and end-to-end autonomous history fixture |\n| H3B+ | Unified template-neutral macro/local identity and state ownership, container and group lifecycles, indexed spatial partitions and activation dependencies, cascading regional effects, encounter batches, reversible refinement, cross-region dependencies and geographic adapters |
 | H4 | Typed event rules and effects, force/opportunity resolution with causal evidence, resource accounting, hooks, constrained historical elaboration, independently discoverable residue |
 | H5 | Configurable Knox scenario and non-apocalyptic control; infection, mortality, reanimation, evacuation and convergence constraints |
 | H6 | Standalone inspector: regional populations, time controls, citizen/event traces and horde flows |
