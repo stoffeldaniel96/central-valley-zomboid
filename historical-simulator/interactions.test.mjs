@@ -28,6 +28,8 @@ function runInteractionTests(){
   test(()=>{const n=10n**24n,w=new MacroWorld({id:"scale",templates:[{id:"organism",creationStates:["living"]}],populations:[{template:"organism",state:"living",count:n}]});const r=new InteractionRegistry();r.register({id:"duplicate",roles:[{id:"parent"}],creation:[{template:"organism",state:"living",perBatch:1}],period:1,maxBatches:n});const i=new InteractionEngine({world:w,registry:r});const e=i.execute("duplicate","world").event;eq(e.created[0].end,2n*n);eq(w.total,2n*n);eq(w.summary().segments,1);eq(w.eventCount,1)});
   test(()=>{const w=new MacroWorld({id:"stock",count:2});w.defineResource({region:"world",id:"food",unit:"q",amount:4});const args={expectedRevision:w.revision,region:"world",interactionId:"bad",batches:1,roles:[{id:"a",template:"human",state:"living",count:1,to:"changed"}],costs:[{region:"world",id:"food",unit:"q",amount:3},{region:"world",id:"food",unit:"q",amount:3}],reason:"fixture"};throws(()=>w.commitInteraction(args));eq(w.locate(0).state,"living");eq(w.resource("world","food").amount,4n);eq(w.eventCount,0)});
   test(()=>{const {w,engine}=fixture();const e=engine.execute("contact","a").event;e.participants[0].ranges[0].start=99n;eq(w.events()[0].participants[0].ranges[0].start,0n);const t=w.templates()[0];t.creationStates.push("susceptible");eq(w.templates()[0].creationStates.length,0)});
+
+  test(()=>{const {w,scheduler}=fixture();scheduler.advance(2);const h=w.entityHistory(1n);eq(h.length,2);eq(h[0].participants[1].ranges[0].start,1n);eq(h[1].participants[0].ranges[0].start,0n);eq(w.entityHistory(7n).length,0);eq(w.entityHistory(1n,1).length,1);h[0].participants[1].ranges[0].start=100n;eq(w.entityHistory(1n)[0].participants[1].ranges[0].start,1n)});
   return passed;
 }
 
