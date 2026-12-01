@@ -18,7 +18,7 @@ class MacroWorld {
   constructor({id,root="world",count,initialState="living",templates,populations}){
     this.#id=name(id,"world id"); this.#root=name(root,"root");
     if(populations!==undefined && count!==undefined) throw new Error("Use populations or legacy count, not both");
-    if(templates===undefined && populations===undefined) templates=[{id:"human"}];
+    if(templates===undefined && populations===undefined) templates=[{id:"human",tags:["organism","animal","human"]}];
     if(!Array.isArray(templates)||!templates.length) throw new Error("Templates required");
     for(const t of templates){
       const key=name(t.id,"template id");
@@ -29,7 +29,10 @@ class MacroWorld {
         states=new Set(t.states.map(s=>name(s,"state")));
         if(states.size!==t.states.length) throw new Error("Duplicate template state");
       }
-      this.#templates.set(key,{id:key,states});
+      const tags=t.tags??[];
+      if(!Array.isArray(tags)) throw new Error("Invalid template tags");
+      const normalizedTags=[...new Set(tags.map(tag=>name(tag,"tag")))].sort();
+      this.#templates.set(key,{id:key,states,tags:normalizedTags});
     }
     if(populations===undefined) populations=[{template:"human",count,state:initialState}];
     if(!Array.isArray(populations)) throw new Error("Invalid populations");
@@ -45,7 +48,7 @@ class MacroWorld {
 
   get id(){return this.#id}
   get total(){return this.#total}
-  templates(){return [...this.#templates.values()].map(t=>({id:t.id,states:t.states?[...t.states]:null}))}
+  templates(){return [...this.#templates.values()].map(t=>({id:t.id,states:t.states?[...t.states]:null,tags:[...t.tags]}))}
   #checkState(template,state){
     const t=this.#templates.get(template);
     if(!t) throw new Error("Unknown template: "+template);
