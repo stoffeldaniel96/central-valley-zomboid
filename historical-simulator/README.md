@@ -1,4 +1,4 @@
-# Historical / Live Simulator — H2.2
+# Historical / Live Simulator — H2.3
 
 An independent, headless simulation engine. Central Valley and Project Zomboid are its first consumers, not its dependencies. This workstream is independent of the terrain/elevation branch of development.
 
@@ -214,12 +214,38 @@ Run:
 node historical-simulator/forces.test.mjs
 ```
 
+## H2.3 — Opportunity registry, feasibility and committed effects
+
+The force registry establishes pressures. An opportunity defines a possible response, not an occurrence. Candidate offers are supplied by a domain provider (e.g., an accessible water source or reachable destination); the resolver evaluates only these offers and does not fabricate locations, routes or resource availability.
+
+- `opportunities.mjs` shares the tag selector semantics with the force registry. An opportunity has an ID, classification tags, applicability selector, required feasibility facts, one effect kind and optional per-entity resource costs.
+- The measurement/context provider supplies phase tags, explicit feasibility facts, current and projected measurements, optional evidence reference and existing causal event IDs. Missing facts or force measurements block resolution rather than silently becoming false/zero pressure.
+- An offer is bounded by available population, requested batch size and all resource stocks; duplicate costs against a stock are combined. Amounts are exact BigInt integer quanta with declared units. Stocks belong to owning leaf containers.
+- Default selection requires nonnegative improvement in every evaluated channel and positive total improvement. Explicit positive channel weights permit tradeoffs; a changed channel without a specified weight is blocked. Optional maximum per-force pressures are hard bounds. This is a reference policy over channel totals, not a universal utility model or per-force Pareto guarantee. Ranking uses per-member projected pressure relief, then stable opportunity/destination tie-breaks; not aggregate welfare.
+- `preview` is read-only for trusted pure providers. `resolve` reevaluates offers, selects an eligible one and commits at the observed world revision. A revision check detects reentrant world mutation, but does not undo a misbehaving provider's independent writes.
+- The world owns stocks, validates all debits and participant availability before applying one transition, transfer or resource-consuming activity, and records exact affected identity ranges, costs, evidence and causal references in the same macro event. No successful resolution means no event/debit. Cohort membership and overall identity accounting are retained.
+- Projected force measurements are not committed facts. The event's evidence captures the projection and its basis, whereas actual population changes and stock debits are authoritative effects. A resource-only activity does not itself persist a hydration/energy variable; a domain provider must account for actual consumption and prior participant ranges before subsequent offers. Do not interpret a favorable forecast as a fulfilled requirement.
+
+Reference definitions: consuming accessible water and relocation along an available route. Tests also define a coarse state transition paid for by a resource stock. They are intentionally simple domain fixtures, not a biological simulation.
+
+### Running the new regression suite
+
+```sh
+node historical-simulator/opportunities.test.mjs
+```
+
+### Remaining integration work
+
+H2.3 is single-writer, synchronous and in-memory; the provider is a trusted application callback. No automatic opportunity discovery, time-dependent reserves, stock regeneration/transport, creation of new entities, geographic feasibility solver, multi-effect transaction, actor-level preferences, cohort heterogeneity, or asynchronous reservations yet. Stocks can be initialized only in leaves before history begins; partitioning a stocked leaf is rejected until explicit redistribution exists. An opportunity's participants are chosen from the eligible identity ranges in ordinal order, not through realistic sampling. No autonomous world-clock advancement or cross-region event propagation is implied by resolving a single offer. The H1 scheduler and local synthesis remain separate from the macro kernel.
+
+H3 should establish unified identity and state ownership, a generic sparse activation queue, reversible refinement and committed resource/requirement state with history and domain-defined effects. H4 should use those facilities for autonomous opportunity discovery, causally grounded interactions and multi-effect events.
+
 ## Next delivery gates
 
 | Gate | Acceptance |
 | --- | --- |
 | H1 | Deterministic ordering, bounded progression, identity conservation, event causality references, regional queries, exclusive host ownership, regression tests |
-| H2 | Planetary root and nested container cohorts, mixed-template populations and groups, stable identity ranges, conservation, deterministic local synthesis; benchmark dense local storage independently of aggregate population scale |
+| H2 | Planetary root and nested container cohorts, mixed-template populations and groups, shared forces and explicit opportunity resolution, stable identity ranges, conservation, deterministic local synthesis; benchmark dense local storage independently of aggregate population scale |
 | H3 | Unified template-neutral macro/local identity and state ownership, container and group lifecycles, spatial partitions, cascading regional effects, sparse activations and encounter batches, reversible refinement, cross-region dependencies and geographic adapters |
 | H4 | Typed event rules and effects, force/opportunity resolution with causal evidence, resource accounting, hooks, constrained historical elaboration, independently discoverable residue |
 | H5 | Configurable Knox scenario and non-apocalyptic control; infection, mortality, reanimation, evacuation and convergence constraints |
