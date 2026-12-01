@@ -4,30 +4,188 @@ function quantity(v,label="quantity"){if(typeof v==="number"&&!Number.isSafeInte
 
 function name(v,label="name"){if(typeof v!=="string"||!v.trim())throw new TypeError(`Invalid ${label}`);return v}
 
-function normalize(runs){const result=[];for(const r of runs.sort((a,b)=>a.start<b.start?-1:a.start>b.start?1:0)){const last=result.at(-1);if(last&&last.end>r.start)throw new Error("Overlapping citizen ranges");if(last&&last.end===r.start&&last.state===r.state)last.end=r.end;else result.push({...r})}return result}
+function normalize(runs){const result=[];for(const r of runs.sort((a,b)=>a.start<b.start?-1:a.start>b.start?1:0)){const last=result.at(-1);if(last&&last.end>r.start)throw new Error("Overlapping entity ranges");if(last&&last.end===r.start&&last.state===r.state&&last.template===r.template)last.end=r.end;else result.push({...r})}return result}
 
 function take(runs,count,predicate=()=>true){const selected=[],rest=[];let remaining=count;for(const r of runs){if(remaining>0n&&predicate(r)){const len=r.end-r.start,n=remaining<len?remaining:len;selected.push({...r,end:r.start+n});if(n<len)rest.push({...r,start:r.start+n});remaining-=n}else rest.push({...r})}return {selected,rest,remaining}}
 
 function structuredCopy(v){if(Array.isArray(v))return v.map(structuredCopy);if(v&&typeof v==="object")return Object.fromEntries(Object.entries(v).map(([k,x])=>[k,structuredCopy(x)]));return v}
 
+
 class MacroWorld {
-  #id; #root; #nodes=new Map(); #events=[]; #total;
-  constructor({id,root="world",count,initialState="living"}){
-    this.#id=name(id,"world id");this.#root=name(root,"root");this.#total=quantity(count);name(initialState,"state");this.#nodes.set(root,{id:root,parent:null,children:[],runs:this.#total?[{start:0n,end:this.#total,state:initialState}]:[]});
+  #id; #root; #nodes=new Map(); #events=[]; #total=0n;
+  #templates=new Map(); #groups=new Map();
+
+  constructor({id,root="world",count,initialState="living",templates,populations}){
+    this.#id=name(id,"world id"); this.#root=name(root,"root");
+    if(populations!==undefined && count!==undefined) throw new Error("Use populations or legacy count, not both");
+    if(templates===undefined && populations===undefined) templates=[{id:"human"}];
+    if(!Array.isArray(templates)||!templates.length) throw new Error("Templates required");
+    for(const t of templates){
+      const key=name(t.id,"template id");
+      if(this.#templates.has(key)) throw new Error("Duplicate template");
+      let states=null;
+      if(t.states!==undefined){
+        if(!Array.isArray(t.states)||!t.states.length) throw new Error("Invalid template states");
+        states=new Set(t.states.map(s=>name(s,"state")));
+        if(states.size!==t.states.length) throw new Error("Duplicate template state");
+      }
+      this.#templates.set(key,{id:key,states});
+    }
+    if(populations===undefined) populations=[{template:"human",count,state:initialState}];
+    if(!Array.isArray(populations)) throw new Error("Invalid populations");
+    const runs=[];
+    for(const p of populations){
+      const template=name(p.template,"template"),state=name(p.state,"state"),n=quantity(p.count);
+      this.#checkState(template,state);
+      if(n) runs.push({start:this.#total,end:this.#total+n,template,state});
+      this.#total+=n;
+    }
+    this.#nodes.set(root,{id:root,kind:"world",parent:null,children:[],runs:normalize(runs)});
   }
+
   get id(){return this.#id}
   get total(){return this.#total}
-  #node(id){const r=this.#nodes.get(id);if(!r)throw new Error(`Unknown region: ${id}`);return r}
-  *#leaves(node){if(!node.children.length){yield node;return}for(const id of node.children)yield* this.#leaves(this.#node(id))}
-  #size(node){let count=0n;for(const leaf of this.#leaves(node))for(const r of leaf.runs)count+=r.end-r.start;return count}
-  summary(region=this.#root){const node=this.#node(region),counts=new Map();let total=0n,segments=0,leaves=0;for(const l of this.#leaves(node)){leaves++;for(const r of l.runs){const n=r.end-r.start;total+=n;segments++;counts.set(r.state,(counts.get(r.state)??0n)+n)}}return {id:region,parent:node.parent,children:[...node.children],total,counts:Object.fromEntries(counts),segments,leaves}}
-  partition(region,children){const node=this.#node(region);if(node.children.length||!Array.isArray(children)||children.length<2)throw new Error("Partition requires an unsplit leaf and at least two children");let total=0n;const seen=new Set(),defs=children.map(c=>{const id=name(c.id,"region id");if(this.#nodes.has(id)||seen.has(id))throw new Error("Duplicate region");seen.add(id);const count=quantity(c.count);total+=count;return {id,count}});if(total!==this.#size(node))throw new Error("Partition must conserve population");let rest=node.runs;const prepared=[];for(const c of defs){const part=take(rest,c.count);if(part.remaining)throw new Error("Partition underflow");prepared.push({id:c.id,parent:region,children:[],runs:part.selected});rest=part.rest}node.children=prepared.map(c=>c.id);node.runs=[];for(const c of prepared)this.#nodes.set(c.id,c);return this.summary(region)}
-  #plan(node,count,predicate){let remaining=count;const plans=[];for(const leaf of this.#leaves(node)){if(!remaining)break;const part=take(leaf.runs,remaining,predicate);if(part.selected.length)plans.push({leaf,...part});remaining=part.remaining}if(remaining)throw new Error("Insufficient matching population");return plans}
+  templates(){return [...this.#templates.values()].map(t=>({id:t.id,states:t.states?[...t.states]:null}))}
+  #checkState(template,state){
+    const t=this.#templates.get(template);
+    if(!t) throw new Error("Unknown template: "+template);
+    if(t.states&&!t.states.has(state)) throw new Error("State not supported by template: "+template);
+  }
+  #node(id){const r=this.#nodes.get(id);if(!r)throw new Error("Unknown container: "+id);return r}
+  *#leaves(node){
+    const stack=[node];
+    while(stack.length){const n=stack.pop();if(!n.children.length)yield n;else for(let i=n.children.length-1;i>=0;i--)stack.push(this.#node(n.children[i]))}
+  }
+  #size(node){let n=0n;for(const leaf of this.#leaves(node))for(const r of leaf.runs)n+=r.end-r.start;return n}
+  #summarize(runs){
+    const counts=new Map(),types=new Map();let total=0n,segments=0;
+    for(const r of runs){
+      const n=r.end-r.start;total+=n;segments++;
+      counts.set(r.state,(counts.get(r.state)??0n)+n);
+      if(!types.has(r.template))types.set(r.template,{total:0n,counts:new Map()});
+      const t=types.get(r.template);t.total+=n;t.counts.set(r.state,(t.counts.get(r.state)??0n)+n);
+    }
+    return {total,counts:Object.fromEntries(counts),byTemplate:Object.fromEntries([...types].map(([id,t])=>[id,{total:t.total,counts:Object.fromEntries(t.counts)}])),segments};
+  }
+  summary(region=this.#root){
+    const node=this.#node(region);
+    return {id:region,kind:node.kind,parent:node.parent,children:[...node.children],...this.#summarize(this.ranges(region)),leaves:[...this.#leaves(node)].length};
+  }
+  partition(region,children){
+    const node=this.#node(region);
+    if(node.children.length||!Array.isArray(children)||children.length<2)throw new Error("Partition requires an unsplit leaf and at least two children");
+    const seen=new Set(),mixed=new Set(node.runs.map(r=>r.template)).size>1;
+    let total=0n;
+    const defs=children.map(c=>{
+      const id=name(c.id,"container id"),kind=name(c.kind??"region","container kind");
+      if(this.#nodes.has(id)||seen.has(id))throw new Error("Duplicate container");
+      seen.add(id);
+      if(c.populations!==undefined){
+        if(c.count!==undefined||!Array.isArray(c.populations))throw new Error("Use count or populations");
+        const parts=c.populations.map(p=>{
+          const template=name(p.template,"template"),count=quantity(p.count),state=p.state;
+          if(!this.#templates.has(template))throw new Error("Unknown template");
+          if(state!==undefined)this.#checkState(template,name(state,"state"));
+          return {template,count,state};
+        });
+        total+=parts.reduce((n,p)=>n+p.count,0n);return {id,kind,parts};
+      }
+      if(mixed)throw new Error("Mixed populations require explicit template composition");
+      const count=quantity(c.count);total+=count;return {id,kind,parts:[{count}]};
+    });
+    if(total!==this.#size(node))throw new Error("Partition must conserve population");
+    let rest=node.runs;const prepared=[];
+    for(const c of defs){
+      const selected=[];
+      for(const p of c.parts){
+        const part=take(rest,p.count,r=>(p.template===undefined||r.template===p.template)&&(p.state===undefined||r.state===p.state));
+        if(part.remaining)throw new Error("Partition composition underflow");
+        selected.push(...part.selected);rest=part.rest;
+      }
+      prepared.push({id:c.id,kind:c.kind,parent:region,children:[],runs:normalize(selected)});
+    }
+    node.children=prepared.map(c=>c.id);node.runs=[];for(const c of prepared)this.#nodes.set(c.id,c);
+    return this.summary(region);
+  }
+  #plan(node,count,predicate){
+    let remaining=count;const plans=[];
+    for(const leaf of this.#leaves(node)){
+      if(!remaining)break;
+      const part=take(leaf.runs,remaining,predicate);
+      if(part.selected.length)plans.push({leaf,...part});
+      remaining=part.remaining;
+    }
+    if(remaining)throw new Error("Insufficient matching population");
+    return plans;
+  }
   #record(kind,reason,details){const event={id:this.#events.length+1,kind,reason,...details};this.#events.push(event);return structuredCopy(event)}
-  transition({region,from,to,count,reason}){name(from,"source state");name(to,"target state");name(reason,"reason");const n=quantity(count);if(!n||from===to)throw new Error("Empty transition");const plans=this.#plan(this.#node(region),n,r=>r.state===from);const effects=[];for(const p of plans){p.leaf.runs=normalize([...p.rest,...p.selected.map(r=>({...r,state:to}))]);effects.push({region:p.leaf.id,ranges:p.selected.map(r=>({...r}))})}return this.#record("transition",reason,{region,from,to,count:n,effects})}
-  transfer({from,to,state,count,reason}){name(state,"state");name(reason,"reason");const source=this.#node(from),target=this.#node(to),n=quantity(count);if(!n||source===target||source.children.length||target.children.length)throw new Error("Transfer requires two different leaf regions");const [p]=this.#plan(source,n,r=>r.state===state);const merged=normalize([...target.runs,...p.selected]);source.runs=p.rest;target.runs=merged;return this.#record("transfer",reason,{from,to,state,count:n,ranges:p.selected.map(r=>({...r}))})}
-  locate(ordinal){const id=quantity(ordinal,"citizen ordinal");if(id>=this.#total)throw new RangeError("Unknown citizen");for(const l of this.#leaves(this.#node(this.#root)))for(const r of l.runs)if(id>=r.start&&id<r.end)return {world:this.#id,ordinal:id,region:l.id,state:r.state};throw new Error("Citizen conservation failure")}
-  *ranges(region=this.#root,state){for(const l of this.#leaves(this.#node(region)))for(const r of l.runs)if(state===undefined||r.state===state)yield {region:l.id,...r}}
+  #predicate(template,state){
+    if(template!==undefined&&!this.#templates.has(template))throw new Error("Unknown template");
+    return r=>(template===undefined||r.template===template)&&(state===undefined||r.state===state);
+  }
+  transition({region,template,from,to,count,reason}){
+    name(from,"source state");name(to,"target state");name(reason,"reason");
+    const n=quantity(count);if(!n||from===to)throw new Error("Empty transition");
+    const node=this.#node(region),predicate=this.#predicate(template,from);
+    if(template===undefined&&new Set([...this.ranges(region,from)].map(r=>r.template)).size>1)throw new Error("Mixed transition requires template");
+    const plans=this.#plan(node,n,predicate),effects=[];
+    for(const p of plans)for(const r of p.selected)this.#checkState(r.template,to);
+    for(const p of plans){
+      p.leaf.runs=normalize([...p.rest,...p.selected.map(r=>({...r,state:to}))]);
+      effects.push({region:p.leaf.id,ranges:p.selected.map(r=>({...r}))});
+    }
+    return this.#record("transition",reason,{region,template:template??null,from,to,count:n,effects});
+  }
+  transfer({from,to,template,state,count,reason}){
+    name(state,"state");name(reason,"reason");
+    const source=this.#node(from),target=this.#node(to),n=quantity(count);
+    if(!n||source===target||source.children.length||target.children.length)throw new Error("Transfer requires two different leaf containers");
+    if(template===undefined&&new Set([...this.ranges(from,state)].map(r=>r.template)).size>1)throw new Error("Mixed transfer requires template");
+    const [p]=this.#plan(source,n,this.#predicate(template,state));
+    const merged=normalize([...target.runs,...p.selected]);source.runs=p.rest;target.runs=merged;
+    return this.#record("transfer",reason,{from,to,template:template??null,state,count:n,ranges:p.selected.map(r=>({...r}))});
+  }
+  locate(ordinal){
+    const id=quantity(ordinal,"entity ordinal");
+    if(id>=this.#total)throw new RangeError("Unknown entity");
+    for(const r of this.ranges())if(id>=r.start&&id<r.end)return {world:this.#id,ordinal:id,region:r.region,template:r.template,state:r.state};
+    throw new Error("Entity conservation failure");
+  }
+  *ranges(region=this.#root,state,template){
+    const predicate=this.#predicate(template,state);
+    for(const l of this.#leaves(this.#node(region)))for(const r of l.runs)if(predicate(r))yield {region:l.id,...r};
+  }
+
+  // Groups reference identity ranges; they never own or duplicate population.
+  defineGroup({id,kind="group",members}){
+    name(id,"group id");name(kind,"group kind");
+    if(this.#groups.has(id)||!Array.isArray(members))throw new Error("Invalid or duplicate group");
+    const sorted=members.map(m=>{
+      const start=quantity(m.start),end=quantity(m.end);
+      if(start>=end||end>this.#total)throw new Error("Invalid group range");
+      return {start,end};
+    }).sort((a,b)=>a.start<b.start?-1:a.start>b.start?1:0);
+    const ranges=[];
+    for(const r of sorted){
+      const last=ranges.at(-1);
+      if(last&&last.end>r.start)throw new Error("Overlapping group membership");
+      if(last&&last.end===r.start)last.end=r.end;else ranges.push({...r});
+    }
+    this.#groups.set(id,{id,kind,ranges});
+    return this.group(id);
+  }
+  group(id){
+    const g=this.#groups.get(id);if(!g)throw new Error("Unknown group");
+    const intersections=[];
+    for(const r of this.ranges()){
+      for(const m of g.ranges){
+        if(m.start>=r.end)break;
+        if(m.end<=r.start)continue;
+        intersections.push({...r,start:r.start>m.start?r.start:m.start,end:r.end<m.end?r.end:m.end});
+      }
+    }
+    return {id:g.id,kind:g.kind,members:g.ranges.map(r=>({...r})),...this.#summarize(intersections)};
+  }
   events(after=0){if(!Number.isSafeInteger(after)||after<0)throw new RangeError("Invalid cursor");return this.#events.slice(after).map(structuredCopy)}
 }
 
