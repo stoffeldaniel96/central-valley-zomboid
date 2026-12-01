@@ -14,7 +14,7 @@ function lifecycleSchema(def,states){
   const edges=[],seen=new Set();
   for(const e of def.transitions){
     const from=lifeText(e.from,"source state"),to=lifeText(e.to,"target state"),via=e.via??"external";
-    if(from===to||!states.has(from)||!states.has(to)||!["external","opportunity","exhaustion"].includes(via))throw new Error("Invalid lifecycle edge");
+    if(from===to||!states.has(from)||!states.has(to)||!["external","opportunity","exhaustion","interaction"].includes(via))throw new Error("Invalid lifecycle edge");
     const key=JSON.stringify([from,to,via]);if(seen.has(key))throw new Error("Duplicate lifecycle edge");seen.add(key);edges.push({from,to,via});
   }
   const ids=new Set(),metrics=new Set(),requirements=[];
