@@ -1,4 +1,4 @@
-# Historical / Live Simulator — H2
+# Historical / Live Simulator — H2.2
 
 An independent, headless simulation engine. Central Valley and Project Zomboid are its first consumers, not its dependencies. This workstream is independent of the terrain/elevation branch of development.
 
@@ -130,7 +130,7 @@ Column bytes omit establishment objects, runtime overhead, mutable state, events
 
 ## H2.1 — Template-neutral populations and containers
 
-Humans, nonhuman animals, plants, microorganisms and hypothetical entity types can coexist in one simulation. A template identifies the domain-specific schema and eventual rule providers; the generic kernel handles identities, scheduling, containment, ownership, events and fidelity. The current template registry supports IDs and optional state vocabularies only; behavior, traits, reproduction, material/energy accounting and rule providers remain future work. Human-specific household, employment and routine synthesis is an optional local-detail generator, not part of the macro core.
+Humans, nonhuman animals, plants, microorganisms and hypothetical entity types can coexist in one simulation. A template identifies the domain-specific schema and eventual rule providers; the generic kernel handles identities, scheduling, containment, ownership, events and fidelity. The current template registry supports IDs, classification tags and optional state vocabularies; behavior, traits, reproduction, material/energy accounting and rule providers remain future work. Human-specific household, employment and routine synthesis is an optional local-detail generator, not part of the macro core.
 
 **Containment and membership are separate axes.** Every identity belongs to exactly one owning leaf container at a time. Container kinds are application-defined (region, site, enclosure, vehicle, etc.); child containers partition their parent's population. Overlapping non-owning groups reference stable identity ranges and may mix templates (households with pets, herds, institutions, symbiotic communities). Group membership is not an additional population and does not change when the member moves or changes state. Group queries resolve current state; current membership definitions are static, with no nested group references or mutation yet. No requirement that an entire group occupy the same container.
 
@@ -171,6 +171,49 @@ console.log(world.summary("farm").byTemplate, world.group("farm-household"));
 
 H3 must retain template identity throughout refinement, ownership, scheduling and host realization. Birth/creation, lifecycle rules, nested/dynamic groups, moving containers, interactions across templates, independent geographic graphs, scalable group indexing and reversible refinement remain unimplemented. The H1 individual kernel still uses a human/Knox-specific state graph and must be generalized during integration. Do not infer that each organism must be individually activated; templates should support cohort-level rules and domain-specific fidelity policies.
 
+## H2.2 — Shared force / motivation registry
+
+A force is a reusable, selectable influence on a population or entity. It need not be conscious: a plant's water balance and a person's thirst can both express a viability requirement without sharing an action model. A force can express a requirement, attraction, repulsion, maintenance target, environmental pressure or other measurable condition. Do not equate subjective motivation with biological requirements.
+
+The registry stores data-defined force IDs, descriptive tags, applicability selectors (all/any/none tags, template and state filters), metric names/units, desired lower/upper bounds, normalization scale, channel and weight. Template tags describe capabilities/requirements; contextual tags describe current phases and circumstances. A measurement provider supplies domain-appropriate metrics and optional evidence references. Explicitly missing or incompatible measurements remain unknown, not zero pressure. Pressure is a bounded normalized deficit/excess in [0,1], not an absolute physical force or probability. Weights are configurable comparative preferences, not calibrated universal values. Channels remain separate when comparing a candidate opportunity with the current state; no universal summed utility is assumed.
+
+Reference forces cover water balance, energy balance, thermal suitability, hazard exposure and affiliation. These are illustrative, configurable examples, not a complete biological or cognitive model. In particular, metabolic phase tags must come from authoritative state/context, and water/energy ratios must be derived by species/domain-specific adapters rather than assigning every organism identical absolute requirements. Static capability tags alone cannot determine whether the entity currently needs resources.
+
+```js
+import { MacroWorld } from "./historical-simulator/macro-world.mjs";
+import { registerReferenceForces } from "./historical-simulator/forces.mjs";
+
+const world = new MacroWorld({
+  id: "example",
+  templates: [
+    { id: "human", tags: ["requires:water", "requires:energy", "can:avoid-hazard"] },
+    { id: "plant", tags: ["requires:water", "requires:energy"] }
+  ],
+  populations: [
+    { template: "human", state: "living", count: 10n },
+    { template: "plant", state: "growing", count: 1000000n }
+  ]
+});
+const registry = registerReferenceForces();
+const results = registry.evaluateWorld(world, "world", cohort => ({
+  tags: ["phase:metabolic"],
+  measurements: {
+    waterBalance: { value: 0.4, unit: "ratio", evidence: "illustrative field reading" },
+    energyBalance: { value: 0.8, unit: "ratio" }
+  }
+}));
+console.log(results);
+```
+
+The world evaluator groups by owning leaf, template and state, and invokes the measurement provider once per such cohort, not per entity. It preserves BigInt counts; its cost scales with existing range fragmentation and applicable force definitions, not total identities. More heterogeneous conditions need additional cohort refinement or distribution-aware measurements before evaluation. It is read-only and does not consume resources, choose actions, generate events, apply transitions or independently advance time. A force's output is an explanation for a potential opportunity, not proof that an event happened.
+
+Next integration: state/phase tags resolved by domain providers; indexed applicability caching; time-integrated requirements, reserves, resource competition and opportunity feasibility; explicit effect resolution and evidence references in the committed historical ledger. Separate mandatory constraints from competing objectives; preserve uncertainty and avoid double-counting correlated forces. Native meta-events must not be replaced by arbitrary pressure-triggered sounds.
+
+Run:
+```sh
+node historical-simulator/forces.test.mjs
+```
+
 ## Next delivery gates
 
 | Gate | Acceptance |
@@ -178,7 +221,7 @@ H3 must retain template identity throughout refinement, ownership, scheduling an
 | H1 | Deterministic ordering, bounded progression, identity conservation, event causality references, regional queries, exclusive host ownership, regression tests |
 | H2 | Planetary root and nested container cohorts, mixed-template populations and groups, stable identity ranges, conservation, deterministic local synthesis; benchmark dense local storage independently of aggregate population scale |
 | H3 | Unified template-neutral macro/local identity and state ownership, container and group lifecycles, spatial partitions, cascading regional effects, sparse activations and encounter batches, reversible refinement, cross-region dependencies and geographic adapters |
-| H4 | Typed event rules and effects, causal graphs, hooks, constrained historical elaboration, independently discoverable residue |
+| H4 | Typed event rules and effects, force/opportunity resolution with causal evidence, resource accounting, hooks, constrained historical elaboration, independently discoverable residue |
 | H5 | Configurable Knox scenario and non-apocalyptic control; infection, mortality, reanimation, evacuation and convergence constraints |
 | H6 | Standalone inspector: regional populations, time controls, citizen/event traces and horde flows |
 | H7 | Durable versioned checkpoints, deterministic continuation, event log compaction and integrity tests |
