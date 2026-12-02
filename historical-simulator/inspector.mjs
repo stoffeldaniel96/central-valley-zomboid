@@ -18,6 +18,7 @@ import {projectOccurrence} from "./history-model.mjs";
 import {ActivityIndex} from "./inspector-activity.mjs";
 import {localGroups,homeGroup,assignmentGroup} from "./local-activity.mjs";
 import {HouseholdIndex} from "./households.mjs";
+import {EconomicLedger,normalizeEconomy} from "./economic-ledger.mjs";
 
 const LIVING=["susceptible","resistant","incubating","ill"];
 const size=rs=>rs.reduce((n,r)=>n+r.end-r.start,0n);
@@ -31,8 +32,9 @@ const brief=e=>({eventId:e.eventId,at:e.at,kind:e.kind,reason:e.reason,mechanism
 const kinds=new Set(["transition","transfer","activity","interaction","resource-flow","condition","detail","residue-change","group-change"]);
 const contains=(r,id)=>r.start<=id&&id<r.end;
 class SimulatorInspector{
- #data;#registry;#audit;#regions;#runs=new Map();#metrics=new Map();#marks=new Map();#horizon;#generation=0;#capacity;#activity=new Map();#household=new WeakMap();
- constructor(raw,{horizon=120}={}){
+ #data;#registry;#audit;#regions;#runs=new Map();#metrics=new Map();#marks=new Map();#horizon;#generation=0;#capacity;#activity=new Map();#household=new WeakMap();#economyConfig=null;#economy=new WeakMap();
+ constructor(raw,{horizon=120,economy=null}={}){
+  this.#economyConfig=economy===null?null:normalizeEconomy(economy);
   this.#data=geographyV1(raw);this.#audit=geographyAudit(this.#data);this.#registry=makeGeographicRegistry(this.#data);this.#regions=new Map(this.#data.regions.map(r=>[r.id,r]));this.#horizon=integer(horizon,"horizon",1,10000);
   this.#capacity=this.#data.regions.filter(r=>r.model).map(r=>({region:r.id,capacity:r.model.livingCapacity}));
   this.reset({horizon:this.#horizon});this.#generation=0;
@@ -42,6 +44,7 @@ class SimulatorInspector{
  #token(r){return {generation:this.#generation,branch:r.branch,time:r.world.time,revision:r.world.revision}}
  #pin(r,q){if(q.generation!==undefined&&integer(q.generation,"generation")!==this.#generation||q.revision!==undefined&&integer(q.revision,"revision")!==r.world.revision)throw Error("Stale inspector observation; reload the page")}
  #page(q){return {after:integer(q.after??0,"cursor"),limit:integer(q.limit??30,"limit",1,100)}}
+ #ledger(w){if(!this.#economyConfig)throw Error("Economic profile not enabled");let l=this.#economy.get(w);if(!l){l=new EconomicLedger(w,this.#economyConfig);this.#economy.set(w,l)}return l}
  #households(w){let h=this.#household.get(w);if(!h){h=new HouseholdIndex(w,this.#data);this.#household.set(w,h)}return h}
  #social(r,c){
   if(!c?.coordination?.social)return null;
@@ -146,6 +149,13 @@ class SimulatorInspector{
   const result=this.#households(r.world).commit({...request,actor:ordinal(request?.actor),...(request?.sponsor===undefined?{}:{sponsor:ordinal(request.sponsor)}),...(request?.destination===undefined?{}:{destination:{home:request.destination.home,index:ordinal(request.destination.index)}})},{expectedRevision:r.world.revision});
   return {...this.#token(r),...result};
  }
+ economicState({branch="ordinary",account,...q}={}){const r=this.#read(branch);this.#pin(r,q);const l=this.#ledger(r.world);return {...this.#token(r),...(account===undefined?l.stats():{account:l.account(account)})}}
+ authorizedEconomicAction({branch="ordinary",generation,revision,request}={}){
+  const r=this.#read(branch);if(generation===undefined||revision===undefined||r.status().complete)throw Error("Economic action requires a pinned settled snapshot");this.#pin(r,{generation,revision});
+  const l=this.#ledger(r.world),h=this.#households(r.world);
+  const result=l.commit(request,{expectedRevision:r.world.revision,authorize:({account,signer})=>account.owner.kind==="individual"?account.owner.id===String(signer):account.owner.kind==="household"?h.locate(signer)?.id===account.owner.id:false});
+  return {...this.#token(r),...result};
+ }
  foundedHouseholds({branch="ordinary",home,after=0,limit=20,...q}={}){
   const r=this.#read(branch);this.#pin(r,q);return {...this.#token(r),...this.#households(r.world).foundedPage(home,ordinal(after),integer(limit,"limit",1,100))};
  }
@@ -231,12 +241,14 @@ class SimulatorInspector{
   const a=this.#read("ordinary"),b=this.#read("knox"),x=a.world.summary(region),y=b.world.summary(region),states=[...new Set([...Object.keys(x.counts),...Object.keys(y.counts)])];
   return {generation:this.#generation,region,aligned:a.world.time===b.world.time,ordinary:{time:a.world.time,summary:x},knox:{time:b.world.time,summary:y},delta:Object.fromEntries(states.map(s=>[s,(y.counts[s]??0n)-(x.counts[s]??0n)])),prefix:b.status().parent};
  }
- #capture(){return {format:"simulator-inspector",version:1,dataset:this.#data.id,horizon:this.#horizon,runs:[...this.#runs].map(([id,r])=>{this.#read(id);return [id,r.checkpoint()]})}}
+ #capture(){return {format:"simulator-inspector",version:1,dataset:this.#data.id,horizon:this.#horizon,...(this.#economyConfig?{economy:this.#economyConfig}:{}),runs:[...this.#runs].map(([id,r])=>{this.#read(id);return [id,r.checkpoint()]})}}
  export(){return encodeCheckpoint(this.#capture())}
  restore(encoded){
   const cp=decodeCheckpoint(encoded);if(cp.format!=="simulator-inspector"||cp.version!==1||cp.dataset!==this.#data.id||!Array.isArray(cp.runs)||cp.runs.length<1||cp.runs.length>2)throw Error("Invalid inspector checkpoint");
+  if(encodeCheckpoint(cp.economy??null)!==encodeCheckpoint(this.#economyConfig))throw Error("Economic checkpoint profile mismatch");
   const h=integer(cp.horizon,"checkpoint horizon",1,10000);const runs=new Map();for(const [id,c] of cp.runs){if(!["ordinary","knox"].includes(id)||runs.has(id)||c.branch!==id)throw Error("Invalid checkpoint branch");const r=HistoricalRun.restore({registry:this.#registry,checkpoint:c});if(!settled(r)||r.world.time>BigInt(h)||c.stages.at(-1).at!==BigInt(h))throw Error("Invalid checkpoint boundary");runs.set(id,r)}
   if(!runs.has("ordinary")||runs.has("knox")&&runs.get("knox").status().parent?.branch!=="ordinary")throw Error("Invalid checkpoint lineage");
+  if(this.#economyConfig)for(const r of runs.values())this.#ledger(r.world).stats();
   this.#horizon=h;this.#activity.clear();this.#runs=runs;this.#metrics=new Map([...runs.keys()].map(id=>[id,perf()]));this.#generation++;return this.status();
  }
  mark(name){if(typeof name!=="string"||!name.trim()||name.length>80||this.#marks.has(name)||this.#marks.size>=8)throw Error("Invalid or duplicate mark (maximum eight)");const encoded=this.export();this.#marks.set(name,{encoded,branches:[...this.#runs].map(([branch,r])=>({branch,time:r.world.time}))});return this.status()}
