@@ -31,8 +31,8 @@ test("household membership changes are exact, explicit, sparse, replayable and d
  assert.equal(i.activity().worldTotal,39538223n);
 });
 test("huge census controls are represented without household objects",()=>{
- const n=40000000n,w=new MacroWorld({id:"fixture",count:n,initialState:"susceptible"});
- w.partition("world",[{id:"home",count:n}]);
+ const n=40000000n,w=new MacroWorld({id:"fixture",count:n+1n,initialState:"susceptible"});
+ w.partition("world",[{id:"home",count:n},{id:"remainder",count:1n}]);
  w.defineGroup({id:"local.city.home.home",members:[{start:0n,end:n}]});
  w.defineGroup({id:"geography.adults",members:[{start:0n,end:30000000n}]});
  w.defineGroup({id:"geography.minors",members:[{start:30000000n,end:n}]});
