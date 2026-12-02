@@ -24,7 +24,7 @@ test("branch comparison, exact citizen trace and independent residue",()=>{
  let after=0,seed;do{const p=i.occurrences({branch:"knox",kind:"transition",after});seed=p.occurrences.find(e=>e.reason.includes("outbreak introduction"));after=p.next;if(p.complete)break}while(!seed);
  assert.ok(seed);const o=i.occurrence({branch:"knox",eventId:seed.eventId}).occurrence;
  const id=o.roles[0].ranges[0].start;let p=i.citizen({branch:"knox",id}),events=[...p.events];while(!p.complete){p=i.citizen({branch:"knox",id,after:p.next,revision:p.revision,generation:p.generation});events.push(...p.events)}
- assert.ok(events.some(e=>e.eventId===seed.eventId));assert.ok(events.some(e=>e.kind==="transition"&&e.at>seed.at));
+ assert.ok(p.recent);assert.equal(p.recent.eventId,events.at(-1).eventId);assert.ok(events.some(e=>e.eventId===seed.eventId));assert.ok(events.some(e=>e.kind==="transition"&&e.at>seed.at));
  let r=i.residue({branch:"knox",region:leaf,kind:"population-record"}),found=r.residue.find(x=>x.eventId===seed.eventId);
  while(!found&&!r.complete){r=i.residue({branch:"knox",region:leaf,kind:"population-record",after:r.next,revision:r.revision,generation:r.generation});found=r.residue.find(x=>x.eventId===seed.eventId)}
  assert.ok(found);assert.equal(i.trace({branch:"knox",region:leaf,id:found.id}).occurrence.eventId,seed.eventId);

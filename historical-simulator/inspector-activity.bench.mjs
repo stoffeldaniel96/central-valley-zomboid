@@ -1,0 +1,13 @@
+import {readFileSync} from "node:fs";
+import {performance} from "node:perf_hooks";
+import {parseGeography} from "./geography.mjs";
+import {SimulatorInspector} from "./inspector.mjs";
+const raw=parseGeography(readFileSync(new URL("./california-2020.geography.json",import.meta.url),"utf8"));
+const i=new SimulatorInspector(raw,{horizon:120});
+const run=(branch,target)=>{let n=Number(i.status().branches.find(b=>b.branch===branch).time);while(n<target){const a=i.advance({branch,ticks:Math.min(100,target-n),budget:4096});if(a.settled)n=Number(a.time);if(a.complete)break}};
+const start=performance.now();
+run("ordinary",6);i.fork({region:"turlock",count:8});run("ordinary",120);run("knox",120);
+const report=branch=>{const a=i.activity({branch,window:120}),s=i.status().branches.find(b=>b.branch===branch),areas=a.rows.filter(r=>r.affected>0n).map(r=>({id:r.id,affected:r.affected,reanimated:r.reanimated}));
+ return {branch,time:s.time,worldTotal:a.worldTotal,present:a.present,transit:a.transit,counts:s.summary.counts,events:s.events,activity:a.summary,affectedAreas:areas,coverage:a.coverage,turlock:a.rows.find(r=>r.id==="turlock"),advanceMs:s.metrics.elapsedMs};
+};
+console.log("H6 120-tick California diagnostic "+JSON.stringify({ordinary:report("ordinary"),knox:report("knox"),elapsedMs:performance.now()-start},(_,v)=>typeof v==="bigint"?String(v):v));

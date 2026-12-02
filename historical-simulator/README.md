@@ -920,6 +920,23 @@ Begin the standalone inspector against the verified implementation above and thi
 
 Reproduction: run the complete native regression workflow on the historical-simulator branch. Individual integrated workload commands are `node historical-simulator/geographic-world.bench.mjs ring 32 10000 24`, `ring 128 312500 18`, `california 0 0 24`, `counties 0 0 24`, and `stress 32 1000 48` (same script).
 
+
+## H6D–E — Map-first laboratory and run lifecycle
+
+Launch from the repository root: `node historical-simulator/inspector-server.mjs`, then open `http://127.0.0.1:8787`. Node 22, local loopback only, no runtime npm dependencies. Optional CLI flags: `--horizon=240`, `--port=8787`, `--input=path/to/authored.geography.json`, or `--ring=32 --population=1000` for synthetic workload inspection.
+
+The default page displays a pan/zoom, clickable California regional choropleth with 58 county polygons and Turlock/Modesto reference points, directed connections and actual in-transit cohorts. Geometry is a display-only, simplified 2015 reference from Click That 'Hood / Los Angeles Times Mapping L.A. Boundaries API; bundled source provenance and license in inspector-ui. County fills aggregate their descendant simulation areas; city points are already included in county totals. The rest of Stanislaus is disjoint in simulation but is not drawn as a fabricated polygon. No street-level positions, routes or movement trajectories are inferred. Unmatched geographic datasets fall back to a clearly labeled schematic layout.
+
+Overlay choices: recent participant activity (meals + workers + encounter participations), activity per 1,000 currently present, living population, current affected outbreak states, reanimated, movements and event counts. Color scale is logarithmic and relative to the current view maximum; numerical values are available in area details. Repeated participations are not unique citizens. Departures and arrivals are separate committed transfer effects; route arrows show abstract authored connectivity and current transit counts, not actual road geometry. Geographic aggregate event counts may count a cross-area occurrence at each anchor. Activity projection indexes committed occurrence ranges by tick/anchor, updates append-only during advancement, and rebuilds on restore/reset. No population enumeration or display-generated actions.
+
+Reset starts ordinary at tick zero with the chosen horizon and clears in-memory bookmarks; export first to retain a run. Extend appends future stages to both branches, including completed branches, without forking or changing prior occurrences. Both branches must be settled. Restoring a checkpoint or bookmark restores its recorded horizon, and counters/indexes rebuild. The current inspector cap is 10,000 planned ticks, not a model time limit. Playback advances the selected branch only; align branch ticks before comparing. The existing ordinary branch has no outbreak by design; introduce Knox from a selected population leaf to fork, then advance Knox. A tick has no calibrated wall-clock mapping.
+
+Citizen detail displays exact current region/state, membership, transit origin/destination when applicable, and the latest actual participant occurrence found in a bounded newest-first scan. It explicitly distinguishes latest recorded activity from current location/action. No assertion of individual schedules is made. Historical queries remain paginated; the map shows aggregate state and causal activity, not a synthetic population animation.
+
+California reference connectivity is 14 directed SR-99 links among eight of 60 authored population leaves. Current outbreak rates, staffing, food and mobility are synthetic; most counties lack modeled inter-area routes. Quiet statewide outbreak behavior is therefore expected, not evidence that the world is calibrated or inactive. Ordinary food production, maintenance, travel and service activity can still be observed. Richer local place geography, household/occupation schedules, contact opportunities, demand and a sourced statewide network remain separate simulator refinements; do not fabricate activity to fill the map.
+
+Native inspector tests cover deterministic reset/extension and checkpoint horizons, activity window and conservation, source map coverage and exact identity/occurrence/residue traces. Chromium acceptance exercises map rendering, selection, zoom, layer changes, playback, fork, bookmark restore, extend/reset and all inspector views. The `inspector-activity.bench.mjs` diagnostic runs both branches to tick 120 from the authored county dataset with eight explicit Turlock exposures after tick 6.
+
 ## Next delivery gates
 
 | Gate | Acceptance |
