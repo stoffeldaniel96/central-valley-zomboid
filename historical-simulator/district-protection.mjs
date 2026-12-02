@@ -4,7 +4,7 @@ import { proportionalTravel } from "./district-mobility.mjs";
 // All state changes use the existing authoritative macro-world transactions.
 const REGIONS=["farm","town","refuge"],HEALTHY=["susceptible","resistant"],WALKING=[...HEALTHY,"incubating"];
 const DEFAULTS={farmShelter:12,townShelter:36,refugeShelter:20,shelterAdmission:12,shelterFoodPerSlot:48,shelterSupplyCap:80,
-  isolationCapacity:12,isolationAdmission:4,responseStock:12,defenseCap:2,careStock:0,careCap:0,breachThreshold:12,shelterStaff:4,breachCap:4};
+  isolationCapacity:12,isolationAdmission:4,responseStock:12,defenseCap:2,careStock:0,careCap:0,breachThreshold:12,shelterStaff:4,breachCap:4,ordinaryDeathReanimation:0};
 const q=BigInt,min=(...xs)=>xs.reduce((a,b)=>a<b?a:b);
 const counts=(w,r)=>w.summary(r).byTemplate.human?.counts??{};
 const total=(w,r)=>w.summary(r).total;
@@ -15,7 +15,7 @@ function protectionParameters(raw={}){
   if(!raw||typeof raw!=="object"||Array.isArray(raw))throw Error("Invalid protection parameters");
   const c={...DEFAULTS,...raw};
   for(const [k,v] of Object.entries(c))if(!Object.hasOwn(DEFAULTS,k)||!Number.isSafeInteger(v)||v<0||v>1000000000)throw Error("Invalid protection parameter: "+k);
-  if(c.shelterStaff===0||c.breachThreshold===0||c.careCap>0&&!c.careStock)throw Error("Inconsistent protection parameters");
+  if(c.shelterStaff===0||c.breachThreshold===0||c.careCap>0&&!c.careStock||c.ordinaryDeathReanimation>1)throw Error("Inconsistent protection parameters");
   return c;
 }
 function protectiveRegions(){

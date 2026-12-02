@@ -7,6 +7,7 @@ import { InteractionRegistry, InteractionEngine } from "./interactions.mjs";
 import { registerReferenceForces } from "./forces.mjs";
 import { mobilityParameters, transitRegions, installMobility } from "./district-mobility.mjs";
 import { protectionParameters, protectiveRegions, initializeProtection, addProtectionSupply, registerProtectionInteractions, installProtection } from "./district-protection.mjs";
+import { installDeathPolicy } from "./district-death-policy.mjs";
 
 // H5A reference district. All quantities are fictional fixture parameters,
 // not epidemiological estimates, canon dates, or a map of actual California.
@@ -48,7 +49,8 @@ function humanTemplate(c,{protective=false}={}){
     {from:"incubating",to:"ill",via:"exhaustion"},{from:"ill",to:"infected-corpse",via:"exhaustion"},
     {from:"infected-corpse",to:"reanimated",via:"exhaustion"},{from:"reanimated",to:"destroyed",via:"external"},
     {from:"infected-corpse",to:"destroyed",via:"external"},
-    ...(protective?[{from:"reanimated",to:"destroyed",via:"interaction"},{from:"ill",to:"resistant",via:"interaction"}]:[])
+    ...(protective?[{from:"reanimated",to:"destroyed",via:"interaction"},{from:"ill",to:"resistant",via:"interaction"}]:[]),
+    ...(protective&&c.ordinaryDeathReanimation?[...HEALTHY.map(from=>({from,to:"dead",via:"external"})),{from:"dead",to:"infected-corpse",via:"external"},{from:"dead",to:"destroyed",via:"external"}]:[])
   ];
   // Timers follow the individual range on transfer. They begin on entering
   // a phase; the generic mandatory deadline machinery commits progression.
@@ -158,6 +160,7 @@ function bindDistrict({world:w,configuration, resume=false,mobile=false,protecti
   }
   if(mobile)installMobility(scheduler,{configuration:c,resume});
   if(protective)installProtection(scheduler,{configuration:c,resume});
+  if(protective&&c.ordinaryDeathReanimation)installDeathPolicy(scheduler);
   return scheduler;
 }
 function districtHistory({protective=false}={}){

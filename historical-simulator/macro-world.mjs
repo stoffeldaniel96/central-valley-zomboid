@@ -309,6 +309,62 @@ class MacroWorld {
     if(template!==undefined&&!this.#templates.has(template))throw new Error("Unknown template");
     return r=>(template===undefined||r.template===template)&&(state===undefined||r.state===state);
   }
+  // Resolve exact compressed identity intervals through the ownership index.
+  // No per-identity expansion or implicit selection.
+  #identitySegments(ranges){
+    if(!Array.isArray(ranges)||!ranges.length)throw Error("Identity ranges required");
+    const wanted=ranges.map(r=>({start:quantity(r.start,"range start"),end:quantity(r.end,"range end")})).sort((a,b)=>a.start<b.start?-1:a.start>b.start?1:0);
+    let previous=0n;
+    for(const r of wanted){if(r.start<previous||r.end<=r.start||r.end>this.#total)throw Error("Invalid or overlapping identity ranges");previous=r.end}
+    const segments=[];
+    for(const r of wanted){
+      let start=r.start;
+      while(start<r.end){
+        const leaf=this.#node(this.#owners.lookup(start)),run=findOwnedRun(leaf.runs,start);
+        if(!run)throw Error("Ownership index mismatch");
+        const end=run.end<r.end?run.end:r.end;
+        segments.push({leaf,run:{...this.#currentRun(leaf,run),start,end}});
+        start=end;
+      }
+    }
+    return segments;
+  }
+  identityRanges({ranges,template,state}){
+    const matches=this.#predicate(template,state);
+    return this.#identitySegments(ranges).filter(x=>matches(x.run)).map(x=>structuredCopy({region:x.leaf.id,...x.run}));
+  }
+  transitionRanges({ranges,expectedRevision,template,from,to,reason,causes=[],evidence}){
+    if(expectedRevision!==this.#revision)throw Error("Stale range transition");
+    name(template,"template");name(from,"source state");name(to,"target state");name(reason,"reason");
+    if(!this.canTransition(template,from,to,"external"))throw Error("Lifecycle transition forbidden");
+    const links=this.#validateCauses(causes),proof=evidence===undefined?undefined:detailData(evidence);
+    const byLeaf=new Map();let count=0n;
+    for(const {leaf,run} of this.#identitySegments(ranges)){
+      if(run.template!==template||run.state!==from)throw Error("Exact range participant state mismatch");
+      if(!byLeaf.has(leaf))byLeaf.set(leaf,[]);
+      byLeaf.get(leaf).push(run);count+=run.end-run.start;
+    }
+    const plans=[];
+    for(const [leaf,selected] of byLeaf){
+      const rest=[];let i=0;
+      for(const original of leaf.runs){
+        const r=this.#currentRun(leaf,original);let start=r.start;
+        while(i<selected.length&&selected[i].start<r.end){
+          const part=selected[i++];
+          if(part.start<start||part.end>r.end)throw Error("Exact range plan mismatch");
+          if(start<part.start)rest.push({...r,start,end:part.start});
+          rest.push(this.#changedState(part,to));start=part.end;
+        }
+        if(start<r.end)rest.push({...r,start});
+      }
+      if(i!==selected.length)throw Error("Unresolved exact range");
+      plans.push({leaf,selected,runs:normalize(rest)});
+    }
+    const effects=plans.map(p=>({region:p.leaf.id,ranges:p.selected}));
+    const event=this.#record("transition",reason,{region:plans.length===1?plans[0].leaf.id:this.#root,template,from,to,count,via:"external",effects,causes:links,...(proof===undefined?{}:{evidence:proof})});
+    for(const p of plans)this.#writeRuns(p.leaf,p.runs);
+    return event;
+  }
   transition(args){return this.#transition(args,"external")}
   canTransition(template,from,to,via="external"){
     const t=this.#templates.get(template);return !!t&&from!==to&&(!t.states||(t.states.has(from)&&t.states.has(to)))&&lifecycleAllows(t.lifecycle,from,to,via);
