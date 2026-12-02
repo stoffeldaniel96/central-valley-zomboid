@@ -125,6 +125,13 @@ async function renderView(){
   if(p.local){v.append(node("h3","Daily-life assignments"),table(["Assignment","Place"],[["Residence",p.local.home?button(name(p.local.home),()=>selectRegion(p.local.home)):"Not assigned"],...p.local.assignments.map(a=>[a.role+" · "+a.purpose,button(name(a.place),()=>selectRegion(a.place))])]));if(p.local.place&&p.entity.region===p.local.place.lane)v.append(node("p","Currently in a local journey lane for "+p.local.place.purpose+"."));}
   if(p.household){const h=p.household;v.append(node("h3","Household / group quarters"));if(h.kind==="household"){v.append(node("p",h.id+" · "+fmt(h.atHome)+" of "+fmt(h.count)+" members at assigned residence"),table(["Citizen","Age class","Current location","State"],h.members.map(m=>[button(String(m.ordinal),()=>inspectCitizen(m.ordinal)),m.age,name(m.region),m.state])))}else v.append(node("p","Assigned to "+name(h.home)+" group quarters ("+fmt(h.groupQuartersPopulation)+" residents). No individual household is inferred."));}
   if(p.transit)v.append(node("p","In transit: "+name(p.transit.from)+" → "+name(p.transit.to)+". Exact position along the route is not modeled."));
+  v.append(node("h3","HE → COGR realization context"),node("p","Inspect or export the grounding packet for this identity. This is host-side evidence, not a generated mind or a memory graph.","muted"));
+  const realization=await api("realization",{...pin(),id:citizen,limit:12}),rc=realization.context;
+  v.append(table(["Realization field","Value"],[["Stable identity",rc.identity.key],["Eligible living entity",rc.eligibility.living?"Yes":"No"],["Cognitive continuity",rc.cognitiveContinuity.status],["Unresolved domains",rc.initialization.unresolved.join(", ")],["Historical evidence",rc.evidence.records.length+" records on page; "+(rc.evidence.complete?"complete":"more history may exist")]]));
+  const controls=node("div",undefined,"controls");
+  controls.append(button("Inspect realization packet",()=>showDetail("HE realization context",rc),""),
+   button("Export realization JSON",()=>{const blob=new Blob([json(rc)],{type:"application/json"}),url=URL.createObjectURL(blob),a=node("a");a.href=url;a.download="he-realization-"+rc.identity.ordinal+".json";a.click();URL.revokeObjectURL(url)},""));
+  v.append(controls);
   v.append(node("h3","Most recent recorded participation"));
   if(p.recent)v.append(eventTable([p.recent]),node("p","Recorded at tick "+p.recent.at+"; this is not a claim about the citizen's current action.","muted"));
   else v.append(node("p",p.recentSearchComplete?"No recorded participation yet.":"No participation found in the newest 2,000 events; browse earlier history below.","muted"));
