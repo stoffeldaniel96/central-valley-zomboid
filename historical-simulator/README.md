@@ -787,6 +787,29 @@ Limitations: occupations are mutually exclusive for this provider; training is a
 
 Prioritize dedicated surplus-reassignment and instructor-loss fixtures, explicit labor/time opportunity constraints and sustainable survivor behavior, including patient recovery/disposition and institutional service restoration with actual supporting participants. Then move toward geographic/demographic ingestion and measured many-area workloads rather than multiplying closed-district variants indefinitely. Preserve prior versioned scenarios, independent simulation contracts and the native/terrain branch separation.
 
+## H5G.3 — Exclusive labor and instructor continuity
+
+Select `startDistrict({laborConstrained:true,configuration:{workforce:{...}}})` for the eighth versioned provider, `reference-district-labor`. It retains the earlier adaptive and occupational mechanisms and introduces a reusable provider-side `LaborCalendar`. Exact compressed identity ranges are reserved over half-open tick intervals, checked for overlap and world identity bounds, and excluded from subsequent available-workforce selection. Reservations follow identities across containers. The calendar is persisted in the workforce scheduler checkpoint; invalid or conflicting restored claims are rejected. It does not prevent population movement, infection or mandatory lifecycle progression.
+
+Courses reserve their actual instructors and trainees from enrollment through the scheduled completion tick. Recruitment precedes institutional staffing observations in this provider; observations and economic/institutional work use unreserved, healthy assigned people. A periodic monitor checks original instructor membership, health and co-location. Loss of any original instructor cancels the course, releases reservations and interrupts remaining trainee memberships at their current locations; no substitution is silently assumed. Completed courses reserve their final tick, and resource-production/maintenance/repair claims last one tick. Earlier providers retain their previous course rules and output contracts.
+
+The generic macro resource-flow API optionally accepts exact supporting worker ranges, with membership, state, location and distinctness validation before stock mutation. Supporting roles are projected into historical occurrences and individual citizen history. The constrained provider uses these roles for maintenance and repair, and claims the entire supporting workforce, not just the primary actor.
+
+Native CI [46824946462](https://github.com/stoffeldaniel96/central-valley-zomboid/actions/runs/46824946462), verified code 2972a69e2073d16017a657f4e0be46cf982814f0: original H3K 18/18 suites, consolidated 33/33 native suites, seven new H5G.3 tests, six existing benchmark workloads and all scenario comparisons passed. New tests cover compressed 10^24 identity reservations, overlap and invalid restore rejection, exact support roles and atomic rejection, early instructor loss despite available substitutes, surplus occupation reassignment, absence of concurrent course/economic work, maintenance/repair support history, deterministic restore and no duplicate same-tick economic workers in the outbreak fixture.
+
+| Provider | Tick | Ordinary living | Knox living | Enrolled | Qualified | Interrupted | Instructor-loss interruptions | Support events | Events | Residue |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Workforce | 36 | 260 | 52 | 16 | 9 | 7 | 0 | 0 | 1093 | 1210 |
+| Workforce | 120 | 260 | 36 | 16 | 9 | 7 | 0 | 0 | 1261 | 1429 |
+| Labor constrained | 36 | 260 | 45 | 21 | 7 | 14 | 14 | 17 | 1074 | 1190 |
+| Labor constrained | 120 | 260 | 36 | 21 | 7 | 14 | 14 | 17 | 1219 | 1383 |
+
+All conserve 260 citizens. Counts of training participants are cumulative occurrences. Earlier provider does not monitor instructor loss, so its zero instructor-loss count is not a comparison of observed instructor mortality. Training/production/service claims are enforced by this provider, not a universal mandatory labor law in MacroWorld; existing defensive/contact interactions, travel, personal care and external host actions are not reserved by this calendar. Staffing observations are tick-granular, instructors are observed once per tick, and labor does not represent continuous physical time. Claims are checked for overlap and validity on restore, but the calendar does not yet replay its full claim ledger or cross-validate every claim against its originating occurrence. Training interruption policy is intentionally conservative and can release labor at the interruption tick; more nuanced partial courses and substitution are future policies. The scenario remains synthetic and outcomes are not calibrated population forecasts.
+
+### H5G.4 continuation
+
+Prioritize patient/recovered/deceased occupant disposition, bounded institutional care and disposal services with exact identities and shared labor/material constraints. Avoid making recovery or deaths contingent on host population limits. Then introduce sustainable survivor livelihoods and generalized geographic/demographic ingestion, and benchmark many-area scheduling and locality of membership/labor queries rather than expanding closed-district examples indefinitely. H5G.1–3 are verified; remaining H5 acceptance is not complete. No native Zomboid or terrain work is modified.
+
 ## Next delivery gates
 
 | Gate | Acceptance |
@@ -805,7 +828,7 @@ Prioritize dedicated surplus-reassignment and instructor-loss fixtures, explicit
 | H3J | Implemented: staged historical orchestration and checkpoint-based branching |
 | H3K | Implemented foundation: independent service, settled boundaries, exclusive realization leases, idempotent host commands and local JSON-lines adapter |
 | H4 | Implemented baseline: typed causal occurrences, resource effects, explicit constrained batch elaboration, historical hooks, independent residue discovery and authoritative residue lifecycle; native archive benchmarks |
-| H5 | In progress (H5A–G.2 verified): ordinary/Knox fork, identity-preserving lifecycle, mobility, protective responses, regional continuity, delayed cargo, finite institutional maintenance/repair, persistent occupations, local livelihoods and regional capacity audits; selection fairness, role evolution, sustainable survivor behavior and calibration remain |
+| H5 | In progress (H5A–G.3 verified): ordinary/Knox fork, identity-preserving lifecycle, mobility, protective responses, regional continuity, delayed cargo, finite institutional maintenance/repair, persistent occupations, local livelihoods and regional capacity audits; selection fairness, role evolution, sustainable survivor behavior and calibration remain |
 | H6 | Standalone inspector: regional populations, time controls, citizen/event traces and horde flows |
 | H7 | Durable versioned checkpoints, deterministic continuation, event log compaction and integrity tests |
 | H8 | Live scheduling with mandatory deadlines, preemptible optional work and host-safe resource budgets |
