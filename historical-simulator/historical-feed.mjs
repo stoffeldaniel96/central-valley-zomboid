@@ -9,7 +9,7 @@ function describe(o,names){
  const resource=e.resourceLabel??"Groceries",units=e.resource??"food";
  let headline,summary,category;
  if(id==="household.membership.v1"&&e.version===1){
-  category="daily-life";headline=e.action==="leave"?"Household departure":"Household admission";summary="Citizen #"+e.actor+(e.action==="leave"?" left a household.":" joined a household with explicit adult sponsor #"+e.sponsor+".")+" Membership is separate from dwelling, physical location and ownership.";
+  category="daily-life";headline=e.action==="leave"?"Household departure":e.action==="found"?"Household founded":"Household admission";summary="Citizen #"+e.actor+(e.action==="leave"?" left a household.":e.action==="found"?" established a new household.":" joined a household with explicit adult sponsor #"+e.sponsor+".")+" Membership is separate from dwelling, physical location and ownership.";
  }else if(o.kind==="group-change"&&id.startsWith("voluntary-association:")&&e.action){
   category="organizations";headline="Association "+(e.action==="found"?"founded":e.action==="join"?"admission":e.action==="leave"?"departure":"dissolved");summary="Citizen #"+e.actor+" and "+(e.participants.length-1)+" other explicit participants: "+e.action+" "+(e.name??e.association)+". Membership changes are committed; property rights and private beliefs are not inferred.";
  }else if(o.kind==="group-change"&&id.startsWith("delegated-authority:")&&e.action){

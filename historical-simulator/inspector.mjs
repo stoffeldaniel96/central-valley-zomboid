@@ -146,6 +146,9 @@ class SimulatorInspector{
   const result=this.#households(r.world).commit({...request,actor:ordinal(request?.actor),...(request?.sponsor===undefined?{}:{sponsor:ordinal(request.sponsor)}),...(request?.destination===undefined?{}:{destination:{home:request.destination.home,index:ordinal(request.destination.index)}})},{expectedRevision:r.world.revision});
   return {...this.#token(r),...result};
  }
+ foundedHouseholds({branch="ordinary",home,after=0,limit=20,...q}={}){
+  const r=this.#read(branch);this.#pin(r,q);return {...this.#token(r),...this.#households(r.world).foundedPage(home,ordinal(after),integer(limit,"limit",1,100))};
+ }
  households({branch="ordinary",home,after=0,limit=20,...q}={}){
   const r=this.#read(branch);this.#pin(r,q);return {...this.#token(r),...this.#households(r.world).page(home,ordinal(after),integer(limit,"limit",1,100))};
  }

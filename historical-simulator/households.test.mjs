@@ -43,3 +43,16 @@ test("huge census controls are represented without household objects",()=>{
  assert.equal(h.household("home",14999999n).count,a.count-1n);assert.deepEqual(h.stats(),{changedIdentities:1,touchedHouseholds:1});
  assert.equal(new HouseholdIndex(w,{localActivity:[{version:2,city:"city",source:"synthetic",homes:["home"]}],regions:[{id:"home",demographics:{groupQuarters:0n,occupiedHousing:15000000n}}]}).household("home",14999999n).lastMembershipEvent,e.eventId);
 });
+
+test("founding creates sparse permanent identity, with separate enumeration and replay",()=>{
+ const i=new SimulatorInspector(refineWeeklyCity(raw),{horizon:48}),home=i.local({city:"turlock"}).homes[0].id;
+ const page=()=>i.households({home,limit:2}),found=()=>i.foundedHouseholds({home}),[a,b]=page().households,actor=a.members.find(m=>m.age==="adult").ordinal,other=b.members.find(m=>m.age==="adult").ordinal;
+ const cmd=request=>{const {generation,revision}=page();return i.authorizedHouseholdAction({generation,revision,request})};
+ const initial=i.export();assert.deepEqual(found().households,[]);
+ const first=cmd({action:"found",actor}),hh=found().households[0];assert.equal(hh.foundingEvent,first.eventId);assert.equal(hh.baselineCount,0n);assert.equal(hh.count,1n);assert.equal(i.citizen({id:actor}).household.id,hh.id);assert.equal(page().households[0].count,a.count-1n);
+ assert.ok(i.occurrence({eventId:first.eventId}).occurrence.effects.some(e=>e.foundation));
+ cmd({action:"join",actor:other,sponsor:actor,destination:first.to});assert.equal(found().households[0].count,2n);
+ const cp=i.export();cmd({action:"leave",actor});cmd({action:"leave",actor:other});assert.equal(found().households[0].count,0n);
+ i.restore(cp);assert.equal(found().households[0].count,2n);assert.equal(i.citizen({id:other}).household.id,hh.id);
+ i.restore(initial);assert.equal(cmd({action:"found",actor}).to.index,first.to.index);
+});

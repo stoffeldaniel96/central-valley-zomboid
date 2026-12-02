@@ -14,7 +14,7 @@ const refEqual=(a,b)=>a===null||b===null?a===b:a.home===b.home&&a.index===b.inde
 const key=r=>JSON.stringify([r.home,String(r.index)]);
 const single=(rs,id)=>Array.isArray(rs)&&rs.length===1&&rs[0].start===id&&rs[0].end===id+1n;
 class HouseholdIndex{
- #world;#homes=new Map();#cursor=0;#changes=new Map();#deltas=new Map();
+ #world;#homes=new Map();#cursor=0;#changes=new Map();#deltas=new Map();#founded=new Map();
  constructor(world,data){
   this.#world=world;
   for(const c of data.localActivity??[])if(c.version===2)for(const id of c.homes){
@@ -26,8 +26,8 @@ class HouseholdIndex{
   }
  }
  controls(home){const h=this.#homes.get(home);return h?{households:h.h,householdPopulation:h.na+h.nm,groupQuarters:h.ga+h.gm,source:h.source}:null}
- #valid(ref){const h=ref&&this.#homes.get(ref.home);if(!h||typeof ref.index!=="bigint"||ref.index<0n||ref.index>=h.h)throw Error("Unknown household");return {home:ref.home,index:ref.index}}
- #members(h,index){return [...slice(h.adults,h.ga+cut(h.na,h.h,index),h.ga+cut(h.na,h.h,index+1n)),...slice(h.minors,h.gm+cut(h.nm,h.h,index),h.gm+cut(h.nm,h.h,index+1n))].sort((a,b)=>a.start<b.start?-1:1)}
+ #valid(ref){const h=ref&&this.#homes.get(ref.home);if(!h||typeof ref.index!=="bigint"||ref.index<0n||ref.index>=h.h&&!this.#founded.has(key(ref)))throw Error("Unknown household");return {home:ref.home,index:ref.index}}
+ #members(h,index){if(index>=h.h)return [];return [...slice(h.adults,h.ga+cut(h.na,h.h,index),h.ga+cut(h.na,h.h,index+1n)),...slice(h.minors,h.gm+cut(h.nm,h.h,index),h.gm+cut(h.nm,h.h,index+1n))].sort((a,b)=>a.start<b.start?-1:1)}
  #base(id){
   for(const h of this.#homes.values()){
    const a=rank(h.adults,id),m=a===null?rank(h.minors,id):null;if(a===null&&m===null)continue;
@@ -41,10 +41,11 @@ class HouseholdIndex{
  #count(ref){const h=this.#homes.get(ref.home),d=this.#delta(ref);return size(this.#members(h,ref.index))+BigInt(d?.added.size??0)-BigInt(d?.removed.size??0)}
  #proof(e){
   const p=e.evidence,actor=p?.actor,base=typeof actor==="bigint"?this.#base(actor):null;
-  if(!base||base.groupQuarters||base.age!=="adult"||p.version!==1||!["leave","join"].includes(p.action))throw Error("Invalid household membership evidence");
-  const from=p.from===null?null:this.#valid(p.from),to=p.to===null?null:this.#valid(p.to);
+  if(!base||base.groupQuarters||base.age!=="adult"||p.version!==1||!["leave","join","found"].includes(p.action))throw Error("Invalid household membership evidence");
+  const from=p.from===null?null:this.#valid(p.from),to=p.action==="found"?this.#foundationRef(base,e.id):p.to===null?null:this.#valid(p.to);
+  if(p.action==="found"&&(!refEqual(p.to,to)||this.#founded.has(key(to))))throw Error("Invalid household foundation identity");
   if(!refEqual(from,this.#current(actor))||refEqual(from,to)||p.action==="leave"&&(from===null||to!==null)||p.action==="join"&&(to===null||this.#count(to)>=100n))throw Error("Invalid household membership replay");
-  if(p.action==="leave"){
+  if(p.action==="leave"||p.action==="found"){
    if(e.kind!=="activity"||e.assessment||e.template!=="human"||!eligible.includes(e.state)||p.sponsor!==null||!single(e.ranges,actor))throw Error("Invalid household departure participants");
   }else{
    const sponsor=p.sponsor,b=this.#base(sponsor),roles=e.participants??[];
@@ -54,11 +55,13 @@ class HouseholdIndex{
   if(links.some(id=>!(e.causes??[]).includes(id)))throw Error("Missing household causal predecessor");
   return {actor,base,from,to};
  }
+ #foundationRef(base,event){return {home:base.home,index:this.#homes.get(base.home).h+BigInt(event)}}
  #links(actor,from,to,sponsor){
   return [...new Set([this.#changes.get(actor)?.event,from&&this.#delta(from)?.event,to&&this.#delta(to)?.event,sponsor!==null?this.#changes.get(sponsor)?.event:null].filter(Number.isSafeInteger))].sort((a,b)=>a-b);
  }
  #apply(e){
   const {actor,base,from,to}=this.#proof(e),origin={home:base.home,index:base.index};
+  if(e.evidence.action==="found")this.#founded.set(key(to),{...to,event:e.id});
   for(const ref of [from,to])if(ref){
    const k=key(ref),d=this.#deltas.get(k)??{added:new Set(),removed:new Set(),event:null};
    if(refEqual(ref,origin)){if(refEqual(ref,to))d.removed.delete(actor);else d.removed.add(actor)}
@@ -77,18 +80,23 @@ class HouseholdIndex{
   return this.household(ref.home,ref.index);
  }
  household(home,index){
-  const ref=this.#valid({home,index}),h=this.#homes.get(home),ranges=this.#members(h,index),baselineCount=size(ranges);
-  this.#sync();const d=this.#delta(ref),count=this.#count(ref);if(count>100n||baselineCount>100n)throw Error("Household detail exceeds bound");
+  this.#sync();const ref=this.#valid({home,index}),h=this.#homes.get(home),ranges=this.#members(h,index),baselineCount=size(ranges);
+  const d=this.#delta(ref),count=this.#count(ref);if(count>100n||baselineCount>100n)throw Error("Household detail exceeds bound");
   const ids=[];for(const r of ranges)for(let id=r.start;id<r.end;id++)if(!d?.removed.has(id))ids.push(id);
   ids.push(...(d?.added??[]));ids.sort((a,b)=>a<b?-1:a>b?1:0);
   const members=ids.map(id=>({...this.#world.locate(id),age:this.#base(id).age}));
-  return {home,kind:"household",id:home+".hh."+index,index,identityOrigin:home,source:h.source,membershipSource:"synthetic baseline with explicit committed changes",dwelling:null,tenure:null,baselineCount,count,lastMembershipEvent:d?.event??null,atHome:members.filter(m=>m.region===home).length,members};
+  return {home,kind:"household",id:home+".hh."+index,index,identityOrigin:home,source:h.source,membershipSource:"synthetic baseline with explicit committed changes",dwelling:null,tenure:null,baselineCount,count,foundingEvent:this.#founded.get(key(ref))?.event??null,lastMembershipEvent:d?.event??null,atHome:members.filter(m=>m.region===home).length,members};
  }
  page(home,after=0n,limit=20){
   const h=this.#homes.get(home);if(!h||typeof after!=="bigint"||after<0n||after>h.h||!Number.isSafeInteger(limit)||limit<1||limit>100)throw Error("Invalid household page");
   const end=min(h.h,after+BigInt(limit)),households=[];
   for(let i=after;i<end;i++)households.push(this.household(home,i));
   return {home,...this.controls(home),households,next:end,complete:end===h.h};
+ }
+ // Founded household identities are sparse and listed separately from census controls.
+ foundedPage(home,after=0n,limit=20){
+  this.#sync();if(!this.#homes.has(home)||typeof after!=="bigint"||after<0n||!Number.isSafeInteger(limit)||limit<1||limit>100)throw Error("Invalid founded household page");
+  const refs=[...this.#founded.values()].filter(r=>r.home===home&&r.index>after).slice(0,limit+1),households=refs.slice(0,limit).map(r=>this.household(home,r.index));return {home,households,next:households.at(-1)?.index??after,complete:refs.length<=limit};
  }
  // Explicit trusted requests only. Joining needs an independently supplied,
  // co-located adult sponsor; this is not inferred family or legal consent.
@@ -102,13 +110,16 @@ class HouseholdIndex{
   let to=null,sponsor=null,other=null;
   if(action==="leave"){
    if(from===null||request.destination!==undefined||request.sponsor!==undefined)throw Error("Invalid household departure");
+  }else if(action==="found"){
+   if(request.destination!==undefined||request.sponsor!==undefined)throw Error("Invalid household foundation");
+   to=this.#foundationRef(b,w.eventCount+1);
   }else if(action==="join"){
    to=this.#valid(request.destination);sponsor=request.sponsor;
    if(refEqual(from,to)||this.#count(to)>=100n||typeof sponsor!=="bigint"||sponsor===actor||this.#base(sponsor)?.age!=="adult"||!refEqual(this.#current(sponsor),to))throw Error("Invalid household sponsor or destination");
    other=w.locate(sponsor);if(other.template!=="human"||other.region!==entity.region||!eligible.includes(other.state))throw Error("Household sponsor must be eligible and co-located");
   }else throw Error("Unknown household action");
-  const evidence={version:1,action,actor,from,to,sponsor},causes=this.#links(actor,from,to,sponsor),ranges=[{start:actor,end:actor+1n}],common={expectedRevision,region:entity.region,reason:action==="leave"?"Individual leaves household":"Individuals agree to household admission",evidence,causes};
-  const event=action==="leave"?w.recordParticipation({...common,activityId:mechanism,template:"human",state:entity.state,ranges}):w.commitInteraction({...common,interactionId:mechanism,batches:1n,observation:true,roles:[{id:"member",template:"human",state:entity.state,count:1n,ranges},{id:"sponsor",template:"human",state:other.state,count:1n,ranges:[{start:sponsor,end:sponsor+1n}]}]});
+  const evidence={version:1,action,actor,from,to,sponsor},causes=this.#links(actor,from,to,sponsor),ranges=[{start:actor,end:actor+1n}],common={expectedRevision,region:entity.region,reason:action==="leave"?"Individual leaves household":action==="found"?"Individual establishes household":"Individuals agree to household admission",evidence,causes};
+  const event=action!=="join"?w.recordParticipation({...common,activityId:mechanism,template:"human",state:entity.state,ranges}):w.commitInteraction({...common,interactionId:mechanism,batches:1n,observation:true,roles:[{id:"member",template:"human",state:entity.state,count:1n,ranges},{id:"sponsor",template:"human",state:other.state,count:1n,ranges:[{start:sponsor,end:sponsor+1n}]}]});
   this.#sync();return {eventId:event.id,from,to,actor};
  }
 }
