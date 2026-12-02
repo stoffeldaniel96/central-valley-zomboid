@@ -98,41 +98,35 @@ class InteractionEngine {
     const world=this.#world,defs=this.#registry.definitions().map(d=>({...d,first:d.first??world.time+d.period}));
     if(defs.some(d=>d.first<world.time))throw Error("Interaction starts in past");
     const byId=new Map(defs.map(d=>[d.id,d])),attempted=new Map();
-    const eligible=new Map(),remote=new Map();let leaves=new Set(),cursor=null;
+    const remote=new Map();let leaves=new Set(),cursor=null;
     for(const d of defs)for(const req of d.requirements)if(req.region!==null){
       if(!remote.has(req.region))remote.set(req.region,new Set());remote.get(req.region).add(d.id);
     }
-    const refresh=(leaf,d)=>{
-      const key=JSON.stringify([d.id,leaf]);
-      if(this.preview(d.id,leaf).eligible)eligible.set(key,{leaf,d});else eligible.delete(key);
-    };
-    scheduler.register({id,plan:({time})=>{
-      const changes=world.changesSince(cursor??0),initial=cursor===null;
+    scheduler.register({id,planDelta:({time,revisit})=>{
+      const changes=world.changesSince(cursor??0),initial=cursor===null,dirty=new Map(),remove=new Set(),upsert=[];
+      const mark=(leaf,d)=>{const key=JSON.stringify([d.id,leaf]);dirty.set(key,{leaf,d})};
       if(initial||changes.topology){
         const nextLeaves=new Set(world.leafIds(region));
-        for(const [key,p] of eligible)if(!nextLeaves.has(p.leaf))eligible.delete(key);
-        for(const leaf of nextLeaves)if(!leaves.has(leaf))for(const d of defs)refresh(leaf,d);
+        for(const leaf of leaves)if(!nextLeaves.has(leaf))for(const d of defs)remove.add(JSON.stringify([d.id,leaf]));
+        for(const leaf of nextLeaves)if(!leaves.has(leaf))for(const d of defs)mark(leaf,d);
         leaves=nextLeaves;
       }
       if(!initial){
-        const dirty=new Map();
-        const mark=(leaf,d)=>{const key=JSON.stringify([d.id,leaf]);dirty.set(key,{leaf,d})};
         if(changes.global)for(const leaf of leaves)for(const d of defs)mark(leaf,d);
         else for(const changed of changes.regions){
           if(leaves.has(changed))for(const d of defs)mark(changed,d);
           for(const id of remote.get(changed)??[])for(const leaf of leaves)mark(leaf,byId.get(id));
         }
-        for(const {leaf,d} of dirty.values())refresh(leaf,d);
       }
-      cursor=changes.cursor;
-      const tasks=[];
-      for(const {leaf,d} of eligible.values()){
-        const key=JSON.stringify([d.id,leaf]),last=attempted.get(key);
+      for(const t of revisit){remove.add(t.key);if(leaves.has(t.payload.region))mark(t.payload.region,byId.get(t.payload.id))}
+      for(const [key,{leaf,d}] of dirty){
+        if(!this.preview(d.id,leaf).eligible){remove.add(key);continue}
+        const last=attempted.get(key);
         let due=time<=d.first?d.first:d.first+((time-d.first+d.period-1n)/d.period)*d.period;
         if(last!==undefined&&due<=last)due=last+d.period;
-        tasks.push({key,at:due,priority:d.priority,payload:{id:d.id,region:leaf}});
+        remove.delete(key);upsert.push({key,at:due,priority:d.priority,payload:{id:d.id,region:leaf}});
       }
-      return tasks;
+      cursor=changes.cursor;return {upsert,remove:[...remove]};
     },execute:({activation,time})=>{
       const p=activation.payload,d=byId.get(p.id);
       if(!d)throw Error("Unknown planned interaction");
