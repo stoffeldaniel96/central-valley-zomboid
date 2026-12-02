@@ -168,4 +168,18 @@ try{
   assert.match(await page.locator("#localPanel").innerText(),/transmission-depth/);
   assert.deepEqual(errors,[]);await page.close();console.log("H6H-L2 individual epistemic diagnostics browser acceptance passed");
  }finally{await new Promise(resolve=>epistemicServer.close(resolve))}
+ const governancePolicy=readCoordinationTemplate(new URL("./templates/local-association-forces.json",import.meta.url)),governance=new SimulatorInspector(refineCompetitionCity(data,"turlock",governancePolicy),{horizon:24}),governanceServer=createInspectorServer(governance);
+ const g=governance.local({city:"turlock"}),rs=governance.ranges({region:g.homes[0].id,limit:100}).ranges,founders=[];
+ for(const r of rs){if(!["susceptible","resistant","incubating"].includes(r.state))continue;for(let id=r.start;id<r.end&&founders.length<2;id++)founders.push(id);if(founders.length===2)break}
+ governance.authorizedAssociationAction({city:"turlock",generation:g.generation,revision:g.revision,request:{action:"found",actor:founders[0],participants:founders,name:"Browser reference association",purpose:"Voluntary coordination"}});
+ await new Promise(resolve=>governanceServer.listen(0,"127.0.0.1",resolve));
+ try{
+  const page=await browser.newPage({viewport:{width:1440,height:1000}});page.on("pageerror",e=>errors.push(e.message));
+  const idle=()=>page.waitForFunction(()=>document.body.dataset.busy==="false");
+  await page.goto("http://127.0.0.1:"+governanceServer.address().port);await page.getByRole("heading",{name:"Voluntary associations",exact:true}).waitFor();await idle();
+  assert.match(await page.locator("#localPanel").innerText(),/Browser reference association/);assert.match(await page.locator("#localPanel").innerText(),/Mutable role membership/);
+  await page.locator("#budget").fill("100000");await page.locator("#ticks").fill("12");await page.locator("#step").click();await page.waitForFunction(()=>document.querySelector("#status").textContent.includes("tick 12 /"));await idle();
+  assert.match(await page.locator("#localPanel").innerText(),/3 \/ 4/);
+  assert.deepEqual(errors,[]);await page.close();console.log("H6H-M5 consolidated governance inspector acceptance passed");
+ }finally{await new Promise(resolve=>governanceServer.close(resolve))}
 }finally{await browser.close();await new Promise(resolve=>server.close(resolve))}
