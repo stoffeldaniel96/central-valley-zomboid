@@ -41,6 +41,7 @@ class ActivationScheduler {
   queueStats(){return {...this.#queueStats,pending:this.#queue.size}}
   // Bounded read-only explicit-task query for providers that need to
   // account for outstanding commitments. No checkpoint refresh or mutation.
+  ruleState(rule){const r=this.#rules.get(rule);return r?.saveState?simCopy(r.saveState()):null}
   pendingExplicit(rule){if(!this.#rules.has(rule))return [];return [...this.#explicit.values()].filter(t=>t.rule===rule).map(simCopy)}
 
   register({id,plan,planDelta,execute,saveState,loadState}){

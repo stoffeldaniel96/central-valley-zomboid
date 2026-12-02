@@ -1,3 +1,5 @@
+import {TemporalMeasurements} from "./temporal-measurements.mjs";
+import {projectOccurrence} from "./history-model.mjs";
 import {normalizeCoordination,compileCoordination} from "./coordination-template.mjs";
 import {allocateOpportunities,overlapCount} from "./opportunity-competition.mjs";
 import {stratifiedRanges,selectExact} from "./selection.mjs";
@@ -100,6 +102,13 @@ function installLocalActivity(scheduler,configs,{resume=false,regions}){
  const open=(p)=>!w.condition(p.id,"alert").value;
  const commerce=installCommerce(scheduler,configs,{regions,move,members,phase,open,assignmentGroup,homeGroup});
  const coordinationModels=new Map(configs.filter(c=>c.coordination).map(c=>[c.city,compileCoordination(c.coordination)]));
+ const temporal=new Map(configs.filter(c=>c.coordination?.temporal).map(c=>[c.city,new TemporalMeasurements(c.coordination.temporal,{identityLimit:w.summary("world").total})]));
+ const temporalHooks=temporal.size?{saveState:()=>({version:1,cities:[...temporal].map(([city,ledger])=>({city,state:ledger.checkpoint()}))}),loadState:s=>{
+  if(s?.version!==1||!Array.isArray(s.cities)||s.cities.length!==temporal.size||new Set(s.cities.map(x=>x.city)).size!==temporal.size)throw Error("Invalid local temporal checkpoint");
+  for(const {city,state} of s.cities){const ledger=temporal.get(city);if(!ledger)throw Error("Unknown temporal city");ledger.restore(state,{time:w.time,eventCount:w.eventCount})}
+ }}:{};
+ const feedback=(c,ids)=>{const ledger=temporal.get(c.city);if(ledger)for(const id of ids)ledger.consume(projectOccurrence(w.events(id-1,1)[0]))};
+
  function coordinatedDepartures(c,time,t,weekday,schedule){
   const candidates=[],capacities=new Map(),pending=new Map(),model=coordinationModels.get(c.city);
   const q=acquisitionSpec(c);
@@ -122,7 +131,7 @@ function installLocalActivity(scheduler,configs,{resume=false,regions}){
     if(w.condition(home,"alert").value)continue;
     const ranges=members(assignmentGroup(c,p,role),home,WALKING);
     if(!ranges.length)continue;
-    const m=model(p,role);
+    const m=model(p,role,{ledger:temporal.get(c.city),time});
     candidates.push({id:JSON.stringify(["attendance",p.id,role,home]),kind:"attendance",place:p,home,role,ranges,maximum:size(ranges),weight:m.weight,claims:[{key,perEntity:1n}],project:m.project});
    }
   }
@@ -154,6 +163,7 @@ function installLocalActivity(scheduler,configs,{resume=false,regions}){
  const observe=(c,p)=>{
   const staff=members(assignmentGroup(c,p,"staff"),p.id,WALKING),evidence={source:c.source,city:c.city,place:p.id,purpose:p.purpose,phase:phase(w.time,c),classification:"actual co-location and declared schedule; no pairwise inference"};
   const staffIds=c.version===1||phase(w.time,c)===p.start+1?attendance(p.id,staff,"local."+p.purpose+".attendance",evidence):[];
+  feedback(c,staffIds);
   if(isDestination(c,p)||!["school","retail","recreation"].includes(p.purpose)||!staff.length||!open(p)||c.version===2&&phase(w.time,c)!==p.visitorStart+1)return;
   const eligible=members(assignmentGroup(c,p,"visitor"),p.id,WALKING),cap=min(size(eligible),size(staff)*BigInt(p.visitorsPerStaff));
   if(!cap)return;
@@ -161,7 +171,8 @@ function installLocalActivity(scheduler,configs,{resume=false,regions}){
   // Resolved group service/learning/recreation interaction. There is no
   // claim of specific pairwise contacts or material effects.
   const roles=[];for(const [key,rs] of [["staff",staff],["visitor",visitor]])for(const state of WALKING){const ranges=rs.filter(r=>r.state===state);if(ranges.length)roles.push({id:key+"."+state,template:"human",state,count:size(ranges),ranges})}
-  w.commitInteraction({expectedRevision:w.revision,region:p.id,interactionId:"local."+p.purpose+".encounter",batches:1n,roles,observation:true,reason:"Resolved "+p.purpose+" group encounter",causes:staffIds,evidence:{...evidence,visitorCapacity:cap,visitorsPerStaff:p.visitorsPerStaff}});
+  const encounter=w.commitInteraction({expectedRevision:w.revision,region:p.id,interactionId:"local."+p.purpose+".encounter",batches:1n,roles,observation:true,reason:"Resolved "+p.purpose+" group encounter",causes:staffIds,evidence:{...evidence,visitorCapacity:cap,visitorsPerStaff:p.visitorsPerStaff}});
+  feedback(c,[encounter.id]);
  };
  scheduler.register({id:"local.arrive",execute:({activation,time})=>{
   const a=activation.payload,c=byCity.get(a.city),p=c?.places.find(p=>a.place?p.id===a.place:p.purpose===a.purpose);
@@ -172,7 +183,7 @@ function installLocalActivity(scheduler,configs,{resume=false,regions}){
   else throw Error("Invalid local direction");
   if(w.summary(p.lane).total)throw Error("Unresolved local transit identities");
  }});
- scheduler.register({id:"local.day",execute:({activation,time,schedule})=>{
+ scheduler.register({id:"local.day",...temporalHooks,execute:({activation,time,schedule})=>{
   const c=byCity.get(activation.payload),t=phase(time,c),weekday=Number(time/BigInt(c.dayTicks)%7n),producers=c.places.filter(p=>p.purpose==="food-work").map(p=>p.id);
   // Finite local stock redistribution. A distribution transaction is not
   // represented as a citizen journey or fabricated logistics vehicle.
