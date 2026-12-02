@@ -567,6 +567,16 @@ The archive now retains compact residue references and indexes, not a duplicate 
 
 H4B adds eight tests covering authored sites, exact regional provenance, discovery without an occurrence ID, pagination and replay, causal ancestry, enormous cohort partitioning, creation without invented parent-child pairings, historical movement, contract mismatch and branches. Native Node 22 CI is branch-specific and verifies the original H3K baseline as well as current tests and heterogeneous benchmarks. The initial CI run (46811637991) passed 18 baseline suites and 20 H4A suites, including filesystem and host process checks. Sparse/dense/sustained heterogeneous advancement took 96 ms/2.20 s/2.10 s with peak RSS 121/142/133 MiB respectively; these are simulator baseline measurements, not archive benchmarks.
 
+## H4C — Explicitly constrained historical batch elaboration
+
+`history-batches.mjs` implements a versioned, opt-in elaboration rule for actual committed interactions with independent, interchangeable batches. A scenario can declare `historicalElaborations: [{id, interaction, mode:"ordered-batches-v1"}]` only when ordinal pairing is consistent with its domain constraints. The rule is not enabled automatically for arbitrary interactions. It cannot infer unknown compatibility, individual causality, parentage or interpersonal relationships.
+
+Before historical stage publication the archive validates every matching occurrence: positive committed batch count, disjoint historical participant/creation streams, exact divisibility by batch count for each template/state stream and stock debit/credit, matching effect ranges, and resource conservation. Invalid or indivisible occurrences remain valid aggregate history but have a blocked elaboration and produce no batch-plan residue. Ready plans fix a deterministic assignment; each batch is a **consistent elaboration**, not an independently committed event. `elaborateBatch` and `partitionBatches` slice exact identities and quantities using compressed BigInt ranges; they do not mutate the world or allocate new entities. Aggregate causes are retained as aggregate causes, and no speculative intermediate stock balances are created.
+
+A `batch-plan` historical hook can record the validated plan at an authored site or historical region, enabling independent discovery of the underlying occurrence and its consistent batch elaborations without preallocating a record per entity or per batch. Rules are bound to the scenario history contract and reproduced on restore/fork. H4B contracts without an elaboration field normalize to an empty rule set.
+
+Seven new batch tests cover actual interaction/creation and resource accounting, independent discovery, exact batch coverage and identity conservation, invalid role/stock quotas, opt-in enforcement, 10^24 batches without dense allocation, and checkpoint/fork determinism. H4B native verification passed 21/21 suites (run 46812284773).
+
 ## Next delivery gates
 
 | Gate | Acceptance |

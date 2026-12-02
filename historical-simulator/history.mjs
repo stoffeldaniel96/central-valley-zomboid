@@ -1,4 +1,5 @@
 import { encodeCheckpoint, decodeCheckpoint } from "./checkpoint.mjs";
+import { normalizeElaborations, planBatches, realizeBatch } from "./history-batches.mjs";
 
 const clone=v=>decodeCheckpoint(encodeCheckpoint(v));
 const nonempty=(v,label)=>{if(typeof v!=="string"||!v.trim())throw Error("Invalid "+label);return v};
@@ -6,7 +7,7 @@ const integer=(v,label)=>{if(typeof v!=="bigint"||v<0n)throw Error("Invalid "+la
 const page=(after,limit)=>{if(!Number.isSafeInteger(after)||after<0||!Number.isSafeInteger(limit)||limit<1||limit>10000)throw Error("Invalid history page")};
 const kinds=new Set(["transition","transfer","activity","interaction","resource-flow","condition","detail"]);
 const mechanisms=new Set(["opportunity","interaction","resource-flow","lifecycle","condition","detail","external"]);
-const facets=new Set(["occurrence","participant","resource","effect"]);
+const facets=new Set(["occurrence","participant","resource","effect","batch-plan"]);
 
 // This is a projection of committed history, not another simulation or a
 // source of world truth. Never infer facts from a caller's reason string.
@@ -75,7 +76,7 @@ function projectOccurrence(e){
   if(causes.some(c=>!Number.isSafeInteger(c)||c<1||c>=e.id))throw Error("Invalid occurrence cause");
   return clone({eventId:e.id,at:e.at,kind:e.kind,mechanism,reason:e.reason,causes,anchors,roles,effects,
     requirements:e.requirements??[],evidence:e.opportunity?.evidence??e.evidence??null,
-    lifecycle:e.lifecycle??null,flowKind:e.flowKind??null,boundary:e.boundary??null});
+    lifecycle:e.lifecycle??null,flowKind:e.flowKind??null,boundary:e.boundary??null,...(e.kind==="interaction"?{batches:e.batches}:{})});
 }
 
 // Declarative historical hooks choose which committed facts can be discovered.
@@ -100,7 +101,7 @@ function historicalHooks(definitions=[]){
 
 // Sites are authored recording features in the baseline, not generated
 // objects. A hook can write an entry only where its committed fact occurred.
-function historicalContract({hooks=[],sites=[]}={}){
+function historicalContract({hooks=[],sites=[],elaborations=[]}={}){
   if(!Array.isArray(sites))throw Error("Invalid historical sites");
   const known=new Set();
   const normalized=sites.map(s=>{
@@ -110,7 +111,7 @@ function historicalContract({hooks=[],sites=[]}={}){
   });
   const checked=historicalHooks(hooks);
   for(const h of checked)if(h.site!==undefined&&!known.has(h.site))throw Error("Unknown historical hook site");
-  return {hooks:checked,sites:normalized};
+  return {hooks:checked,sites:normalized,elaborations:normalizeElaborations(elaborations)};
 }
 
 function hookFacts(o,h){
@@ -119,6 +120,7 @@ function hookFacts(o,h){
   switch(h.facet){
     case "occurrence":return o.anchors.filter(a=>m.relation===undefined||a.relation===m.relation).map(a=>({region:a.region,fact:{relation:a.relation}}));
     case "participant":return o.roles.filter(r=>m.role===undefined||r.key===m.role).map(r=>({region:r.region,fact:{role:r.key,ranges:r.ranges}}));
+    case "batch-plan":return o.elaboration?.status==="ready"?[{region:o.anchors.find(a=>a.relation==="scope").region,fact:o.elaboration}]:[];
     case "resource":return o.effects.filter(e=>e.kind==="resource").map(e=>({region:e.region,fact:e}));
     case "effect":return o.effects.filter(e=>m.effect===undefined||e.kind===m.effect).flatMap(e=>e.kind==="transfer"?[{region:e.from,fact:{...e,relation:"source"}},{region:e.to,fact:{...e,relation:"destination"}}]:[{region:e.region,fact:e}]);
   }
@@ -126,12 +128,13 @@ function hookFacts(o,h){
 
 
 class HistoricalArchive{
-  #world;#branch;#hooks;#byHook=new Map();#sites=new Map();#settled;#cursor=0;
+  #world;#branch;#hooks;#elaborations=new Map();#byHook=new Map();#sites=new Map();#settled;#cursor=0;
   #residue=[];#regions=new Map();#siteEntries=new Map();#byId=new Map();
-  constructor({world,branch="root",hooks=[],sites=[],isSettled=()=>true}){
+  constructor({world,branch="root",hooks=[],sites=[],elaborations=[],isSettled=()=>true}){
     if(!world||typeof world.events!=="function"||typeof isSettled!=="function")throw Error("Invalid historical world");
     this.#world=world;this.#branch=nonempty(branch,"branch");this.#settled=isSettled;
-    const contract=historicalContract({hooks,sites});this.#hooks=contract.hooks;
+    const contract=historicalContract({hooks,sites,elaborations});this.#hooks=contract.hooks;
+    for(const r of contract.elaborations)this.#elaborations.set(r.interaction,r);
     for(const h of this.#hooks)this.#byHook.set(h.id,h);
     for(const s of contract.sites){
       world.summary(s.region); // Validate the declared baseline region.
@@ -146,7 +149,7 @@ class HistoricalArchive{
     while(this.cursor<count){
       for(const event of this.#world.events(this.cursor,Math.min(1024,count-this.cursor))){
         if(event.id!==this.cursor+1)throw Error("Noncontiguous historical ledger");
-        const o=projectOccurrence(event),records=[];
+        const o=this.#project(event),records=[];
         for(const h of this.#hooks){
           const site=h.site===undefined?null:this.#sites.get(h.site);
           for(const [index,p] of hookFacts(o,h).entries()){
@@ -173,9 +176,14 @@ class HistoricalArchive{
     return {world:this.#world.id,branch:this.#branch,events:this.cursor,residue:this.#residue.length,sites:this.#sites.size};
   }
   #scope(value){return clone({world:this.#world.id,branch:this.#branch,...value})}
+  #project(event){
+    const o=projectOccurrence(event),rule=o.kind==="interaction"?this.#elaborations.get(o.mechanism.id):null;
+    if(rule)o.elaboration=planBatches(o,rule);
+    return o;
+  }
   #get(eventId){
     if(!Number.isSafeInteger(eventId)||eventId<1||eventId>this.cursor)throw Error("Unknown historical occurrence");
-    return projectOccurrence(this.#world.events(eventId-1,1)[0]);
+    return this.#project(this.#world.events(eventId-1,1)[0]);
   }
   #view(r,o){
     const p=hookFacts(o,this.#byHook.get(r.hook))[r.index];
@@ -186,7 +194,7 @@ class HistoricalArchive{
   occurrence(eventId){this.sync();return this.#scope(this.#get(eventId))}
   occurrences({after=0,limit=1000}={}){
     page(after,limit);this.sync();if(after>this.cursor)throw Error("Invalid occurrence cursor");
-    const occurrences=this.#world.events(after,limit).map(projectOccurrence),next=after+occurrences.length;
+    const occurrences=this.#world.events(after,limit).map(e=>this.#project(e)),next=after+occurrences.length;
     return this.#scope({occurrences,next,complete:next===this.cursor});
   }
   #focus(o,p,r,start,end){
@@ -231,6 +239,16 @@ class HistoricalArchive{
       }
     }
     return this.#scope({focuses,next,complete,total:p.ranges.reduce((s,r)=>s+r.end-r.start,0n)});
+  }
+  // A deterministic consistent assignment, not an independently committed event.
+  elaborateBatch({eventId,index}){this.sync();return this.#scope(realizeBatch(this.#get(eventId),index))}
+  partitionBatches({eventId,from=0n,limit=1000}){
+    page(0,limit);integer(from,"batch cursor");this.sync();const o=this.#get(eventId),p=o.elaboration;
+    if(!p||p.status!=="ready")throw Error("No consistent batch elaboration");
+    if(from>p.batches)throw Error("Invalid batch cursor");
+    const batches=[];let next=from;
+    while(next<p.batches&&batches.length<limit)batches.push(realizeBatch(o,next++));
+    return this.#scope({batches,next,complete:next===p.batches,total:p.batches});
   }
   // Only explicitly committed edges are traversed. A truncated graph exposes
   // the unexplored frontier rather than claiming causal completeness.

@@ -15,10 +15,10 @@ function scStages(values,minimum){
 
 class ScenarioRegistry{
   #defs=new Map();
-  register({id,version,initialize,bind,historicalHooks=[],historicalSites=[]}){
+  register({id,version,initialize,bind,historicalHooks=[],historicalSites=[],historicalElaborations=[]}){
     scText(id,"scenario");scText(version,"scenario version");
     if(this.#defs.has(id)||typeof initialize!=="function"||typeof bind!=="function")throw Error("Invalid scenario definition");
-    const contract=historicalContract({hooks:historicalHooks,sites:historicalSites});
+    const contract=historicalContract({hooks:historicalHooks,sites:historicalSites,elaborations:historicalElaborations});
     this.#defs.set(id,{id,version,initialize,bind,historyContract:contract});
   }
   get(id){const d=this.#defs.get(id);if(!d)throw Error("Unknown scenario: "+id);return {...d,historyContract:scClone(d.historyContract)}}
@@ -45,7 +45,7 @@ class HistoricalRun{
     const d=registry.get(s.simulation.scenario);
     if(d.version!==s.providerVersion)throw Error("Scenario provider version mismatch");
     const expected=d.historyContract;
-    if(s.historyContract===undefined?(expected.hooks.length||expected.sites.length):encodeCheckpoint(s.historyContract)!==encodeCheckpoint(expected))throw Error("Historical provider contract mismatch");
+    if(s.historyContract===undefined?(expected.hooks.length||expected.sites.length||expected.elaborations.length):encodeCheckpoint(historicalContract(s.historyContract))!==encodeCheckpoint(expected))throw Error("Historical provider contract mismatch");
     const world=restoreWorld(s.simulation,d.id),stages=scStages(s.stages,0n);
     if(s.cursor>stages.length||stages.slice(0,s.cursor).some(x=>x.at>world.time)||stages.slice(s.cursor).some(x=>x.at<world.time)||s.playable!==stages.slice(0,s.cursor).some(x=>x.playable))throw Error("Invalid historical progress");
     const configuration=s.simulation.configuration,scheduler=d.bind({world,configuration:scClone(configuration),resume:true});
@@ -64,7 +64,7 @@ class HistoricalRun{
     return {status:this.status(),stage:scClone(stage),work};
   }
   checkpoint(){
-    return {format:"historical-run",version:1,providerVersion:this.#def.version,...(this.#def.historyContract.hooks.length||this.#def.historyContract.sites.length?{historyContract:scClone(this.#def.historyContract)}:{}),branch:this.#branch,parent:scClone(this.#parent),stages:scClone(this.#stages),cursor:this.#cursor,playable:this.#playable,simulation:captureCheckpoint({world:this.#world,scheduler:this.#scheduler,scenario:this.#def.id,configuration:this.#configuration})};
+    return {format:"historical-run",version:1,providerVersion:this.#def.version,...(this.#def.historyContract.hooks.length||this.#def.historyContract.sites.length||this.#def.historyContract.elaborations.length?{historyContract:scClone(this.#def.historyContract)}:{}),branch:this.#branch,parent:scClone(this.#parent),stages:scClone(this.#stages),cursor:this.#cursor,playable:this.#playable,simulation:captureCheckpoint({world:this.#world,scheduler:this.#scheduler,scenario:this.#def.id,configuration:this.#configuration})};
   }
   fork({branch,stages,signals=[]}){
     scText(branch,"branch");if(branch===this.#branch)throw Error("Branch must differ");
