@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import {pathToFileURL} from "node:url";
 import {parseGeography} from "./geography.mjs";
+import {refineLocalCity} from "./local-pilot.mjs";
 import {SimulatorInspector} from "./inspector.mjs";
 import {createInspectorServer} from "./inspector-server.mjs";
 const {chromium}=await import(pathToFileURL(process.env.INSPECTOR_PLAYWRIGHT).href);
@@ -33,4 +34,22 @@ try{
  await page.waitForTimeout(300);const stopped=await page.locator("#status").innerText();await page.waitForTimeout(250);assert.equal(await page.locator("#status").innerText(),stopped);
  await page.locator("#runLength").fill("20");await page.locator("#extend").click();await wait("Extended both branches to tick 56.");assert.match(await page.locator("#status").innerText(),/56/);
  page.once("dialog",d=>d.accept());await page.locator("#runLength").fill("10");await page.locator("#reset").click();await wait("New ordinary run at tick zero.");assert.match(await page.locator("#status").innerText(),/tick 0 \/ 10/);assert.deepEqual(errors,[]);console.log("H6 browser acceptance passed: authored geography, controls, all nine views, citizen/occurrence selection, branch fork and timeline restore");
+ // Exercise the detailed pilot using the same browser, independent server.
+ const refined=refineLocalCity(data),pilot=new SimulatorInspector(refined,{horizon:24}),localServer=createInspectorServer(pilot);
+ await new Promise(resolve=>localServer.listen(0,"127.0.0.1",resolve));
+ try{
+  const detail=await browser.newPage({viewport:{width:1440,height:1000}});detail.on("pageerror",e=>errors.push(e.message));
+  const idleLocal=()=>detail.waitForFunction(()=>document.body.dataset.busy==="false");
+  await detail.goto("http://127.0.0.1:"+localServer.address().port);await detail.getByRole("heading",{name:"Turlock · daily life"}).waitFor();await idleLocal();
+  assert.equal(await detail.locator("#localPanel .place-card").count(),9);assert.equal(await detail.locator("#activityMap path.map-area").count(),58);
+  await detail.locator("#budget").fill("100000");await detail.locator("#ticks").fill("7");await detail.locator("#step").click();await detail.waitForFunction(()=>document.querySelector("#status").textContent.includes("tick 7 /"));await idleLocal();
+  assert.ok((await detail.locator("#localPanel").innerText()).includes("in transit to/from this pool"));
+  await detail.locator("#ticks").fill("1");await detail.locator("#step").click();await detail.waitForFunction(()=>document.querySelector("#status").textContent.includes("tick 8 /"));await idleLocal();
+  const school=detail.locator("#localPanel .place-card").filter({hasText:"School and education pool"});assert.match(await school.innerText(),/visitors/);assert.ok(Number((await school.locator(".place-heading strong").innerText()).replaceAll(",",""))>10000);
+  await school.getByRole("button",{name:"Inspect a present citizen"}).click();await detail.getByRole("heading",{name:"Daily-life assignments"}).waitFor();await idleLocal();
+  await detail.locator("#mapMode").selectOption("school");await idleLocal();
+  await detail.locator("#fork").click();await detail.waitForFunction(()=>document.querySelector("#message").textContent.includes("Knox fork created"));await idleLocal();
+  assert.match(await detail.locator("#status").innerText(),/knox · tick 8/);
+  assert.deepEqual(errors,[]);await detail.close();console.log("H6F detailed city browser acceptance passed: local occupancy, day cycle, exact citizen and city outbreak fork");
+ }finally{await new Promise(resolve=>localServer.close(resolve))}
 }finally{await browser.close();await new Promise(resolve=>server.close(resolve))}

@@ -60,6 +60,8 @@ jobs:
           node historical-simulator/geographic-world.bench.mjs stress 32 1000 48
       - name: California inspector 120-tick activity diagnostic
         run: node historical-simulator/inspector-activity.bench.mjs
+      - name: Detailed Turlock multi-day activity diagnostic
+        run: node historical-simulator/local-activity.bench.mjs
   inspector-browser:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
