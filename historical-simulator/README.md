@@ -961,6 +961,26 @@ Inspector additions: a weekday clock; per-destination schedule and occupancy; a 
 
 Native tests exercise v1 compatibility, v2 source controls, household conservation and stable identities across movement/checkpoint replay, weekday shifts and attendance. The weekly diagnostic advances through 168 model ticks including weekend school closures; the browser job exercises the new map and household navigation. This is an authored reference model, not a calibrated real-life schedule. Do not represent scheduled or repeated participations as unique individuals.
 
+## H6H-A — HE as a generative virtualization and grounding space
+
+The Historical Engine is responsible for humanity at scale, history, authoritative physical outcomes and the information necessary for live simulation. It is not intended to instantiate a full cognitive loop for every citizen. Any persistent living identity should eventually be eligible for COGR initialization, without selection as a protagonist. Unresolved detail is legitimate; once realized it must not contradict established history.
+
+Design basis: COGR master revision [758d81c](https://github.com/stoffeldaniel96/COGR/tree/758d81cb04f83ab2a4e3b4f80a04679d453d2673), especially [DES-002/004/006 seeding and memory administration](https://github.com/stoffeldaniel96/COGR/blob/758d81cb04f83ab2a4e3b4f80a04679d453d2673/docs/design/COGR-DES-002_004_006-Corpus-Seeding-Memory-Administration-and-Situated-Reference-Amendment.md), DES-002, DES-003 and DES-007. COGR owns its living cognitive graph; host-side history is not memory. Host-defined guided seeding may choose appropriate corpus material, but the runtime owns its validation and realization. No COGR repository files were changed.
+
+`realization.mjs` supplies an HE-owned V1 context envelope (not a COGR wire schema):
+- Dataset-scoped exact ordinal identity and deterministic elaboration seed coordinates, unchanged by fork or movement within a dataset.
+- Settled branch/time/revision/event-count/detail-version coordinates.
+- Host-only established physical facts, lifecycle/reserves, existing age class, occupational/household affiliations and source provenance. No implied kinship, occupation competence, exact age or address. Unknown fields remain unknown. Co-resident current state and location are excluded from this packet.
+- Bounded, paginated own participation evidence derived from the committed historical ledger. No omniscient causal chain, other participants, reason text or hidden lifecycle effects; state transitions and non-observational interactions excluded. Participation evidence is NOT a percept, memory, belief, or a guarantee of conscious awareness.
+- Deterministic seed coordinates and unresolved cognitive domains (Five Factor, affect, memory, knowledge, concerns and intentions). No fabricated psychological values or presumed memories.
+- Sparse retained opaque cognitive continuity artifact for subsequent realization.
+
+The inspector citizen page exposes read-only inspection/export of the packet. GET /api/realization is pinned for continuation pages; each call scans at most 2,048 events by default, outputs at most 100 records and never enumerates statewide identities. The data is privileged host/adapter context, not input to a mind unfiltered. The same identity namespace is not globally unique across unrelated scenario datasets or altered data profiles; dataset migration is a later contract.
+
+A trusted in-process adapter can return a versioned bounded JSON artifact via `retainRealization` (inspector generation and optimistic world/detail snapshot) or `retainContinuity` (settled run). This is opaque cognitive data, not authority to mutate world facts or create history hooks. Only the reserved sparse profile is written. The existing exact-identity detail ledger persists this artifact across checkpoint and fork; subsequent updates are isolated by branch. No browser mutation route, COGR import/export ABI, cognitive execution, ownership lease, world action adapter or memory injection is implemented. The direct method requires the caller to supply the intended run; the inspector generation guards resets and restoration. Legacy geographic checkpoints bind the optional profile on resume.
+
+Next vertical slice: use a minimal COGR-inspired, host-agnostic pressure/Signal/Concern projection only where it affects world behavior, then exercise it through the ordinary household grocery economy: finite household inventory, resource demand, opportunities, intention commitment, movement, service resolution and feedback. Psychological constructs must not be collapsed into arbitrary courage/utility scores, and no static simulation-wide trait vector need be allocated to every citizen. Keep objective conditions distinct from agent-relative interpretation; actual COGR semantic references, affect/personality schema, cognitive artifact validation, realized-vs-unresolved reconciliation and live ownership handoff require an adapter and separately tested compatibility. 
+
 ## Next delivery gates
 
 | Gate | Acceptance |

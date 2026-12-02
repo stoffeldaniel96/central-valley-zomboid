@@ -66,6 +66,11 @@ try{
   await page.getByRole("button",{name:/Browse .* households/}).first().click();await page.getByRole("heading",{name:"Persistent household membership"}).waitFor();await idle();
   await page.locator("#view").getByRole("button",{name:"View",exact:true}).first().click();await page.locator("#detail h2").waitFor();await idle();
   await page.locator("#detail table button").first().click();await page.getByRole("heading",{name:"Household / group quarters"}).waitFor();await idle();
+  await page.getByRole("heading",{name:"HE → COGR realization context"}).waitFor();await idle();
+  await page.getByRole("button",{name:"Inspect realization packet"}).click();await page.getByRole("heading",{name:"HE realization context",exact:true}).waitFor();await idle();
+  assert.match(await page.locator("#detail pre").innerText(),/participation|unresolved/);
+  const download=page.waitForEvent("download");await page.getByRole("button",{name:"Export realization JSON"}).click();assert.match((await download).suggestedFilename(),/^he-realization-\d+\.json$/);
+
   await page.locator("#budget").fill("100000");await page.locator("#ticks").fill("9");await page.locator("#step").click();await page.waitForFunction(()=>document.querySelector("#status").textContent.includes("tick 9 /"));await idle();
   assert.ok((await page.locator(".school-map-point circle").all()).length===12);assert.ok((await page.locator(".school-map-point").first().getAttribute("aria-label")).includes("present"));
   assert.deepEqual(errors,[]);await page.close();console.log("H6G weekly browser acceptance passed: sourced points, weekly schedule, household pagination and citizen navigation");

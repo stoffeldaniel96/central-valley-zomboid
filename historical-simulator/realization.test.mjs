@@ -57,6 +57,6 @@ test("nonliving entity stays inspectable but cannot be realized as a living Cogg
  const e=w.locate(id),sus=[...w.ranges("world","susceptible","human")][0].start;
  w.transitionRanges({expectedRevision:w.revision,template:"human",from:"susceptible",to:"incubating",ranges:[{start:sus,end:sus+1n}],reason:"test infection"});
  while(w.time<12n){const r=run.advance({budget:100000});if(r.status.complete)break}
- const c=buildRealization(run,data,sus);assert.equal(c.eligibility.living,false);
+ const c=buildRealization(run,data,sus);assert.equal(c.eligibility.living,false);assert.ok(c.evidence.records.every(e=>e.kind!=="transition"&&e.kind!=="interaction"));
  assert.throws(()=>retainContinuity(run,req(c)),/not living/);
 });

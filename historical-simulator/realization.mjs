@@ -27,7 +27,7 @@ function ownEvidence(event,id){
  // and authoritative evidence are intentionally NOT exported as memories.
  // Even these records are candidates for perceptual interpretation,
  // not assertions that the participant consciously perceived them.
- if(o.kind==="detail")return null;
+ if(o.kind==="detail"||o.kind==="transition"||o.kind==="interaction"&&!o.observation)return null;
  const keys=new Set(roles.map(r=>r.key));
  const effects=o.effects.filter(e=>keys.has(e.role)&&e.kind==="transfer").map(e=>({kind:"own-transfer",from:e.from,to:e.to}));
  return {eventId:o.eventId,at:String(o.at),kind:o.kind,mechanism:o.mechanism,roles:roles.map(r=>({key:r.key,region:r.region})),effects,epistemicStatus:"participation-evidence-only"};
@@ -43,7 +43,7 @@ function readParticipation(run,id,{before,limit=32,scanLimit=2048}={}){
  }
  return {order:"newest-first",before:high,nextBefore:cursor,complete:cursor===0,scanned,records};
 }
-function groupIds(data){return ["geography.food-workers","geography.service-workers",...(data.regions.some(r=>r.demographics)?["geography.adults","geography.minors"]:[]),...(data.localActivity??[]).flatMap(localGroups)]}
+function groupIds(data){return ["geography.food-workers","geography.service-workers",...(data.regions.some(r=>r.model&&r.demographics)?["geography.adults","geography.minors"]:[]),...(data.localActivity??[]).flatMap(localGroups)]}
 function buildRealization(run,data,id,{before,limit,scanLimit,households}={}){
  settled(run);const w=run.world,n=exact(id,"identity"),entity=w.locate(n);
  if(entity.template!=="human")throw Error("Unsupported realization template");
@@ -59,7 +59,7 @@ function buildRealization(run,data,id,{before,limit,scanLimit,households}={}){
   identity:identity(w,n),snapshot:{branch:run.branch,time:String(w.time),revision:w.revision,eventCount:w.eventCount,detailVersion:current.version},
   eligibility:{living:LIVING.has(entity.state),template:entity.template},
   hostFacts:{location:entity.region,lifecycle:entity.state,reserves:Object.fromEntries(Object.entries(entity.reserves??{}).map(([k,v])=>[k,String(v)])),ageClass:memberships.includes("geography.adults")?"adult":memberships.includes("geography.minors")?"minor":null,groups:memberships,local,household,provenance:{dataset:data.id,referenceDate:data.referenceDate,homeSource:homeRegion?.populationSource??null,householdSource:household?.source??null,localAssignmentSource:local?(data.localActivity??[]).find(c=>c.city===local.city)?.source??null}},
-  initialization:{seed:realizationSeed(w,n),unresolved:["personal-name","exact-age","five-factor-dispositions","affective-state","semantic-memory","episodic-memory","procedural-memory","relationships-beyond-established-membership","beliefs","concerns","intentions"],constraints:["Do not contradict established host facts","Household membership does not establish kinship","Occupation assignment is not proof of competence","Participation does not establish conscious perception","Hidden lifecycle state is host-only"]},
+  initialization:{seed:realizationSeed(w,n),unresolvedScope:"not established by HE; a retained cognitive artifact may already resolve some domains",unresolved:["personal-name","exact-age","birthplace","residential-address","five-factor-dispositions","affective-state","semantic-memory","episodic-memory","procedural-memory","relationships-beyond-established-membership","beliefs","concerns","intentions"],constraints:["Do not contradict established host facts","Household membership does not establish kinship","Occupation assignment is not proof of competence","Participation does not establish conscious perception","Hidden lifecycle state is host-only"]},
   evidence:readParticipation(run,n,{before,limit,scanLimit}),
   cognitiveContinuity:{status:continuity?"retained":"unrealized",version:current.version,lastEvent:current.lastEvent,artifact:continuity}};
 }
