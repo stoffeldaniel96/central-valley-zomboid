@@ -313,9 +313,10 @@ class MacroWorld {
   canTransition(template,from,to,via="external"){
     const t=this.#templates.get(template);return !!t&&from!==to&&(!t.states||(t.states.has(from)&&t.states.has(to)))&&lifecycleAllows(t.lifecycle,from,to,via);
   }
-  #transition({region,template,from,to,count,reason,opportunity},via){
+  #transition({region,template,from,to,count,reason,opportunity,causes=[],evidence},via){
     name(from,"source state");name(to,"target state");name(reason,"reason");
     const n=quantity(count);if(!n||from===to)throw new Error("Empty transition");
+    const links=this.#validateCauses(causes),proof=evidence===undefined?undefined:detailData(evidence);
     const node=this.#node(region),predicate=this.#predicate(template,from);
     if(template===undefined&&new Set([...this.ranges(region,from)].map(r=>r.template)).size>1)throw new Error("Mixed transition requires template");
     const plans=this.#plan(node,n,predicate),effects=[];
@@ -324,16 +325,17 @@ class MacroWorld {
       this.#writeRuns(p.leaf,normalize([...p.rest,...p.selected.map(r=>this.#changedState(r,to))]));
       effects.push({region:p.leaf.id,ranges:p.selected.map(r=>({...r}))});
     }
-    return this.#record("transition",reason,{region,template:template??null,from,to,count:n,effects,via,...(opportunity?{opportunity}: {})});
+    return this.#record("transition",reason,{region,template:template??null,from,to,count:n,effects,via,...(opportunity?{opportunity}: {}),...(links.length?{causes:links}:{}),...(proof===undefined?{}:{evidence:proof})});
   }
-  transfer({from,to,template,state,count,reason,opportunity}){
+  transfer({from,to,template,state,count,reason,opportunity,causes=[],evidence}){
     name(state,"state");name(reason,"reason");
+    const links=this.#validateCauses(causes),proof=evidence===undefined?undefined:detailData(evidence);
     const source=this.#node(from),target=this.#node(to),n=quantity(count);
     if(!n||source===target||source.children.length||target.children.length)throw new Error("Transfer requires two different leaf containers");
     if(template===undefined&&new Set([...this.ranges(from,state)].map(r=>r.template)).size>1)throw new Error("Mixed transfer requires template");
     const [p]=this.#plan(source,n,this.#predicate(template,state));
     const merged=normalize([...this.#runs(target),...p.selected]);this.#writeRuns(source,p.rest);this.#writeRuns(target,merged);this.#assignOwner(p.selected,to);
-    return this.#record("transfer",reason,{from,to,template:template??null,state,count:n,ranges:p.selected.map(r=>({...r})),...(opportunity?{opportunity}: {})});
+    return this.#record("transfer",reason,{from,to,template:template??null,state,count:n,ranges:p.selected.map(r=>({...r})),...(opportunity?{opportunity}: {}),...(links.length?{causes:links}:{}),...(proof===undefined?{}:{evidence:proof})});
   }
   // Exact-identity mutations are still macro transactions; no detail cache
   // is allowed to own a second copy of lifecycle or location state.
@@ -536,11 +538,12 @@ class MacroWorld {
     this.#residueStates.set(id,details.after);
     return event;
   }
-  setCondition({region,id,value,reason,causes=[]}){
+  setCondition({region,id,value,reason,causes=[],evidence}){
     name(reason,"reason");const before=this.condition(region,id);
     if(!before||typeof value!=="boolean"||before.value===value)throw new Error("Invalid condition change");
     const links=this.#validateCauses([...this.#validateCauses(causes),...(before.lastEvent===null?[]:[before.lastEvent])]);
-    const event=this.#record("condition",reason,{region,condition:id,before:before.value,after:value,causes:links});
+    const proof=evidence===undefined?undefined:detailData(evidence);
+    const event=this.#record("condition",reason,{region,condition:id,before:before.value,after:value,causes:links,...(proof===undefined?{}:{evidence:proof})});
     this.#conditions.set(JSON.stringify([region,id]),{value,lastEvent:event.id});return event;
   }
 

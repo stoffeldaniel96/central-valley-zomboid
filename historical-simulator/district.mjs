@@ -1,0 +1,177 @@
+import { MacroWorld } from "./macro-world.mjs";
+import { ScenarioRegistry, HistoricalRun } from "./scenario.mjs";
+import { ActivationScheduler, createMaintenanceRule } from "./activation.mjs";
+import { ResourceNetwork } from "./network.mjs";
+import { OpportunityRegistry, OpportunityResolver } from "./opportunities.mjs";
+import { InteractionRegistry, InteractionEngine } from "./interactions.mjs";
+import { registerReferenceForces } from "./forces.mjs";
+
+// H5A reference district. All quantities are fictional fixture parameters,
+// not epidemiological estimates, canon dates, or a map of actual California.
+// The only human identity namespace is MacroWorld's existing ordinal ledger.
+const REGIONS=["farm","town","refuge"];
+const HEALTHY=["susceptible","resistant"];
+const LIVING=[...HEALTHY,"incubating","ill"];
+const STATES=[...LIVING,"dead","infected-corpse","reanimated","destroyed"];
+const DEFAULTS={
+  farm:40,town:120,refuge:40,resistantPercent:10,
+  initialFoodPerCitizen:12,foodCapacityPerCitizen:24,foodProduction:500,foodTransport:350,
+  foodReserve:12,foodDrain:1,mealReserve:4,
+  incubation:3,illness:4,reanimation:2,contactCap:12,biteCap:8,
+  farmStaff:15,townStaff:30,refugeStaff:10,alertThreshold:4,
+  refugeCapacity:85,evacuationCap:8
+};
+function config(raw=null){
+  if(raw!==null&&(!raw||typeof raw!=="object"||Array.isArray(raw)))throw Error("Invalid district configuration");
+  const c={...DEFAULTS,...raw};
+  for(const [k,v] of Object.entries(c)){
+    if(!Object.hasOwn(DEFAULTS,k)||!Number.isSafeInteger(v)||v<0||v>1000000000)throw Error("Invalid district parameter: "+k);
+    if(!["resistantPercent","refuge"].includes(k)&&v===0)throw Error("Zero district parameter: "+k);
+  }
+  if(c.resistantPercent>100||c.mealReserve>c.foodReserve||c.foodDrain>=c.foodReserve||c.refugeCapacity<c.refuge||c.farmStaff>c.farm||c.townStaff>c.town||c.refugeStaff>Math.max(c.refuge,c.refugeCapacity)||c.initialFoodPerCitizen>c.foodCapacityPerCitizen)throw Error("Inconsistent district parameters");
+  return c;
+}
+const q=n=>BigInt(n),min=(...xs)=>xs.reduce((a,b)=>a<b?a:b);
+const count=(w,r,s)=>w.summary(r).byTemplate.human?.counts[s]??0n;
+const sum=(counts,states)=>states.reduce((n,s)=>n+(counts[s]??0n),0n);
+const cohort=(c,r)=>{
+  const resistant=q(c[r])*q(c.resistantPercent)/100n;
+  return [{template:"human",state:"susceptible",count:q(c[r])-resistant},{template:"human",state:"resistant",count:resistant}];
+};
+function humanTemplate(c){
+  const edges=[
+    ...HEALTHY.map(from=>({from,to:"dead",via:"exhaustion"})),
+    ...HEALTHY.map(from=>({from,to:"incubating",via:"external"})),
+    ...HEALTHY.map(from=>({from,to:"incubating",via:"interaction"})),
+    {from:"incubating",to:"ill",via:"exhaustion"},{from:"ill",to:"infected-corpse",via:"exhaustion"},
+    {from:"infected-corpse",to:"reanimated",via:"exhaustion"},{from:"reanimated",to:"destroyed",via:"external"},
+    {from:"infected-corpse",to:"destroyed",via:"external"}
+  ];
+  // Timers follow the individual range on transfer. They begin on entering
+  // a phase; the generic mandatory deadline machinery commits progression.
+  const timer=(id,state,to,capacity)=>({id,states:[state],onExhaustion:to,capacity,drain:1,forceId:"fixture.timer."+id,metric:"fixture.timer."+id});
+  return {id:"human",tags:["human","requires:energy"],states:STATES,lifecycle:{transitions:edges,requirements:[
+    {id:"nutrition",forceId:"viability.energy",metric:"energyBalance",states:HEALTHY,capacity:c.foodReserve,drain:c.foodDrain,onExhaustion:"dead",resource:{id:"food",unit:"q",perReserve:1}},
+    timer("incubation","incubating","ill",c.incubation),
+    timer("illness","ill","infected-corpse",c.illness),
+    timer("reanimation","infected-corpse","reanimated",c.reanimation)
+  ]}};
+}
+function initializeDistrict(raw){
+  const c=config(raw),populations=HEALTHY.map(state=>({template:"human",state,count:REGIONS.reduce((n,r)=>n+cohort(c,r).find(p=>p.state===state).count,0n)}));
+  const w=new MacroWorld({id:"reference-district",templates:[humanTemplate(c)],populations});
+  w.partition("world",REGIONS.map(r=>({id:r,kind:"district",populations:cohort(c,r)})));
+  w.defineCondition({region:"world",id:"outbreak",value:false});
+  for(const r of REGIONS){
+    w.defineResource({region:r,id:"food",unit:"q",amount:q(c[r])*q(c.initialFoodPerCitizen)});
+    w.defineCondition({region:r,id:"staffed",value:q(c[r])>=q(c[r+"Staff"])});
+    w.defineCondition({region:r,id:"alert",value:false});
+    w.defineCondition({region:r,id:"road-open",value:true});
+    w.defineCondition({region:r,id:"supply-available",value:q(c.farm)>=q(c.farmStaff)});
+  }
+  return w;
+}
+function bindDistrict({world:w,configuration, resume=false}){
+  const c=config(configuration),scheduler=new ActivationScheduler({world:w});
+  const condition=(region,id)=>w.condition(region,id);
+  const links=(...checks)=>checks.map(x=>x?.lastEvent).filter(x=>x!==null&&x!==undefined);
+  const set=(region,id,value,reason,evidence,causes=[])=>{
+    if(condition(region,id).value!==value)return w.setCondition({region,id,value,reason,evidence,causes});
+    return null;
+  };
+  const network=new ResourceNetwork({world:w});
+  for(const region of REGIONS){
+    const sources=[{region:"farm",id:"staffed",value:true},...(region==="farm"?[]:[{region,id:"road-open",value:true}])];
+    network.addDerivedCondition({id:"supply."+region,target:{region,id:"supply-available"},sources});
+  }
+  const target=r=>q(r==="refuge"?c.refugeCapacity:c[r])*q(c.foodCapacityPerCitizen);
+  network.addProduction({id:"food.production",boundary:"reference agricultural output",outputs:[{region:"farm",id:"food",unit:"q",perBatch:1,target:target("farm")}],requirements:[{region:"farm",id:"staffed",value:true}],maxBatches:c.foodProduction,period:1,first:1,priority:-40});
+  for(const region of ["town","refuge"])network.addRoute({id:"food.route."+region,from:"farm",to:region,resource:"food",unit:"q",target:target(region),capacity:c.foodTransport,sourceFloor:q(c.farm)*q(c.mealReserve),requirements:[{region,id:"supply-available",value:true}],period:1,first:1,priority:-30});
+  network.install(scheduler,{resume});
+  const opportunities=new OpportunityRegistry();
+  opportunities.register({id:"nutrition.meal",selector:{all:["requires:energy","phase:metabolic"]},facts:["accessible"],effect:{kind:"activity",restore:{requirement:"nutrition",amount:c.mealReserve}},costs:[{id:"food",unit:"q",perEntity:c.mealReserve}]});
+  const resolver=new OpportunityResolver({world:w,registry:opportunities,forces:registerReferenceForces()});
+  scheduler.register(createMaintenanceRule({registry:opportunities,resolver,context:()=>({tags:["phase:metabolic"],facts:{accessible:true}}),priority:-10}));
+  const interactions=new InteractionRegistry();
+  const register=(id,source,target,cap)=>interactions.register({id,roles:[{id:"source",selector:{all:["human"],states:[source]}},{id:"target",selector:{all:["human"],states:[target]},to:"incubating"}],requirements:[{region:"world",id:"outbreak",value:true}],period:1,first:1,priority:10,maxBatches:cap});
+  register("knox.contact","ill","susceptible",c.contactCap);
+  register("knox.bite.susceptible","reanimated","susceptible",c.biteCap);
+  register("knox.bite.resistant","reanimated","resistant",c.biteCap);
+  new InteractionEngine({world:w,registry:interactions}).install(scheduler,{resume});
+
+  // An explicit scenario input, not a spontaneous event generator.
+  // All initial infected subjects are existing living ordinals.
+  scheduler.register({id:"knox.introduce",execute:({activation})=>{
+    const {region,count:n}=activation.payload??{};
+    if(!REGIONS.includes(region)||!Number.isSafeInteger(n)||n<1||q(n)>count(w,region,"susceptible")||condition("world","outbreak").value)throw Error("Invalid or repeated outbreak introduction");
+    const seed=w.transition({region,template:"human",from:"susceptible",to:"incubating",count:n,reason:"Explicit fictional outbreak introduction",evidence:{input:"scenario-signal",region,count:q(n)}});
+    set("world","outbreak",true,"Outbreak introduced",{input:"scenario-signal"},[seed.id]);
+  }});
+  scheduler.register({id:"district.road",execute:({activation})=>{
+    const {region,open}=activation.payload??{};
+    if(!REGIONS.includes(region)||typeof open!=="boolean")throw Error("Invalid road signal");
+    set(region,"road-open",open,"Explicit road availability signal",{input:"scenario-signal"});
+  }});
+
+  // A bounded reference provider, not a universal institutional model.
+  // Record the measurements that actually satisfy the threshold. Do not
+  // fabricate individual worker assignments or infer causal event IDs.
+  scheduler.register({id:"district.observation",execute:({activation,time,schedule})=>{
+    const r=activation.payload,counts=w.summary(r).byTemplate.human?.counts??{};
+    const healthy=sum(counts,HEALTHY),threshold=q(c[r+"Staff"]),visible=sum(counts,["ill","reanimated"]),alertThreshold=q(c.alertThreshold);
+    set(r,"staffed",healthy>=threshold,"Institutional staffing threshold",{healthy,threshold,states:HEALTHY});
+    if(visible>=alertThreshold)set(r,"alert",true,"Observed local emergency",{visible,threshold:alertThreshold,states:["ill","reanimated"]});
+    schedule("district.observation",{key:r,at:time+1n,priority:-1500,payload:r});
+  }});
+  scheduler.register({id:"district.evacuation",execute:({activation,time,schedule})=>{
+    const region=activation.payload,alert=condition(region,"alert"),sourceRoad=condition(region,"road-open"),targetRoad=condition("refuge","road-open");
+    const occupancy=sum(w.summary("refuge").byTemplate.human?.counts??{},LIVING),capacity=q(c.refugeCapacity);
+    let room=occupancy<capacity?capacity-occupancy:0n,remaining=q(c.evacuationCap);
+    if(alert.value&&sourceRoad.value&&targetRoad.value){
+      for(const state of HEALTHY){
+        const n=min(room,remaining,count(w,region,state));
+        if(n){
+          w.transfer({from:region,to:"refuge",template:"human",state,count:n,reason:"Resolved district evacuation",causes:links(alert,sourceRoad,targetRoad),evidence:{route:"declared-road",destinationCapacity:capacity,occupancyBefore:capacity-room,periodCap:q(c.evacuationCap),state}});
+          room-=n;remaining-=n;
+        }
+      }
+    }
+    schedule("district.evacuation",{key:region,at:time+1n,priority:0,payload:region});
+  }});
+  if(!resume){
+    for(const r of REGIONS)scheduler.schedule("district.observation",{key:r,at:1n,priority:-1500,payload:r});
+    for(const r of ["town","farm"])scheduler.schedule("district.evacuation",{key:r,at:1n,priority:0,payload:r});
+  }
+  return scheduler;
+}
+function districtHistory(){
+  const sites=REGIONS.map(region=>({id:region+".records",region,medium:"district-register"}));
+  const hooks=sites.flatMap(s=>[
+    {id:s.id+".stock",kind:"stock-record",facet:"resource",site:s.id},
+    {id:s.id+".condition",kind:"service-record",facet:"effect",match:{kind:"condition",effect:"condition"},site:s.id},
+    {id:s.id+".transfer",kind:"movement-record",facet:"effect",match:{kind:"transfer",effect:"transfer"},site:s.id},
+    {id:s.id+".mortality",kind:"population-record",facet:"effect",match:{kind:"transition",effect:"state"},site:s.id},
+    {id:s.id+".interaction",kind:"interaction-record",facet:"effect",match:{kind:"interaction",effect:"state"},site:s.id}
+  ]);
+  return {historicalSites:sites,historicalHooks:hooks};
+}
+function makeDistrictRegistry(registry=new ScenarioRegistry()){
+  registry.register({id:"reference-district",version:"1",initialize:initializeDistrict,bind:bindDistrict,...districtHistory()});
+  return registry;
+}
+function startDistrict({registry=makeDistrictRegistry(),configuration=null,branch="ordinary",stages=[{id:"ordinary-history",at:6n},{id:"playable",at:36n,playable:true}]}={}){
+  return HistoricalRun.start({registry,scenario:"reference-district",configuration,branch,stages});
+}
+function forkKnox(run,{branch="knox",at=run.world.time+1n,region="town",count=8,playableAt=36n,signals=[]}={}){
+  return run.fork({branch,stages:[{id:"outbreak-history",at:playableAt,playable:true}],signals:[{rule:"knox.introduce",key:"initial-exposure",at,priority:-2000,payload:{region,count}},...signals]});
+}
+function districtSnapshot(w,{maxLiving=null}={}){
+  const regions=REGIONS.map(region=>{
+    const counts=w.summary(region).byTemplate.human?.counts??{};
+    return {region,counts:Object.fromEntries(STATES.map(s=>[s,counts[s]??0n])),living:sum(counts,LIVING),reanimated:counts.reanimated??0n,food:w.resource(region,"food").amount,staffed:w.condition(region,"staffed").value,alert:w.condition(region,"alert").value,supply:w.condition(region,"supply-available").value};
+  });
+  const totals=Object.fromEntries(STATES.map(s=>[s,regions.reduce((n,r)=>n+r.counts[s],0n)])),living=sum(totals,LIVING);
+  if(maxLiving!==null&&(!Number.isSafeInteger(maxLiving)||maxLiving<0))throw Error("Invalid living convergence limit");
+  return {time:w.time,total:w.total,totals,living,reanimated:totals.reanimated,regions,convergence:maxLiving===null?null:{maximumLiving:q(maxLiving),met:living<=q(maxLiving),excess:living>q(maxLiving)?living-q(maxLiving):0n}};
+}
+export { makeDistrictRegistry, startDistrict, forkKnox, districtSnapshot, config as districtConfiguration };
