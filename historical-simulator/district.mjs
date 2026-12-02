@@ -160,7 +160,7 @@ function bindDistrict({world:w,configuration, resume=false,mobile=false,protecti
   // fabricate individual worker assignments or infer causal event IDs.
   scheduler.register({id:"district.observation",execute:({activation,time,schedule})=>{
     const r=activation.payload,counts=w.summary(r).byTemplate.human?.counts??{};
-    const healthy=livelihood?assignedCount(w,"service",r):sum(counts,HEALTHY),threshold=livelihood?staffingThreshold(c,r):q(c[r+"Staff"]),visible=sum(counts,["ill","reanimated"]),alertThreshold=q(c.alertThreshold);
+    const healthy=labor?labor.available(w.groupMembers(GROUPS.service).length?w.identityRanges({ranges:w.groupMembers(GROUPS.service),template:"human"}).filter(x=>x.region===r&&HEALTHY.includes(x.state)):[]).reduce((n,x)=>n+x.end-x.start,0n):livelihood?assignedCount(w,"service",r):sum(counts,HEALTHY),threshold=livelihood?staffingThreshold(c,r):q(c[r+"Staff"]),visible=sum(counts,["ill","reanimated"]),alertThreshold=q(c.alertThreshold);
     set(r,"staffed",healthy>=threshold,"Institutional staffing threshold",{healthy,threshold,states:HEALTHY,...(livelihood?{occupation:"workforce.service"}:{})});
     if(visible>=alertThreshold)set(r,"alert",true,"Observed local emergency",{visible,threshold:alertThreshold,states:["ill","reanimated"]});
     schedule("district.observation",{key:r,at:time+1n,priority:-1500,payload:r});

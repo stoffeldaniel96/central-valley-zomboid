@@ -52,7 +52,7 @@ function installWorkforce(scheduler,c,regions,resume,{labor=null}={}){
       for(const role of ["service","food"]){
         const assigned=assignedCount(w,role,region),target=targets[role];
         if(assigned>=target)continue;
-        const teachers=labor?labor.available(healthy(w,region,GROUPS[role])):healthy(w,region,GROUPS[role]),available=unassigned(w,region);
+        const teachers=labor?labor.available(healthy(w,region,GROUPS[role])):healthy(w,region,GROUPS[role]),available=labor?labor.available(unassigned(w,region)):unassigned(w,region);
         let fromGroup=null,candidates=available;
         // Reassignment only from a genuine surplus in the other role.
         const other=role==="service"?"food":"service",otherCount=assignedCount(w,other,region);
@@ -66,12 +66,12 @@ function installWorkforce(scheduler,c,regions,resume,{labor=null}={}){
         const due=time+q(c.trainingTicks);
         const e=change(region,pupils,fromGroup,TRAINING[role],"Resolved occupational training enrollment",{instructor:{group:GROUPS[role],ranges:teacher,states:HEALTHY},costs:[{region,id:"training-material",unit:"q",amount:n*q(c.trainingCost)}],evidence:{phase:"enrollment",role,origin:region,due,target,assigned,previousGroup:fromGroup}});
         active.set(region,e.id);
-        if(labor)labor.claim({id:"course:"+e.id,ranges:e.instructor.ranges,end:due+1n});
+        if(labor)labor.claim({id:"course:"+e.id,ranges:[...e.instructor.ranges,...e.ranges],end:due+1n});
         schedule("workforce.complete",{key:region,at:due,priority:-1600,payload:{region,enrollment:e.id}});
         break;
       }
     }
-    schedule("workforce.recruit",{key:region,at:time+q(c.trainingPeriod),priority:-1450,payload:region});
+    schedule("workforce.recruit",{key:region,at:time+q(c.trainingPeriod),priority:labor?-1550:-1450,payload:region});
   }});
   const finishCourse=({region,enrollment,time,interrupted=false})=>{
     const e=w.events(enrollment-1,1)[0],role=e?.evidence?.role;
@@ -91,7 +91,8 @@ function installWorkforce(scheduler,c,regions,resume,{labor=null}={}){
     for(const r of rest){if(!byRegion.has(r.region))byRegion.set(r.region,[]);byRegion.get(r.region).push(r)}
     for(const [location,rs] of byRegion)change(location,rs,TRAINING[role],e.fromGroup,"Resolved occupational training interruption",{causes:[e.id],evidence:{phase:"interruption",role,enrollment:e.id,origin:region,reason:interrupted?"assigned instructor unavailable":"qualification prerequisites unmet"}});
     active.delete(region);
-    // Successful or interrupted courses keep their final tick reserved.
+    // Scheduled completions keep their final tick reserved; a course
+    // interrupted by the monitor releases its reservation immediately.
     if(labor&&interrupted){labor.release("course:"+enrollment);scheduler.cancel("workforce.complete",region);}
   };
   scheduler.register({id:"workforce.complete",execute:({activation,time})=>finishCourse({...activation.payload,time})});
@@ -105,6 +106,6 @@ function installWorkforce(scheduler,c,regions,resume,{labor=null}={}){
     }
     schedule("workforce.monitor",{key:region,at:time+1n,priority:-1700,payload:region});
   }});
-  if(!resume)for(const region of regions){scheduler.schedule("workforce.recruit",{key:region,at:1n,priority:-1450,payload:region});if(labor)scheduler.schedule("workforce.monitor",{key:region,at:1n,priority:-1700,payload:region})}
+  if(!resume)for(const region of regions){scheduler.schedule("workforce.recruit",{key:region,at:1n,priority:labor?-1550:-1450,payload:region});if(labor)scheduler.schedule("workforce.monitor",{key:region,at:1n,priority:-1700,payload:region})}
 }
 export { workforceParameters,initializeWorkforce,installWorkforce,OCCUPATIONS,TRAINING };
