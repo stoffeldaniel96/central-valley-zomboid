@@ -1,7 +1,7 @@
 import { startDistrict,forkKnox,districtSnapshot } from "./district.mjs";
 import { regionalCapacityAudit } from "./capacity-audit.mjs";
 const finish=r=>{while(!r.status().complete)r.advance({budget:1000});return r};
-for(const [name,configuration,tick] of [["default",null,36],["sustained",null,120],["no repair material",{livelihood:{repairMaterial:0}},120],["extended support",{regional:{isolationMaintenance:120},livelihood:{repairMaterial:200}},120]]){
+for(const [name,configuration,tick] of [["default",null,36],["sustained",null,120],["no repair material",{livelihood:{repairMaterial:0}},120],["extended support",{regional:{isolationMaintenance:120},livelihood:{repairMaterial:200}},120],["retained workforce",{townStaff:50,contactCap:1,evacuationCap:1,regional:{boundaryCap:0,isolationGuardStaff:1},protection:{shelterAdmission:0}},120]]){
   const o=startDistrict({livelihood:true,configuration,stages:[{id:"common",at:6n},{id:"playable",at:BigInt(tick),playable:true}]});o.advance();const k=finish(forkKnox(o,{playableAt:BigInt(tick)}));finish(o);
   const ordinary=districtSnapshot(o.world),knox=districtSnapshot(k.world),events=k.world.events();
   if(ordinary.total!==knox.total||Object.values(knox.totals).reduce((a,b)=>a+b,0n)!==knox.total)throw Error("Population conservation failed");

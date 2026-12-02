@@ -65,4 +65,13 @@ test(()=>{
   const {knox:x}=pair(),{knox:y}=pair();finish(x);finish(y,1);same(x.checkpoint(),y.checkpoint());
   const {knox:k}=pair();k.advance({budget:60});const cp=decodeCheckpoint(encodeCheckpoint(k.checkpoint())),r=HistoricalRun.restore({registry,checkpoint:cp});finish(k);finish(r,3);same(k.checkpoint(),r.checkpoint());same(k.history.occurrences({limit:50}),r.history.occurrences({limit:50}));
 });
+test(()=>{
+  // Keep the ordinary world, close the primary agricultural hub's road,
+  // and let distributed production sustain the public regions.
+  const r=start({regional:{boundaryCap:0}},[{id:"first",at:6n},{id:"playable",at:120n,playable:true}]);r.advance();
+  const w=r.world,closed=w.setCondition({region:"farm",id:"road-open",value:false,reason:"Fixture hub route outage"});finish(r);
+  eq(districtSnapshot(w).living,260n);
+  a(!w.events().some(e=>e.reason==="Resolved shipment dispatch"&&e.id>closed.id));
+  for(const region of ["town","refuge","neighbor"])a(w.events().some(e=>e.flowId==="livelihood.food."+region&&e.at>60n),"Expected independent local production");
+});
 console.log(passed+" livelihood and capacity audit tests passed");
