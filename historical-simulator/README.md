@@ -1,4 +1,4 @@
-# Historical / Live Simulator — H3E
+# Historical / Live Simulator — H3F
 
 An independent, headless simulation engine. Central Valley and Project Zomboid are its first consumers, not its dependencies. This workstream is independent of the terrain/elevation branch of development.
 
@@ -418,6 +418,27 @@ Nine new tests cover random interval updates against a 500-element oracle (1,000
 
 The scheduler still rebuilds its global activation heap and visits cached eligible tasks on refresh, and mandatory lifecycle depletion/deadline discovery still scans existing ranges. Stock transactions, local range array operations, topology changes, remote dependency fan-out and ledger queries retain their current costs. Full regional activation heaps, lazy reserve clocks/deadline indexing, geometric proximity, automatic fidelity policies, reversible geographic consolidation, durable checkpoints and host leases remain outstanding. Next prioritize indexed lifecycle deadlines and bounded scheduler updates before increasing population heterogeneity or adding live host integration.
 
+## H3F — Lazy lifecycle clocks and persistent deadline queues
+
+Each owning leaf retains a reserve snapshot timestamp. Constant drain is evaluated lazily as a function of elapsed world time. Read-only identity/range queries return current reserves without materializing a leaf or changing its revision. Mutations materialize the affected leaf at the current clock, apply the existing authoritative rules and reindex its next lifecycle deadline. Transfers materialize both leaves before merging; creation starts at the actual creation tick. No internal timestamp leaks into the event ledger's reserve snapshots.
+
+- `deadlines.mjs` is an indexed minimum heap with one entry per leaf containing active lifecycle requirements. Each entry is updated or removed in place; minimum lookup is constant time, updates logarithmic in indexed leaves. Same-tick ties follow the existing geographic hierarchy's child order, including nested subdivisions, rather than lexical IDs. The world clock advances directly to the earliest due deadline or requested target. Only due leaves materialize and resolve mandatory transitions. All same-tick exhaustion effects still precede voluntary activations.
+- `lifecycleStats()` exposes cumulative leaf reindexes, leaf materializations, due-leaf processing and the current indexed-leaf count. The counters are diagnostics, not world facts. The 101-leaf fixture records no materialization/reindex during a clock-only advance to tick 4 and exactly one due leaf materialization/reindex at tick 5; 100 later-deadline leaves stay untouched. Queries of remote reserve balances remain current.
+- `ActivationScheduler` now maintains a persistent indexed activation heap. Refresh computes desired tasks from existing planners and reconciles by stable rule/key, with structural comparison of payloads, rather than rebuilding the heap. Unchanged entries are retained; canceled, blocked or no-longer-eligible tasks are removed. `queueStats()` exposes refreshes, changed/new upserts, reconciled removals and pending count (executed pops are not included in the removals counter). A 100-task fixture retains all 100 entries across clock advancement with no upserts/removals, then updates just the canceled/replaced task.
+- Lazy reserves preserve exact integer quantities, prior lifecycle graph semantics, historical snapshots, deterministic ties, resource-backed restoration and cohort merging. Baseline assumptions are constant depletion rates; any future domain-dependent rates must be committed at a time boundary with old reserves materialized and deadlines updated.
+
+### Validation
+
+```sh
+node historical-simulator/deadlines.test.mjs
+```
+
+Twelve new tests include 2,000 randomized indexed heap operations against a reference map, clock-only advancement, one due region among 101 leaves, stale/invalid mutation handling, relocation of live deadlines, nested topology ordering, reserve replenishment, creation at nonzero time, exact identity transition, sliced versus uninterrupted histories, arbitrary-precision time and queue retention/updates. All 140 tests across twelve suites passed against committed source in the available JS evaluation environment. Node module execution has not yet been independently verified.
+
+### Remaining H3 work
+
+This removes global lifecycle scans during ordinary time advancement and avoids rebuilding the activation heap, but planner refresh still traverses desired/cached tasks to reconcile them; the scheduler does not yet receive keyed deltas directly. Local mutations and due processing still scan affected leaf ranges. Simultaneous deadlines remain one atomic clock work unit and can exceed a frame budget. No timing benchmark or heterogeneous planetary throughput claim follows from operation counters. Journal compaction, durable snapshots, reversible geographic consolidation, physical geometry, dependency-specific wake policies, automatic fidelity selection, host leases and parallel execution remain outstanding. Prioritize reproducible heterogeneous benchmarks and direct dirty-task delta processing before expanding live physical integration.
+
 ## Next delivery gates
 
 | Gate | Acceptance |
@@ -429,7 +450,8 @@ The scheduler still rebuilds its global activation heap and visits cached eligib
 | H3C | Implemented: generic co-location interactions, disjoint multi-role selection, atomic transitions and creation, resource costs and identity history queries |
 | H3D | Implemented: bounded individual detail materialization, authoritative exact-identity transactions, sparse committed facts, stable dense-local/global mapping and reaggregation of equivalent macro ranges |
 | H3E | Implemented: interval ownership index, regional change journal, cached encounter eligibility and maintenance deadlines |
-| H3F+ | Indexed lifecycle deadlines, incremental activation queues, reversible geographic refinement, behavioral detail integration, container/group lifecycles, geographic adapters and host realization |
+| H3F | Implemented: lazy leaf reserve clocks, indexed mandatory deadlines, persistent activation heap reconciliation |
+| H3G+ | Heterogeneous benchmarks, direct activation deltas, reversible geographic refinement, behavioral detail integration, container/group lifecycles, geographic adapters and host realization |
 | H4 | Typed event rules and effects, force/opportunity resolution with causal evidence, resource accounting, hooks, constrained historical elaboration, independently discoverable residue |
 | H5 | Configurable Knox scenario and non-apocalyptic control; infection, mortality, reanimation, evacuation and convergence constraints |
 | H6 | Standalone inspector: regional populations, time controls, citizen/event traces and horde flows |
