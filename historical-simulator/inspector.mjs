@@ -23,7 +23,7 @@ class SimulatorInspector{
  constructor(raw,{horizon=120}={}){
   this.#data=geographyV1(raw);this.#audit=geographyAudit(this.#data);this.#registry=makeGeographicRegistry(this.#data);this.#regions=new Map(this.#data.regions.map(r=>[r.id,r]));this.#horizon=integer(horizon,"horizon",1,10000);
   this.#capacity=this.#data.regions.filter(r=>r.model).map(r=>({region:r.id,capacity:r.model.livingCapacity}));
-  this.reset({horizon:this.#horizon,initial:true});
+  this.reset({horizon:this.#horizon});this.#generation=0;
  }
  #run(branch){const r=this.#runs.get(branch);if(!r)throw Error("Unknown branch");return r}
  #read(branch){const r=this.#run(branch);if(!settled(r))throw Error("Unsettled boundary; advance to finish current tick before inspection");return r}
@@ -36,9 +36,9 @@ class SimulatorInspector{
   const branches=[...this.#runs].map(([branch,r])=>{const ready=settled(r),m=this.#metrics.get(branch);return {...r.status(),settled:ready,revision:r.world.revision,events:r.world.eventCount,metrics:{...m,unitsPerSecond:m.elapsedMs?m.units*1000/m.elapsedMs:0},...(ready?{summary:r.world.summary("world"),archive:r.history.stats(),lifecycle:r.world.lifecycleStats()}:{}),nextActivation:r.scheduler.next()}});
   return {generation:this.#generation,horizon:this.#horizon,branches,marks:[...this.#marks].map(([name,m])=>({name,branches:m.branches})),memory:{rssMiB:process.memoryUsage().rss/1048576,heapMiB:process.memoryUsage().heapUsed/1048576,peakRssMiB:process.resourceUsage().maxRSS/1024}};
  }
- reset({horizon=this.#horizon,initial=false}={}){
+ reset({horizon=this.#horizon}={}){
   const h=integer(horizon,"horizon",1,10000),run=startGeographic(this.#data,{registry:this.#registry,stages:plan(0,h)});
-  this.#horizon=h;this.#runs=new Map([["ordinary",run]]);this.#metrics=new Map([["ordinary",perf()]]);this.#activity.clear();this.#marks.clear();if(!initial)this.#generation++;
+  this.#horizon=h;this.#runs=new Map([["ordinary",run]]);this.#metrics=new Map([["ordinary",perf()]]);this.#activity.clear();this.#marks.clear();this.#generation++;
   return {generation:this.#generation,horizon:h};
  }
  extend({ticks=120}={}){

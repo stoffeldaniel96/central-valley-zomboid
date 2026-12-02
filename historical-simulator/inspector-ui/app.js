@@ -1,3 +1,4 @@
+import {ActivityMap,aggregate} from "./map.js";
 const $=id=>document.getElementById(id);
 const node=(tag,text,cls)=>{const e=document.createElement(tag);if(text!==undefined)e.textContent=String(text);if(cls)e.className=cls;return e};
 const button=(text,fn,cls="link")=>{const b=node("button",text,cls);b.type="button";b.addEventListener("click",()=>act(fn));return b};
@@ -5,8 +6,8 @@ const fmt=x=>(typeof x==="bigint"||typeof x==="string"&&/^-?\d+$/.test(x))?BigIn
 const json=x=>JSON.stringify(x,null,2);
 const states=["susceptible","resistant","incubating","ill","dead","infected-corpse","reanimated","destroyed"];
 const colors=["#75aeba","#9ac6a0","#ddb86a","#d9905b","#777f88","#ad79b9","#d66e76","#555d68"];
-let token,meta,status,region,branch="ordinary",tab="population",current,busy=false,playing=false,timer=null;
-let page=null,citizen="",kind="",residueMode="available",rangeState="",site="",historyKind="",expanded=new Set(["world"]),hostLimit="";
+let token,meta,status,region,branch="ordinary",tab="activity",current,busy=false,playing=false,timer=null;
+let activityMap,activityData,geometry;let page=null,citizen="",kind="",residueMode="available",rangeState="",site="",historyKind="",expanded=new Set(["world"]),hostLimit="";
 const name=id=>meta?.regions.find(r=>r.id===id)?.name??id;
 const total=(counts,keys)=>keys.reduce((n,k)=>n+BigInt(counts[k]??0),0n);
 const living=c=>total(c,states.slice(0,4));
@@ -32,6 +33,13 @@ function renderSummary(){const s=current.summary,c=s.counts;$("regionTitle").tex
 async function renderView(){
  if(!status.branches.find(b=>b.branch===branch)?.settled)return;
  const q={...pin(),region,...(page??{})};
+ if(tab==="activity"){
+  const v=heading("What is happening here?","These are committed actions in the selected window, not invented citizen schedules. A citizen can participate more than once; categories overlap.");
+  const r=aggregate(region,activityData.rows,meta.regions);
+  if(r){v.append(table(["Activity","Count","Meaning"],[["Meals",r.activity.meals,"Recorded nutritional maintenance participations"],["Work",r.activity.work,"Workers participating in recorded resource flows"],["Encounters",r.activity.interactions,"Participants in resolved interactions"],["Departures",r.activity.departures,"People leaving this area"],["Arrivals",r.activity.arrivals,"People entering this area"],["State changes",r.activity.transitions,"Lifecycle or interaction effects"],["Stock events",r.activity.stockEvents,"Resource transactions affecting this area"],["Condition events",r.activity.conditions,"Institutional / environmental condition changes"],["Anchored events",r.activity.events,"Distinct occurrences per leaf; parent sums may count an event at multiple leaves"] ]));}
+  else v.append(node("p","This is a runtime transit container. See Flows and Occurrences for its recorded history."));
+  v.append(node("h3","Recent area activity"),table(["Area","Present","Meals","Work","Encounters","Departures","Arrivals","Affected"],activityData.rows.filter(x=>region==="world"||region==="us-ca"||x.id===region||(()=>{for(let p=x.parent;p;p=meta.regions.find(z=>z.id===p)?.parent)if(p===region)return true;return false})()).sort((a,b)=>Number(BigInt(b.activity.meals)+BigInt(b.activity.work)-BigInt(a.activity.meals)-BigInt(a.activity.work))).map(x=>[button(x.name,()=>selectRegion(x.id)),x.present,x.activity.meals,x.activity.work,x.activity.interactions,x.activity.departures,x.activity.arrivals,x.affected])));return;
+ }
  if(tab==="population"){
   const v=heading("Population and identity ranges","Every range represents existing, persistent citizen identities. Select a range start to inspect one individual.");
   v.append(table(["Membership group","Present population"],Object.entries(current.groups)),node("h3","Compressed identity ranges"));
@@ -73,16 +81,24 @@ async function renderView(){
 }
 function eventTable(es){return table(["Event","Tick","Kind","Reason","Anchors"],es.map(e=>[button("#"+e.eventId,()=>eventDetail(e.eventId)),e.at,e.kind,e.reason,e.anchors?.map(a=>a.region).join(", ")??""]))}
 function tabs(){for(const b of document.querySelectorAll("[data-tab]"))b.setAttribute("aria-selected",String(b.dataset.tab===tab))}
+async function renderMap(){
+ if(!activityMap||!status.branches.find(b=>b.branch===branch)?.settled)return;
+ activityData=await api("activity",{...pin(),window:$("mapWindow").value});
+ const l=activityMap.render(activityData,meta.regions,{mode:$("mapMode").value,selected:region,routeOverlay:$("mapRoutes").checked});
+ const legend=$("mapLegend");legend.replaceChildren(node("span","0"));for(const color of l.palette){const sw=node("i");sw.style.background=color;legend.append(sw)}legend.append(node("span",fmt(l.max)+" max · log color scale"));
+ $("mapHint").textContent=l.description+" · ticks "+activityData.from+"–"+activityData.through+" · "+(l.geometry?"County polygons include their city populations; city dots are reference locations, not additive.":"Schematic layout: no geographic geometry for this dataset.")+" Click an area to inspect it. Scroll to zoom; drag to pan.";
+ const totals=$("activityTotals");const a=activityData.summary;totals.replaceChildren(...[["Present in areas",activityData.present],["In transit",activityData.transit],["Meal participations",a.meals],["Work participations",a.work],["Encounter participations",a.interactions],["Connected areas",activityData.coverage.connectedAreas+" / "+activityData.coverage.areas]].map(([label,value])=>{const e=node("div",undefined,"metric");e.append(node("strong",fmt(value)),node("span",label));return e}));
+}
 async function refresh(){
  status=await api("status");const bs=status.branches;const select=$("branch");select.replaceChildren(...bs.map(b=>{const o=node("option",b.branch);o.value=b.branch;return o}));if(!bs.some(b=>b.branch===branch))branch="ordinary";select.value=branch;
  const b=bs.find(x=>x.branch===branch);$("status").textContent=branch+" · tick "+b.time+" / "+status.horizon+" · "+(b.settled?"settled":"processing");$("fork").disabled=playing||!b.settled||branch!=="ordinary"||bs.length>1||!meta.regions.find(r=>r.id===region)?.model||b.complete;
  $("step").disabled=playing||b.complete;$("play").disabled=playing||b.complete;$("pause").disabled=!playing;
  const m=$("marks"),selected=m.value;m.replaceChildren(node("option","Timeline bookmarks"));m.firstChild.value="";for(const mark of status.marks){const o=node("option",mark.name+" · "+mark.branches.map(x=>x.branch+":"+x.time).join(" / "));o.value=mark.name;m.append(o)}m.value=selected;
- $("mark").disabled=playing||bs.some(x=>!x.settled);$("export").disabled=$("mark").disabled;$("rewind").disabled=playing;$("import").disabled=playing;
+ $("extend").disabled=playing||bs.some(x=>!x.settled)||status.horizon>=10000;$("reset").disabled=playing;$("mark").disabled=playing||bs.some(x=>!x.settled);$("export").disabled=$("mark").disabled;$("rewind").disabled=playing;$("import").disabled=playing;
  for(const tabButton of document.querySelectorAll("[data-tab]"))tabButton.disabled=!b.settled;
- if(!b.settled){$("detail").hidden=true;$("parent").disabled=true;$("view").replaceChildren(node("p","Work budget exhausted mid-tick. Advance again to finish the current boundary.","muted"));return}
+ if(!b.settled){$("mapHint").textContent="Map shows the previous settled observation; finish this tick to update it.";$("detail").hidden=true;$("parent").disabled=true;$("view").replaceChildren(node("p","Work budget exhausted mid-tick. Advance again to finish the current boundary.","muted"));return}
  if(page&&(page.generation!==status.generation||page.revision!==b.revision))resetPage();
- current=await api("region",{branch,region});graph();renderSummary();await renderView();
+ current=await api("region",{branch,region});graph();renderSummary();await renderMap();await renderView();
 }
 async function advance(){const result=await api("advance",{branch,ticks:Number($("ticks").value),budget:Number($("budget").value)},true);resetPage();await refresh();if(result.complete)stop();message("Processed "+fmt(result.used)+" work units; "+result.completed+" completed tick(s).")}
 function stop(){playing=false;clearTimeout(timer);timer=null;$("pause").disabled=true;const complete=status?.branches.find(x=>x.branch===branch)?.complete;$("play").disabled=!!complete;$("step").disabled=!!complete}
@@ -96,5 +112,9 @@ $("mark").addEventListener("click",()=>act(async()=>{await api("mark",{name:$("m
 $("rewind").addEventListener("click",()=>act(async()=>{stop();await api("rewind",{name:$("marks").value},true);resetPage();await refresh();message("Restored bookmarked timeline.")}));
 $("export").addEventListener("click",()=>act(async()=>{const encoded=await api("checkpoint"),url=URL.createObjectURL(new Blob([encoded],{type:"application/json"})),a=node("a");a.href=url;a.download=meta.dataset+"-inspector.json";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)}));
 $("import").addEventListener("change",()=>act(async()=>{stop();const f=$("import").files[0];if(f){await api("restore",{encoded:await f.text()},true);resetPage();await refresh();message("Checkpoint restored.")}$("import").value=""}));
+$("extend").addEventListener("click",()=>act(async()=>{stop();const r=await api("extend",{ticks:Number($("runLength").value)},true);resetPage();await refresh();message("Extended both branches to tick "+r.horizon+".")}));
+$("reset").addEventListener("click",()=>act(async()=>{if(!confirm("Reset the simulation and clear in-memory bookmarks? Export first to retain history."))return;stop();await api("reset",{horizon:Number($("runLength").value)},true);branch="ordinary";resetPage();await refresh();message("New ordinary run at tick zero.")}));
+for(const id of ["mapMode","mapWindow","mapRoutes"])$(id).addEventListener("change",()=>act(async()=>{await renderMap();if(tab==="activity")await renderView()}));
+$("zoomIn").addEventListener("click",()=>activityMap.zoomIn());$("zoomOut").addEventListener("click",()=>activityMap.zoomOut());$("zoomReset").addEventListener("click",()=>activityMap.reset());
 for(const b of document.querySelectorAll("[data-tab]"))b.addEventListener("click",()=>act(async()=>{tab=b.dataset.tab;resetPage();tabs();await renderView()}));
-await act(async()=>{token=(await api("session")).token;meta=await api("metadata");region=meta.regions.some(r=>r.id==="turlock")?"turlock":meta.regions.find(r=>r.model)?.id??"world";for(let r=meta.regions.find(x=>x.id===region);r;r=meta.regions.find(x=>x.id===r.parent))expanded.add(r.id);$("dataset").textContent=meta.dataset+" · "+meta.referenceDate;await refresh()});
+await act(async()=>{token=(await api("session")).token;meta=await api("metadata");const g=await fetch("/california-map.json").then(r=>r.ok?r.json():null).catch(()=>null);geometry=g?.dataset===meta.dataset?g:null;activityMap=new ActivityMap($("activityMap"),geometry,id=>act(()=>selectRegion(id)));region=meta.regions.some(r=>r.id==="turlock")?"turlock":meta.regions.find(r=>r.model)?.id??"world";for(let r=meta.regions.find(x=>x.id===region);r;r=meta.regions.find(x=>x.id===r.parent))expanded.add(r.id);$("dataset").textContent=meta.dataset+" · "+meta.referenceDate;await refresh()});
