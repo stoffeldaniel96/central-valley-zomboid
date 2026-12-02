@@ -42,6 +42,6 @@ test("yesterday's actual participants and unsatisfied residents make different d
  const rs=next.flatMap(o=>o.roles.flatMap(r=>r.ranges));
  assert.equal(overlapCount(first,rs),0n);
  for(const o of next){const v=o.evidence.competition.differentiation.values;assert.ok(v["affiliation-satisfaction"]<.45);assert.equal(o.evidence.motivation.temporal["affiliation-satisfaction"].current,v["affiliation-satisfaction"])}
- assert.equal(i.activity().worldTotal,39538223n);const end=i.export();i.restore(cp);advance(i,42);assert.equal(i.export(),end);
+ assert.equal(i.activity().worldTotal,39538223n);assert.ok(i.activity({window:1}).summary.differentiatedBatches>0);const end=i.export();i.restore(cp);advance(i,42);assert.equal(i.export(),end);
  console.log("H6H-F differentiated next day "+JSON.stringify({first: first.reduce((n,r)=>n+r.end-r.start,0n),next:rs.reduce((n,r)=>n+r.end-r.start,0n),batches:next.length,returningParticipants:overlapCount(first,rs)},(_,v)=>typeof v==="bigint"?String(v):v));
 });
