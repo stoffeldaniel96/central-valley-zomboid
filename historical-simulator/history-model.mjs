@@ -88,6 +88,9 @@ function projectOccurrence(e){
       effects.push({kind:"detail",region:e.region,role:"subject",profile:e.profile,before:e.before,after:e.after});
       break;
   }
+  if((e.activityId??e.interactionId)==="household.membership.v1"&&e.evidence?.version===1){
+    const p=e.evidence;effects.push({kind:"membership",region:e.region,role:e.kind==="interaction"?"participant:member":"actor",family:"household",from:p.from,to:p.to,ranges:[{start:p.actor,end:p.actor+1n}]});
+  }
   const resources=e.opportunity?.resources??e.resources??[];
   for(const s of resources){
     anchor(s.region,"stock");

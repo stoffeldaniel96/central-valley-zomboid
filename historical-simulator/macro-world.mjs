@@ -990,6 +990,8 @@ class MacroWorld {
     const has=ranges=>(ranges??[]).some(r=>id>=r.start&&id<r.end);
     return this.#events.slice(after).filter(e=>has(e.ranges)||has(e.created)||(e.effects??[]).some(p=>has(p.ranges))||(Array.isArray(e.participants)?e.participants.some(p=>has(p.ranges)):has(e.participants?.ranges))||has(e.instructor?.ranges)||(e.supportingWorkers??[]).some(p=>has(p.ranges))).map(structuredCopy);
   }
+  // Sparse domain projections can advance a cursor without cloning unrelated events.
+  mechanismEvents(after,ids){if(!Number.isSafeInteger(after)||after<0||after>this.#events.length||!Array.isArray(ids)||ids.some(id=>typeof id!=="string"))throw Error("Invalid mechanism cursor");const wanted=new Set(ids),events=[];for(let i=after;i<this.#events.length;i++){const e=this.#events[i];if(wanted.has(e.activityId??e.interactionId??e.flowId??e.opportunity?.id))events.push(structuredCopy(e))}return {next:this.#events.length,events}}
   events(after=0,limit=Number.MAX_SAFE_INTEGER){if(!Number.isSafeInteger(after)||after<0||!Number.isSafeInteger(limit)||limit<0)throw new RangeError("Invalid event page");return this.#events.slice(after,after+limit).map(structuredCopy)}
 }
 

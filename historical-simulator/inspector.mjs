@@ -140,6 +140,12 @@ class SimulatorInspector{
   r.scheduler.schedule("commerce.delivery-signal",{key:place,at,priority:-2000,payload:{city:c.city,place,open}});
   return {...this.#token(r),scheduledAt:at,place,open};
  }
+ // Trusted explicit household membership command; no browser mutation endpoint.
+ authorizedHouseholdAction({branch="ordinary",generation,revision,request}={}){
+  const r=this.#read(branch);if(generation===undefined||revision===undefined||r.status().complete)throw Error("Household action requires a pinned settled snapshot");this.#pin(r,{generation,revision});
+  const result=this.#households(r.world).commit({...request,actor:ordinal(request?.actor),...(request?.sponsor===undefined?{}:{sponsor:ordinal(request.sponsor)}),...(request?.destination===undefined?{}:{destination:{home:request.destination.home,index:ordinal(request.destination.index)}})},{expectedRevision:r.world.revision});
+  return {...this.#token(r),...result};
+ }
  households({branch="ordinary",home,after=0,limit=20,...q}={}){
   const r=this.#read(branch);this.#pin(r,q);return {...this.#token(r),...this.#households(r.world).page(home,ordinal(after),integer(limit,"limit",1,100))};
  }

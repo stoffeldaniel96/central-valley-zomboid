@@ -52,7 +52,7 @@ function buildRealization(run,data,id,{before,limit,scanLimit,households}={}){
  const hh=local?.home?(households??new HouseholdIndex(w,data)).locate(n):null;
  // Host-only physical household context. Co-residents' current locations,
  // lifecycle states, and beliefs are not needed to initialize this mind.
- const household=hh?{id:hh.id,kind:hh.kind,home:hh.home,source:hh.source,...(hh.kind==="household"?{members:hh.members.map(m=>({identity:identity(w,m.ordinal),ageClass:m.age}))}:{groupQuartersPopulation:String(hh.groupQuartersPopulation)})}:null;
+ const household=hh?{id:hh.id,kind:hh.kind,home:hh.home,source:hh.source,...(hh.kind==="household"?{members:hh.members.map(m=>({identity:identity(w,m.ordinal),ageClass:m.age}))}:hh.kind==="group-quarters"?{groupQuartersPopulation:String(hh.groupQuartersPopulation)}:{})}:null;
  const current=w.detail(n,PROFILE),continuity=current.fields.continuity??null;
  const homeRegion=local?.home?data.regions.find(r=>r.id===local.home):null;
  return {format:"he-realization-context",version:1,designBasis:{repository:"stoffeldaniel96/COGR",revision:COGR_REVISION,contract:"HE-side; COGR importer not implemented"},
