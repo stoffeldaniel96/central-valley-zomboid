@@ -96,7 +96,7 @@ function installLocalActivity(scheduler,configs,{resume=false,regions}){
   if(!["school","retail","recreation"].includes(p.purpose)||!staff.length||!open(p)||c.version===2&&phase(w.time,c)!==p.visitorStart+1)return;
   const eligible=members(assignmentGroup(c,p,"visitor"),p.id,WALKING),cap=min(size(eligible),size(staff)*BigInt(p.visitorsPerStaff));
   if(!cap)return;
-  const visitor=selectExact(eligible,stratifiedRanges(eligible,cap,{seed:c.city+":"+p.id+":"+w.time+":service"})).selected;
+  const visitor=selectExact(eligible,stratifiedRanges(eligible,cap,{seed:c.city+":"+(c.version===1?p.purpose:p.id)+":"+w.time+":service"})).selected;
   // Resolved group service/learning/recreation interaction. There is no
   // claim of specific pairwise contacts or material effects.
   const roles=[];for(const [key,rs] of [["staff",staff],["visitor",visitor]])for(const state of WALKING){const ranges=rs.filter(r=>r.state===state);if(ranges.length)roles.push({id:key+"."+state,template:"human",state,count:size(ranges),ranges})}
