@@ -1,0 +1,33 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {readFileSync} from "node:fs";
+import {parseGeography,geographyV1} from "./geography.mjs";
+import {refineCompetitionCity,readCoordinationTemplate} from "./competition-pilot.mjs";
+import {SimulatorInspector} from "./inspector.mjs";
+const raw=parseGeography(readFileSync(new URL("./california-2020.geography.json",import.meta.url),"utf8")),city="turlock",policy=readCoordinationTemplate(new URL("./templates/local-association-forces.json",import.meta.url));
+const advance=(i,target)=>{while(Number(i.status().branches[0].time)<target||!i.status().branches[0].settled){const s=i.status().branches[0];i.advance({ticks:Math.min(100,Math.max(1,target-Number(s.time))),budget:4096})}};
+test("actual individuals found, join, leave and dissolve an independently persistent association",()=>{
+ const data=refineCompetitionCity(raw,city,policy);assert.deepEqual(geographyV1(data),data);
+ const i=new SimulatorInspector(data,{horizon:48}),local=(branch="ordinary")=>i.local({city,branch}),snapshot=()=>local().associations;
+ const home=local().homes[0].id,ranges=i.ranges({region:home,limit:100}).ranges,ids=[];
+ for(const r of ranges){if(!["susceptible","resistant","incubating"].includes(r.state))continue;for(let n=r.start;n<r.end&&ids.length<4;n++)ids.push(n);if(ids.length===4)break}
+ assert.equal(ids.length,4);const [a,b,c,d]=ids;
+ const execute=(request,pin=local(),branch="ordinary")=>i.authorizedAssociationAction({branch,city,generation:pin.generation,revision:pin.revision,request});
+ const start=i.export(),pin=local(),found={action:"found",actor:a,participants:[a,b],name:"Reference mutual aid association",purpose:"Coordinate voluntary assistance"};
+ assert.deepEqual(snapshot(),[]);
+ assert.throws(()=>execute({...found,participants:[a,a]}),/distinct/);assert.throws(()=>execute({...found,participants:[a]}),/foundation/);assert.equal(i.export(),start);
+ const first=execute(found),group=()=>snapshot().find(g=>g.id===first.id),o=i.occurrence({eventId:first.eventId}).occurrence;
+ assert.equal(group().count,2n);assert.equal(group().foundingEvent,first.eventId);assert.ok(o.effects.some(e=>e.kind==="membership"&&e.foundation));assert.equal(o.roles[0].ranges.reduce((n,r)=>n+r.end-r.start,0n),2n);
+ assert.throws(()=>execute({...found,participants:[a,c]},pin),/Stale/);
+ const founded=i.export();i.restore(founded);assert.equal(group().count,2n);
+ assert.ok(i.citizen({id:a}).associations.some(x=>x.id===first.id));
+ const invalid=i.export();assert.throws(()=>execute({action:"join",actor:c,participants:[c,a],id:first.id}),/all current members/);assert.equal(i.export(),invalid);
+ const join=execute({action:"join",actor:c,participants:[c,a,b],id:first.id});assert.equal(group().count,3n);assert.ok(i.occurrence({eventId:join.eventId}).occurrence.causes.includes(first.eventId));
+ execute({action:"leave",actor:b,participants:[b],id:first.id});assert.equal(group().count,2n);assert.equal(i.citizen({id:b}).associations.length,0);
+ i.fork({region:city,count:1});assert.deepEqual(local("knox").associations,snapshot());
+ const cp=i.export();const close=execute({action:"dissolve",actor:a,participants:[a,c],id:first.id});assert.equal(group().status,"dissolved");assert.equal(group().count,0n);assert.equal(group().lastEvent,close.eventId);assert.equal(local("knox").associations[0].status,"active");
+ assert.throws(()=>execute({action:"join",actor:d,participants:[d],id:first.id}),/dissolved/);const end=i.export();i.restore(cp);assert.equal(execute({action:"dissolve",actor:a,participants:[a,c],id:first.id}).eventId,close.eventId);assert.equal(i.export(),end);
+ assert.ok(i.feed({region:city,category:"organizations",limit:100}).rows.some(r=>r.headline==="Association dissolved"));
+ i.restore(start);assert.deepEqual(snapshot(),[]);assert.equal(execute(found).id,first.id);
+ advance(i,1);assert.equal(i.activity().worldTotal,39538223n);
+});
