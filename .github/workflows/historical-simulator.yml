@@ -1,0 +1,33 @@
+name: Historical simulator regressions
+on:
+  push:
+    branches: [historical-simulator]
+    paths:
+      - 'historical-simulator/**'
+      - '.github/workflows/historical-simulator.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native-regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify original H3K release baseline
+        run: |
+          git worktree add --detach "$RUNNER_TEMP/h3k" 244f511c558bd561d03a876ca4b46d023aacc77a
+          (cd "$RUNNER_TEMP/h3k" && node --test historical-simulator/*.test.mjs)
+          git worktree remove "$RUNNER_TEMP/h3k"
+      - name: Run consolidated native regressions
+        run: node --test historical-simulator/*.test.mjs
+      - name: Reference heterogeneous throughput and memory
+        run: |
+          node historical-simulator/heterogeneous.bench.mjs --regions=10000 --pairs=4
+          node historical-simulator/heterogeneous.bench.mjs --regions=1000 --pairs=128
+          node historical-simulator/heterogeneous.bench.mjs --regions=1000 --pairs=4 --ticks=120
