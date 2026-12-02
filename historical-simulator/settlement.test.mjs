@@ -378,3 +378,36 @@ test("service clause registry rejects unknown types, duplicate clauses and incom
  list[0]=structuredClone(list[1]);assert.throws(()=>new EconomicLedger(w,invalid),/Unknown or duplicate service clause/);
  invalid.settlement.deferred.services[0].clauses=structuredClone(clauses.slice(1));assert.throws(()=>new EconomicLedger(w,invalid),/Missing required service clause/);
 });
+
+test("automatic accrual is a causal projection of compressed service, not a new encounter",()=>{
+ const {w,config}=serviceFixture();config.settlement.deferred.services.find(p=>p.id==="shift").accrual="automatic";
+ const l=new EconomicLedger(w,config),agree=(debtor,worker,duration=3n)=>l.agreeService({policy:"shift",debtor,worker,duration,debtorAssent:true,workerAssent:true},{expectedRevision:w.revision});
+ const a=agree(0n,1n),b=agree(0n,2n);
+ assert.throws(()=>agree(3n,1n),/Ambiguous overlapping/);
+ const act=(assessment=false)=>w[assessment?"recordAssessment":"recordParticipation"]({expectedRevision:w.revision,region:"world",activityId:"reference.completed-shift",template:"human",state:"susceptible",ranges:[{start:1n,end:30000000n}],reason:"compressed service cohort"});
+ act(true);assert.equal(l.stats().obligations.issued,0);
+ const e=act(),count=w.eventCount,rev=w.revision,aid="service:"+a.eventId+":"+e.id,bid="service:"+b.eventId+":"+e.id;
+ assert.equal(l.obligation(aid).remaining,250n);assert.equal(l.obligation(bid).remaining,250n);
+ assert.equal(l.obligation(aid).lastEvent,e.id);assert.equal(l.serviceContract(a.eventId).credited,1);
+ assert.equal(l.stats().obligations.issued,2);assert.equal(w.eventCount,count);assert.equal(w.revision,rev);
+ assert.throws(()=>l.recognizeService({contract:a.eventId,serviceEvent:e.id,worker:1n},{expectedRevision:w.revision}),/cannot be manually recognized/);
+ const snapshot=w.checkpoint(),fork=new EconomicLedger(MacroWorld.fromCheckpoint(snapshot),config);assert.deepEqual(fork.stats(),l.stats());
+ const paid=l.repay(repayment(aid,250n),{expectedRevision:w.revision});assert.equal(paid.obligation.status,"cleared");assert.equal(fork.obligation(aid).status,"outstanding");
+ const event=w.events(paid.eventId-1,1)[0];assert.ok(event.causes.includes(a.eventId));assert.ok(event.causes.includes(e.id));
+ assert.equal(l.obligation(bid).status,"outstanding");
+ w.advanceLifecycle(3n);act();assert.equal(l.stats().obligations.issued,2);
+ assert.deepEqual(new EconomicLedger(MacroWorld.fromCheckpoint(w.checkpoint()),config).stats(),l.stats());
+ assert.ok(l.stats().units.every(x=>x.held+x.boundary===0n));
+});
+test("automatic clause-based production accrual respects output and credit limits without explicit recognition",()=>{
+ const {w,config}=clauseServiceFixture();config.settlement.deferred.services[0].accrual="automatic";const l=new EconomicLedger(w,config);
+ const c=l.agreeService({policy:"production-contract",debtor:0n,worker:1n,duration:4n,debtorAssent:true,workerAssent:true},{expectedRevision:w.revision});
+ const flow=amount=>w.commitResourceFlow({expectedRevision:w.revision,flowId:"reference.production",kind:"production",boundary:"reference input",outputs:[{region:"world",id:"product",unit:"lot",amount}],workers:{region:"world",template:"human",state:"susceptible",count:1n,ranges:[{start:1n,end:2n}]},reason:"actual production"});
+ const a=flow(1n),b=flow(2n),d=flow(3n),e=flow(4n);
+ const id=e=>"service:"+c.eventId+":"+e.id;
+ assert.throws(()=>l.obligation(id(a)),/Unknown payment obligation/);
+ assert.equal(l.obligation(id(b)).amount,400n);assert.equal(l.obligation(id(d)).amount,400n);
+ assert.throws(()=>l.obligation(id(e)),/Unknown payment obligation/);
+ assert.equal(l.serviceContract(c.eventId).credited,2);assert.deepEqual(l.stats().obligations.units,[{unit:"deposit.cent",payable:800n,receivable:800n}]);
+ assert.deepEqual(new EconomicLedger(MacroWorld.fromCheckpoint(w.checkpoint()),config).stats(),l.stats());
+});

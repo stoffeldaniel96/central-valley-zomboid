@@ -34,7 +34,8 @@ function clauseTerms(clauses){
  const byType=new Map(clauses.map(c=>[c.type,c.parameters]));
  return {...byType.get("service.occurrence.v1"),...byType.get("service.compensation.v1"),...byType.get("service.term.v1")};
 }
-function checkServiceClauses(clauses,event,contract){
- for(const c of clauses){const h=registry.get(c.type);if(!h)throw Error("Unknown persisted service clause");if(h.qualifies&&!h.qualifies(c.parameters,event,contract))throw Error("Service occurrence violates clause "+c.type)}
+function serviceClauseViolation(clauses,event,contract){
+ for(const c of clauses){const h=registry.get(c.type);if(!h)throw Error("Unknown persisted service clause");if(h.qualifies&&!h.qualifies(c.parameters,event,contract))return c.type}return null;
 }
-export {normalizeServiceClauses,clauseTerms,checkServiceClauses};
+function checkServiceClauses(clauses,event,contract){const violation=serviceClauseViolation(clauses,event,contract);if(violation)throw Error("Service occurrence violates clause "+violation)}
+export {normalizeServiceClauses,clauseTerms,checkServiceClauses,serviceClauseViolation};

@@ -30,8 +30,8 @@ class DeferredPayments{
   if(!rule||this.#documents.has(leg.credential))throw Error("Deferred document already issued or unsupported");
   return {id,method:leg.method,document:leg.credential,debtor:BigInt(a.owner.id),creditor:BigInt(b.owner.id),from:a.id,to:b.id,unit:a.unit,amount:leg.amount,issuedAt:at,earliestAt:at+rule.minimumDelay,expiresAt:at+rule.presentationWindow,status:"outstanding",lastEvent:id,presentations:0};
  }
- applyIssue(record){this.#records.set(record.id,record);if(record.document!==null)this.#documents.set(record.document,record.id);this.#counts.issued++}
- state(id){if(!Number.isSafeInteger(id)||id<1||!this.#records.has(id))throw Error("Unknown payment obligation");const o=this.#records.get(id);return structuredClone({...o,remaining:o.remaining??(o.status==="cleared"?0n:o.amount),mandateSuperseded:o.mandateSuperseded??false})}
+ applyIssue(record){if(this.#records.has(record.id))throw Error("Duplicate payment obligation");this.#records.set(record.id,record);if(record.document!==null)this.#documents.set(record.document,record.id);this.#counts.issued++}
+ state(id){if(!this.#records.has(id))throw Error("Unknown payment obligation");const o=this.#records.get(id);return structuredClone({...o,remaining:o.remaining??(o.status==="cleared"?0n:o.amount),mandateSuperseded:o.mandateSuperseded??false})}
  // The original signature authorizes exactly this amount and payee; no new
  // debtor attendance is invented. The creditor must physically present it.
  plan(request,{region,at,account,readCondition,custody}){
@@ -63,7 +63,7 @@ class DeferredPayments{
   const o=this.state(id),n=integer(reduction);
   if(o.status!=="outstanding"||!n||n>o.remaining||plan.buyer!==(typeof o.debtor==="bigint"?o.debtor:representative)||plan.seller!==o.creditor)throw Error("Invalid obligation reduction or parties");
   const applied=plan.outcome==="settled"?n:0n;
-  return {id,unit:o.unit,requested:n,applied,before:o.remaining,after:o.remaining-applied,prior:o.lastEvent,mandateSuperseded:o.mandateSuperseded||applied>0n};
+  return {id,unit:o.unit,requested:n,applied,before:o.remaining,after:o.remaining-applied,prior:o.lastEvent,...(o.origin?.accrual==="automatic"?{sourceEvents:[o.origin.contract,o.origin.event]}:{}),mandateSuperseded:o.mandateSuperseded||applied>0n};
  }
  applyRepayment(change,event){
   const o=this.#records.get(change.id);
