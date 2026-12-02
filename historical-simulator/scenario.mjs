@@ -1,3 +1,4 @@
+import { HistoricalArchive, historicalHooks as validateHistoricalHooks } from "./history.mjs";
 import { captureCheckpoint, restoreWorld, encodeCheckpoint, decodeCheckpoint } from "./checkpoint.mjs";
 
 function scText(v,k){if(typeof v!=="string"||!v.trim())throw Error("Invalid "+k);return v}
@@ -14,21 +15,23 @@ function scStages(values,minimum){
 
 class ScenarioRegistry{
   #defs=new Map();
-  register({id,version,initialize,bind}){
+  register({id,version,initialize,bind,historicalHooks=[]}){
     scText(id,"scenario");scText(version,"scenario version");
     if(this.#defs.has(id)||typeof initialize!=="function"||typeof bind!=="function")throw Error("Invalid scenario definition");
-    this.#defs.set(id,{id,version,initialize,bind});
+    this.#defs.set(id,{id,version,initialize,bind,historicalHooks:validateHistoricalHooks(historicalHooks)});
   }
-  get(id){const d=this.#defs.get(id);if(!d)throw Error("Unknown scenario: "+id);return {...d}}
+  get(id){const d=this.#defs.get(id);if(!d)throw Error("Unknown scenario: "+id);return {...d,historicalHooks:scClone(d.historicalHooks)}}
 }
 
 class HistoricalRun{
-  #registry;#def;#configuration;#world;#scheduler;#stages;#cursor=0;#branch;#parent;#playable=false;
+  #registry;#def;#configuration;#world;#scheduler;#stages;#cursor=0;#branch;#parent;#playable=false;#history;
   constructor({registry,definition,configuration,world,scheduler,stages,branch,parent=null,cursor=0,playable=false}){
     if(scheduler.world!==world)throw Error("Scenario scheduler/world mismatch");
     this.#registry=registry;this.#def=definition;this.#configuration=scClone(configuration);this.#world=world;this.#scheduler=scheduler;
-    this.#stages=scClone(stages);this.#branch=scText(branch,"branch");this.#parent=scClone(parent);this.#cursor=cursor;this.#playable=playable;
+    this.#stages=scClone(stages);this.#branch=scText(branch,"branch");this.#parent=scClone(parent);this.#cursor=cursor;this.#playable=playable;this.#history=this.#makeHistory();
   }
+  #makeHistory(){return new HistoricalArchive({world:this.#world,branch:this.#branch,hooks:this.#def.historicalHooks,isSettled:()=>{const n=this.#scheduler.next();return !n||n.at>this.#world.time}})}
+  get history(){this.#history.sync();return this.#history}
   static start({registry,scenario,configuration=null,branch="root",stages}){
     const d=registry.get(scenario),config=scClone(configuration),world=d.initialize(scClone(config));
     const plan=scStages(stages,world.time);
@@ -54,7 +57,7 @@ class HistoricalRun{
     if(!Number.isSafeInteger(budget)||budget<0)throw Error("Invalid historical budget");
     const stage=this.#stages[this.#cursor];if(!stage)return {status:this.status(),stage:null,work:null};
     const work=this.#scheduler.advance(stage.at,{budget});
-    if(work.complete){this.#cursor++;this.#playable||=stage.playable}
+    if(work.complete){this.#history.sync();this.#cursor++;this.#playable||=stage.playable}
     return {status:this.status(),stage:scClone(stage),work};
   }
   checkpoint(){
@@ -68,7 +71,7 @@ class HistoricalRun{
     if(!Array.isArray(signals))throw Error("Invalid branch signals");
     const cp=this.checkpoint(),child=HistoricalRun.restore({registry:this.#registry,checkpoint:cp});
     child.#parent={branch:this.#branch,time:this.#world.time,eventCount:this.#world.eventCount,revision:this.#world.revision};
-    child.#branch=branch;child.#stages=plan;child.#cursor=0;child.#playable=false;
+    child.#branch=branch;child.#history=child.#makeHistory();child.#stages=plan;child.#cursor=0;child.#playable=false;
     for(const signal of signals)child.#scheduler.schedule(scText(signal.rule,"branch signal rule"),signal);
     return child;
   }
