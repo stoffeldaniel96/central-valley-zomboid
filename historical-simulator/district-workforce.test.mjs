@@ -19,7 +19,7 @@ const registry=makeDistrictRegistry();
 const start=(configuration=null)=>startDistrict({registry,workforce:true,configuration,stages:[{id:"prefix",at:6n},{id:"playable",at:36n,playable:true}]});
 const finish=(r,budget=1000)=>{let i=0;while(!r.status().complete){r.advance({budget});a(++i<100000)}return r};
 function prepare(configuration=null){
-  const r=start(configuration),w=r.world;r.advance();
+  const r=start({...configuration,regional:{...configuration?.regional,boundaryCap:0}}),w=r.world;r.advance();
   // Remove enough town service workers from the public container to create
   // an observable vacancy while keeping eligible instructors and trainees.
   const available=w.identityRanges({ranges:w.groupMembers(GROUPS.service),template:"human"}).filter(x=>x.region==="town"&&["susceptible","resistant"].includes(x.state));
@@ -29,7 +29,7 @@ function prepare(configuration=null){
   return r;
 }
 test(()=>{
-  const r=prepare(),w=r.world;w.scheduler;
+  const r=prepare(),w=r.world;
   r.scheduler.advance(7n);const e=w.events().find(e=>e.region==="town"&&e.evidence?.phase==="enrollment"&&e.evidence.role==="service");a(e,"Expected town enrollment");eq(e.at,7n);eq(e.evidence.due,10n);eq(e.count,2n);eq(w.resource("town","training-material").amount,30n);
   const before=assignedCount(w,"service","town");r.scheduler.advance(9n);eq(assignedCount(w,"service","town"),before);
   r.scheduler.advance(10n);const completed=w.events().find(x=>x.evidence?.phase==="completion"&&x.evidence.enrollment===e.id);a(completed);eq(completed.count,2n);eq(completed.at,10n);eq(assignedCount(w,"service","town"),before+2n);a(completed.causes.includes(e.id));
