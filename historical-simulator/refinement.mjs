@@ -33,6 +33,7 @@ class RefinementStore {
     if(this.#profiles.has(template)||!this.#world.templates().some(t=>t.id===template)||typeof generate!=="function"||!Array.isArray(mutable))throw Error("Invalid or duplicate profile");
     const fields=new Set(mutable.map(k=>refText(k,"mutable field")));
     const key=JSON.stringify([id,version,this.#seed,template]);
+    this.#world.bindDetailProfile(template,key);
     this.#profiles.set(template,{key,id,version,generate,mutable:fields});
     return {template,id,version,key};
   }
@@ -63,7 +64,7 @@ class RefinementStore {
     return this.#snapshot(e,this.#active.get(e.ordinal));
   }
   refineBatch({region,template,state,after=null,limit=100}={}){
-    refLimit(limit,"batch limit");const cursor=after===null?-1n:refOrdinal(after);
+    refLimit(limit,"batch limit");limit=Math.min(limit,this.#limit);const cursor=after===null?-1n:refOrdinal(after);
     const ranges=[...this.#world.ranges(region,state,template)].sort((a,b)=>a.start<b.start?-1:a.start>b.start?1:0);
     const ids=[];let complete=true;
     for(const r of ranges){
