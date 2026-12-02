@@ -1,7 +1,7 @@
 const $=id=>document.getElementById(id);
 const node=(tag,text,cls)=>{const e=document.createElement(tag);if(text!==undefined)e.textContent=String(text);if(cls)e.className=cls;return e};
 const button=(text,fn,cls="link")=>{const b=node("button",text,cls);b.type="button";b.addEventListener("click",()=>act(fn));return b};
-const fmt=x=>typeof x==="string"&&/^-?\d+$/.test(x)?BigInt(x).toLocaleString():typeof x==="number"?x.toLocaleString(undefined,{maximumFractionDigits:2}):String(x??"—");
+const fmt=x=>(typeof x==="bigint"||typeof x==="string"&&/^-?\d+$/.test(x))?BigInt(x).toLocaleString():typeof x==="number"?x.toLocaleString(undefined,{maximumFractionDigits:2}):String(x??"—");
 const json=x=>JSON.stringify(x,null,2);
 const states=["susceptible","resistant","incubating","ill","dead","infected-corpse","reanimated","destroyed"];
 const colors=["#75aeba","#9ac6a0","#ddb86a","#d9905b","#777f88","#ad79b9","#d66e76","#555d68"];
@@ -18,7 +18,7 @@ async function api(endpoint,params={},post=false){
 }
 function resetPage(){page=null;$("detail").hidden=true}
 function pin(){return {branch,revision:current.revision,generation:current.generation}}
-function selectRegion(id){region=id;site="";resetPage();for(let r=meta.regions.find(x=>x.id===id);r;r=meta.regions.find(x=>x.id===r.parent))expanded.add(r.id);return refresh()}
+function selectRegion(id){if(!status.branches.find(b=>b.branch===branch)?.settled)return;region=id;site="";resetPage();for(let r=meta.regions.find(x=>x.id===id);r;r=meta.regions.find(x=>x.id===r.parent))expanded.add(r.id);return refresh()}
 function showDetail(title,value){const d=$("detail");d.hidden=false;d.replaceChildren(node("h2",title),node("pre",json(value)))}
 async function eventDetail(id){const d=await api("occurrence",{...pin(),eventId:id});const el=$("detail");el.hidden=false;el.replaceChildren(node("h2","Occurrence #"+id),node("p",d.occurrence.reason),node("h3","Causal predecessors"),table(["Event","Tick","Kind","Reason"],d.causal.map(o=>[button("#"+o.eventId,()=>eventDetail(o.eventId)),o.at,o.kind,o.reason])),node("h3","Committed occurrence"),node("pre",json(d.occurrence)))}
 function table(headers,rows){const wrap=node("div",undefined,"scroll"),t=node("table"),head=node("thead"),tr=node("tr");for(const h of headers)tr.append(node("th",h));head.append(tr);t.append(head);const body=node("tbody");for(const row of rows){const r=node("tr");for(const v of row){const c=node("td");if(v instanceof Node)c.append(v);else c.textContent=fmt(v);r.append(c)}body.append(r)}t.append(body);wrap.append(t);if(!rows.length)wrap.append(node("p","No matching entries.","muted"));return wrap}
@@ -30,6 +30,7 @@ function renderSummary(){const s=current.summary,c=s.counts;$("regionTitle").tex
  const d=$("distribution");d.replaceChildren();const bar=node("div",undefined,"bar"),legend=node("div",undefined,"legend");for(const [i,k] of states.entries()){const n=BigInt(c[k]??0),p=BigInt(s.total)>0n?Number(n*1000000n/BigInt(s.total))/10000:0;const seg=node("span");seg.style.width=p+"%";seg.style.background=colors[i];seg.title=k+": "+fmt(String(n));bar.append(seg);const l=node("span"),key=node("i");key.style.background=colors[i];l.append(key,document.createTextNode(k+" "+fmt(String(n))));legend.append(l)}d.append(bar,legend);
  const ch=$("children");ch.replaceChildren();if(current.children.length){const authored=current.children.filter(x=>meta.regions.some(r=>r.id===x.id)),runtime=current.children.filter(x=>!meta.regions.some(r=>r.id===x.id));for(const [label,items] of [["Administrative children",authored],["Runtime containers",runtime]])if(items.length){ch.append(node("h3",label),table(["Region","Population","Living","Reanimated"],items.map(x=>[button(x.name,()=>selectRegion(x.id)),x.summary.total,String(living(x.summary.counts)),x.summary.counts.reanimated??"0"])))}}}
 async function renderView(){
+ if(!status.branches.find(b=>b.branch===branch)?.settled)return;
  const q={...pin(),region,...(page??{})};
  if(tab==="population"){
   const v=heading("Population and identity ranges","Every range represents existing, persistent citizen identities. Select a range start to inspect one individual.");
@@ -78,7 +79,8 @@ async function refresh(){
  $("step").disabled=playing||b.complete;$("play").disabled=playing||b.complete;$("pause").disabled=!playing;
  const m=$("marks"),selected=m.value;m.replaceChildren(node("option","Timeline bookmarks"));m.firstChild.value="";for(const mark of status.marks){const o=node("option",mark.name+" · "+mark.branches.map(x=>x.branch+":"+x.time).join(" / "));o.value=mark.name;m.append(o)}m.value=selected;
  $("mark").disabled=playing||bs.some(x=>!x.settled);$("export").disabled=$("mark").disabled;$("rewind").disabled=playing;$("import").disabled=playing;
- if(!b.settled){$("view").replaceChildren(node("p","Work budget exhausted mid-tick. Advance again to finish the current boundary.","muted"));return}
+ for(const tabButton of document.querySelectorAll("[data-tab]"))tabButton.disabled=!b.settled;
+ if(!b.settled){$("detail").hidden=true;$("parent").disabled=true;$("view").replaceChildren(node("p","Work budget exhausted mid-tick. Advance again to finish the current boundary.","muted"));return}
  if(page&&(page.generation!==status.generation||page.revision!==b.revision))resetPage();
  current=await api("region",{branch,region});graph();renderSummary();await renderView();
 }
