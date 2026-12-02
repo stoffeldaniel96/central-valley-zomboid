@@ -11,7 +11,6 @@
   "unit": "q",
   "deliveryCondition": "grocery-deliveries",
   "supplierReservePerOccupant": 4,
-  "triggerPerResident": 17,
   "targetPerResident": 28,
   "carryPerShopper": 128,
   "deliveryPerTick": 80000,

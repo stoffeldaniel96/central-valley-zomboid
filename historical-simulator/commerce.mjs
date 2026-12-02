@@ -35,7 +35,7 @@ function installCommerce(scheduler,configs,{regions,move,members,phase,open,assi
  const models=new Map([...cities.values()].filter(c=>c.commerce.version===2).map(c=>[c.city,compileMotivation(c.commerce.motivation)]));
  const stock=(c,id,key=acquisitionSpec(c).stock)=>w.resource(id,key).amount;
  const get=(a)=>{const c=cities.get(a.city),p=c?.places.find(p=>p.id===a.place&&isDestination(c,p));if(!c||!p)throw Error("Unknown commerce destination");return {c,p}};
- const ev=(c,p,extra)=>({city:c.city,source:c.source,purpose:acquisitionSpec(c).purpose,place:p.id,...(c.commerce.version===2?{acquisitionTemplate:c.commerce.id,resource:c.commerce.stock,resourceLabel:c.commerce.label}:{}),...extra});
+ const ev=(c,p,extra)=>({city:c.city,source:c.source,purpose:acquisitionSpec(c).purpose,place:p.id,...(c.commerce.version===2?{acquisitionTemplate:c.commerce.id,resource:c.commerce.stock,resourceLabel:c.commerce.label,customerGroup:c.commerce.customerGroup,deliveryCondition:c.commerce.deliveryCondition}:{}),...extra});
  const living=(c,home)=>size(w.groupRanges(homeGroup(c,home),{template:"human"}).filter(r=>LIVE.includes(r.state)));
  const select=(rs,n,seed)=>selectExact(rs,stratifiedRanges(rs,n,{seed})).selected;
  const exact=(rs,region,states)=>rs.length?w.identityRanges({ranges:rs,template:"human"}).filter(r=>r.region===region&&states.includes(r.state)):[];
@@ -63,14 +63,14 @@ function installCommerce(scheduler,configs,{regions,move,members,phase,open,assi
   let room=max(0n,regions.get(p.id).model.livingCapacity-w.summary(p.id).total),manifest=[],causes=[];
   for(const home of ordered){
    if(w.condition(home,"alert").value)continue;
-   const population=living(c,home),current=stock(c,home),trigger=population*BigInt(q.triggerPerResident),target=population*BigInt(q.targetPerResident);
+   const population=living(c,home),current=stock(c,home),trigger=q.version===1?population*BigInt(q.triggerPerResident):null,target=population*BigInt(q.targetPerResident);
    if(!population||current>=target||q.version===1&&current>=trigger)continue;
    const deficit=target-current,eligible=w.groupRanges(q.customerGroup,{region:home,template:"human"}).filter(r=>WALK.includes(r.state));
    // Existing assigned adult residence membership, not a random visitor.
    const rs=intersect(eligible,w.groupMembers(homeGroup(c,home)));
    const n=min(size(rs),room,ceil(deficit,BigInt(q.carryPerShopper)),BigInt(q.maxShoppersPerHome));
    if(!n)continue;
-   const requested=min(deficit,n*BigInt(q.carryPerShopper)),motivation=q.version===2?projectAcquisitionMotivation(q,{population,stock:current,requested},models.get(c.city)):null;
+   const requested=min(deficit,n*BigInt(q.carryPerShopper)),motivation=q.version===2?projectAcquisitionMotivation(q,{population,stock:current,requested,place:p.id},models.get(c.city)):null;
    if(motivation&&!motivation.eligible)continue;
    const chosen=select(rs,n,home+":"+p.id+":"+time+(q.version===1?":grocery":":"+q.id));
    const details=ev(c,p,{home,stockBefore:current,trigger,target,requested,...(motivation?{motivation}:{}),classification:"residential-pool demand, not individual pantry",departedAt:time,earliestArrival:time+1n});
@@ -129,7 +129,7 @@ function installCommerce(scheduler,configs,{regions,move,members,phase,open,assi
   }});
   scheduler.register({id:"commerce.delivery-signal",execute:({activation})=>{
    const a=activation.payload,{c,p}=get(a);if(typeof a.open!=="boolean")throw Error("Invalid delivery signal");
-   const prior=w.condition(p.id,acquisitionSpec(c).deliveryCondition);if(prior.value!==a.open)w.setCondition({expectedRevision:w.revision,region:p.id,id:acquisitionSpec(c).deliveryCondition,value:a.open,reason:"Explicit supply availability signal",evidence:{source:"scenario-signal"}});
+   const prior=w.condition(p.id,acquisitionSpec(c).deliveryCondition);if(prior.value!==a.open)w.setCondition({expectedRevision:w.revision,region:p.id,id:acquisitionSpec(c).deliveryCondition,value:a.open,reason:"Explicit supply availability signal",evidence:{source:"scenario-signal",...(c.commerce.version===2?{acquisitionTemplate:c.commerce.id,resource:c.commerce.stock,resourceLabel:c.commerce.label,deliveryCondition:c.commerce.deliveryCondition}:{})}});
   }});
  }
  return {depart,replenish};
