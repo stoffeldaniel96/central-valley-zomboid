@@ -32,3 +32,11 @@ test("delivery disruption changes supply without scripting shoppers or adding fo
  i.commerceSupply({place:store,open:true});advance(i,25);assert.ok(i.local({city}).places.find(p=>p.id===store).food>p.food);
  assert.equal(i.activity().worldTotal,39538223n);
 });
+
+test("historical feed is bounded and grounded in committed commerce events",()=>{
+ const i=new SimulatorInspector(data,{horizon:24});advance(i,23);const p=i.feed({region:city,category:"commerce",limit:10});
+ assert.ok(p.rows.length>0);assert.ok(p.scanned<=2048);assert.ok(p.rows.every(r=>r.classification==="committed-batch-projection"&&r.category==="commerce"&&r.summary.length>0));
+ for(const r of p.rows)assert.equal(i.occurrence({eventId:r.eventId}).occurrence.eventId,r.eventId);
+ assert.throws(()=>i.feed({region:city,before:p.nextBefore}),/pinned snapshot/);
+ const older=i.feed({region:city,category:"commerce",before:p.nextBefore,generation:p.generation,revision:p.revision});assert.ok(older.rows.every(r=>r.eventId<p.rows.at(-1).eventId));
+});

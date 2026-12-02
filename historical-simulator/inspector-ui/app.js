@@ -1,3 +1,4 @@
+let feedCategory="all";
 import {ActivityMap,aggregate} from "./map.js";
 const $=id=>document.getElementById(id);
 const node=(tag,text,cls)=>{const e=document.createElement(tag);if(text!==undefined)e.textContent=String(text);if(cls)e.className=cls;return e};
@@ -125,6 +126,16 @@ async function renderView(){
   v.append(node("p",fmt(p.households.length)+" households on page · "+fmt(p.householdPopulation)+" household residents · "+fmt(p.groupQuarters)+" group-quarters residents","muted"));
   v.append(table(["Household","Members","At assigned home","Inspect members"],p.households.map(h=>[h.id,h.count,h.atHome,button("View",()=>showHousehold(h))])));
   const controls=node("div",undefined,"controls");controls.append(button("First page",async()=>{householdAfter="0";await renderView()},""));if(!p.complete)controls.append(button("Next page",async()=>{householdAfter=p.next;await renderView()},""));v.append(controls);return;
+ }
+ if(tab==="feed"){
+  const v=heading("Historical activity feed","Readable projections of committed activity, not authored scenes or inferred private thoughts. Counts represent participation batches.");
+  const c=node("div",undefined,"controls"),select=node("select");select.setAttribute("aria-label","Activity feed category");
+  for(const [value,label] of [["all","All meaningful activity"],["commerce","Commerce"],["movement","Movement"],["daily-life","Daily life"],["conditions","Conditions"]]){const opt=node("option",label);opt.value=value;select.append(opt)}select.value=feedCategory;
+  select.addEventListener("change",()=>act(async()=>{feedCategory=select.value;resetPage();await renderView()}));c.append(select);v.append(c);
+  const p=await api("feed",{...pin(),region,category:feedCategory,before:page??undefined,limit:25});
+  for(const r of p.rows){const item=node("article",undefined,"feed-entry");item.append(node("p","Tick "+r.at+" · "+r.category,"muted"),node("h3",r.headline),node("p",r.summary),button("Occurrence #"+r.eventId,()=>eventDetail(r.eventId),""));v.append(item)}
+  if(!p.rows.length)v.append(node("p","No matching committed activity in this bounded scan.","muted"));
+  const nav=node("div",undefined,"controls");nav.append(button("Latest",async()=>{page=null;await renderView()},""));if(!p.complete)nav.append(button("Older activity",async()=>{page=p.nextBefore;await renderView()},""));v.append(nav);return;
  }
  if(tab==="citizen"){
   const v=heading("Persistent citizen investigation","Select an ordinal from a range, or enter any exact world-relative ordinal. No individual records are synthesized for display.");
