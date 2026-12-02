@@ -19,12 +19,12 @@ test("report admissibility distinguishes missing, wrong, direct, distant and sta
 test("received reports causally enable a second individual's delegated decision",()=>{
  const data=refineCompetitionCity(raw,city,policy);assert.deepEqual(geographyV1(data),data);
  const i=new SimulatorInspector(data,{horizon:48});advance(i,8);const cp=i.export();
- assert.equal(primary(i).accepted,false);assert.equal(secondary(i).accepted,false);
+ assert.equal(primary(i).accepted,false);assert.equal(secondary(i).accepted,false);assert.ok(i.local({city}).epistemic.every(x=>x.assessment.reason==="unreported"));
  advance(i,18);assert.equal(primary(i).accepted,true);assert.equal(secondary(i).accepted,true);
  const first=i.occurrence({eventId:primary(i).acceptanceEvent}).occurrence,second=i.occurrence({eventId:secondary(i).acceptanceEvent}).occurrence;
  const action=i.occurrence({eventId:second.causes[0]}).occurrence,k=action.evidence.decision.epistemic;
  assert.notEqual(first.evidence.authority.actor,second.evidence.authority.actor);
- assert.equal(k.report.sourceEvent,first.eventId);assert.ok(k.report.hops>=1);assert.ok(k.eligible);assert.ok(action.causes.includes(k.report.sourceEvent)&&action.causes.includes(k.report.heardEvent));
+ assert.ok(i.local({city}).epistemic.some(x=>x.actor===second.evidence.authority.actor&&x.assessment.eligible));assert.equal(k.report.sourceEvent,first.eventId);assert.ok(k.report.hops>=1);assert.ok(k.eligible);assert.ok(action.causes.includes(k.report.sourceEvent)&&action.causes.includes(k.report.heardEvent));
  const received=i.occurrence({eventId:k.report.heardEvent}).occurrence;assert.equal(received.evidence.report.to,second.evidence.authority.actor);
  assert.ok(i.citizen({id:second.evidence.authority.actor}).social.flatMap(s=>s.reports).some(r=>r.topic===gate.topic&&r.heardEvent===k.report.heardEvent));
  assert.equal(i.activity().worldTotal,39538223n);const end=i.export();i.restore(cp);advance(i,18);assert.equal(i.export(),end);

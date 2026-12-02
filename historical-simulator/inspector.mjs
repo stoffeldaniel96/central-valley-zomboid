@@ -1,3 +1,4 @@
+import {assessReport} from "./epistemic-context.mjs";
 import {SocialLedger} from "./social-ledger.mjs";
 import {authoritySnapshot,commitAuthorizedAction} from "./organizational-authority.mjs";
 import {organizationSnapshot,operator} from "./organizations.mjs";
@@ -86,8 +87,14 @@ class SimulatorInspector{
   const institutions=c.coordination?.institutions?c.places.flatMap(p=>sitePolicies(c,p).map(policy=>readInstitution(w,p,policy))):null;
   const organizations=organizationSnapshot(w,c,assignmentGroup);
   const authority=authoritySnapshot(w,c,assignmentGroup);
-  const social=this.#social(r,c)?.stats()??null;
-  return {...this.#token(r),city,version:c.version,temporal,obligationCycles,institutions,organizations,authority,social,commerce:c.commerce??null,coordination:c.coordination??null,acquisition:acquisition?{id:acquisition.id,label:acquisition.label,stock:acquisition.stock,unit:acquisition.unit,destinationPurpose:acquisition.destinationPurpose}:null,weekday:Number(w.time/BigInt(c.dayTicks)%7n),day:Number(w.time/BigInt(c.dayTicks))+1,phase:Number(w.time%BigInt(c.dayTicks)),dayTicks:c.dayTicks,source:c.source,citySummary:w.summary(city),homes,places,lanes:c.places.map(p=>rows.get(p.lane)),window:a.window,from:a.from,through:a.through};
+  const socialLedger=this.#social(r,c),social=socialLedger?.stats()??null;
+  // Read-only information diagnostics, distinct from the full opportunity
+  // projection and execution checks. No rejected decision is fabricated.
+  const epistemic=socialLedger?(c.coordination.representatives?.policies??[]).filter(p=>p.requiresReport).flatMap(p=>authority.filter(a=>a.organization===p.organization&&a.role===p.role).flatMap(a=>a.holders.map(h=>{
+   const report=socialLedger.report(h.id,p.requiresReport.topic);
+   return {policy:p.id,actor:h.id,facility:a.facility,available:h.available,assessment:assessReport(p.requiresReport,report,{time:w.time,sourceTime:report?w.events(report.sourceEvent-1,1)[0].at:undefined})};
+  }))):null;
+  return {...this.#token(r),city,version:c.version,temporal,obligationCycles,institutions,organizations,authority,social,epistemic,commerce:c.commerce??null,coordination:c.coordination??null,acquisition:acquisition?{id:acquisition.id,label:acquisition.label,stock:acquisition.stock,unit:acquisition.unit,destinationPurpose:acquisition.destinationPurpose}:null,weekday:Number(w.time/BigInt(c.dayTicks)%7n),day:Number(w.time/BigInt(c.dayTicks))+1,phase:Number(w.time%BigInt(c.dayTicks)),dayTicks:c.dayTicks,source:c.source,citySummary:w.summary(city),homes,places,lanes:c.places.map(p=>rows.get(p.lane)),window:a.window,from:a.from,through:a.through};
  }
  feed({branch="ordinary",region="world",category="all",before,limit=30,...q}={}){
   const r=this.#read(branch);this.#pin(r,q);

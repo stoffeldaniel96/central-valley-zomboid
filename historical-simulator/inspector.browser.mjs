@@ -156,4 +156,16 @@ try{
   assert.equal(await page.getByRole("combobox",{name:"Activity feed category"}).inputValue(),"social");assert.match(await page.locator("#view").innerText(),/Information passes between individuals/);
   assert.deepEqual(errors,[]);await page.close();console.log("H6H-L interpersonal contact browser acceptance passed");
  }finally{await new Promise(resolve=>socialServer.close(resolve))}
+ const epistemicPolicy=readCoordinationTemplate(new URL("./templates/local-epistemic-forces.json",import.meta.url)),epistemic=new SimulatorInspector(refineCompetitionCity(data,"turlock",epistemicPolicy),{horizon:24}),epistemicServer=createInspectorServer(epistemic);
+ await new Promise(resolve=>epistemicServer.listen(0,"127.0.0.1",resolve));
+ try{
+  const page=await browser.newPage({viewport:{width:1440,height:1000}});page.on("pageerror",e=>errors.push(e.message));
+  const idle=()=>page.waitForFunction(()=>document.body.dataset.busy==="false");
+  await page.goto("http://127.0.0.1:"+epistemicServer.address().port);await page.getByRole("heading",{name:"Individual information availability",exact:true}).waitFor();await idle();
+  assert.match(await page.locator("#localPanel").innerText(),/unreported/);
+  await page.locator("#budget").fill("100000");await page.locator("#ticks").fill("11");await page.locator("#step").click();await page.waitForFunction(()=>document.querySelector("#status").textContent.includes("tick 11 /"));await idle();
+  assert.match(await page.locator("#localPanel").innerText(),/qualifying-report/);
+  assert.match(await page.locator("#localPanel").innerText(),/transmission-depth/);
+  assert.deepEqual(errors,[]);await page.close();console.log("H6H-L2 individual epistemic diagnostics browser acceptance passed");
+ }finally{await new Promise(resolve=>epistemicServer.close(resolve))}
 }finally{await browser.close();await new Promise(resolve=>server.close(resolve))}
