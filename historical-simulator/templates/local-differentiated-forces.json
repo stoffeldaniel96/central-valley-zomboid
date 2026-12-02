@@ -418,7 +418,7 @@
         "activation": [
           {
             "force": "affiliation.need",
-            "above": 0.35
+            "above": 0.55
           }
         ],
         "tradeoff": {

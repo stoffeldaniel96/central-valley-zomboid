@@ -135,7 +135,7 @@ function installLocalActivity(scheduler,configs,{resume=false,regions}){
     const groups=c.coordination.differentiation&&m.fields.length?ledger.partition(m.fields,ranges,time,{maxGroups:c.coordination.differentiation.maxGroupsPerOffer}):null;
     const common={kind:"attendance",place:p,home,role,weight:m.weight,claims:[{key,perEntity:1n}],project:m.project};
     if(groups){
-     for(const g of groups)candidates.push({...common,id:JSON.stringify([parentId,g.key]),ranges:g.ranges,maximum:g.count,differentiation:{version:1,parentId,groups:groups.length,parentPopulation:size(ranges),values:g.values}});
+     for(const g of groups)candidates.push({...common,id:groups.length===1?parentId:JSON.stringify([parentId,g.key]),ranges:g.ranges,maximum:g.count,project:x=>m.project({...x,values:g.values}),differentiation:{version:1,parentId,groups:groups.length,parentPopulation:size(ranges),values:g.values}});
     }else candidates.push({...common,id:parentId,ranges,maximum:size(ranges)});
    }
   }

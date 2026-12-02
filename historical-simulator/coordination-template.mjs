@@ -40,13 +40,13 @@ function compileCoordination(raw){
  return (place,role,{ledger,time}={})=>{
   const m=models.get(place.purpose+":"+role);if(!m)throw Error("Missing coordination role");
   const p=m.policy;
-  return {weight:p.weight,fields:Object.keys(p.temporalProjection??{}).sort(),project:({ranges}={})=>{
+  return {weight:p.weight,fields:Object.keys(p.temporalProjection??{}).sort(),project:({ranges,values}={})=>{
    const current={windowCommitment:0,journeyBurden:0,riskExposure:0},after={windowCommitment:1,journeyBurden:p.siteCost,riskExposure:p.siteRisk},temporal={};
    for(const [field,delta] of Object.entries(p.temporalProjection??{})){
     if(!ledger||!ranges)throw Error("Missing temporal opportunity context");
-    const projected=ledger.project(field,ranges,time,delta);temporal[field]=projected;current["temporal:"+field]=projected.current;after["temporal:"+field]=projected.after;
+    const projected=values?{count:ranges.reduce((n,r)=>n+r.end-r.start,0n),current:values[field],after:Math.max(0,Math.min(1000000,Math.round(values[field]*1000000)+delta))/1000000}:ledger.project(field,ranges,time,delta);temporal[field]=projected;current["temporal:"+field]=projected.current;after["temporal:"+field]=projected.after;
    }
-   const measurement=values=>Object.fromEntries(Object.entries(p.measurements).map(([metric,binding])=>[metric,{unit:bindings[binding]??"ratio",value:values[binding],evidence:binding.startsWith("temporal:")?"available cohort temporal mean; hypothetical relief":"scheduled opportunity projection"}]));
+   const measurement=values=>Object.fromEntries(Object.entries(p.measurements).map(([metric,binding])=>[metric,{unit:bindings[binding]??"ratio",value:values[binding],evidence:binding.startsWith("temporal:")?(values?"exact temporal cohort; hypothetical relief":"available cohort temporal mean; hypothetical relief"):"scheduled opportunity projection"}]));
    return {...m.model.evaluate({subject:{template:"human",state:"eligible",tags:["phase:active","scope:scheduled-participation","role:"+role]},current:measurement(current),after:measurement(after)}),...(Object.keys(temporal).length?{temporal}: {})};
   }};
  };
