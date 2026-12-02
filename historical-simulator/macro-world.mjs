@@ -353,7 +353,7 @@ class MacroWorld {
     if(typeof event.region==="string")regions.push(event.region);
     if(kind==="transfer")regions.push(event.from,event.to);
     if(kind==="residue-change")for(const region of [event.fromRegion,event.toRegion])if(region!==null)regions.push(region);
-    for(const p of event.effects??[])if(typeof p.region==="string")regions.push(p.region);
+    for(const p of event.effects??[]){if(typeof p.region==="string")regions.push(p.region);if(kind==="resource-flow"&&typeof p.destination==="string")regions.push(p.destination)}
     for(const s of [...(event.resources??[]),...(event.opportunity?.resources??[])])regions.push(s.region);
     this.#note(regions,{global:!regions.length});
     return structuredCopy(event);
@@ -670,7 +670,7 @@ class MacroWorld {
 
   // One atomic stock transaction. A transfer preserves stock identity and quantity.
   // Production is a declared domain conversion or an explicit boundary inflow.
-  commitResourceFlow({expectedRevision,flowId,kind,inputs=[],outputs=[],boundary,requirements=[],workers=null,supportingWorkers=[],reason,causes=[],evidence}){
+  commitResourceFlow({expectedRevision,flowId,kind,inputs=[],outputs=[],boundary,requirements=[],workers=null,supportingWorkers=[],subject=null,reason,causes=[],evidence}){
     if(expectedRevision!==this.#revision)throw new Error("Stale resource flow");
     name(flowId,"flow id");name(reason,"reason");
     if(!["production","transport"].includes(kind)||!Array.isArray(inputs)||!Array.isArray(outputs)||!outputs.length)throw new Error("Invalid flow");
@@ -711,6 +711,20 @@ class MacroWorld {
       if(segments.some(p=>p.leaf.id!==worker.region||p.run.template!==worker.template||!worker.states.includes(p.run.state))||groupSize(groupIntersection(group,groupUnion(ranges)))!==groupSize(ranges)||groupIntersection(groupUnion(occupied),groupUnion(ranges)).length)throw Error("Invalid supporting worker participants");
       occupied.push(...ranges);support.push({region:worker.region,template:worker.template,group:worker.group,count:groupSize(ranges),ranges});
     }
+    let subjectPlan=null;
+    if(subject!==null){
+      if(!participants||kind!=="production"||!inputs.length)throw Error("Subject service requires workers and finite inputs");
+      const source=this.#node(subject.region),destination=subject.destination===undefined?source:this.#node(subject.destination);
+      if(source.children.length||destination.children.length)throw Error("Service requires leaf containers");
+      name(subject.template,"subject template");name(subject.state,"subject state");
+      const to=subject.to??subject.state;
+      if(to===subject.state&&source===destination||to!==subject.state&&!this.canTransition(subject.template,subject.state,to,"interaction"))throw Error("Invalid subject service effect");
+      const segments=this.#identitySegments(subject.ranges),ranges=segments.map(p=>p.run);
+      if(segments.some(p=>p.leaf!==source||p.run.template!==subject.template||p.run.state!==subject.state)||groupIntersection(groupUnion(occupied),groupUnion(ranges)).length)throw Error("Invalid service subjects");
+      const part=selectExact(source.runs.map(r=>this.#currentRun(source,r)),ranges);
+      const changed=to===subject.state?part.selected:part.selected.map(r=>this.#changedState(r,to));
+      subjectPlan={source,destination,sourceRuns:normalize(source===destination?[...part.rest,...changed]:part.rest),targetRuns:source===destination?null:normalize([...destination.runs.map(r=>this.#currentRun(destination,r)),...changed]),effect:{region:source.id,destination:destination.id,template:subject.template,from:subject.state,to,count:part.count,ranges:part.selected}};
+    }
     const combined=new Map();
     for(const [side,entries] of [["debit",inputs],["credit",outputs]])for(const entry of entries){
       const stock=this.resource(entry.region,entry.id),n=quantity(entry.amount);
@@ -724,8 +738,13 @@ class MacroWorld {
       return {region:s.region,id:s.id,unit:s.unit,before:s.amount,after:s.amount-s.debit+s.credit,debit:s.debit,credit:s.credit};
     });
     if(changes.every(s=>s.before===s.after))throw new Error("Empty resource flow");
-    const event=this.#record("resource-flow",reason,{flowId,flowKind:kind,resources:changes,boundary:boundary??null,requirements:checks,participants,...(support.length?{supportingWorkers:support}:{}),causes:[...links].sort((a,b)=>a-b),evidence});
+    const event=this.#record("resource-flow",reason,{flowId,flowKind:kind,resources:changes,boundary:boundary??null,requirements:checks,participants,...(support.length?{supportingWorkers:support}:{}),...(subjectPlan?{effects:[subjectPlan.effect]}:{}),causes:[...links].sort((a,b)=>a-b),evidence});
     for(const change of changes){const stock=this.#resources.get(change.region).get(change.id);stock.amount=change.after;stock.lastEvent=event.id;}
+    if(subjectPlan){
+      const {source,destination,sourceRuns,targetRuns,effect}=subjectPlan;
+      this.#writeRuns(source,sourceRuns);
+      if(source!==destination){this.#writeRuns(destination,targetRuns);this.#assignOwner(effect.ranges,destination.id)}
+    }
     return event;
   }
 

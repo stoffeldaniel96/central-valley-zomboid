@@ -63,6 +63,11 @@ function projectOccurrence(e){
     case "resource-flow":
       if(e.participants)role("workers",e.participants.region,e.participants.ranges);
       for(const [i,p] of (e.supportingWorkers??[]).entries())role("support:"+i,p.region,p.ranges);
+      for(const [i,p] of (e.effects??[]).entries()){
+        const key="subject:"+i;role(key,p.region,p.ranges);
+        if(p.from!==p.to)effects.push({kind:"state",region:p.region,role:key,from:p.from,to:p.to,ranges:p.ranges});
+        if(p.destination!==p.region){anchor(p.region,"source");anchor(p.destination,"destination");effects.push({kind:"transfer",from:p.region,to:p.destination,role:key,ranges:p.ranges})}
+      }
       break;
     case "condition":
       effects.push({kind:"condition",region:e.region,id:e.condition,before:e.before,after:e.after});
