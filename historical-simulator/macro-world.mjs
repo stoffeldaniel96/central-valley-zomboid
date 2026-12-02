@@ -760,6 +760,17 @@ class MacroWorld {
     return this.#record("activity",reason,{region,activityId,template,state,count,ranges:actual,causes:this.#validateCauses(causes),evidence:detailData(evidence??{})});
   }
 
+  // Administrative classification of exact subjects, not an assertion of
+  // voluntary activity, awareness, or the reason for nonfulfillment.
+  recordAssessment({expectedRevision,region,activityId,template,state,ranges,reason,causes=[],evidence}){
+    if(expectedRevision!==this.#revision)throw Error("Stale assessment");
+    name(activityId,"assessment id");name(reason,"reason");this.#checkState(template,state);
+    const node=this.#node(region),segments=this.#identitySegments(ranges);
+    if(node.children.length||!segments.length||segments.some(p=>p.leaf!==node||p.run.template!==template||p.run.state!==state))throw Error("Assessment requires exact current subject identities");
+    const actual=segments.map(p=>p.run),count=actual.reduce((n,r)=>n+r.end-r.start,0n);
+    return this.#record("activity",reason,{region,activityId,assessment:true,template,state,count,ranges:actual,causes:this.#validateCauses(causes),evidence:detailData(evidence??{})});
+  }
+
   // A co-located multi-party occurrence. Each role gets a disjoint identity
   // selection from the pre-event state, and all effects are prepared first.
   commitInteraction({expectedRevision,region,interactionId,batches,roles,creation=[],costs=[],requirements=[],reason,causes=[],evidence,observation=false}){

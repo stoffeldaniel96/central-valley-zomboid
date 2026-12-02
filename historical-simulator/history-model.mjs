@@ -50,7 +50,7 @@ function projectOccurrence(e){
       effects.push({kind:"transfer",from:e.from,to:e.to,role:"moved",ranges:e.ranges});
       break;
     case "activity":
-      role("actor",e.region,e.ranges);
+      role(e.assessment?"assessed":"actor",e.region,e.ranges);
       if(e.opportunity?.restoration)effects.push({kind:"reserve",region:e.region,role:"actor",...e.opportunity.restoration});
       break;
     case "interaction":
@@ -97,7 +97,7 @@ function projectOccurrence(e){
   if(causes.some(c=>!Number.isSafeInteger(c)||c<1||c>=e.id))throw Error("Invalid occurrence cause");
   return clone({eventId:e.id,at:e.at,kind:e.kind,mechanism,reason:e.reason,causes,anchors,roles,effects,
     requirements:e.requirements??[],evidence:e.opportunity?.evidence??e.evidence??null,
-    lifecycle:e.lifecycle??null,flowKind:e.flowKind??null,boundary:e.boundary??null,...(e.kind==="interaction"?{batches:e.batches,...(e.observation?{observation:true}:{})}:{})});
+    ...(e.assessment?{assessment:true}:{}),lifecycle:e.lifecycle??null,flowKind:e.flowKind??null,boundary:e.boundary??null,...(e.kind==="interaction"?{batches:e.batches,...(e.observation?{observation:true}:{})}:{})});
 }
 
 // Declarative historical hooks choose which committed facts can be discovered.

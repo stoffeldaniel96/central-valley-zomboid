@@ -27,7 +27,7 @@ function ownEvidence(event,id){
  // and authoritative evidence are intentionally NOT exported as memories.
  // Even these records are candidates for perceptual interpretation,
  // not assertions that the participant consciously perceived them.
- if(o.kind==="detail"||o.kind==="transition"||o.kind==="interaction"&&!o.observation)return null;
+ if(o.assessment||o.kind==="detail"||o.kind==="transition"||o.kind==="interaction"&&!o.observation)return null;
  const keys=new Set(roles.map(r=>r.key));
  const effects=o.effects.filter(e=>keys.has(e.role)&&e.kind==="transfer").map(e=>({kind:"own-transfer",from:e.from,to:e.to}));
  return {eventId:o.eventId,at:String(o.at),kind:o.kind,mechanism:o.mechanism,roles:roles.map(r=>({key:r.key,region:r.region})),effects,epistemicStatus:"participation-evidence-only"};

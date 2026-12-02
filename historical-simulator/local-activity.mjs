@@ -1,3 +1,4 @@
+import {ObligationCycles} from "./obligation-cycles.mjs";
 import {TemporalMeasurements} from "./temporal-measurements.mjs";
 import {projectOccurrence} from "./history-model.mjs";
 import {normalizeCoordination,compileCoordination} from "./coordination-template.mjs";
@@ -103,10 +104,15 @@ function installLocalActivity(scheduler,configs,{resume=false,regions}){
  const commerce=installCommerce(scheduler,configs,{regions,move,members,phase,open,assignmentGroup,homeGroup});
  const coordinationModels=new Map(configs.filter(c=>c.coordination).map(c=>[c.city,compileCoordination(c.coordination)]));
  const temporal=new Map(configs.filter(c=>c.coordination?.temporal).map(c=>[c.city,new TemporalMeasurements(c.coordination.temporal,{identityLimit:w.summary("world").total})]));
- const temporalHooks=temporal.size?{saveState:()=>({version:1,cities:[...temporal].map(([city,ledger])=>({city,state:ledger.checkpoint()}))}),loadState:s=>{
+ const obligations=new Map(configs.filter(c=>c.coordination?.obligations).map(c=>[c.city,new ObligationCycles()]));
+ const temporalHooks=temporal.size||obligations.size?{saveState:()=>({version:1,cities:[...temporal].map(([city,ledger])=>({city,state:ledger.checkpoint()})),...(obligations.size?{obligations:[...obligations].map(([city,cycles])=>({city,cycles:cycles.checkpoint()}))}:{})}),loadState:s=>{
   if(s?.version!==1||!Array.isArray(s.cities)||s.cities.length!==temporal.size||new Set(s.cities.map(x=>x.city)).size!==temporal.size)throw Error("Invalid local temporal checkpoint");
   for(const {city,state} of s.cities){const ledger=temporal.get(city);if(!ledger)throw Error("Unknown temporal city");ledger.restore(state,{time:w.time,eventCount:w.eventCount})}
+  if(obligations.size){if(!Array.isArray(s.obligations)||s.obligations.length!==obligations.size||new Set(s.obligations.map(x=>x.city)).size!==obligations.size)throw Error("Invalid local obligation state");
+   for(const row of s.obligations){const cycles=obligations.get(row.city),c=byCity.get(row.city);if(!cycles)throw Error("Unknown obligation city");cycles.restore(row.cycles,{time:w.time,eventCount:w.eventCount,policies:c.coordination.obligations.policies,places:c.places,identityLimit:w.summary("world").total})}
+  }
  }}:{};
+ const LIVING=[...WALKING,"ill"];
  const feedback=(c,ids)=>{const ledger=temporal.get(c.city);if(ledger)for(const id of ids)ledger.consume(projectOccurrence(w.events(id-1,1)[0]))};
 
  function coordinatedDepartures(c,time,t,weekday,schedule){
@@ -168,6 +174,7 @@ function installLocalActivity(scheduler,configs,{resume=false,regions}){
   const staff=members(assignmentGroup(c,p,"staff"),p.id,WALKING),evidence={source:c.source,city:c.city,place:p.id,purpose:p.purpose,phase:phase(w.time,c),classification:"actual co-location and declared schedule; no pairwise inference"};
   const staffIds=c.version===1||phase(w.time,c)===p.start+1?attendance(p.id,staff,"local."+p.purpose+".attendance",evidence):[];
   feedback(c,staffIds);
+  const cycles=obligations.get(c.city);if(cycles)for(const id of staffIds){const e=w.events(id-1,1)[0];cycles.credit({place:p.id,eventId:id,at:e.at,ranges:e.ranges})}
   if(isDestination(c,p)||!["school","retail","recreation"].includes(p.purpose)||!staff.length||!open(p)||c.version===2&&phase(w.time,c)!==p.visitorStart+1)return;
   const eligible=members(assignmentGroup(c,p,"visitor"),p.id,WALKING),cap=min(size(eligible),size(staff)*BigInt(p.visitorsPerStaff));
   if(!cap)return;
@@ -195,6 +202,11 @@ function installLocalActivity(scheduler,configs,{resume=false,regions}){
    if(n)w.commitResourceFlow({expectedRevision:w.revision,flowId:"local.food."+dest,kind:"transport",inputs:[line(producer,n)],outputs:[line(dest,n)],reason:"Distribute local food stock",evidence:{source:c.source,city:c.city}});
   }
   if(c.commerce)commerce.replenish(c,time);
+  const cycles=obligations.get(c.city);
+  if(cycles)for(const policy of c.coordination.obligations.policies)for(const p of c.places.filter(p=>p.purpose===policy.purpose&&p.start===t&&p.days.includes(weekday))){
+   const rs=w.groupRanges(assignmentGroup(c,p,policy.role),{template:"human"}).filter(r=>LIVING.includes(r.state));
+   cycles.open({id:policy.id,place:p.id,at:time,due:time+BigInt(policy.deadlineOffset),ranges:rs});
+  }
   if(c.coordination)coordinatedDepartures(c,time,t,weekday,schedule);
   for(const p of c.places){
    const staffDay=c.version===1||p.days.includes(weekday),visitorDay=!(isDestination(c,p))&&(c.version===1||p.visitorDays.includes(weekday));
@@ -223,6 +235,16 @@ function installLocalActivity(scheduler,configs,{resume=false,regions}){
    // One explicit attendance/encounter session per purpose per day at
    // the first full tick after visitors (or staff) arrive.
    if(c.version===1?t===(p.visitorStart??p.start)+1:(staffDay&&t===p.start+1)||(visitorDay&&p.visitorStart!==null&&p.visitorStart!==p.start&&t===p.visitorStart+1))observe(c,p);
+  }
+  if(cycles)for(const cycle of cycles.settle(time,{living:rs=>w.identityRanges({ranges:rs,template:"human"}).filter(r=>LIVING.includes(r.state))})){
+   for(const status of ["fulfilled","missed","cancelled"]){
+    const rs=cycle[status];if(!rs.length)continue;
+    const groups=new Map();for(const r of w.identityRanges({ranges:rs,template:"human"})){const key=JSON.stringify([r.region,r.state]),g=groups.get(key)??[];g.push(r);groups.set(key,g)}
+    for(const ranges of groups.values()){
+     const {region,state}=ranges[0],event=w.recordAssessment({expectedRevision:w.revision,region,activityId:"obligation."+cycle.id+"."+status,template:"human",state,ranges,reason:"Deadline assessment: "+status,causes:status==="fulfilled"?cycle.causes:[],evidence:{source:c.source,city:c.city,obligation:cycle.id,place:cycle.place,openedAt:cycle.at,deadline:cycle.due,status,roster:size(cycle.roster),classification:"administrative outcome; not inferred intent or cause of absence"}});
+     feedback(c,[event.id]);
+    }
+   }
   }
   schedule("local.day",{key:c.city,at:time+1n,priority:-200,payload:c.city});
  }});
