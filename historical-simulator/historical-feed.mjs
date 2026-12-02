@@ -8,7 +8,10 @@ function describe(o,names){
  const actor=roleCount("actor"),site=name(e.place??o.anchors.find(a=>a.relation==="scope")?.region),home=name(e.home),quantity=e.amount;
  const resource=e.resourceLabel??"Groceries",units=e.resource??"food";
  let headline,summary,category;
- if(o.assessment&&id.startsWith("obligation.")){
+ if(o.kind==="resource-flow"&&id.startsWith("institution.")&&id.endsWith(".adjust")){
+  category="institutions";headline="Institutional service capacity changes";
+  summary=site+": "+e.institution+" readiness changes from "+(Number(e.before)/10000).toFixed(2)+"% to "+(Number(e.after)/10000).toFixed(2)+"%. Deadline outcomes: "+e.outcomes.fulfilled+" fulfilled, "+e.outcomes.missed+" missed, "+e.outcomes.cancelled+" cancelled out of "+e.roster+" assigned people. Capacity points are an abstract operational accounting measure, not money or supplies.";
+ }else if(o.assessment&&id.startsWith("obligation.")){
   category="obligations";headline="Obligation deadline: "+e.status;
   summary=fmt(roleCount("assessed"))+" assigned people were classified as "+e.status+" for "+e.obligation+" at "+site+" (opened tick "+e.openedAt+", deadline "+e.deadline+"). "+(e.status==="missed"?"No qualifying fulfillment was recorded; cause of absence and personal awareness are not inferred.":e.status==="cancelled"?"The assessed subjects were no longer living at the deadline.":"Qualifying committed attendance was recorded.");
  }else if(id==="local.intention"&&e.competition){
@@ -43,6 +46,7 @@ function describe(o,names){
  }else if(o.kind==="condition"){
   category="conditions";const effect=o.effects.find(e=>e.kind==="condition");headline="Local condition changes";summary=name(effect?.region)+": "+id+" changes to "+String(effect?.after)+".";
  }else return null;
+ if(e.institution&&typeof e.institution==="object")summary+=" Persistent capacity factor "+(Number(e.institution.throughput)/10000).toFixed(2)+"% applies to "+e.institution.baseCapacity+" base service slots.";
  const competition=e.competition&&(id==="local.intention"||id==="commerce.replenishment-intention")?e.competition:null;
  if(e.motivation?.temporal&&(id==="local.intention"||id==="commerce.replenishment-intention"))for(const [field,v] of Object.entries(e.motivation.temporal))summary+=" "+field+": available cohort mean "+v.current.toFixed(3)+"; projected relief to "+v.after.toFixed(3)+". Actual feedback depends on participation.";
  if(competition?.differentiation)summary+=" Exact temporal cohort: "+competition.differentiation.groups+" distinct value groups in the parent offer; this group shares "+Object.entries(competition.differentiation.values).map(([k,v])=>k+"="+v.toFixed(3)).join(", ")+".";
@@ -50,7 +54,7 @@ function describe(o,names){
  return {eventId:o.eventId,at:o.at,category,headline,summary,...(competition?{competition:{rankedScore:competition.rankedScore,allocated:competition.allocated,alternatives:competition.alternatives}}:{}),classification:"committed-batch-projection",mechanism:o.mechanism,causes:o.causes,anchors:o.anchors};
 }
 function historicalFeed(world,data,{region="world",category="all",before=world.eventCount,limit=30,scanLimit=2048}={}){
- if(!["all","commerce","movement","daily-life","conditions","competition","obligations"].includes(category)||!Number.isSafeInteger(before)||before<0||before>world.eventCount||!Number.isSafeInteger(limit)||limit<1||limit>100||!Number.isSafeInteger(scanLimit)||scanLimit<1||scanLimit>8192)throw Error("Invalid historical feed bounds");
+ if(!["all","commerce","movement","daily-life","conditions","competition","obligations","institutions"].includes(category)||!Number.isSafeInteger(before)||before<0||before>world.eventCount||!Number.isSafeInteger(limit)||limit<1||limit>100||!Number.isSafeInteger(scanLimit)||scanLimit<1||scanLimit>8192)throw Error("Invalid historical feed bounds");
  const scope=new Set(world.leafIds(region));scope.add(region);
  const names=new Map(data.regions.map(r=>[r.id,r.name])),rows=[];let cursor=before,scanned=0;
  while(cursor&&rows.length<limit&&scanned<scanLimit){
