@@ -67,6 +67,105 @@ class MacroWorld {
     if(this.#total)this.#owners.assign(0n,this.#total,root);
   }
 
+  // Versioned authoritative state; indexes are deliberately derived on load.
+  checkpoint(){
+    return structuredCopy({format:"macro-world",version:1,id:this.#id,root:this.#root,total:this.#total,time:this.#time,revision:this.#revision,effectRevision:this.#effectRevision,
+      templates:this.templates(),nodes:[...this.#nodes.values()],events:this.#events,changes:this.#changes,
+      resources:[...this.#resources].flatMap(([region,stocks])=>[...stocks].map(([id,s])=>({region,id,...s}))),
+      conditions:[...this.#conditions].map(([key,s])=>({key,...s})),groups:[...this.#groups.values()],
+      profiles:[...this.#detailProfiles],details:[...this.#details].map(([id,profiles])=>[id,[...profiles]])});
+  }
+  static fromCheckpoint(snapshot){
+    const s=structuredCopy(snapshot);
+    if(!s||s.format!=="macro-world"||s.version!==1)throw Error("Unsupported macro checkpoint");
+    for(const k of ["templates","nodes","events","changes","resources","conditions","groups","profiles","details"])if(!Array.isArray(s[k]))throw Error("Invalid checkpoint "+k);
+    const integer=(v,label)=>{if(!Number.isSafeInteger(v)||v<0)throw Error("Invalid "+label);return v};
+    const bigint=(v,label)=>{if(typeof v!=="bigint"||v<0n)throw Error("Invalid "+label);return v};
+    const total=bigint(s.total,"total"),time=bigint(s.time,"time"),revision=integer(s.revision,"revision"),effect=integer(s.effectRevision,"effect revision");
+    if(effect!==s.changes.length||revision<effect||effect<s.events.length)throw Error("Invalid checkpoint revisions");
+    const templates=s.templates.map(t=>({...t,states:t.states??undefined,lifecycle:t.lifecycle?{...t.lifecycle,requirements:t.lifecycle.requirements.map(q=>({...q,resource:q.resource??undefined}))}:undefined}));
+    const w=new MacroWorld({id:s.id,root:s.root,templates,populations:[]});
+    w.#nodes.clear();w.#owners=new OwnershipIndex();w.#deadlines=new DeadlineIndex();w.#total=total;w.#time=time;
+    for(const n of s.nodes){
+      name(n.id,"container");name(n.kind,"container kind");
+      if(w.#nodes.has(n.id)||!Array.isArray(n.children)||!Array.isArray(n.runs)||!Array.isArray(n.order)||bigint(n.at,"reserve timestamp")>time||n.children.length&&n.runs.length)throw Error("Invalid checkpoint container");
+      w.#nodes.set(n.id,n);
+    }
+    const root=w.#node(s.root);if(root.parent!==null||root.order.length||root.kind!=="world")throw Error("Invalid checkpoint root");
+    const visited=new Set(),stack=[root],ownership=[];
+    while(stack.length){
+      const n=stack.pop();if(visited.has(n.id))throw Error("Cyclic or duplicate container");visited.add(n.id);
+      for(let i=n.children.length-1;i>=0;i--){
+        const child=w.#node(n.children[i]);
+        if(child.parent!==n.id||!detailEqual(child.order,[...n.order,i]))throw Error("Invalid container hierarchy");
+        stack.push(child);
+      }
+      let previous=0n;
+      for(const r of n.runs){
+        const start=bigint(r.start,"range start"),end=bigint(r.end,"range end");
+        if(start<previous||end<=start||end>total)throw Error("Invalid checkpoint range");
+        previous=end;w.#checkState(r.template,name(r.state,"state"));
+        const life=w.#templates.get(r.template).lifecycle;
+        if(life){
+          const active=life.requirements.filter(q=>q.states.includes(r.state));
+          if(!r.reserves||Object.keys(r.reserves).length!==active.length||active.some(q=>typeof r.reserves[q.id]!=="bigint"||r.reserves[q.id]<=0n||r.reserves[q.id]>q.capacity))throw Error("Invalid checkpoint reserves");
+          const d=lifecycleDeadline(life,r.state,r.reserves);
+          if(d!==null&&n.at+d<=time)throw Error("Unsettled checkpoint lifecycle deadline");
+        }else if(r.reserves!==undefined)throw Error("Unexpected checkpoint reserves");
+        ownership.push({start,end,region:n.id});
+      }
+      if(!n.children.length){
+        // Preserve lazy snapshots and absolute deadline times without draining.
+        let earliest=null;
+        for(const r of n.runs){const d=lifecycleDeadline(w.#templates.get(r.template).lifecycle,r.state,r.reserves);if(d!==null&&(earliest===null||d<earliest))earliest=d}
+        if(earliest!==null)w.#deadlines.set(n.id,n.at+earliest,n.order);
+      }
+    }
+    if(visited.size!==w.#nodes.size)throw Error("Unreachable checkpoint container");
+    ownership.sort((a,b)=>a.start<b.start?-1:a.start>b.start?1:0);
+    let end=0n;for(const r of ownership){if(r.start!==end)throw Error("Checkpoint ownership gap or overlap");w.#owners.assign(r.start,r.end,r.region);end=r.end}
+    if(end!==total)throw Error("Checkpoint population mismatch");
+    let last=0n;
+    for(let i=0;i<s.events.length;i++){
+      const e=s.events[i];if(e.id!==i+1||bigint(e.at,"event time")<last||e.at>time)throw Error("Invalid checkpoint ledger order");
+      name(e.kind,"event kind");name(e.reason,"reason");last=e.at;
+      for(const refs of [e.causes,e.opportunity?.causes])if(refs!==undefined&&(!Array.isArray(refs)||refs.some(id=>!Number.isSafeInteger(id)||id<1||id>=e.id)))throw Error("Invalid checkpoint causal reference");
+    }
+    const checkEvent=id=>{if(id!==null&&(!Number.isSafeInteger(id)||id<1||id>s.events.length))throw Error("Invalid checkpoint event reference")};
+    for(const e of s.changes){if(!Array.isArray(e.regions)||typeof e.topology!=="boolean"||typeof e.global!=="boolean"||e.regions.some(id=>!w.#nodes.has(id)))throw Error("Invalid change journal")}
+    for(const r of s.resources){
+      if(w.#node(r.region).children.length)throw Error("Invalid checkpoint stock owner");
+      name(r.id,"stock id");name(r.unit,"unit");bigint(r.amount,"stock");checkEvent(r.lastEvent);
+      if(!w.#resources.has(r.region))w.#resources.set(r.region,new Map());const stocks=w.#resources.get(r.region);
+      if(stocks.has(r.id))throw Error("Duplicate checkpoint stock");stocks.set(r.id,{unit:r.unit,amount:r.amount,lastEvent:r.lastEvent});
+    }
+    for(const r of s.conditions){
+      const [region,id]=JSON.parse(r.key);w.#node(region);name(id,"condition");checkEvent(r.lastEvent);
+      if(r.key!==JSON.stringify([region,id])||w.#conditions.has(r.key)||typeof r.value!=="boolean")throw Error("Invalid checkpoint condition");
+      w.#conditions.set(r.key,{value:r.value,lastEvent:r.lastEvent});
+    }
+    for(const g of s.groups){
+      name(g.id,"group");name(g.kind,"group kind");if(w.#groups.has(g.id)||!Array.isArray(g.ranges))throw Error("Invalid checkpoint group");
+      let end=0n;for(const r of g.ranges){if(bigint(r.start,"member start")<end||bigint(r.end,"member end")<=r.start||r.end>total)throw Error("Invalid group membership");end=r.end}
+      w.#groups.set(g.id,g);
+    }
+    for(const [template,profile] of s.profiles){if(w.#detailProfiles.has(template))throw Error("Duplicate profile");w.bindDetailProfile(template,profile)}
+    for(const [id,profiles] of s.details){
+      bigint(id,"detail identity");if(w.#details.has(id)||!Array.isArray(profiles)||profiles.length!==1)throw Error("Invalid checkpoint detail");
+      const entity=w.locate(id),map=new Map();
+      for(const [key,d] of profiles){
+        if(w.#detailProfiles.get(entity.template)!==key||d.profile!==key||!integer(d.version,"detail version")||d.lastEvent===null)throw Error("Invalid detail profile");
+        checkEvent(d.lastEvent);const e=s.events[d.lastEvent-1];
+        if(e.kind!=="detail"||e.profile!==key||e.ranges[0].start!==id||!detailEqual(e.after,d.fields))throw Error("Detail ledger mismatch");
+        detailData(d.fields);map.set(key,d);
+      }
+      w.#details.set(id,map);
+    }
+    w.#events=s.events;w.#changes=s.changes;w.#revision=revision;w.#effectRevision=effect;
+    w.#lifecycleStats={leafReindexes:0,leafMaterializations:0,deadlineLeaves:0};
+    return w;
+  }
+
   get id(){return this.#id}
   get total(){return this.#total}
   get revision(){return this.#revision}
