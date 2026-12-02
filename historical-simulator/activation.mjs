@@ -39,10 +39,61 @@ class ActivationScheduler {
   get time(){return this.#world.time}
   get world(){return this.#world}
   queueStats(){return {...this.#queueStats,pending:this.#queue.size}}
-  register({id,plan,planDelta,execute}){
+  register({id,plan,planDelta,execute,saveState,loadState}){
     if(this.#running)throw new Error("Cannot register during advance");
     simId(id);if(this.#rules.has(id)||typeof execute!=="function"||(plan!==undefined&&typeof plan!=="function")||(planDelta!==undefined&&typeof planDelta!=="function")||(plan&&planDelta))throw new Error("Invalid activation rule");
-    this.#rules.set(id,{id,plan,planDelta,execute,planned:new Map()});this.#dirty=true;
+    if((saveState===undefined)!==(loadState===undefined)||saveState!==undefined&&(typeof saveState!=="function"||typeof loadState!=="function"))throw Error("Invalid checkpoint hooks");
+    this.#rules.set(id,{id,plan,planDelta,execute,saveState,loadState,planned:new Map()});this.#dirty=true;
+  }
+  // Capture at a settled synchronous boundary. Providers are rebound by the
+  // caller; executable closures are never serialized or evaluated from disk.
+  checkpoint(){
+    if(this.#running)throw Error("Cannot checkpoint during advance");
+    this.#refresh();
+    const rules=[];
+    for(const r of this.#rules.values()){
+      if((r.plan||r.planDelta)&&!r.saveState)throw Error("Planner has no checkpoint hooks: "+r.id);
+      rules.push({id:r.id,mode:r.planDelta?"delta":r.plan?"snapshot":"explicit",state:r.saveState?simCopy(r.saveState()):null,planned:[...r.planned.values()].map(simCopy)});
+    }
+    return {format:"activation-scheduler",version:1,world:this.#world.id,time:this.time,revision:this.#world.revision,effectRevision:this.#world.effectRevision,rules,explicit:[...this.#explicit.values()].map(simCopy),blocked:[...this.#blocked.values()].map(simCopy)};
+  }
+  restoreCheckpoint(snapshot){
+    if(this.#running||this.#cacheRevision!==null||this.#explicit.size||this.#queue.size)throw Error("Restore requires a newly configured empty scheduler");
+    const s=simCopy(snapshot);
+    if(!s||s.format!=="activation-scheduler"||s.version!==1||s.world!==this.#world.id||s.time!==this.time||s.revision!==this.#world.revision||s.effectRevision!==this.#world.effectRevision||!Array.isArray(s.rules)||!Array.isArray(s.explicit)||!Array.isArray(s.blocked))throw Error("Scheduler checkpoint does not match world");
+    const seen=new Set(),keys=new Set(),blocked=new Map(),staged=[];
+    const validate=(raw,rule,source,allowPast=false)=>{
+      if(raw.rule!==rule||raw.source!==source)throw Error("Invalid saved task ownership");
+      if(allowPast&&raw.at<this.time){simId(raw.key);simTick(raw.at);if(!Number.isSafeInteger(raw.priority))throw Error("Invalid blocked task");return raw}
+      return this.#task(rule,raw,source);
+    };
+    for(const raw of s.blocked){
+      if(!this.#rules.has(raw.rule))throw Error("Unknown blocked rule");
+      const t=validate(raw,raw.rule,"planned",true),k=this.#key(t);
+      if(blocked.has(k))throw Error("Duplicate blocked key");blocked.set(k,t);
+    }
+    for(const r of s.rules){
+      const rule=this.#rules.get(r.id),mode=rule?.planDelta?"delta":rule?.plan?"snapshot":"explicit";
+      if(!rule||seen.has(r.id)||mode!==r.mode||!Array.isArray(r.planned)||(mode!=="explicit"&&!rule.loadState)||(!rule.loadState&&r.state!==null)||(mode==="explicit"&&r.planned.length))throw Error("Incompatible saved rule: "+r.id);
+      seen.add(r.id);const planned=new Map();
+      for(const raw of r.planned){
+        const k=this.#key(raw),t=validate(raw,r.id,"planned",blocked.has(k));
+        if(keys.has(k))throw Error("Duplicate saved task");keys.add(k);planned.set(t.key,t);
+      }
+      staged.push({rule,state:r.state,planned});
+    }
+    if(seen.size!==this.#rules.size)throw Error("Missing saved rule");
+    const explicit=new Map();
+    for(const raw of s.explicit){
+      if(!seen.has(raw.rule))throw Error("Unknown explicit rule");
+      const t=validate(raw,raw.rule,"explicit"),k=this.#key(t);
+      if(keys.has(k)||blocked.has(k))throw Error("Duplicate saved task");keys.add(k);explicit.set(k,t);
+    }
+    // A dormant key may outlive its last desired task, preserving prior wake semantics.
+    for(const {rule,state,planned} of staged){if(rule.loadState)rule.loadState(state);rule.planned=planned;for(const t of planned.values())if(!blocked.has(this.#key(t)))this.#put(this.#key(t),t)}
+    this.#explicit=explicit;for(const [k,t] of explicit)this.#put(k,t);
+    this.#blocked=blocked;this.#cacheRevision=this.#world.revision;this.#effectRevision=this.#world.effectRevision;this.#dirty=false;
+    return this;
   }
   #task(rule,raw,source){
     const key=simId(raw.key),at=simTick(raw.at),priority=raw.priority??0;
@@ -177,6 +228,8 @@ function createMaintenanceRule({id="maintenance",region,resolver,registry,contex
   }
   return {
     id,
+    saveState:()=>({cursor,leaves:[...leaves],cached:[...cached]}),
+    loadState:s=>{cursor=s.cursor;leaves=new Set(s.leaves);cached.clear();for(const [k,v] of s.cached)cached.set(k,v)},
     planDelta({world,time,revisit}){
       const changes=world.changesSince(cursor??0),initial=cursor===null,dirty=new Set(),remove=new Set(),upsert=[];
       if(initial||changes.topology){
