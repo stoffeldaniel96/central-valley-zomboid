@@ -87,3 +87,58 @@ test("whole-offer personal force projection can reject feasible currency and acc
  const restored=new EconomicLedger(MacroWorld.fromCheckpoint(w.checkpoint()),config);assert.deepEqual(restored.stats(),l.stats());
  assert.equal(l.account("note.5.a").balance,3n);assert.equal(l.account("fuel.lot.a").balance,2n);assert.equal(l.account("food.lot.a").balance,2n);
 });
+
+function eraFixture(startDate="2003-01-01"){
+ const {w,config}=fixture(),s=config.settlement;
+ const method=(id,form,units,introduced,extra={})=>({id,form,units,introduced,deployment:"portable",senderAccess:"open",recipientAccess:"open",workflow:"immediate",...extra});
+ s.era={version:1,source:"synthetic historical adoption fixture, not measured rates",calendar:{startDate,minutesPerTick:1440},methods:[
+  method("cash","physical",["note.5"],"1900-01-01"),
+  method("goods","physical",["food.lot","fuel.lot"],"1900-01-01"),
+  method("card","claim",["deposit.cent"],"1950-01-01",{deployment:"local",senderAccess:"enrolled",recipientAccess:"enrolled"}),
+  method("mobile","claim",["deposit.cent"],"2010-01-01",{deployment:"local",senderAccess:"enrolled",recipientAccess:"enrolled"}),
+  method("paper-check","claim",["deposit.cent"],"1900-01-01",{workflow:"deferred"})
+ ],deployments:[{method:"card",region:"world",from:"2003-01-02"}],enrollments:[
+  {method:"card",actor:0n,role:"sender",from:"2003-01-01"},
+  {method:"card",actor:1n,role:"recipient",from:"2003-01-03",until:"2003-01-05"}
+ ]};
+ s.terminals[0].methods=["card"];s.credentials[0].methods=["card"];
+ return {w,config};
+}
+function eraOffer(unit,amount,value=9000,method=unit==="deposit.cent"?"card":unit==="note.5"?"cash":"goods"){
+ const q=offer(unit,amount,value);q.legs[0].method=method;q.legs[1].method="goods";return q;
+}
+test("era calendar separates technical existence, local deployment, enrollment and acceptance",()=>{
+ const {w,config}=eraFixture(),l=new EconomicLedger(w,config),cmd=q=>l.settle(q,{expectedRevision:w.revision});
+ const card=eraOffer("deposit.cent",100n),cash=eraOffer("note.5",1n);
+ const a=cmd(card);assert.equal(a.outcome,"infeasible");assert.ok(a.issues.some(x=>x.reason==="method-not-deployed"));assert.ok(a.issues.some(x=>x.reason==="recipient-not-enrolled"));
+ assert.equal(cmd(cash).outcome,"settled");
+ w.advanceLifecycle(1n);const b=cmd(card);assert.equal(b.outcome,"infeasible");assert.equal(b.methodEvidence[0].deployed,true);assert.equal(b.methodEvidence[0].recipientEnrolled,false);
+ w.advanceLifecycle(2n);const c=cmd(card);assert.equal(c.outcome,"settled");assert.equal(c.methodEvidence[0].date,"2003-01-03");
+ assert.equal(cmd(eraOffer("deposit.cent",100n,1000)).outcome,"refused");
+ w.advanceLifecycle(4n);const d=cmd(card);assert.equal(d.outcome,"infeasible");assert.equal(d.methodEvidence[0].recipientEnrolled,false);
+ assert.equal(l.account("deposit.cent.a").balance,1900n);assert.equal(l.account("note.5.a").balance,3n);
+ const restored=new EconomicLedger(MacroWorld.fromCheckpoint(w.checkpoint()),config);assert.deepEqual(restored.stats(),l.stats());assert.deepEqual(restored.account("deposit.cent.a"),l.account("deposit.cent.a"));
+ const corrupted=w.checkpoint();corrupted.events[c.eventId-1].evidence.methodEvidence[0].date="2003-01-01";
+ assert.throws(()=>new EconomicLedger(MacroWorld.fromCheckpoint(corrupted),config).stats(),/Settlement replay mismatch/);
+ assert.ok(l.stats().units.every(u=>u.held+u.boundary===0n));
+});
+test("period-inappropriate or deferred methods cannot generate completed or invented historical encounters",()=>{
+ const {w,config}=eraFixture("1933-01-01"),l=new EconomicLedger(w,config),cmd=q=>l.settle(q,{expectedRevision:w.revision});
+ const initial=w.eventCount;
+ assert.throws(()=>cmd(eraOffer("deposit.cent",100n)),/not yet introduced/);
+ assert.throws(()=>cmd(eraOffer("deposit.cent",100n,9000,"mobile")),/not yet introduced/);
+ assert.throws(()=>cmd(eraOffer("deposit.cent",100n,9000,"paper-check")),/requires a clearing contract/);
+ assert.equal(w.eventCount,initial);assert.equal(cmd(eraOffer("note.5",1n)).outcome,"settled");
+ assert.equal(cmd(eraOffer("fuel.lot",1n)).outcome,"settled");
+ assert.equal(l.account("deposit.cent.a").balance,2000n);
+});
+test("an available later method still requires a compatible physical instrument and explicit access",()=>{
+ const {w,config}=eraFixture("2020-01-01"),s=config.settlement;
+ s.era.deployments.push({method:"mobile",region:"world",from:"2010-01-01"});
+ s.era.enrollments.push({method:"mobile",actor:0n,role:"sender",from:"2010-01-01"},{method:"mobile",actor:1n,role:"recipient",from:"2010-01-01"});
+ const q=eraOffer("deposit.cent",100n,9000,"mobile"),l=new EconomicLedger(w,config);
+ assert.throws(()=>l.settle(q,{expectedRevision:w.revision}),/Instrument does not support/);
+ s.terminals[0].methods.push("mobile");s.credentials[0].methods.push("mobile");
+ const compatible=new EconomicLedger(w,config);assert.equal(compatible.settle(q,{expectedRevision:w.revision}).outcome,"settled");
+ assert.equal(compatible.account("deposit.cent.a").balance,1900n);
+});
