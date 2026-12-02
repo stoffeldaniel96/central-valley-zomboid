@@ -1,6 +1,6 @@
 import {SocialLedger} from "./social-ledger.mjs";
 import {compileRepresentativePolicies,resolveRepresentativeOpportunities} from "./representative-opportunities.mjs";
-import {initializeAuthority} from "./organizational-authority.mjs";
+import {initializeAuthority,authoritySnapshot} from "./organizational-authority.mjs";
 import {initializeOrganizations,facilityAccessible,changeOrganizationCondition,operator} from "./organizations.mjs";
 import {initializeInstitutions,serviceCapacity,settleInstitution} from "./institutional-capacity.mjs";
 import {ObligationCycles} from "./obligation-cycles.mjs";
@@ -214,7 +214,7 @@ function installLocalActivity(scheduler,configs,{resume=false,regions}){
   for(const producer of producers)for(const dest of allPlaces(c))if(!producers.includes(dest)&&!(managesFood(c)&&(c.homes.includes(dest)||c.places.some(p=>isDestination(c,p)&&p.id===dest)))){const target=regions.get(dest).model.foodTarget,need=target>food(dest)?target-food(dest):0n,reserve=w.summary(producer).total*4n,available=food(producer)>reserve?food(producer)-reserve:0n,n=min(need,available);
    if(n)w.commitResourceFlow({expectedRevision:w.revision,flowId:"local.food."+dest,kind:"transport",inputs:[line(producer,n)],outputs:[line(dest,n)],reason:"Distribute local food stock",evidence:{source:c.source,city:c.city}});
   }
-  if(representativeModels.has(c.city)){const results=resolveRepresentativeOpportunities(w,c,representativeModels.get(c.city),{assignmentGroup,regions,ledger:temporal.get(c.city)});if(social.has(c.city))for(const result of results)social.get(c.city).observeOwnAction(w,result)}
+  if(representativeModels.has(c.city)){const results=resolveRepresentativeOpportunities(w,c,representativeModels.get(c.city),{assignmentGroup,regions,ledger:temporal.get(c.city),social:social.get(c.city)});if(social.has(c.city))for(const result of results)social.get(c.city).observeOwnAction(w,result)}
   if(c.commerce)commerce.replenish(c,time);
   const cycles=obligations.get(c.city);
   if(cycles)for(const policy of c.coordination.obligations.policies)for(const p of c.places.filter(p=>p.purpose===policy.purpose&&p.start===t&&p.days.includes(weekday))){
@@ -241,7 +241,7 @@ function installLocalActivity(scheduler,configs,{resume=false,regions}){
     }
     manifest("outbound",ids);
    }
-   if(social.has(c.city)&&open(p)&&staffDay&&t>p.start&&t<p.end){const eligible=members(assignmentGroup(c,p,"staff"),p.id,WALKING);for(const policy of c.coordination.social.policies.filter(x=>x.purpose===p.purpose))social.get(c.city).resolve(w,c,p,policy,eligible)}
+   if(social.has(c.city)&&open(p)&&staffDay&&t>p.start&&t<p.end){const eligible=members(assignmentGroup(c,p,"staff"),p.id,WALKING);for(const policy of c.coordination.social.policies.filter(x=>x.purpose===p.purpose)){const scoped=policy.roleScope?authoritySnapshot(w,c,assignmentGroup).filter(a=>a.facility===p.id&&a.organization===policy.roleScope.organization&&a.role===policy.roleScope.role).flatMap(a=>a.holders.filter(h=>h.available).map(h=>({start:h.id,end:h.id+1n}))):eligible;social.get(c.city).resolve(w,c,p,policy,scoped)}}
    if(t===p.end){
     if(w.summary(p.lane).total)throw Error("Local return lane busy");
     const ids=[];for(const home of c.homes)ids.push(...move(p.id,p.lane,members(homeGroup(c,home),p.id,WALKING),"Depart for assigned residence",{source:c.source,city:c.city,purpose:p.purpose,direction:"homeward",home,origin:p.id,departedAt:time,earliestArrival:time+1n}));

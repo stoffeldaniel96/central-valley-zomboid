@@ -20,7 +20,8 @@ function normalizeCoordination(raw,{version,places,commerce}){
  const institutions=raw.institutions===undefined?null:normalizeInstitutions(raw.institutions,{places,obligations,commerce});
  const temporal=raw.temporal===undefined?null:normalizeTemporal(raw.temporal),fields=new Set(temporal?.fields.map(f=>f.id)??[]);
  const representatives=raw.representatives===undefined?null:normalizeRepresentativePolicies(raw.representatives,{authority,organizations,temporal,commerce,places});
- const social=raw.social===undefined?null:normalizeSocial(raw.social,{places,representatives});
+ const social=raw.social===undefined?null:normalizeSocial(raw.social,{places,representatives,authority});
+ if(representatives?.policies.some(p=>p.requiresReport)&&!social)throw Error("Report-dependent representative policies require social provider");
  // This adapter currently receives committed local attendance and visitor
  // encounter events. Reject other bindings rather than silently ignore them.
  if(temporal)for(const f of temporal.fields)for(const b of f.feedback){

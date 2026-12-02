@@ -8,13 +8,20 @@ const plain=(x,keys)=>{if(!x||typeof x!=="object"||Array.isArray(x)||Object.keys
 const token=x=>typeof x==="string"&&/^[a-zA-Z][a-zA-Z0-9._:-]{0,63}$/.test(x)&&!["constructor","prototype","__proto__"].includes(x);
 const int=(n,min,max)=>{if(!Number.isSafeInteger(n)||n<min||n>max)throw Error("Invalid social bound");return n};
 const pair=(a,b)=>JSON.stringify([String(a<b?a:b),String(a<b?b:a)]);
-function normalizeSocial(raw,{places,representatives}){
+function normalizeSocial(raw,{places,representatives,authority}){
  plain(raw,["version","policies","maxReportsPerPerson"]);if(raw.version!==1||!Array.isArray(raw.policies)||!raw.policies.length||raw.policies.length>32)throw Error("Invalid social policy");
  const ids=new Set();
  const policies=raw.policies.map(p=>{
-  plain(p,["id","purpose","contactsPerTick","shareReports","repeatEvery"]);
+  plain(p,["id","purpose","contactsPerTick","shareReports","repeatEvery","roleScope"]);
   if(!token(p.id)||ids.has(p.id)||!places.some(s=>s.purpose===p.purpose)||typeof p.shareReports!=="boolean"||p.shareReports&&!representatives)throw Error("Invalid social contact binding");ids.add(p.id);
-  return {id:p.id,purpose:p.purpose,contactsPerTick:int(p.contactsPerTick,1,16),shareReports:p.shareReports,...(p.repeatEvery===undefined?{}:{repeatEvery:int(p.repeatEvery,2,1000)})};
+  let roleScope;
+  if(p.roleScope!==undefined){
+   plain(p.roleScope,["organization","role"]);
+   const r=authority?.roles.find(r=>r.organization===p.roleScope.organization&&r.id===p.roleScope.role);
+   if(!r||r.facilities.some(id=>places.find(s=>s.id===id)?.purpose!==p.purpose))throw Error("Invalid social role scope");
+   roleScope={organization:r.organization,role:r.id};
+  }
+  return {id:p.id,purpose:p.purpose,...(roleScope?{roleScope}:{}),contactsPerTick:int(p.contactsPerTick,1,16),shareReports:p.shareReports,...(p.repeatEvery===undefined?{}:{repeatEvery:int(p.repeatEvery,2,1000)})};
  }).sort((a,b)=>a.id.localeCompare(b.id));
  return {version:1,maxReportsPerPerson:int(raw.maxReportsPerPerson,1,64),policies};
 }
@@ -66,6 +73,7 @@ class SocialLedger{
   }
   return committed;
  }
+ report(id,topic){const r=this.#reports.get(id)?.get(topic);return r?structuredClone(r):null}
  person(id){return {contacts:[...this.#ties.values()].filter(t=>t.a===id||t.b===id).map(t=>({other:t.a===id?t.b:t.a,firstEvent:t.firstEvent,lastEvent:t.lastEvent,contacts:t.contacts})),reports:[...(this.#reports.get(id)?.values()??[])].map(r=>structuredClone(r))}}
  stats(){return {ties:this.#ties.size,reportHolders:this.#reports.size,reports:[...this.#reports.values()].reduce((n,r)=>n+r.size,0),contacts:[...this.#ties.values()].reduce((n,t)=>n+t.contacts,0)}}
  checkpoint(){return {version:1,ties:structuredClone([...this.#ties.values()]),reports:[...this.#reports].map(([id,rs])=>({id,records:structuredClone([...rs.values()])}))}}
