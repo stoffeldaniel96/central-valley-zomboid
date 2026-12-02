@@ -10,9 +10,9 @@ function describe(o,names){
  let headline,summary,category;
  if(id==="organization.authorized-action"){
   category="organizations";headline="Individual exercises delegated authority";
-  summary="Citizen #"+e.actor+" acts on behalf of "+e.organization+" as "+e.role+" at "+name(e.facility)+". "+e.permission+" · "+e.id+" → "+(e.active?"available":"unavailable")+".";
+  summary="Citizen #"+e.actor+" acts on behalf of "+e.organization+" as "+e.role+" at "+name(e.facility)+". "+e.permission+" · "+e.id+" → "+(e.active?"available":"unavailable")+"."+(e.decision?" Selected under policy "+e.decision.policy+"; projected score "+e.decision.rankedScore.toFixed(4)+". Permission does not guarantee fulfillment.":"");
  }else if(o.kind==="condition"&&e.organizationCondition){
-  category="organizations";headline=e.organizationCondition==="facility"?"Facility access changes":"Supply relationship changes";
+  category="organizations";headline=e.organizationCondition==="facility"?"Facility access changes":e.customerAcceptance?"Customer supply acceptance changes":"Supply relationship changes";
   const effect=o.effects.find(x=>x.kind==="condition");summary=(e.organizationCondition==="facility"?name(e.place)+" · "+e.organization:e.supplier+" → "+e.customer+" · "+e.resource)+" becomes "+(effect.after?"available":"unavailable")+". "+(e.authority?"Authorized by citizen #"+e.authority.actor+" acting as "+e.authority.role+" for "+e.authority.organization+".":"Explicit scenario intervention.")+" Organization identity and physical stocks remain unchanged.";
  }else if(o.kind==="resource-flow"&&id.startsWith("institution.")&&id.endsWith(".adjust")){
   category="institutions";headline="Institutional service capacity changes";

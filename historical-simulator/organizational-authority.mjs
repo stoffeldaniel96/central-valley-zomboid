@@ -2,7 +2,7 @@
 // A delegated role is backed by actual human identity ranges. Initial
 // holders are deterministic synthetic appointments from existing staff.
 import {stratifiedRanges,selectExact} from "./selection.mjs";
-import {operator,facilityAccessible,changeOrganizationCondition} from "./organizations.mjs";
+import {operator,facilityAccessible,changeOrganizationCondition,acceptanceId,relationId} from "./organizations.mjs";
 const token=x=>typeof x==="string"&&/^[a-zA-Z][a-zA-Z0-9._:-]{0,63}$/.test(x)&&!["constructor","prototype","__proto__"].includes(x);
 const plain=(x,keys)=>{if(!x||typeof x!=="object"||Array.isArray(x)||Object.keys(x).some(k=>!keys.includes(k)))throw Error("Invalid authority contract")};
 const size=rs=>rs.reduce((n,r)=>n+r.end-r.start,0n);
@@ -54,16 +54,16 @@ function authorizeAction(w,c,request,assignmentGroup){
   const link=c.coordination.organizations.supplies.find(r=>r.id===id);
   if(!grant.permissions.includes("supply-acceptance:customer")||link?.customer!==organization)throw Error("Action outside delegated supply scope");
  }else throw Error("Unknown delegated action");
- const region=kind==="facility"?id:c.city,condition=kind==="facility"?"organization.facility-access":"organization.supply."+id;
+ const region=kind==="facility"?id:c.city,link=kind==="supply"?c.coordination.organizations.supplies.find(r=>r.id===id):null,condition=kind==="facility"?"organization.facility-access":link.initiallyAccepted!==undefined?acceptanceId(id):relationId(id);
  if(w.condition(region,condition).value===active)throw Error("Organizational action would not change condition");
  return {actor,organization,role,facility:site.id,group:groupId(c,grant,site.id),kind,id,active,permission:kind==="facility"?"facility-access:own-site":"supply-acceptance:customer",entity:e};
 }
-function commitAuthorizedAction(w,c,request,assignmentGroup,{expectedRevision}={}){
+function commitAuthorizedAction(w,c,request,assignmentGroup,{expectedRevision,decision,causes=[]}={}){
  if(expectedRevision!==w.revision)throw Error("Stale delegated action");
  const {entity,...proof}=authorizeAction(w,c,request,assignmentGroup);
  // Commit the exact acting person before the dependent condition change.
  // The preflight above validates every target and all action parameters.
- const activity=w.recordParticipation({expectedRevision:w.revision,region:entity.region,activityId:"organization.authorized-action",template:"human",state:entity.state,ranges:[{start:proof.actor,end:proof.actor+1n}],reason:"Individual acts under delegated organizational authority",evidence:{...proof,classification:"authorized individual action; not inferred private motivation"}});
+ const activity=w.recordParticipation({expectedRevision:w.revision,region:entity.region,activityId:"organization.authorized-action",template:"human",state:entity.state,ranges:[{start:proof.actor,end:proof.actor+1n}],reason:"Individual acts under delegated organizational authority",causes,evidence:{...proof,...(decision?{decision}:{}),classification:"authorized individual action; not inferred private motivation"}});
  const result=changeOrganizationCondition(w,c,request,{authority:proof,causes:[activity.id]});
  return {activityEvent:activity.id,conditionEvent:result.id,authority:proof};
 }
