@@ -8,7 +8,7 @@ const clone=(v,depth=0)=>{
 };
 const nonempty=(v,label)=>{if(typeof v!=="string"||!v.trim())throw Error("Invalid "+label);return v};
 const kinds=new Set(["transition","transfer","activity","interaction","resource-flow","condition","detail","residue-change","group-change"]);
-const mechanisms=new Set(["opportunity","interaction","resource-flow","lifecycle","condition","detail","residue","group","external"]);
+const mechanisms=new Set(["activity","opportunity","interaction","resource-flow","lifecycle","condition","detail","residue","group","external"]);
 const facets=new Set(["occurrence","participant","resource","effect","batch-plan"]);
 
 // This is a projection of committed history, not another simulation or a
@@ -27,7 +27,8 @@ function projectOccurrence(e){
     anchor(region,"participant");
   };
   let mechanism={kind:"external",id:null};
-  if(e.opportunity)mechanism={kind:"opportunity",id:e.opportunity.id};
+  if(e.activityId)mechanism={kind:"activity",id:e.activityId};
+  else if(e.opportunity)mechanism={kind:"opportunity",id:e.opportunity.id};
   else if(e.lifecycle)mechanism={kind:"lifecycle",id:e.lifecycle.requirement};
   else if(e.kind==="interaction")mechanism={kind:"interaction",id:e.interactionId};
   else if(e.kind==="resource-flow")mechanism={kind:"resource-flow",id:e.flowId};
@@ -96,7 +97,7 @@ function projectOccurrence(e){
   if(causes.some(c=>!Number.isSafeInteger(c)||c<1||c>=e.id))throw Error("Invalid occurrence cause");
   return clone({eventId:e.id,at:e.at,kind:e.kind,mechanism,reason:e.reason,causes,anchors,roles,effects,
     requirements:e.requirements??[],evidence:e.opportunity?.evidence??e.evidence??null,
-    lifecycle:e.lifecycle??null,flowKind:e.flowKind??null,boundary:e.boundary??null,...(e.kind==="interaction"?{batches:e.batches}:{})});
+    lifecycle:e.lifecycle??null,flowKind:e.flowKind??null,boundary:e.boundary??null,...(e.kind==="interaction"?{batches:e.batches,...(e.observation?{observation:true}:{})}:{})});
 }
 
 // Declarative historical hooks choose which committed facts can be discovered.

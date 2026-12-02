@@ -1,3 +1,4 @@
+import {initializeLocalActivity,installLocalActivity} from "./local-activity.mjs";
 import { geographyV1 } from "./geography.mjs";
 import { MacroWorld } from "./macro-world.mjs";
 import { ScenarioRegistry, HistoricalRun } from "./scenario.mjs";
@@ -65,6 +66,7 @@ function initialize(d){
  }
  w.defineGroup({id:FOOD,kind:"occupation",members:memberships.food});w.defineGroup({id:SERVICE,kind:"occupation",members:memberships.service});
  if(leaves.some(r=>r.demographics)){w.defineGroup({id:"geography.adults",kind:"demographic",members:memberships.adults});w.defineGroup({id:"geography.minors",kind:"demographic",members:memberships.minors})}
+ initializeLocalActivity(w,d.localActivity??[]);
  for(const r of d.connections)w.defineCondition({region:r.from,id:road(r),value:r.open});
  for(const r of cargos)w.defineResource({region:cargo(r),id:"food",unit:"q",amount:0});
  for(const r of travel)w.defineResource({region:r.lane,id:"food",unit:"q",amount:0});
@@ -151,6 +153,7 @@ function bind(d,{world:w,resume}){
   const e=w.transitionRanges({expectedRevision:w.revision,template:"human",from:"susceptible",to:"incubating",ranges,reason:"Explicit fictional geographic outbreak introduction",evidence:{region,source:"scenario-signal"}});
   set("world","outbreak",true,"Outbreak introduced",{region,source:"scenario-signal"},[e.id]);
  }});
+ installLocalActivity(scheduler,d.localActivity??[],{resume,regions});
  if(!resume){for(const r of leaves)scheduler.schedule("geo.economy",{key:r.id,at:1n,priority:-100,payload:r.id});for(const r of travel)scheduler.schedule("geo.depart",{key:r.lane,at:r.period,priority:0,payload:r.lane})}
  return scheduler;
 }
@@ -158,7 +161,9 @@ function makeGeographicRegistry(raw){
  const d=geographyV1(raw),{leaves,travel,cargos}=model(d),registry=new ScenarioRegistry(),expected=encodeCheckpoint(d);
  const check=configuration=>{const actual=geographyV1(configuration);if(encodeCheckpoint(actual)!==expected)throw Error("Geographic dataset mismatch");return actual};
  const sites=[...leaves.map(r=>r.id),...travel.map(r=>r.lane),...cargos.map(cargo)].map(region=>({id:"record."+region,region,medium:"geographic-register"}));
+ const localSites=new Set((d.localActivity??[]).flatMap(c=>c.places.map(p=>p.id)));
  const hooks=sites.flatMap(s=>[{id:s.id+".stock",kind:"stock-record",facet:"resource",site:s.id},...["condition","transfer","transition","interaction"].map((kind,i)=>({id:s.id+"."+kind,kind:["service-record","movement-record","population-record","interaction-record"][i],facet:"effect",match:{kind,effect:["condition","transfer","state","state"][i]},site:s.id}))]);
+ for(const s of sites)if(localSites.has(s.region)){hooks.push({id:s.id+".attendance",kind:"activity-record",facet:"occurrence",match:{kind:"activity",mechanism:"activity",relation:"scope"},site:s.id},{id:s.id+".encounter",kind:"encounter-record",facet:"occurrence",match:{kind:"interaction",relation:"scope"},site:s.id})}
  registry.register({id:"geographic-world",version:"1",initialize:config=>initialize(check(config)),bind:args=>bind(check(args.configuration),args),historicalSites:sites,historicalHooks:hooks});return registry;
 }
 function startGeographic(raw,{registry=makeGeographicRegistry(raw),branch="ordinary",stages=[{id:"ordinary-prefix",at:6n},{id:"playable",at:36n,playable:true}]}={}){

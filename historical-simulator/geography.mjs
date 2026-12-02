@@ -1,3 +1,4 @@
+import {localActivityV1} from "./local-activity.mjs";
 // H5H: versioned, host-neutral authored geographic and demographic inputs.
 // JSON-safe decimal strings preserve population quantities without rounding.
 // Administrative totals are checks, not extra people. Only leaf populations
@@ -11,7 +12,7 @@ const arr=(v,k)=>{if(!Array.isArray(v))fail("invalid "+k);return v};
 const byId=(a,b)=>a.id<b.id?-1:a.id>b.id?1:0;
 const unique=(items,k)=>{const m=new Map();for(const x of items){if(m.has(x.id))fail("duplicate "+k+" "+x.id);m.set(x.id,x)}return m};
 function geographyV1(raw){
- obj(raw,["format","version","id","referenceDate","sources","regions","connections","policy"],"dataset");
+ obj(raw,["format","version","id","referenceDate","sources","regions","connections","policy","localActivity"],"dataset");
  if(raw.format!=="historical-geography"||raw.version!==1)fail("unsupported format/version");
  const dataset=id(raw.id,"dataset id"),referenceDate=str(raw.referenceDate,"reference date");
  if(!/^\d{4}-\d{2}-\d{2}$/.test(referenceDate)||!Number.isFinite(Date.parse(referenceDate))||new Date(referenceDate).toISOString().slice(0,10)!==referenceDate)fail("invalid reference date");
@@ -56,7 +57,8 @@ function geographyV1(raw){
  const p=obj(raw.policy,["source","nutritionReserve","mealReserve","incubation","illness","reanimation","contactCap","biteCap"],"policy");
  const policy={source:source(p.source)};for(const k of ["nutritionReserve","mealReserve","incubation","illness","reanimation","contactCap","biteCap"])policy[k]=amount(p[k],k,["contactCap","biteCap"].includes(k)?0n:1n);
  if(policy.nutritionReserve<=1n||policy.mealReserve>policy.nutritionReserve)fail("invalid nutrition policy");
- return {format:raw.format,version:1,id:dataset,referenceDate,sources,regions,connections,policy};
+ const localActivity=raw.localActivity===undefined?undefined:localActivityV1(raw.localActivity,map,sourceMap);
+ return {format:raw.format,version:1,id:dataset,referenceDate,sources,regions,connections,policy,...(localActivity===undefined?{}:{localActivity})};
 }
 function geographyAudit(raw){const d=geographyV1(raw),parents=new Set(d.regions.map(r=>r.parent)),leaves=d.regions.filter(r=>!parents.has(r.id)),sources=new Map(d.sources.map(s=>[s.id,s]));
  return {dataset:d.id,referenceDate:d.referenceDate,population:d.regions.find(r=>r.id==="world").population,regions:d.regions.length,leaves:leaves.length,connections:d.connections.length,populationBySource:Object.fromEntries(d.sources.map(s=>[s.id,leaves.filter(r=>r.populationSource===s.id).reduce((n,r)=>n+r.population,0n)])),assumedConnections:d.connections.filter(r=>["assumption","synthetic"].includes(sources.get(r.source).kind)).length,assumedModels:leaves.filter(r=>["assumption","synthetic"].includes(sources.get(r.model.source).kind)).length,demographicPopulation:leaves.filter(r=>r.demographics).reduce((n,r)=>n+r.population,0n),policySource:d.policy.source};

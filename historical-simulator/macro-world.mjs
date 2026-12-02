@@ -749,10 +749,22 @@ class MacroWorld {
     return event;
   }
 
+  // An executed non-consumptive activity (e.g. attendance) records exact
+  // participants, not a change in their physical or lifecycle state.
+  recordParticipation({expectedRevision,region,activityId,template,state,ranges,reason,causes=[],evidence}){
+    if(expectedRevision!==this.#revision)throw Error("Stale participation");
+    name(activityId,"activity id");name(reason,"reason");this.#checkState(template,state);
+    const node=this.#node(region),segments=this.#identitySegments(ranges);
+    if(node.children.length||!segments.length||segments.some(p=>p.leaf!==node||p.run.template!==template||p.run.state!==state))throw Error("Participation requires exact co-located eligible identities");
+    const actual=segments.map(p=>p.run),count=actual.reduce((n,r)=>n+r.end-r.start,0n);
+    return this.#record("activity",reason,{region,activityId,template,state,count,ranges:actual,causes:this.#validateCauses(causes),evidence:detailData(evidence??{})});
+  }
+
   // A co-located multi-party occurrence. Each role gets a disjoint identity
   // selection from the pre-event state, and all effects are prepared first.
-  commitInteraction({expectedRevision,region,interactionId,batches,roles,creation=[],costs=[],requirements=[],reason,causes=[],evidence}){
+  commitInteraction({expectedRevision,region,interactionId,batches,roles,creation=[],costs=[],requirements=[],reason,causes=[],evidence,observation=false}){
     if(expectedRevision!==this.#revision)throw new Error("Stale interaction");
+    if(typeof observation!=="boolean"||observation&&(roles?.length<2||creation.length||costs.length||roles.some(r=>r.to!==undefined)))throw Error("Invalid non-consumptive encounter");
     name(interactionId,"interaction id");name(reason,"reason");const n=quantity(batches);
     const node=this.#node(region);
     if(!n||node.children.length||!Array.isArray(roles)||!roles.length||!Array.isArray(creation)||!Array.isArray(costs)||!Array.isArray(requirements))throw new Error("Invalid interaction");
@@ -798,11 +810,11 @@ class MacroWorld {
       if(s.amount<s.debit)throw new Error("Insufficient interaction stock");
       return {region:s.region,id:s.id,unit:s.unit,before:s.amount,after:s.amount-s.debit,debit:s.debit};
     });
-    if(!effects.length&&!created.length&&!resources.length)throw new Error("Interaction has no committed effect");
+    if(!effects.length&&!created.length&&!resources.length&&!observation)throw new Error("Interaction has no committed effect");
     const runs=normalize([...rest,...participants.flatMap(p=>p.result),...created]);
-    const detail=structuredCopy({region,interactionId,batches:n,participants:participants.map(({result,...p})=>p),effects,created,resources,requirements:checks,causes:[...links].sort((a,b)=>a-b),evidence});
+    const detail=structuredCopy({region,interactionId,batches:n,participants:participants.map(({result,...p})=>p),effects,created,resources,requirements:checks,causes:[...links].sort((a,b)=>a-b),evidence,...(observation?{observation:true}:{})});
     const event=this.#record("interaction",reason,detail);
-    this.#writeRuns(node,runs);this.#total=total;this.#assignOwner(created,region);
+    if(!observation)this.#writeRuns(node,runs);this.#total=total;this.#assignOwner(created,region);
     for(const s of resources){const stock=this.#resources.get(s.region).get(s.id);stock.amount=s.after;stock.lastEvent=event.id;}
     return event;
   }
