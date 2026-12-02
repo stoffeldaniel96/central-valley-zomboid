@@ -8,7 +8,10 @@ function describe(o,names){
  const actor=roleCount("actor"),site=name(e.place??o.anchors.find(a=>a.relation==="scope")?.region),home=name(e.home),quantity=e.amount;
  const resource=e.resourceLabel??"Groceries",units=e.resource??"food";
  let headline,summary,category;
- if(id==="local.intention"&&e.competition){
+ if(o.assessment&&id.startsWith("obligation.")){
+  category="obligations";headline="Obligation deadline: "+e.status;
+  summary=fmt(roleCount("assessed"))+" assigned people were classified as "+e.status+" for "+e.obligation+" at "+site+" (opened tick "+e.openedAt+", deadline "+e.deadline+"). "+(e.status==="missed"?"No qualifying fulfillment was recorded; cause of absence and personal awareness are not inferred.":e.status==="cancelled"?"The assessed subjects were no longer living at the deadline.":"Qualifying committed attendance was recorded.");
+ }else if(id==="local.intention"&&e.competition){
   category="daily-life";headline="Scheduled opportunity selected";summary=fmt(actor)+" assigned participants at "+home+" commit to "+e.role+" activity at "+name(e.destination)+". Projected force policy: "+e.motivation.template+".";
  }else if(id==="commerce.replenishment-intention"){
   category="commerce";headline="Residential "+units+" reserve prompts acquisition";
@@ -47,7 +50,7 @@ function describe(o,names){
  return {eventId:o.eventId,at:o.at,category,headline,summary,...(competition?{competition:{rankedScore:competition.rankedScore,allocated:competition.allocated,alternatives:competition.alternatives}}:{}),classification:"committed-batch-projection",mechanism:o.mechanism,causes:o.causes,anchors:o.anchors};
 }
 function historicalFeed(world,data,{region="world",category="all",before=world.eventCount,limit=30,scanLimit=2048}={}){
- if(!["all","commerce","movement","daily-life","conditions","competition"].includes(category)||!Number.isSafeInteger(before)||before<0||before>world.eventCount||!Number.isSafeInteger(limit)||limit<1||limit>100||!Number.isSafeInteger(scanLimit)||scanLimit<1||scanLimit>8192)throw Error("Invalid historical feed bounds");
+ if(!["all","commerce","movement","daily-life","conditions","competition","obligations"].includes(category)||!Number.isSafeInteger(before)||before<0||before>world.eventCount||!Number.isSafeInteger(limit)||limit<1||limit>100||!Number.isSafeInteger(scanLimit)||scanLimit<1||scanLimit>8192)throw Error("Invalid historical feed bounds");
  const scope=new Set(world.leafIds(region));scope.add(region);
  const names=new Map(data.regions.map(r=>[r.id,r.name])),rows=[];let cursor=before,scanned=0;
  while(cursor&&rows.length<limit&&scanned<scanLimit){
