@@ -1,0 +1,77 @@
+import { captureCheckpoint, restoreWorld, encodeCheckpoint, decodeCheckpoint } from "./checkpoint.mjs";
+
+function scText(v,k){if(typeof v!=="string"||!v.trim())throw Error("Invalid "+k);return v}
+
+function scTick(v){if(typeof v==="number"&&!Number.isSafeInteger(v))throw Error("Unsafe tick");if(typeof v!=="bigint"&&typeof v!=="number"&&!(typeof v==="string"&&/^\d+$/.test(v)))throw Error("Invalid tick");const n=BigInt(v);if(n<0n)throw Error("Negative tick");return n}
+
+function scClone(v){return decodeCheckpoint(encodeCheckpoint(v))}
+
+function scStages(values,minimum){
+  if(!Array.isArray(values)||!values.length)throw Error("Stages required");
+  const seen=new Set();let previous=minimum;
+  return values.map(s=>{const id=scText(s.id,"stage"),at=scTick(s.at);if(seen.has(id)||at<previous)throw Error("Invalid stage order");seen.add(id);previous=at;return {id,at,playable:s.playable===true}});
+}
+
+class ScenarioRegistry{
+  #defs=new Map();
+  register({id,version,initialize,bind}){
+    scText(id,"scenario");scText(version,"scenario version");
+    if(this.#defs.has(id)||typeof initialize!=="function"||typeof bind!=="function")throw Error("Invalid scenario definition");
+    this.#defs.set(id,{id,version,initialize,bind});
+  }
+  get(id){const d=this.#defs.get(id);if(!d)throw Error("Unknown scenario: "+id);return {...d}}
+}
+
+class HistoricalRun{
+  #registry;#def;#configuration;#world;#scheduler;#stages;#cursor=0;#branch;#parent;#playable=false;
+  constructor({registry,definition,configuration,world,scheduler,stages,branch,parent=null,cursor=0,playable=false}){
+    if(scheduler.world!==world)throw Error("Scenario scheduler/world mismatch");
+    this.#registry=registry;this.#def=definition;this.#configuration=scClone(configuration);this.#world=world;this.#scheduler=scheduler;
+    this.#stages=scClone(stages);this.#branch=scText(branch,"branch");this.#parent=scClone(parent);this.#cursor=cursor;this.#playable=playable;
+  }
+  static start({registry,scenario,configuration=null,branch="root",stages}){
+    const d=registry.get(scenario),config=scClone(configuration),world=d.initialize(scClone(config));
+    const plan=scStages(stages,world.time);
+    const scheduler=d.bind({world,configuration:scClone(config),resume:false});
+    return new HistoricalRun({registry,definition:d,configuration:config,world,scheduler,stages:plan,branch});
+  }
+  static restore({registry,checkpoint}){
+    const s=scClone(checkpoint);
+    if(!s||s.format!=="historical-run"||s.version!==1||!s.simulation||!Number.isSafeInteger(s.cursor)||s.cursor<0||typeof s.playable!=="boolean")throw Error("Invalid historical run");
+    const d=registry.get(s.simulation.scenario);
+    if(d.version!==s.providerVersion)throw Error("Scenario provider version mismatch");
+    const world=restoreWorld(s.simulation,d.id),stages=scStages(s.stages,0n);
+    if(s.cursor>stages.length||stages.slice(0,s.cursor).some(x=>x.at>world.time)||stages.slice(s.cursor).some(x=>x.at<world.time)||s.playable!==stages.slice(0,s.cursor).some(x=>x.playable))throw Error("Invalid historical progress");
+    const configuration=s.simulation.configuration,scheduler=d.bind({world,configuration:scClone(configuration),resume:true});
+    scheduler.restoreCheckpoint(s.simulation.scheduler);
+    return new HistoricalRun({registry,definition:d,configuration,world,scheduler,stages,branch:s.branch,parent:s.parent,cursor:s.cursor,playable:s.playable});
+  }
+  get world(){return this.#world}
+  get scheduler(){return this.#scheduler}
+  get branch(){return this.#branch}
+  status(){return {scenario:this.#def.id,providerVersion:this.#def.version,branch:this.#branch,parent:scClone(this.#parent),time:this.#world.time,completed:this.#cursor,totalStages:this.#stages.length,next:scClone(this.#stages[this.#cursor]??null),playable:this.#playable,complete:this.#cursor===this.#stages.length}}
+  advance({budget=Number.MAX_SAFE_INTEGER}={}){
+    if(!Number.isSafeInteger(budget)||budget<0)throw Error("Invalid historical budget");
+    const stage=this.#stages[this.#cursor];if(!stage)return {status:this.status(),stage:null,work:null};
+    const work=this.#scheduler.advance(stage.at,{budget});
+    if(work.complete){this.#cursor++;this.#playable||=stage.playable}
+    return {status:this.status(),stage:scClone(stage),work};
+  }
+  checkpoint(){
+    return {format:"historical-run",version:1,providerVersion:this.#def.version,branch:this.#branch,parent:scClone(this.#parent),stages:scClone(this.#stages),cursor:this.#cursor,playable:this.#playable,simulation:captureCheckpoint({world:this.#world,scheduler:this.#scheduler,scenario:this.#def.id,configuration:this.#configuration})};
+  }
+  fork({branch,stages,signals=[]}){
+    scText(branch,"branch");if(branch===this.#branch)throw Error("Branch must differ");
+    const next=this.#scheduler.next();
+    if(next&&next.at<=this.#world.time)throw Error("Fork requires a settled simulation boundary");
+    const plan=scStages(stages,this.#world.time);
+    if(!Array.isArray(signals))throw Error("Invalid branch signals");
+    const cp=this.checkpoint(),child=HistoricalRun.restore({registry:this.#registry,checkpoint:cp});
+    child.#parent={branch:this.#branch,time:this.#world.time,eventCount:this.#world.eventCount,revision:this.#world.revision};
+    child.#branch=branch;child.#stages=plan;child.#cursor=0;child.#playable=false;
+    for(const signal of signals)child.#scheduler.schedule(scText(signal.rule,"branch signal rule"),signal);
+    return child;
+  }
+}
+
+export { ScenarioRegistry, HistoricalRun };
