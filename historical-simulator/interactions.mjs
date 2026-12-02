@@ -1,3 +1,4 @@
+import { selectExact } from "./selection.mjs";
 import { selector, matches } from "./forces.mjs";
 
 // H3C: generic co-location interactions; no per-identity pair expansion.
@@ -37,8 +38,10 @@ class InteractionRegistry {
 }
 
 class InteractionEngine {
-  #world;#registry;#limit;#installed=false;
-  constructor({world,registry,maxCombinations=4096}){
+  #world;#registry;#limit;#selection;#installed=false;
+  constructor({world,registry,maxCombinations=4096,selectRanges=null}){
+    if(selectRanges!==null&&typeof selectRanges!=="function")throw Error("Invalid interaction selection provider");
+    this.#selection=selectRanges;
     if(!Number.isSafeInteger(maxCombinations)||maxCombinations<1)throw Error("Invalid combination bound");
     this.#world=world;this.#registry=registry;this.#limit=maxCombinations;
   }
@@ -90,7 +93,19 @@ class InteractionEngine {
   execute(id,region,{causes=[]}={}){
     const p=this.preview(id,region);
     if(!p.eligible)return {preview:p,event:null};
-    const event=this.#world.commitInteraction({expectedRevision:p.revision,region,interactionId:id,batches:p.batches,roles:p.roles,creation:p.creation,costs:p.costs,requirements:p.requirements,evidence:p.evidence,reason:"Resolved interaction: "+id,causes});
+    let roles=p.roles,evidence=p.evidence;
+    if(this.#selection){
+      let remaining=[...this.#world.ranges(region)];
+      roles=roles.map(role=>{
+        const eligible=remaining.filter(r=>r.template===role.template&&r.state===role.state);
+        const ranges=this.#selection(eligible,role.count,JSON.stringify([String(this.#world.time),this.#world.eventCount,id,region,role.id]));
+        const selected=selectExact(remaining,ranges);
+        if(selected.count!==role.count||selected.selected.some(r=>r.template!==role.template||r.state!==role.state))throw Error("Invalid interaction selection");
+        remaining=selected.rest;return {...role,ranges};
+      });
+      evidence={...evidence,identitySelection:"provider exact ranges"};
+    }
+    const event=this.#world.commitInteraction({expectedRevision:p.revision,region,interactionId:id,batches:p.batches,roles,creation:p.creation,costs:p.costs,requirements:p.requirements,evidence,reason:"Resolved interaction: "+id,causes});
     return {preview:p,event};
   }
   install(scheduler,{id="interactions",region,resume=false}={}){

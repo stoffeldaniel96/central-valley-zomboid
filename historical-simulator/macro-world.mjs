@@ -1,3 +1,4 @@
+import { selectExact } from "./selection.mjs";
 import { DeadlineIndex } from "./deadlines.mjs";
 import { historicalContract } from "./history-model.mjs";
 import { recordEventId, initialResidueState, prepareResidueChange } from "./residue-lifecycle.mjs";
@@ -383,6 +384,18 @@ class MacroWorld {
     }
     return this.#record("transition",reason,{region,template:template??null,from,to,count:n,effects,via,...(opportunity?{opportunity}: {}),...(links.length?{causes:links}:{}),...(proof===undefined?{}:{evidence:proof})});
   }
+  transferRanges({from,to,template,state,ranges,expectedRevision,reason,causes=[],evidence}){
+    if(expectedRevision!==this.#revision)throw Error("Stale range transfer");
+    name(template,"template");name(state,"state");name(reason,"reason");
+    const source=this.#node(from),target=this.#node(to);
+    if(source===target||source.children.length||target.children.length)throw Error("Transfer requires two different leaf containers");
+    const links=this.#validateCauses(causes),proof=evidence===undefined?undefined:detailData(evidence);
+    const part=selectExact(source.runs.map(r=>this.#currentRun(source,r)),ranges);
+    if(!part.count||part.selected.some(r=>r.template!==template||r.state!==state))throw Error("Exact transfer participant state mismatch");
+    const sourceRuns=normalize(part.rest),targetRuns=normalize([...target.runs.map(r=>this.#currentRun(target,r)),...part.selected]);
+    const event=this.#record("transfer",reason,{from,to,template,state,count:part.count,ranges:part.selected,causes:links,...(proof===undefined?{}:{evidence:proof})});
+    this.#writeRuns(source,sourceRuns);this.#writeRuns(target,targetRuns);this.#assignOwner(part.selected,to);return event;
+  }
   transfer({from,to,template,state,count,reason,opportunity,causes=[],evidence}){
     name(state,"state");name(reason,"reason");
     const links=this.#validateCauses(causes),proof=evidence===undefined?undefined:detailData(evidence);
@@ -669,14 +682,15 @@ class MacroWorld {
       if(!c||typeof req.value!=="boolean"||c.value!==req.value)throw new Error("Unsatisfied interaction condition");
       if(c.lastEvent!==null)links.add(c.lastEvent);checks.push(c);
     }
-    let rest=this.#runs(node);const participants=[],effects=[],ids=new Set();
+    let rest=node.runs.map(r=>this.#currentRun(node,r));const participants=[],effects=[],ids=new Set();
     for(const role of roles){
       const id=name(role.id,"role id"),count=quantity(role.count);
       if(!count||ids.has(id))throw new Error("Invalid or duplicate role");
       ids.add(id);name(role.template,"role template");name(role.state,"role state");this.#checkState(role.template,role.state);
       if(role.to!==undefined&&!this.canTransition(role.template,role.state,role.to,"interaction"))throw new Error("Interaction transition forbidden");
-      const part=take(rest,count,this.#predicate(role.template,role.state));
-      if(part.remaining)throw new Error("Insufficient distinct participants");
+      const predicate=this.#predicate(role.template,role.state);
+      const part=role.ranges===undefined?take(rest,count,predicate):selectExact(rest,role.ranges);
+      if(part.remaining||role.ranges!==undefined&&(part.count!==count||part.selected.some(r=>!predicate(r))))throw Error("Insufficient or mismatched distinct participants");
       rest=part.rest;
       participants.push({id,template:role.template,state:role.state,count,ranges:part.selected});
       const changed=role.to===undefined?part.selected:part.selected.map(r=>this.#changedState(r,role.to));
