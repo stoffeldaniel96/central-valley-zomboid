@@ -31,3 +31,8 @@ jobs:
           node historical-simulator/heterogeneous.bench.mjs --regions=10000 --pairs=4
           node historical-simulator/heterogeneous.bench.mjs --regions=1000 --pairs=128
           node historical-simulator/heterogeneous.bench.mjs --regions=1000 --pairs=4 --ticks=120
+      - name: Historical archive generation, discovery and checkpoint replay
+        run: |
+          node --expose-gc historical-simulator/history.bench.mjs --regions=10000 --pairs=4
+          node --expose-gc historical-simulator/history.bench.mjs --regions=1000 --pairs=128
+          node --expose-gc historical-simulator/history.bench.mjs --regions=1000 --pairs=4 --ticks=120

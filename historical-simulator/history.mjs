@@ -7,19 +7,36 @@ const nonempty=(v,label)=>{if(typeof v!=="string"||!v.trim())throw Error("Invali
 const integer=(v,label)=>{if(typeof v!=="bigint"||v<0n)throw Error("Invalid "+label);return v};
 const page=(after,limit)=>{if(!Number.isSafeInteger(after)||after<0||!Number.isSafeInteger(limit)||limit<1||limit>10000)throw Error("Invalid history page")};
 class HistoricalArchive{
-  #world;#branch;#hooks;#contract;#elaborations=new Map();#byHook=new Map();#sites=new Map();#settled;#cursor=0;
+  #world;#branch;#contract;#globalHooks=[];#regionalHooks=new Map();#hookCandidates=0;#contractVerified=false;#elaborations=new Map();#byHook=new Map();#sites=new Map();#settled;#cursor=0;
   #residue=[];#regions=new Map();#siteEntries=new Map();#byId=new Map();#presentSites=new Map();
   constructor({world,branch="root",hooks=[],sites=[],elaborations=[],isSettled=()=>true}){
     if(!world||typeof world.events!=="function"||typeof isSettled!=="function")throw Error("Invalid historical world");
     this.#world=world;this.#branch=nonempty(branch,"branch");this.#settled=isSettled;
-    const contract=historicalContract({hooks,sites,elaborations});this.#contract=contract;this.#hooks=contract.hooks;
+    const contract=historicalContract({hooks,sites,elaborations});this.#contract=contract;
     for(const r of contract.elaborations)this.#elaborations.set(r.interaction,r);
-    for(const h of this.#hooks)this.#byHook.set(h.id,h);
     for(const s of contract.sites){
       world.summary(s.region); // Validate the declared baseline region.
       this.#sites.set(s.id,s);
     }
+    for(const [order,h] of contract.hooks.entries()){
+      this.#byHook.set(h.id,h);
+      const entry={order,hook:h};
+      if(h.site===undefined)this.#globalHooks.push(entry);
+      else{
+        const region=this.#sites.get(h.site).region;
+        if(!this.#regionalHooks.has(region))this.#regionalHooks.set(region,[]);
+        this.#regionalHooks.get(region).push(entry);
+      }
+    }
   }
+  #candidates(o){
+    const entries=[...this.#globalHooks];
+    for(const region of new Set(o.anchors.map(a=>a.region)))entries.push(...(this.#regionalHooks.get(region)??[]));
+    entries.sort((a,b)=>a.order-b.order);
+    this.#hookCandidates+=entries.length;
+    return entries.map(e=>e.hook);
+  }
+  stats(){return {events:this.#cursor,residue:this.#residue.length,sites:this.#sites.size,hooks:this.#byHook.size,hookCandidates:this.#hookCandidates}}
   get cursor(){return this.#cursor}
   sync(){
     if(!this.#settled())throw Error("Historical archive requires settled boundary");
@@ -30,7 +47,7 @@ class HistoricalArchive{
         if(event.id!==this.cursor+1)throw Error("Noncontiguous historical ledger");
         const o=this.#project(event),records=[];
         if(event.kind==="residue-change")this.#applyAvailability(event);
-        for(const h of this.#hooks){
+        for(const h of this.#candidates(o)){
           const site=h.site===undefined?null:this.#sites.get(h.site);
           for(const [index,p] of hookFacts(o,h).entries()){
             if(site&&site.region!==p.region)continue;
@@ -65,9 +82,10 @@ class HistoricalArchive{
     if(event.after.site!==null&&this.#sites.has(event.after.site))this.#present(event.after.site).set(r.id,r);
   }
   #bound(){
+    if(this.#contractVerified)return;
     const bound=this.#world.historyContract();
     if(!bound||encodeCheckpoint(bound)!==encodeCheckpoint(this.#contract))throw Error("Archive does not match authoritative residue contract");
-  }
+    this.#contractVerified=true;
   #scope(value){return clone({world:this.#world.id,branch:this.#branch,...value})}
   #project(event){
     const o=projectOccurrence(event),rule=o.kind==="interaction"?this.#elaborations.get(o.mechanism.id):null;

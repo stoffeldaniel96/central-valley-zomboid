@@ -587,6 +587,18 @@ Supported actions: explicit movement between compatible portable sites, damage (
 
 Eight new lifecycle tests cover movement and provenance, damage/loss/recovery/terminal destruction, atomic rejection, fake IDs, logical record rejection, revision-pinned paging, checkpoint tampering, legacy restore, branches and settled boundaries.
 
+## H4E — Locality-indexed historical hooks and archive benchmarks
+
+Site-specific hooks are indexed by authored region. For each typed occurrence the archive considers only global hooks and hooks at its historical anchors, preserving original declaration order and the existing per-hook fact indices, residue IDs and sequences. This does not change the matching contract; sites remain exact region matches, not nearest-neighbor inference. The archive exposes cumulative event, residue, site, hook and candidate counts via `stats()`. The authoritative contract is immutable, so successful equivalence verification for availability queries is cached.
+
+`history.bench.mjs` exercises the existing heterogeneous synthetic generator with two authored hooks at every leaf and a global transition hook. It measures settled-stage historical indexing separately from simulation advancement, paginated discovery and tracing, explicit record relocation, incremental indexing, encoded macro checkpoint size, restore and archive replay. It verifies replay equality for indexed counters and sample historical/current queries. Memory snapshots request GC under `--expose-gc`; the replayed snapshot includes both original and restored worlds. These are synthetic load tests, not calibrated history or frame-budget requirements. Run:
+```sh
+node --expose-gc historical-simulator/history.bench.mjs --regions=10000 --pairs=4
+node --expose-gc historical-simulator/history.bench.mjs --regions=1000 --pairs=128
+node --expose-gc historical-simulator/history.bench.mjs --regions=1000 --pairs=4 --ticks=120
+```
+All three are included in the branch-specific native workflow. The new hook-index test checks locality, global/site ordering, historical identity and replay. H4D passed the original H3K baseline and all current native suites in run 46813904869.
+
 ## Next delivery gates
 
 | Gate | Acceptance |
