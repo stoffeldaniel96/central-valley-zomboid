@@ -36,3 +36,7 @@ jobs:
           node --expose-gc historical-simulator/history.bench.mjs --regions=10000 --pairs=4
           node --expose-gc historical-simulator/history.bench.mjs --regions=1000 --pairs=128
           node --expose-gc historical-simulator/history.bench.mjs --regions=1000 --pairs=4 --ticks=120
+      - name: Ordinary and Knox scenario comparisons
+        run: |
+          node historical-simulator/district.demo.mjs
+          node historical-simulator/district.demo.mjs --mobile

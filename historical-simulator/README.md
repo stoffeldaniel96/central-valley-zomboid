@@ -627,6 +627,14 @@ Generic macro bulk transitions/transfers and conditions now accept validated opt
 
 Run `node historical-simulator/district.demo.mjs` for ordinary/Knox comparison and `node --test historical-simulator/*.test.mjs` for the consolidated regression.
 
+## H5B — Delayed mobility, cross-region exposure and horde movement
+
+The new `reference-district-mobile` provider (select via `startDistrict({mobile:true})`) preserves the H5A provider and checkpoints. It authors six explicit transit leaves for directed evacuation and horde routes. One cohort trip may occupy a lane at a time; departure commits actual identity transfers into the lane and schedules a persisted arrival at least `mobility.travelTicks` later (default 2). Arrival requires open roads; a closed route waits rather than teleports or discards occupants. Every arrival links the committed departures and road condition evidence. Lifecycle deadlines continue while in transit, and arrivals carry the actual current states, even if a person became ill or died. This is a travelling-cohort/carrier abstraction, not an assertion of individual vehicle or corpse handling.
+
+Evacuation admits asymptomatic incubating citizens as well as healthy ones using exact bounded proportional cohort allocation (no targeting hidden infection); refuge capacity accounts for incoming living reservations. Horde movement is a deliberately simple fictional regional opportunity: existing reanimated cohorts may traverse declared routes toward a connected region with a larger living population, bounded by `mobility.hordeCap` (default 6). They use the same transfer and arrival machinery. Transit is a genuine co-location region for interactions and lifecycle. No new identities are allocated. Food is not carried in this reference mobility model; healthy travellers draw down existing nutrition reserves during the trip. There is no road spatial geometry, pathfinding, multi-trip lane occupancy, automatic road closure, violence/defense, or claim of calibrated mobility.
+
+`districtSnapshot` includes transit counts in conservation and living-convergence audit. `node historical-simulator/district.demo.mjs --mobile` compares ordinary history and the mobile Knox fork. Both demo variants are included in native CI. Seven new mobility tests exercise large compressed proportional selection, ordinary controls, delayed movement, hidden exposure, cross-region contact, reservations, closure/reopening, transit lifecycle, checkpoint continuation and budget determinism.
+
 ## Next delivery gates
 
 | Gate | Acceptance |
