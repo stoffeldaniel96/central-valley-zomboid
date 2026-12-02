@@ -27,7 +27,7 @@ function installCommerce(scheduler,configs,{regions,move,members,phase,open,assi
  const stock=(id,key=FOOD)=>w.resource(id,key).amount;
  const get=(a)=>{const c=cities.get(a.city),p=c?.places.find(p=>p.id===a.place&&p.purpose==="retail");if(!c||!p)throw Error("Unknown commerce destination");return {c,p}};
  const ev=(c,p,extra)=>({city:c.city,source:c.source,purpose:"grocery-replenishment",place:p.id,...extra});
- const living=home=>{const counts=w.summary(home).counts;return LIVE.reduce((n,s)=>n+(counts[s]??0n),0n)};
+ const living=(c,home)=>size(w.groupRanges(homeGroup(c,home),{template:"human"}).filter(r=>LIVE.includes(r.state)));
  const select=(rs,n,seed)=>selectExact(rs,stratifiedRanges(rs,n,{seed})).selected;
  const exact=(rs,region,states)=>rs.length?w.identityRanges({ranges:rs,template:"human"}).filter(r=>r.region===region&&states.includes(r.state)):[];
  const record=(region,rs,id,evidence,causes=[])=>{const result=[];for(const state of WALK){const ranges=rs.filter(r=>r.state===state);if(ranges.length)result.push(w.recordParticipation({expectedRevision:w.revision,region,activityId:id,template:"human",state,ranges,reason:id,evidence,causes}).id)}return result};
@@ -54,7 +54,7 @@ function installCommerce(scheduler,configs,{regions,move,members,phase,open,assi
   let room=max(0n,regions.get(p.id).model.livingCapacity-w.summary(p.id).total),manifest=[],causes=[];
   for(const home of ordered){
    if(w.condition(home,"alert").value)continue;
-   const population=living(home),current=stock(home),trigger=population*BigInt(q.triggerPerResident),target=population*BigInt(q.targetPerResident);
+   const population=living(c,home),current=stock(home),trigger=population*BigInt(q.triggerPerResident),target=population*BigInt(q.targetPerResident);
    if(!population||current>=trigger)continue;
    const deficit=target-current,eligible=w.groupRanges("geography.adults",{region:home,template:"human"}).filter(r=>WALK.includes(r.state));
    // Existing assigned adult residence membership, not a random visitor.
