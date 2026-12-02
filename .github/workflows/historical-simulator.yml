@@ -59,7 +59,7 @@ jobs:
           node historical-simulator/geographic-world.bench.mjs counties 0 0 24
           node historical-simulator/geographic-world.bench.mjs stress 32 1000 48
   inspector-browser:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4

@@ -87,7 +87,7 @@ async function refresh(){
 async function advance(){const result=await api("advance",{branch,ticks:Number($("ticks").value),budget:Number($("budget").value)},true);resetPage();await refresh();if(result.complete)stop();message("Processed "+fmt(result.used)+" work units; "+result.completed+" completed tick(s).")}
 function stop(){playing=false;clearTimeout(timer);timer=null;$("pause").disabled=true;const complete=status?.branches.find(x=>x.branch===branch)?.complete;$("play").disabled=!!complete;$("step").disabled=!!complete}
 async function loop(){if(!playing)return;await act(advance);if(playing)timer=setTimeout(loop,Number($("speed").value))}
-async function act(fn){if(busy)return;busy=true;try{await fn()}catch(e){stop();message(e.message,true)}finally{busy=false}}
+async function act(fn){if(busy)return;busy=true;document.body.dataset.busy="true";try{await fn()}catch(e){stop();message(e.message,true)}finally{busy=false;document.body.dataset.busy="false"}}
 $("branch").addEventListener("change",()=>act(async()=>{stop();branch=$("branch").value;resetPage();await refresh()}));
 $("step").addEventListener("click",()=>act(advance));$("play").addEventListener("click",()=>{if(busy||playing)return;playing=true;$("play").disabled=true;$("step").disabled=true;$("pause").disabled=false;loop()});$("pause").addEventListener("click",()=>{stop();act(refresh)});
 $("fork").addEventListener("click",()=>act(async()=>{await api("fork",{region,count:$("seed").value},true);branch="knox";resetPage();await refresh();message("Knox fork created from the settled ordinary prefix.")}));
