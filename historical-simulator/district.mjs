@@ -6,6 +6,7 @@ import { OpportunityRegistry, OpportunityResolver } from "./opportunities.mjs";
 import { InteractionRegistry, InteractionEngine } from "./interactions.mjs";
 import { registerReferenceForces } from "./forces.mjs";
 import { mobilityParameters, transitRegions, installMobility } from "./district-mobility.mjs";
+import { protectionParameters, protectiveRegions, initializeProtection, addProtectionSupply, registerProtectionInteractions, installProtection } from "./district-protection.mjs";
 
 // H5A reference district. All quantities are fictional fixture parameters,
 // not epidemiological estimates, canon dates, or a map of actual California.
@@ -39,14 +40,15 @@ const cohort=(c,r)=>{
   const resistant=q(c[r])*q(c.resistantPercent)/100n;
   return [{template:"human",state:"susceptible",count:q(c[r])-resistant},{template:"human",state:"resistant",count:resistant}];
 };
-function humanTemplate(c){
+function humanTemplate(c,{protective=false}={}){
   const edges=[
     ...HEALTHY.map(from=>({from,to:"dead",via:"exhaustion"})),
     ...HEALTHY.map(from=>({from,to:"incubating",via:"external"})),
     ...HEALTHY.map(from=>({from,to:"incubating",via:"interaction"})),
     {from:"incubating",to:"ill",via:"exhaustion"},{from:"ill",to:"infected-corpse",via:"exhaustion"},
     {from:"infected-corpse",to:"reanimated",via:"exhaustion"},{from:"reanimated",to:"destroyed",via:"external"},
-    {from:"infected-corpse",to:"destroyed",via:"external"}
+    {from:"infected-corpse",to:"destroyed",via:"external"},
+    ...(protective?[{from:"reanimated",to:"destroyed",via:"interaction"},{from:"ill",to:"resistant",via:"interaction"}]:[])
   ];
   // Timers follow the individual range on transfer. They begin on entering
   // a phase; the generic mandatory deadline machinery commits progression.
@@ -62,10 +64,14 @@ function mobileConfig(raw=null){
   if(raw!==null&&(!raw||typeof raw!=="object"||Array.isArray(raw)))throw Error("Invalid district configuration");
   const {mobility={},...base}=raw??{};return {...config(base),...mobilityParameters(mobility)};
 }
-function initializeDistrict(raw,{mobile=false}={}){
-  const c=mobile?mobileConfig(raw):config(raw),populations=HEALTHY.map(state=>({template:"human",state,count:REGIONS.reduce((n,r)=>n+cohort(c,r).find(p=>p.state===state).count,0n)}));
-  const w=new MacroWorld({id:mobile?"reference-district-mobile":"reference-district",templates:[humanTemplate(c)],populations});
-  w.partition("world",[...REGIONS.map(r=>({id:r,kind:"district",populations:cohort(c,r)})),...(mobile?transitRegions():[])]);
+function protectiveConfig(raw=null){
+  if(raw!==null&&(!raw||typeof raw!=="object"||Array.isArray(raw)))throw Error("Invalid district configuration");
+  const {protection={},...base}=raw??{};return {...mobileConfig(base),...protectionParameters(protection)};
+}
+function initializeDistrict(raw,{mobile=false,protective=false}={}){
+  const c=protective?protectiveConfig(raw):mobile?mobileConfig(raw):config(raw),populations=HEALTHY.map(state=>({template:"human",state,count:REGIONS.reduce((n,r)=>n+cohort(c,r).find(p=>p.state===state).count,0n)}));
+  const w=new MacroWorld({id:protective?"reference-district-protective":mobile?"reference-district-mobile":"reference-district",templates:[humanTemplate(c,{protective})],populations});
+  w.partition("world",[...REGIONS.map(r=>({id:r,kind:"district",populations:cohort(c,r)})),...(mobile?transitRegions():[]),...(protective?protectiveRegions():[])]);
   w.defineCondition({region:"world",id:"outbreak",value:false});
   for(const r of REGIONS){
     w.defineResource({region:r,id:"food",unit:"q",amount:q(c[r])*q(c.initialFoodPerCitizen)});
@@ -74,10 +80,11 @@ function initializeDistrict(raw,{mobile=false}={}){
     w.defineCondition({region:r,id:"road-open",value:true});
     w.defineCondition({region:r,id:"supply-available",value:q(c.farm)>=q(c.farmStaff)});
   }
+  if(protective)initializeProtection(w,c);
   return w;
 }
-function bindDistrict({world:w,configuration, resume=false,mobile=false}){
-  const c=mobile?mobileConfig(configuration):config(configuration),scheduler=new ActivationScheduler({world:w});
+function bindDistrict({world:w,configuration, resume=false,mobile=false,protective=false}){
+  const c=protective?protectiveConfig(configuration):mobile?mobileConfig(configuration):config(configuration),scheduler=new ActivationScheduler({world:w});
   const condition=(region,id)=>w.condition(region,id);
   const links=(...checks)=>checks.map(x=>x?.lastEvent).filter(x=>x!==null&&x!==undefined);
   const set=(region,id,value,reason,evidence,causes=[])=>{
@@ -92,6 +99,7 @@ function bindDistrict({world:w,configuration, resume=false,mobile=false}){
   const target=r=>q(r==="refuge"?c.refugeCapacity:c[r])*q(c.foodCapacityPerCitizen);
   network.addProduction({id:"food.production",boundary:"reference agricultural output",outputs:[{region:"farm",id:"food",unit:"q",perBatch:1,target:target("farm")}],requirements:[{region:"farm",id:"staffed",value:true}],maxBatches:c.foodProduction,period:1,first:1,priority:-40});
   for(const region of ["town","refuge"])network.addRoute({id:"food.route."+region,from:"farm",to:region,resource:"food",unit:"q",target:target(region),capacity:c.foodTransport,sourceFloor:q(c.farm)*q(c.mealReserve),requirements:[{region,id:"supply-available",value:true}],period:1,first:1,priority:-30});
+  if(protective)addProtectionSupply(network,c);
   network.install(scheduler,{resume});
   const opportunities=new OpportunityRegistry();
   opportunities.register({id:"nutrition.meal",selector:{all:["requires:energy","phase:metabolic"]},facts:["accessible"],effect:{kind:"activity",restore:{requirement:"nutrition",amount:c.mealReserve}},costs:[{id:"food",unit:"q",perEntity:c.mealReserve}]});
@@ -102,6 +110,7 @@ function bindDistrict({world:w,configuration, resume=false,mobile=false}){
   register("knox.contact","ill","susceptible",c.contactCap);
   register("knox.bite.susceptible","reanimated","susceptible",c.biteCap);
   register("knox.bite.resistant","reanimated","resistant",c.biteCap);
+  if(protective)registerProtectionInteractions(interactions,c);
   new InteractionEngine({world:w,registry:interactions}).install(scheduler,{resume});
 
   // An explicit scenario input, not a spontaneous event generator.
@@ -148,10 +157,12 @@ function bindDistrict({world:w,configuration, resume=false,mobile=false}){
     if(!mobile)for(const r of ["town","farm"])scheduler.schedule("district.evacuation",{key:r,at:1n,priority:0,payload:r});
   }
   if(mobile)installMobility(scheduler,{configuration:c,resume});
+  if(protective)installProtection(scheduler,{configuration:c,resume});
   return scheduler;
 }
-function districtHistory(){
-  const sites=REGIONS.map(region=>({id:region+".records",region,medium:"district-register"}));
+function districtHistory({protective=false}={}){
+  const regions=[...REGIONS,...(protective?protectiveRegions().map(r=>r.id):[])];
+  const sites=regions.map(region=>({id:region+".records",region,medium:"district-register"}));
   const hooks=sites.flatMap(s=>[
     {id:s.id+".stock",kind:"stock-record",facet:"resource",site:s.id},
     {id:s.id+".condition",kind:"service-record",facet:"effect",match:{kind:"condition",effect:"condition"},site:s.id},
@@ -164,10 +175,11 @@ function districtHistory(){
 function makeDistrictRegistry(registry=new ScenarioRegistry()){
   registry.register({id:"reference-district",version:"1",initialize:initializeDistrict,bind:bindDistrict,...districtHistory()});
   registry.register({id:"reference-district-mobile",version:"1",initialize:raw=>initializeDistrict(raw,{mobile:true}),bind:args=>bindDistrict({...args,mobile:true}),...districtHistory()});
+  registry.register({id:"reference-district-protective",version:"1",initialize:raw=>initializeDistrict(raw,{mobile:true,protective:true}),bind:args=>bindDistrict({...args,mobile:true,protective:true}),...districtHistory({protective:true})});
   return registry;
 }
-function startDistrict({registry=makeDistrictRegistry(),configuration=null,branch="ordinary",mobile=false,stages=[{id:"ordinary-history",at:6n},{id:"playable",at:36n,playable:true}]}={}){
-  return HistoricalRun.start({registry,scenario:mobile?"reference-district-mobile":"reference-district",configuration,branch,stages});
+function startDistrict({registry=makeDistrictRegistry(),configuration=null,branch="ordinary",mobile=false,protective=false,stages=[{id:"ordinary-history",at:6n},{id:"playable",at:36n,playable:true}]}={}){
+  return HistoricalRun.start({registry,scenario:protective?"reference-district-protective":mobile?"reference-district-mobile":"reference-district",configuration,branch,stages});
 }
 function forkKnox(run,{branch="knox",at=run.world.time+1n,region="town",count=8,playableAt=36n,signals=[]}={}){
   return run.fork({branch,stages:[{id:"outbreak-history",at:playableAt,playable:true}],signals:[{rule:"knox.introduce",key:"initial-exposure",at,priority:-2000,payload:{region,count}},...signals]});
@@ -177,12 +189,13 @@ function districtSnapshot(w,{maxLiving=null}={}){
     const counts=w.summary(region).byTemplate.human?.counts??{};
     return {region,counts:Object.fromEntries(STATES.map(s=>[s,counts[s]??0n])),living:sum(counts,LIVING),reanimated:counts.reanimated??0n,food:w.resource(region,"food").amount,staffed:w.condition(region,"staffed").value,alert:w.condition(region,"alert").value,supply:w.condition(region,"supply-available").value};
   });
-  const transit=w.leafIds().filter(id=>!REGIONS.includes(id)).map(region=>{
+  const other=w.leafIds().filter(id=>!REGIONS.includes(id)).map(region=>{
     const counts=w.summary(region).byTemplate.human?.counts??{};
     return {region,counts:Object.fromEntries(STATES.map(s=>[s,counts[s]??0n])),living:sum(counts,LIVING),reanimated:counts.reanimated??0n};
   });
-  const totals=Object.fromEntries(STATES.map(s=>[s,[...regions,...transit].reduce((n,r)=>n+r.counts[s],0n)])),living=sum(totals,LIVING);
+  const transit=other.filter(r=>r.region.startsWith("transit.")),facilities=other.filter(r=>!r.region.startsWith("transit.")).map(r=>({...r,food:w.resource(r.region,"food")?.amount??null,secured:w.condition(r.region,"secured")?.value??null}));
+  const totals=Object.fromEntries(STATES.map(s=>[s,[...regions,...other].reduce((n,r)=>n+r.counts[s],0n)])),living=sum(totals,LIVING);
   if(maxLiving!==null&&(!Number.isSafeInteger(maxLiving)||maxLiving<0))throw Error("Invalid living convergence limit");
-  return {time:w.time,total:w.total,totals,living,reanimated:totals.reanimated,regions,...(transit.length?{transit}:{}),convergence:maxLiving===null?null:{maximumLiving:q(maxLiving),met:living<=q(maxLiving),excess:living>q(maxLiving)?living-q(maxLiving):0n}};
+  return {time:w.time,total:w.total,totals,living,reanimated:totals.reanimated,regions,...(transit.length?{transit}:{}),...(facilities.length?{facilities}:{}),convergence:maxLiving===null?null:{maximumLiving:q(maxLiving),met:living<=q(maxLiving),excess:living>q(maxLiving)?living-q(maxLiving):0n}};
 }
 export { makeDistrictRegistry, startDistrict, forkKnox, districtSnapshot, config as districtConfiguration };
