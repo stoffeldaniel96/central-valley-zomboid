@@ -1,4 +1,4 @@
-# Historical / Live Simulator — H3F
+# Historical / Live Simulator — H3G
 
 An independent, headless simulation engine. Central Valley and Project Zomboid are its first consumers, not its dependencies. This workstream is independent of the terrain/elevation branch of development.
 
@@ -439,6 +439,58 @@ Twelve new tests include 2,000 randomized indexed heap operations against a refe
 
 This removes global lifecycle scans during ordinary time advancement and avoids rebuilding the activation heap, but planner refresh still traverses desired/cached tasks to reconcile them; the scheduler does not yet receive keyed deltas directly. Local mutations and due processing still scan affected leaf ranges. Simultaneous deadlines remain one atomic clock work unit and can exceed a frame budget. No timing benchmark or heterogeneous planetary throughput claim follows from operation counters. Journal compaction, durable snapshots, reversible geographic consolidation, physical geometry, dependency-specific wake policies, automatic fidelity selection, host leases and parallel execution remain outstanding. Prioritize reproducible heterogeneous benchmarks and direct dirty-task delta processing before expanding live physical integration.
 
+## H3G — Heterogeneous scaling benchmarks
+
+`heterogeneous.mjs` builds deterministic mixed-template worlds with varied regional population counts, hierarchical geographic containers, food production, transport, shared stock consumption, a service dependency outage/recovery, contact interactions, exact-identity migration and short-lived seedling cohorts. Most regions are deliberately dormant in the sparse workload. Counts are synthetic, and template rates, stocks, contact and time units are fixtures, not calibrated ecological, demographic or epidemiological values.
+
+Run each case in a fresh Node process for comparable memory snapshots:
+
+```sh
+node historical-simulator/heterogeneous.test.mjs
+node historical-simulator/heterogeneous.bench.mjs --regions=1000 --pairs=4
+node historical-simulator/heterogeneous.bench.mjs --regions=10000 --pairs=4
+node historical-simulator/heterogeneous.bench.mjs --regions=100000 --pairs=4
+node historical-simulator/heterogeneous.bench.mjs --regions=1000 --pairs=128
+node historical-simulator/heterogeneous.bench.mjs --regions=1000 --pairs=4 --ticks=120
+node historical-simulator/heterogeneous.bench.mjs --burst --regions=10000 --budget=1
+```
+
+Defaults: seed 42, 1,000 population multiplier, 12 ticks, 32 work units per advance call, four active source/destination pairs. `--scale`, `--seed`, `--ticks`, `--budget`, `--regions`, and `--pairs` are configurable. The benchmark separates world construction, initial planning, simulation advancement and audit; ledger serialization/hash occurs after the audit timer. The Node runner records high-resolution timings, memory snapshots (bytes) and process peak RSS (KiB). The tests check conserved ownership, committed stock arithmetic, transport conservation, mixed event types, exact region counts, deterministic history hash across execution budgets and synchronized deadline bursts. The hash is a reproducibility diagnostic, not cryptographic proof of equivalence.
+
+### Initial measured baseline (December 1, 2026)
+
+One run per configuration in the available V8 evaluation environment with Date.now milliseconds. These are not native Node, calibrated hardware, wall-time frame guarantees, or controlled repeated measurements; memory measurements were unavailable in that environment. Node CLI execution remains to be verified locally. The following measurements are actual results rather than estimates.
+
+Sparse activity (eight active leaves; same workload, different world sizes):
+
+| Leaves | Represented identities | Build ms | Initial plan ms | Advance ms | Audit ms | Events | Worst slice ms |
+|---:|---:|---:|---:|---:|---:|---:|---:|
+| 1,000 | 139,516,000 | 50 | 67 | 114 | 22 | 216 | 22 |
+| 10,000 | 1,403,243,000 | 437 | 646 | 104 | 204 | 216 | 18 |
+| 100,000 | 14,017,667,000 | 5,261 | 6,553 | 113 | 2,143 | 216 | 20 |
+
+Each case: 220 work units, 210 activations, 267 post-initial encounter checks, 73 lifecycle materializations, 202 leaf reindexes and eight due leaves. The largest case contains 300,037 final cohort segments and 300,012 ownership intervals. Initial matching grows with leaf count; subsequent work in this sparse fixture does not. Population counts are not independent active-agent counts.
+
+Activity density at fixed 1,000 leaves:
+
+| Active pairs | Active leaves | Events | Advance ms | Worst 32-unit slice ms | Ledger JSON chars |
+|---:|---:|---:|---:|---:|---:|
+| 4 | 8 | 216 | 114 | 22 | 207,703 |
+| 16 | 32 | 901 | 816 | 43 | 883,578 |
+| 64 | 128 | 3,660 | 8,618 | 138 | 3,617,704 |
+| 128 | 256 | 7,294 | 32,519 | 295 | 7,216,193 |
+
+The dense results are superlinear in committed events, consistent with global desired-task reconciliation on every revision. This is a suspected major bottleneck based on code and scaling, not a CPU profiler attribution. The 120-tick run (1,000 leaves, four active pairs) produced 4,971 events in 4,167 ms of advancement; its serialized ledger was 5,420,514 characters, not an in-memory byte measurement.
+
+Synchronized lifecycle deadlines (budget = 1):
+
+| Due leaves | Committed events | Work units | Advance ms |
+|---:|---:|---:|---:|
+| 1,000 | 1,000 | 1 | 39 |
+| 10,000 | 10,000 | 1 | 407 |
+
+This confirms a work-unit budget is not a frame-time bound. Next deliver direct keyed activation deltas, localized dependency/wake invalidation and resumable same-tick mandatory phases (without allowing ordinary activations to observe an incompletely settled deadline). Profile and repeat these benchmarks, including actual native Node memory results, before claiming production readiness. No terrain or host integration is changed.
+
 ## Next delivery gates
 
 | Gate | Acceptance |
@@ -451,7 +503,8 @@ This removes global lifecycle scans during ordinary time advancement and avoids 
 | H3D | Implemented: bounded individual detail materialization, authoritative exact-identity transactions, sparse committed facts, stable dense-local/global mapping and reaggregation of equivalent macro ranges |
 | H3E | Implemented: interval ownership index, regional change journal, cached encounter eligibility and maintenance deadlines |
 | H3F | Implemented: lazy leaf reserve clocks, indexed mandatory deadlines, persistent activation heap reconciliation |
-| H3G+ | Heterogeneous benchmarks, direct activation deltas, reversible geographic refinement, behavioral detail integration, container/group lifecycles, geographic adapters and host realization |
+| H3G | Implemented: heterogeneous sparse/dense/sustained benchmarks, synchronized deadline stress test, reproducibility runner |
+| H3H+ | Direct activation deltas, resumable deadline phases, reversible geographic refinement, behavioral detail integration, container/group lifecycles, geographic adapters and host realization |
 | H4 | Typed event rules and effects, force/opportunity resolution with causal evidence, resource accounting, hooks, constrained historical elaboration, independently discoverable residue |
 | H5 | Configurable Knox scenario and non-apocalyptic control; infection, mortality, reanimation, evacuation and convergence constraints |
 | H6 | Standalone inspector: regional populations, time controls, citizen/event traces and horde flows |
