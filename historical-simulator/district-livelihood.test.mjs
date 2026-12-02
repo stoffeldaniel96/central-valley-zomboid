@@ -49,9 +49,9 @@ test(()=>{
   eq(w.condition("isolation.town","secured").value,false);a(!w.events().some(e=>e.flowId==="livelihood.repair.town"));
 });
 test(()=>{
-  const {ordinary,knox}=pair(null,{playableAt:120n}),prefix=ordinary.world.events();finish(knox);const w=knox.world,s=districtSnapshot(w);same(w.events(0,prefix.length),prefix);
+  const {ordinary,knox}=pair({townStaff:50,contactCap:1,evacuationCap:1,regional:{boundaryCap:0,isolationGuardStaff:1},protection:{shelterAdmission:0}},{playableAt:120n}),prefix=ordinary.world.events();finish(knox);const w=knox.world,s=districtSnapshot(w);same(w.events(0,prefix.length),prefix);
   eq(s.total,260n);eq(Object.values(s.totals).reduce((n,v)=>n+v,0n),260n);
-  const es=w.events(),maintenance=es.filter(e=>e.reason==="Resolved assigned isolation maintenance"),replenish=es.filter(e=>e.reason==="Resolved assigned institutional replenishment");a(maintenance.length>0);a(replenish.length>0);
+  const es=w.events(),maintenance=es.filter(e=>e.reason==="Resolved assigned isolation maintenance"),replenish=es.filter(e=>e.reason==="Resolved assigned institutional replenishment");a(maintenance.length>0,"Expected assigned maintenance");a(replenish.length>0,"Expected assigned replenishment");
   for(const e of [...maintenance,...replenish]){eq(e.participants.group,GROUPS.service);a(e.participants.ranges.every(r=>member(w,GROUPS.service,r)))}
   for(const region of ["farm","town","refuge","neighbor"])eq(w.resource(region,"repair-material").amount+w.resource("isolation."+region,"maintenance").amount+w.resource("isolation."+region,"spent-maintenance").amount,98n);
 });
