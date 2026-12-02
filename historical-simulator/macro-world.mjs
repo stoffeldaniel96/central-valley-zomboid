@@ -13,9 +13,23 @@ function take(runs,count,predicate=()=>true){const selected=[],rest=[];let remai
 function structuredCopy(v){if(Array.isArray(v))return v.map(structuredCopy);if(v&&typeof v==="object")return Object.fromEntries(Object.entries(v).map(([k,x])=>[k,structuredCopy(x)]));return v}
 
 
+// Detail values are plain deterministic data, not executable providers.
+function detailData(v,depth=0){
+  if(depth>32)throw new Error("Detail nesting limit");
+  if(v===null||typeof v==="string"||typeof v==="boolean"||typeof v==="bigint"||(typeof v==="number"&&Number.isFinite(v)))return v;
+  if(Array.isArray(v))return v.map(x=>detailData(x,depth+1));
+  if(!v||typeof v!=="object"||![Object.prototype,null].includes(Object.getPrototypeOf(v)))throw new Error("Invalid detail data");
+  return Object.fromEntries(Object.entries(v).map(([k,x])=>[k,detailData(x,depth+1)]));
+}
+function detailEqual(a,b){
+  if(a===b)return true;
+  if(!a||!b||typeof a!=="object"||typeof b!=="object"||Array.isArray(a)!==Array.isArray(b))return false;
+  const keys=Object.keys(a);return keys.length===Object.keys(b).length&&keys.every(k=>Object.hasOwn(b,k)&&detailEqual(a[k],b[k]));
+}
+
 class MacroWorld {
   #id; #root; #nodes=new Map(); #events=[]; #total=0n;
-  #templates=new Map(); #groups=new Map(); #resources=new Map(); #conditions=new Map(); #revision=0; #effectRevision=0; #time=0n;
+  #templates=new Map(); #groups=new Map(); #details=new Map(); #resources=new Map(); #conditions=new Map(); #revision=0; #effectRevision=0; #time=0n;
 
   constructor({id,root="world",count,initialState="living",templates,populations}){
     this.#id=name(id,"world id"); this.#root=name(root,"root");
@@ -163,6 +177,62 @@ class MacroWorld {
     const merged=normalize([...target.runs,...p.selected]);source.runs=p.rest;target.runs=merged;
     return this.#record("transfer",reason,{from,to,template:template??null,state,count:n,ranges:p.selected.map(r=>({...r})),...(opportunity?{opportunity}: {})});
   }
+  // Exact-identity mutations are still macro transactions; no detail cache
+  // is allowed to own a second copy of lifecycle or location state.
+  #selectEntity(ordinal){
+    const id=quantity(ordinal,"entity ordinal");
+    if(id>=this.#total)throw new RangeError("Unknown entity");
+    for(const leaf of this.#leaves(this.#node(this.#root))){
+      const r=leaf.runs.find(r=>id>=r.start&&id<r.end);
+      if(!r)continue;
+      const selected={...r,start:id,end:id+1n},rest=leaf.runs.filter(x=>x!==r);
+      if(r.start<id)rest.push({...r,end:id});
+      if(id+1n<r.end)rest.push({...r,start:id+1n});
+      return {leaf,selected,rest};
+    }
+    throw new Error("Entity conservation failure");
+  }
+  transitionEntity({ordinal,expectedRevision,to,reason,causes=[]}){
+    if(expectedRevision!==this.#revision)throw new Error("Stale entity transition");
+    name(reason,"reason");name(to,"target state");
+    const {leaf,selected,rest}=this.#selectEntity(ordinal);
+    if(!this.canTransition(selected.template,selected.state,to,"external"))throw new Error("Lifecycle transition forbidden");
+    const links=this.#validateCauses(causes);
+    const runs=normalize([...rest,this.#changedState(selected,to)]);
+    const event=this.#record("transition",reason,{region:leaf.id,template:selected.template,from:selected.state,to,count:1n,via:"external",effects:[{region:leaf.id,ranges:[selected]}],causes:links});
+    leaf.runs=runs;return event;
+  }
+  transferEntity({ordinal,expectedRevision,to,reason,causes=[]}){
+    if(expectedRevision!==this.#revision)throw new Error("Stale entity transfer");
+    name(reason,"reason");const {leaf,selected,rest}=this.#selectEntity(ordinal),target=this.#node(to);
+    if(target===leaf||target.children.length)throw new Error("Invalid entity destination");
+    const links=this.#validateCauses(causes),sourceRuns=normalize(rest),targetRuns=normalize([...target.runs,selected]);
+    const event=this.#record("transfer",reason,{from:leaf.id,to,template:selected.template,state:selected.state,count:1n,ranges:[selected],causes:links});
+    leaf.runs=sourceRuns;target.runs=targetRuns;return event;
+  }
+  detail(ordinal,profile){
+    const entity=this.locate(ordinal);name(profile,"profile id");
+    const record=this.#details.get(entity.ordinal)?.get(profile);
+    return record?structuredCopy(record):{profile,version:0,fields:{},lastEvent:null};
+  }
+  // Sparse extension facts are journaled independently of active refinement.
+  // They cannot override macro identity, lifecycle, reserves or containment.
+  commitDetail({ordinal,profile,expectedRevision,expectedVersion,fields,reason,causes=[]}){
+    if(expectedRevision!==this.#revision)throw new Error("Stale detail world revision");
+    const entity=this.locate(ordinal),before=this.detail(ordinal,profile);
+    name(reason,"reason");
+    if(expectedVersion!==before.version)throw new Error("Stale detail version");
+    if(!fields||typeof fields!=="object"||Array.isArray(fields)||!Object.keys(fields).length)throw new Error("Invalid detail fields");
+    const safe=detailData(fields);
+    const next={...before.fields,...safe};
+    if(detailEqual(before.fields,next))throw new Error("Empty detail change");
+    const links=this.#validateCauses([...this.#validateCauses(causes),...(before.lastEvent===null?[]:[before.lastEvent])]);
+    const record={profile,version:before.version+1,fields:next,lastEvent:this.#events.length+1};
+    const event=this.#record("detail",reason,{region:entity.region,template:entity.template,ranges:[{start:entity.ordinal,end:entity.ordinal+1n}],profile,before:before.fields,after:next,causes:links});
+    if(!this.#details.has(entity.ordinal))this.#details.set(entity.ordinal,new Map());
+    this.#details.get(entity.ordinal).set(profile,record);return event;
+  }
+  get detailedEntityCount(){return this.#details.size}
   locate(ordinal){
     const id=quantity(ordinal,"entity ordinal");
     if(id>=this.#total)throw new RangeError("Unknown entity");
