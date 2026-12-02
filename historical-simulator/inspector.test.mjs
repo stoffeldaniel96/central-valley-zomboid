@@ -1,0 +1,58 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {readFileSync} from "node:fs";
+import {SimulatorInspector} from "./inspector.mjs";
+import {createInspectorServer} from "./inspector-server.mjs";
+import {parseGeography} from "./geography.mjs";
+import {syntheticGeography} from "./geographic-inputs.mjs";
+const make=()=>new SimulatorInspector(syntheticGeography(4,1000n),{horizon:48});
+const advance=(i,branch,ticks)=>{let n=0;while(n<ticks){const r=i.advance({branch,ticks:ticks-n,budget:2048});n+=r.completed;if(r.complete)break}};
+test("settled inspection, bounded work and deterministic bookmark continuation",()=>{
+ const i=make();const initial=i.regions({region:"world"});
+ assert.equal(initial.summary.total,4000n);
+ const pending=i.advance({budget:1});assert.equal(pending.settled,false);assert.throws(()=>i.regions(),/Unsettled/);assert.throws(()=>i.export(),/Unsettled/);
+ advance(i,"ordinary",6);i.mark("prefix");const saved=i.export();advance(i,"ordinary",8);const expected=i.export();
+ i.rewind("prefix");assert.equal(i.export(),saved);advance(i,"ordinary",8);assert.equal(i.export(),expected);
+ assert.throws(()=>i.ranges({generation:0}),/Stale/);
+});
+test("branch comparison, exact citizen trace and independent residue",()=>{
+ const i=make(),leaf=i.metadata().regions.find(r=>r.model).id;
+ advance(i,"ordinary",6);const before=i.regions({region:leaf});i.fork({region:leaf,count:"8"});
+ assert.equal(i.compare().aligned,true);assert.equal(i.compare().prefix.time,6n);assert.equal(i.regions({branch:"knox",region:leaf}).summary.total,before.summary.total);
+ advance(i,"knox",20);assert.equal(i.compare().aligned,false);advance(i,"ordinary",20);
+ const comparison=i.compare();assert.equal(comparison.aligned,true);assert.equal(comparison.knox.summary.total,4000n);assert.ok(comparison.delta.reanimated>0n);
+ let after=0,seed;do{const p=i.occurrences({branch:"knox",kind:"transition",after});seed=p.occurrences.find(e=>e.reason.includes("outbreak introduction"));after=p.next;if(p.complete)break}while(!seed);
+ assert.ok(seed);const o=i.occurrence({branch:"knox",eventId:seed.eventId}).occurrence;
+ const id=o.roles[0].ranges[0].start;let p=i.citizen({branch:"knox",id}),events=[...p.events];while(!p.complete){p=i.citizen({branch:"knox",id,after:p.next,revision:p.revision,generation:p.generation});events.push(...p.events)}
+ assert.ok(events.some(e=>e.eventId===seed.eventId));assert.ok(events.some(e=>e.kind==="transition"&&e.at>seed.at));
+ let r=i.residue({branch:"knox",region:leaf,kind:"population-record"}),found=r.residue.find(x=>x.eventId===seed.eventId);
+ while(!found&&!r.complete){r=i.residue({branch:"knox",region:leaf,kind:"population-record",after:r.next,revision:r.revision,generation:r.generation});found=r.residue.find(x=>x.eventId===seed.eventId)}
+ assert.ok(found);assert.equal(i.trace({branch:"knox",region:leaf,id:found.id}).occurrence.eventId,seed.eventId);
+ assert.throws(()=>i.residue({branch:"knox",region:leaf,after:1}),/unpinned/);
+ const checkpoint=i.export();advance(i,"ordinary",5);advance(i,"knox",5);const continued=i.export();i.restore(checkpoint);advance(i,"ordinary",5);advance(i,"knox",5);assert.equal(i.export(),continued);
+});
+test("California population controls, bounded range pages and route stock inspection",()=>{
+ const d=parseGeography(readFileSync(new URL("./california-2020.geography.json",import.meta.url),"utf8")),i=new SimulatorInspector(d,{horizon:24});
+ assert.equal(i.regions().summary.total,39538223n);const t=i.regions({region:"turlock"});assert.equal(t.summary.total,72740n);assert.equal(t.groups["geography.adults"],54702n);assert.equal(t.groups["geography.minors"],18038n);
+ const a=i.ranges({region:"turlock",limit:1});assert.equal(a.ranges.length,1);const b=i.ranges({region:"turlock",limit:1,after:a.next,revision:a.revision,generation:a.generation});assert.equal(b.ranges.length,1);assert.notEqual(a.ranges[0].start,b.ranges[0].start);
+ assert.ok(i.routes({region:"turlock"}).routes.length);assert.equal(i.capacity().audit.total,39538223n);
+ advance(i,"ordinary",6);i.fork({region:"turlock",count:8});advance(i,"knox",12);
+ const routes=i.routes({branch:"knox",region:"turlock"});assert.ok(routes.routes.every(r=>r.lanes.every(l=>l.food>=0n&&l.summary.total>=0n)));
+ assert.equal(i.regions({branch:"knox"}).summary.total,39538223n);
+});
+test("local HTTP API, authorization, static assets and checkpoint round trip",async()=>{
+ const i=make(),s=createInspectorServer(i);await new Promise(resolve=>s.listen(0,"127.0.0.1",resolve));const url="http://127.0.0.1:"+s.address().port;
+ try{
+  const request=(path,opts)=>fetch(url+path,opts);
+  assert.equal((await request("/")).status,200);assert.match(await (await request("/app.js")).text(),/renderView/);assert.equal((await request("/style.css")).status,200);assert.equal((await request("/missing")).status,404);
+  assert.equal((await request("/api/status",{headers:{origin:"https://example.org"}})).status,403);
+  const {token}=await (await request("/api/session")).json();const post=(path,body,auth=token)=>request("/api/"+path,{method:"POST",headers:{"Content-Type":"application/json","X-Inspector-Token":auth},body:JSON.stringify(body)});
+  assert.equal((await post("advance",{ticks:1},"bad")).status,403);
+  assert.equal((await post("advance",{ticks:6})).status,200);
+  const region=await (await request("/api/region?region=world")).json();assert.equal(region.summary.total,"4000");
+  const encoded=await (await request("/api/checkpoint")).json();assert.equal(typeof encoded,"string");
+  assert.equal((await post("advance",{ticks:1})).status,200);assert.equal((await post("restore",{encoded})).status,200);
+  assert.equal(await (await request("/api/checkpoint")).json(),encoded);
+  assert.equal((await post("restore",{encoded:"invalid"})).status,400);
+ }finally{await new Promise((resolve,reject)=>s.close(e=>e?reject(e):resolve()))}
+});
