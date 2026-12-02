@@ -36,6 +36,7 @@ test("configured competition changes the allocation of actual overlapping recrea
  function laneRanges(i,d,purpose){const out=[];for(const p of d.places.filter(p=>p.purpose===purpose)){let after=0;while(true){const r=i.ranges({region:p.lane,after,limit:100});out.push(...r.ranges);if(r.complete)break;after=r.next}}return out}
  const la=laneRanges(lo,l,"retail"),hr=laneRanges(hi,h,"recreation"),ha=laneRanges(hi,h,"retail");
  assert.ok(overlapCount(la,hr)>0n);assert.equal(overlapCount(ha,hr),0n);
+ console.log("H6H-D overlapping window "+JSON.stringify({lowRecreation:recreation(l),highRecreation:recreation(h),lowAcquisition:acquisition(l),highAcquisition:acquisition(h),switchedToRecreation:overlapCount(la,hr)},(_,v)=>typeof v==="bigint"?String(v):v));
  const cp=lo.export();advance(lo,23);const end=lo.export();lo.restore(cp);advance(lo,23);assert.equal(lo.export(),end);
- for(const i of [lo,hi]){advance(i,23);const a=i.activity({window:24});assert.equal(a.present+a.transit,39538223n);assert.ok(a.summary.acquisitionDelivered>0n)}
+ for(const i of [lo,hi]){advance(i,23);const a=i.activity({window:24});assert.equal(a.present+a.transit,39538223n);assert.ok(a.summary.acquisitionDelivered>0n);assert.ok(a.summary.contestedBatches>0&&a.summary.coordinatedParticipants>0n);const feed=i.feed({region:city,category:"competition",limit:25});assert.ok(feed.rows.length>0&&feed.rows.every(r=>r.competition));}
 });

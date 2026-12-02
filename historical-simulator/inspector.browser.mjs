@@ -5,6 +5,7 @@ import {parseGeography} from "./geography.mjs";
 import {refineLocalCity} from "./local-pilot.mjs";
 import {refineWeeklyCity} from "./weekly-pilot.mjs";
 import {refineCommerceCity} from "./commerce-pilot.mjs";
+import {refineCompetitionCity} from "./competition-pilot.mjs";
 import {SimulatorInspector} from "./inspector.mjs";
 import {createInspectorServer} from "./inspector-server.mjs";
 const {chromium}=await import(pathToFileURL(process.env.INSPECTOR_PLAYWRIGHT).href);
@@ -91,4 +92,18 @@ try{
   await page.locator(".feed-entry button").first().click();await page.locator("#detail h2").waitFor();await idle();
   assert.deepEqual(errors,[]);await page.close();console.log("H6H-B commerce browser acceptance passed: stock, supply controls, historical feed and occurrence detail");
  }finally{await new Promise(resolve=>groceryServer.close(resolve))}
+ const competition=new SimulatorInspector(refineCompetitionCity(data),{horizon:24}),competitionServer=createInspectorServer(competition);
+ await new Promise(resolve=>competitionServer.listen(0,"127.0.0.1",resolve));
+ try{
+  const page=await browser.newPage({viewport:{width:1440,height:1000}});page.on("pageerror",e=>errors.push(e.message));
+  const idle=()=>page.waitForFunction(()=>document.body.dataset.busy==="false");
+  await page.goto("http://127.0.0.1:"+competitionServer.address().port);await page.getByRole("heading",{name:"Competing local opportunities"}).waitFor();await idle();
+  await page.locator("#budget").fill("100000");await page.locator("#ticks").fill("18");await page.locator("#step").click();await page.waitForFunction(()=>document.querySelector("#status").textContent.includes("tick 18 /"));await idle();
+  await page.getByRole("button",{name:"Inspect competing intentions"}).click();await page.getByRole("heading",{name:"Historical activity feed"}).waitFor();await idle();
+  assert.equal(await page.getByRole("combobox",{name:"Activity feed category"}).inputValue(),"competition");
+  assert.ok(await page.locator(".feed-entry").count()>0);
+  await page.locator(".feed-entry button").first().click();await page.locator("#detail h2").waitFor();await idle();
+  assert.match(await page.locator("#detail pre").innerText(),/rankedScore/);
+  assert.deepEqual(errors,[]);await page.close();console.log("H6H-D competing opportunity browser acceptance passed: configured policy, feed and committed evidence");
+ }finally{await new Promise(resolve=>competitionServer.close(resolve))}
 }finally{await browser.close();await new Promise(resolve=>server.close(resolve))}

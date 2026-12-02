@@ -66,6 +66,8 @@ jobs:
         run: node historical-simulator/weekly-pilot.bench.mjs
       - name: Ordinary grocery economy and supply interruption counterfactual
         run: node historical-simulator/commerce.bench.mjs
+      - name: Competing opportunity multi-day policy comparison
+        run: node historical-simulator/competition.bench.mjs
   inspector-browser:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
