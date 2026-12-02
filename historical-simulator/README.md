@@ -577,6 +577,16 @@ A `batch-plan` historical hook can record the validated plan at an authored site
 
 Seven new batch tests cover actual interaction/creation and resource accounting, independent discovery, exact batch coverage and identity conservation, invalid role/stock quotas, opt-in enforcement, 10^24 batches without dense allocation, and checkpoint/fork determinism. H4B native verification passed 21/21 suites (run 46812284773).
 
+## H4D — Authoritative residue lifecycle
+
+History and present discoverability are distinct. Scenario-bound authored recording sites can now contain records with mutable availability; logical traces remain nonphysical and cannot be moved or destroyed. The world binds the normalized provider history contract, and `commitResidueChange` validates the record's exact source event/hook/fact/site before admitting a transaction. A residue cannot exist just because a caller supplies an ID. The macro ledger commits typed `residue-change` events with prior/result availability, source and previous-change causal links, and affected regions. Population ownership and stock balances are unchanged. Untouched records have implicit initial availability; only changed records need authoritative overrides. Overrides are rebuilt and validated from the ledger on checkpoint load. Older checkpoints without residue changes may bind their existing scenario contract on restore.
+
+Supported actions: explicit movement between compatible portable sites, damage (integer integrity 0–100; zero is terminal destruction), destruction, loss (unknown location, retaining last known site), and recovery at a compatible site. Sites are immovable by default; both sites must explicitly permit portable records for relocation, and media must match. There is no autonomous decay or invented physical scene. Actions are trusted domain/host evidence ingress, not proof of a particular physical mechanism or a general inventory engine.
+
+`HistoricalArchive.discover` and `trace` still expose immutable historical provenance. `available({site|region,kind,after,limit,expectedRevision})` independently discovers present available records, with current location and integrity; subsequent pages must use the returned revision, rejecting stale snapshots. `residueState` reads authoritative availability; `changeResidue` is a settled-boundary convenience for the same macro transaction. Scheduler providers can commit changes directly during simulation. Loss/destruction removes current availability without erasing the source occurrence. Changes are branch-local and causal history persists. Current-site indexes are derived from the ledger; no second authoritative history database. Recording-site physical destruction, object realization, permissions, environmental damage models and inventory coupling remain future work.
+
+Eight new lifecycle tests cover movement and provenance, damage/loss/recovery/terminal destruction, atomic rejection, fake IDs, logical record rejection, revision-pinned paging, checkpoint tampering, legacy restore, branches and settled boundaries.
+
 ## Next delivery gates
 
 | Gate | Acceptance |

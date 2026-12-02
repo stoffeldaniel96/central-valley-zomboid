@@ -1,4 +1,6 @@
 import { DeadlineIndex } from "./deadlines.mjs";
+import { historicalContract } from "./history-model.mjs";
+import { recordEventId, initialResidueState, prepareResidueChange } from "./residue-lifecycle.mjs";
 import { OwnershipIndex, findOwnedRun } from "./ownership.mjs";
 import { lifecycleSchema, lifecycleAllows, lifecycleReserves, lifecycleEqual, lifecycleDrain, lifecycleDeadline, lifecycleExhausted, lifecycleMeasurements } from "./lifecycle.mjs";
 
@@ -31,7 +33,7 @@ function detailEqual(a,b){
 
 class MacroWorld {
   #id; #root; #nodes=new Map(); #owners=new OwnershipIndex(); #deadlines=new DeadlineIndex(); #lifecycleStats={leafReindexes:0,leafMaterializations:0,deadlineLeaves:0}; #changes=[]; #events=[]; #total=0n;
-  #templates=new Map(); #groups=new Map(); #details=new Map(); #detailProfiles=new Map(); #resources=new Map(); #conditions=new Map(); #revision=0; #effectRevision=0; #time=0n;
+  #templates=new Map(); #groups=new Map(); #details=new Map(); #detailProfiles=new Map(); #resources=new Map(); #conditions=new Map(); #revision=0; #effectRevision=0; #time=0n; #historyContract=null; #residueStates=new Map();
 
   constructor({id,root="world",count,initialState="living",templates,populations}){
     this.#id=name(id,"world id"); this.#root=name(root,"root");
@@ -73,7 +75,7 @@ class MacroWorld {
       templates:this.templates(),nodes:[...this.#nodes.values()],events:this.#events,changes:this.#changes,
       resources:[...this.#resources].flatMap(([region,stocks])=>[...stocks].map(([id,s])=>({region,id,...s}))),
       conditions:[...this.#conditions].map(([key,s])=>({key,...s})),groups:[...this.#groups.values()],
-      profiles:[...this.#detailProfiles],details:[...this.#details].map(([id,profiles])=>[id,[...profiles]])});
+      profiles:[...this.#detailProfiles],details:[...this.#details].map(([id,profiles])=>[id,[...profiles]]),...(this.#historyContract?{historyContract:this.#historyContract}:{})});
   }
   static fromCheckpoint(snapshot){
     const s=structuredCopy(snapshot);
@@ -125,11 +127,23 @@ class MacroWorld {
     ownership.sort((a,b)=>a.start<b.start?-1:a.start>b.start?1:0);
     let end=0n;for(const r of ownership){if(r.start!==end)throw Error("Checkpoint ownership gap or overlap");w.#owners.assign(r.start,r.end,r.region);end=r.end}
     if(end!==total)throw Error("Checkpoint population mismatch");
+    if(s.historyContract!==undefined)w.bindHistoryContract(s.historyContract);
     let last=0n;
     for(let i=0;i<s.events.length;i++){
       const e=s.events[i];if(e.id!==i+1||bigint(e.at,"event time")<last||e.at>time)throw Error("Invalid checkpoint ledger order");
       name(e.kind,"event kind");name(e.reason,"reason");last=e.at;
       for(const refs of [e.causes,e.opportunity?.causes])if(refs!==undefined&&(!Array.isArray(refs)||refs.some(id=>!Number.isSafeInteger(id)||id<1||id>=e.id)))throw Error("Invalid checkpoint causal reference");
+    }
+    // Replay only changed residue states from their authoritative events.
+    // Validate provenance, legal lifecycle, before/after values and causes.
+    for(const e of s.events)if(e.kind==="residue-change"){
+      const source=recordEventId(e.recordId);
+      if(source>=e.id)throw Error("Invalid residue source order");
+      const before=w.#residueStates.get(e.recordId)??initialResidueState({id:e.recordId,contract:w.#historyContract,event:s.events[source-1]});
+      const expected=prepareResidueChange({contract:w.#historyContract,id:e.recordId,before,action:e.action,toSite:e.toSite,amount:e.amount,eventId:e.id});
+      const actual=Object.fromEntries(Object.entries(e).filter(([k])=>!["id","at","kind","reason","causes"].includes(k)));
+      if(!detailEqual(expected,actual)||!e.causes?.includes(source)||!e.causes?.includes(before.lastEvent))throw Error("Residue ledger mismatch");
+      w.#residueStates.set(e.recordId,expected.after);
     }
     const checkEvent=id=>{if(id!==null&&(!Number.isSafeInteger(id)||id<1||id>s.events.length))throw Error("Invalid checkpoint event reference")};
     for(const e of s.changes){if(!Array.isArray(e.regions)||typeof e.topology!=="boolean"||typeof e.global!=="boolean"||e.regions.some(id=>!w.#nodes.has(id)))throw Error("Invalid change journal")}
@@ -285,6 +299,7 @@ class MacroWorld {
     const regions=[];
     if(typeof event.region==="string")regions.push(event.region);
     if(kind==="transfer")regions.push(event.from,event.to);
+    if(kind==="residue-change")for(const region of [event.fromRegion,event.toRegion])if(region!==null)regions.push(region);
     for(const p of event.effects??[])if(typeof p.region==="string")regions.push(p.region);
     for(const s of [...(event.resources??[]),...(event.opportunity?.resources??[])])regions.push(s.region);
     this.#note(regions,{global:!regions.length});
@@ -494,6 +509,32 @@ class MacroWorld {
   #validateCauses(causes){
     if(!Array.isArray(causes)||causes.some(c=>!Number.isSafeInteger(c)||c<1||c>this.#events.length))throw new Error("Unknown causal event");
     return [...new Set(causes)].sort((a,b)=>a-b);
+  }
+  // Immutable scenario binding. H4A-C checkpoints may acquire the binding
+  // on scenario restore; it is configuration, not a simulated occurrence.
+  bindHistoryContract(contract){
+    const normalized=historicalContract(contract);
+    for(const site of normalized.sites)this.#node(site.region);
+    if(this.#historyContract){
+      if(!detailEqual(this.#historyContract,normalized))throw Error("Historical world contract mismatch");
+      return;
+    }
+    if(normalized.hooks.length||normalized.sites.length||normalized.elaborations.length)this.#historyContract=structuredCopy(normalized);
+  }
+  historyContract(){return structuredCopy(this.#historyContract)}
+  residueState(id){
+    const source=recordEventId(id);
+    if(source>this.#events.length)throw Error("Unknown residue source event");
+    return structuredCopy(this.#residueStates.get(id)??initialResidueState({id,contract:this.#historyContract,event:this.#events[source-1]}));
+  }
+  commitResidueChange({id,expectedRevision,action,toSite,amount,reason,causes=[]}){
+    if(expectedRevision!==this.#revision)throw Error("Stale residue change");
+    name(reason,"reason");const before=this.residueState(id);
+    const details=prepareResidueChange({contract:this.#historyContract,id,before,action,toSite,amount,eventId:this.#events.length+1});
+    const links=this.#validateCauses([...this.#validateCauses(causes),details.sourceEvent,before.lastEvent]);
+    const event=this.#record("residue-change",reason,{...details,causes:links});
+    this.#residueStates.set(id,details.after);
+    return event;
   }
   setCondition({region,id,value,reason,causes=[]}){
     name(reason,"reason");const before=this.condition(region,id);
