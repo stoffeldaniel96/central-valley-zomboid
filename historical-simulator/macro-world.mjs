@@ -29,7 +29,7 @@ function detailEqual(a,b){
 
 class MacroWorld {
   #id; #root; #nodes=new Map(); #events=[]; #total=0n;
-  #templates=new Map(); #groups=new Map(); #details=new Map(); #resources=new Map(); #conditions=new Map(); #revision=0; #effectRevision=0; #time=0n;
+  #templates=new Map(); #groups=new Map(); #details=new Map(); #detailProfiles=new Map(); #resources=new Map(); #conditions=new Map(); #revision=0; #effectRevision=0; #time=0n;
 
   constructor({id,root="world",count,initialState="living",templates,populations}){
     this.#id=name(id,"world id"); this.#root=name(root,"root");
@@ -210,8 +210,15 @@ class MacroWorld {
     const event=this.#record("transfer",reason,{from:leaf.id,to,template:selected.template,state:selected.state,count:1n,ranges:[selected],causes:links});
     leaf.runs=sourceRuns;target.runs=targetRuns;return event;
   }
+  bindDetailProfile(template,profile){
+    if(!this.#templates.has(template))throw new Error("Unknown detail template");name(profile,"profile id");
+    const existing=this.#detailProfiles.get(template);
+    if(existing!==undefined&&existing!==profile)throw new Error("Detail profile already bound; migration required");
+    this.#detailProfiles.set(template,profile);return profile;
+  }
   detail(ordinal,profile){
     const entity=this.locate(ordinal);name(profile,"profile id");
+    if(this.#detailProfiles.get(entity.template)!==profile)throw new Error("Unbound detail profile");
     const record=this.#details.get(entity.ordinal)?.get(profile);
     return record?structuredCopy(record):{profile,version:0,fields:{},lastEvent:null};
   }
