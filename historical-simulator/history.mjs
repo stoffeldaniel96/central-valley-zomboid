@@ -86,6 +86,7 @@ class HistoricalArchive{
     const bound=this.#world.historyContract();
     if(!bound||encodeCheckpoint(bound)!==encodeCheckpoint(this.#contract))throw Error("Archive does not match authoritative residue contract");
     this.#contractVerified=true;
+  }
   #scope(value){return clone({world:this.#world.id,branch:this.#branch,...value})}
   #project(event){
     const o=projectOccurrence(event),rule=o.kind==="interaction"?this.#elaborations.get(o.mechanism.id):null;
