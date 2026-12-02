@@ -4,11 +4,12 @@ import {randomBytes,timingSafeEqual} from "node:crypto";
 import {pathToFileURL} from "node:url";
 import {parseGeography} from "./geography.mjs";
 import {syntheticGeography} from "./geographic-inputs.mjs";
+import {refineLocalCity} from "./local-pilot.mjs";
 import {SimulatorInspector} from "./inspector.mjs";
 const stringify=v=>JSON.stringify(v,(_,x)=>typeof x==="bigint"?String(x):x);
 const directory=new URL("./inspector-ui/",import.meta.url);
 const assets=new Map([["/",["index.html","text/html; charset=utf-8"]],["/app.js",["app.js","text/javascript; charset=utf-8"]],["/style.css",["style.css","text/css; charset=utf-8"]],["/map.js",["map.js","text/javascript; charset=utf-8"]],["/california-map.json",["california-map.json","application/json; charset=utf-8"]]]);
-const queries=new Map([["metadata","metadata"],["activity","activity"],["status","status"],["region","regions"],["capacity","capacity"],["routes","routes"],["ranges","ranges"],["occurrences","occurrences"],["occurrence","occurrence"],["citizen","citizen"],["residue","residue"],["trace","trace"],["compare","compare"],["checkpoint","export"]]);
+const queries=new Map([["metadata","metadata"],["activity","activity"],["local","local"],["status","status"],["region","regions"],["capacity","capacity"],["routes","routes"],["ranges","ranges"],["occurrences","occurrences"],["occurrence","occurrence"],["citizen","citizen"],["residue","residue"],["trace","trace"],["compare","compare"],["checkpoint","export"]]);
 const commands=new Map([["advance","advance"],["reset","reset"],["extend","extend"],["fork","fork"],["mark","mark"],["rewind","rewind"],["restore","restore"]]);
 function createInspectorServer(inspector){
  const token=randomBytes(24).toString("hex");
@@ -40,9 +41,10 @@ function createInspectorServer(inspector){
 }
 function launch(args=process.argv.slice(2)){
  const flags=Object.fromEntries(args.map(a=>{const m=/^--([^=]+)=(.*)$/.exec(a);if(!m)throw Error("Use --key=value");return [m[1],m[2]]}));
- if(Object.keys(flags).some(k=>!["port","horizon","input","ring","population"].includes(k))||flags.input&&flags.ring)throw Error("Unknown or conflicting flags");
+ if(Object.keys(flags).some(k=>!["port","horizon","input","ring","population","coarse"].includes(k))||flags.input&&flags.ring)throw Error("Unknown or conflicting flags");
  const port=Number(flags.port??8787);if(!Number.isInteger(port)||port<0||port>65535)throw Error("Invalid port");
- const data=flags.ring?syntheticGeography(Number(flags.ring),BigInt(flags.population??1000)):parseGeography(readFileSync(flags.input??new URL("./california-2020.geography.json",import.meta.url),"utf8"));
+ let data=flags.ring?syntheticGeography(Number(flags.ring),BigInt(flags.population??1000)):parseGeography(readFileSync(flags.input??new URL("./california-2020.geography.json",import.meta.url),"utf8"));
+ if(!flags.input&&!flags.ring&&flags.coarse!=="true")data=refineLocalCity(data);
  const inspector=new SimulatorInspector(data,{horizon:Number(flags.horizon??120)}),server=createInspectorServer(inspector);
  server.listen(port,"127.0.0.1",()=>console.log("Historical simulator inspector: http://127.0.0.1:"+server.address().port));return server;
 }

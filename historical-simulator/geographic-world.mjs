@@ -148,8 +148,9 @@ function bind(d,{world:w,resume}){
  scheduler.register({id:"geo.road",execute:({activation})=>{const {route,open}=activation.payload??{},r=edges.get(route);if(!r||typeof open!=="boolean")throw Error("Invalid geographic route signal");set(r.from,road(r),open,"Explicit geographic route availability",{route,source:"scenario-signal"})}});
  scheduler.register({id:"geo.introduce",execute:({activation})=>{
   const {region,count}=activation.payload??{},n=BigInt(count);
-  if(!regions.get(region)?.model||n<=0n||n>(counts(w,region).susceptible??0n)||condition(w,"world","outbreak").value)throw Error("Invalid geographic outbreak introduction");
-  const ranges=select([...w.ranges(region,"susceptible","human")],n,"introduction:"+region+":"+w.time);
+  if((!regions.get(region)?.model&&!(d.localActivity??[]).some(c=>c.city===region))||n<=0n||n>(counts(w,region).susceptible??0n)||condition(w,"world","outbreak").value)throw Error("Invalid geographic outbreak introduction");
+  const eligible=[...w.ranges(region,"susceptible","human")],seed="introduction:"+region+":"+w.time;
+  const ranges=regions.get(region).model?select(eligible,n,seed):stratifiedRanges(eligible,n,{seed});
   const e=w.transitionRanges({expectedRevision:w.revision,template:"human",from:"susceptible",to:"incubating",ranges,reason:"Explicit fictional geographic outbreak introduction",evidence:{region,source:"scenario-signal"}});
   set("world","outbreak",true,"Outbreak introduced",{region,source:"scenario-signal"},[e.id]);
  }});

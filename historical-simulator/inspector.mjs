@@ -6,6 +6,7 @@ import {encodeCheckpoint,decodeCheckpoint} from "./checkpoint.mjs";
 import {regionalCapacityAudit} from "./capacity-audit.mjs";
 import {projectOccurrence} from "./history-model.mjs";
 import {ActivityIndex} from "./inspector-activity.mjs";
+import {localGroups,homeGroup,roleGroup} from "./local-activity.mjs";
 
 const LIVING=["susceptible","resistant","incubating","ill"];
 const size=rs=>rs.reduce((n,r)=>n+r.end-r.start,0n);
@@ -30,8 +31,8 @@ class SimulatorInspector{
  #token(r){return {generation:this.#generation,branch:r.branch,time:r.world.time,revision:r.world.revision}}
  #pin(r,q){if(q.generation!==undefined&&integer(q.generation,"generation")!==this.#generation||q.revision!==undefined&&integer(q.revision,"revision")!==r.world.revision)throw Error("Stale inspector observation; reload the page")}
  #page(q){return {after:integer(q.after??0,"cursor"),limit:integer(q.limit??30,"limit",1,100)}}
- #groups(){return ["geography.food-workers","geography.service-workers",...(this.#audit.demographicPopulation?["geography.adults","geography.minors"]:[])]}
- metadata(){return {dataset:this.#data.id,referenceDate:this.#data.referenceDate,audit:this.#audit,regions:structuredClone(this.#data.regions),connections:structuredClone(this.#data.connections),sources:structuredClone(this.#data.sources),policy:structuredClone(this.#data.policy),horizon:this.#horizon,generation:this.#generation}}
+ #groups(){return ["geography.food-workers","geography.service-workers",...(this.#audit.demographicPopulation?["geography.adults","geography.minors"]:[]),...(this.#data.localActivity??[]).flatMap(localGroups)]}
+ metadata(){return {dataset:this.#data.id,referenceDate:this.#data.referenceDate,audit:this.#audit,regions:structuredClone(this.#data.regions),connections:structuredClone(this.#data.connections),sources:structuredClone(this.#data.sources),policy:structuredClone(this.#data.policy),localActivity:structuredClone(this.#data.localActivity??[]),horizon:this.#horizon,generation:this.#generation}}
  status(){
   const branches=[...this.#runs].map(([branch,r])=>{const ready=settled(r),m=this.#metrics.get(branch);return {...r.status(),settled:ready,revision:r.world.revision,events:r.world.eventCount,metrics:{...m,unitsPerSecond:m.elapsedMs?m.units*1000/m.elapsedMs:0},...(ready?{summary:r.world.summary("world"),archive:r.history.stats(),lifecycle:r.world.lifecycleStats()}:{}),nextActivation:r.scheduler.next()}});
   return {generation:this.#generation,horizon:this.#horizon,branches,marks:[...this.#marks].map(([name,m])=>({name,branches:m.branches})),memory:{rssMiB:process.memoryUsage().rss/1048576,heapMiB:process.memoryUsage().heapUsed/1048576,peakRssMiB:process.resourceUsage().maxRSS/1024}};
@@ -52,6 +53,14 @@ class SimulatorInspector{
   let index=this.#activity.get(branch);if(!index){index=new ActivityIndex(this.#data);this.#activity.set(branch,index)}
   return {...this.#token(r),...index.observe(r.world,n)};
  }
+ local({branch="ordinary",city,window=24,...q}={}){
+  const r=this.#read(branch);this.#pin(r,q);const w=r.world,c=(this.#data.localActivity??[]).find(c=>c.city===city);if(!c)throw Error("Unknown detailed city");
+  const a=this.activity({branch,window,...q}),rows=new Map(a.rows.map(x=>[x.id,x])),assigned=id=>size(w.groupMembers(id));
+  const at=(group,region)=>size(w.groupRanges(group,{region}));
+  const homes=c.homes.map(id=>({...rows.get(id),assigned:assigned(homeGroup(c,id)),atHome:at(homeGroup(c,id),id)}));
+  const places=c.places.map(p=>({...p,...rows.get(p.id),lane:p.lane,staffAssigned:assigned(roleGroup(c,p.purpose,"staff")),staffPresent:at(roleGroup(c,p.purpose,"staff"),p.id),visitorAssigned:p.visitorStart===null?0n:assigned(roleGroup(c,p.purpose,"visitor")),visitorPresent:p.visitorStart===null?0n:at(roleGroup(c,p.purpose,"visitor"),p.id),capacity:this.#regions.get(p.id).model.livingCapacity,alert:w.condition(p.id,"alert").value,lanePresent:rows.get(p.lane).present,laneActivity:rows.get(p.lane).activity}));
+  return {...this.#token(r),city,day:Number(w.time/BigInt(c.dayTicks))+1,phase:Number(w.time%BigInt(c.dayTicks)),dayTicks:c.dayTicks,source:c.source,citySummary:w.summary(city),homes,places,lanes:c.places.map(p=>rows.get(p.lane)),window:a.window,from:a.from,through:a.through};
+ }
  advance({branch="ordinary",ticks=1,budget=2048}={}){
   const r=this.#run(branch),n=integer(ticks,"ticks",1,100),cap=integer(budget,"budget",1,100000),m=this.#metrics.get(branch);
   let remaining=cap,completed=0;const begin=performance.now();
@@ -60,7 +69,7 @@ class SimulatorInspector{
  }
  fork({region,count=8}={}){
   if(this.#runs.has("knox"))throw Error("Knox branch already exists");const r=this.#read("ordinary"),at=Number(r.world.time),n=ordinal(count);
-  if(at>=this.#horizon||!this.#regions.get(region)?.model||!n||n>(r.world.summary(region).counts.susceptible??0n))throw Error("Invalid outbreak seed or horizon");
+  if(at>=this.#horizon||(!this.#regions.get(region)?.model&&!(this.#data.localActivity??[]).some(c=>c.city===region))||!n||n>(r.world.summary(region).counts.susceptible??0n))throw Error("Invalid outbreak seed or horizon");
   const child=r.fork({branch:"knox",stages:plan(at,this.#horizon),signals:[{rule:"geo.introduce",key:"outbreak",at:BigInt(at+1),priority:-2000,payload:{region,count:n}}]});
   this.#runs.set("knox",child);this.#metrics.set("knox",perf());this.#generation++;return {branch:"knox",parent:child.status().parent};
  }
@@ -101,8 +110,9 @@ class SimulatorInspector{
   for(let end=r.world.eventCount;end>floor&&!recent;){const start=Math.max(floor,end-128),batch=r.world.events(start,end-start);end=start;
    for(let i=batch.length-1;i>=0;i--){const o=projectOccurrence(batch[i]),roles=o.roles.filter(role=>role.ranges.some(x=>contains(x,n)));if(roles.length){recent={...brief(o),roles:roles.map(x=>({key:x.key,region:x.region}))};break}}
   }
+  const local=(this.#data.localActivity??[]).map(c=>({city:c.city,home:c.homes.find(h=>groups.includes(homeGroup(c,h)))??null,assignments:c.places.flatMap(p=>["staff","visitor"].filter(role=>groups.includes(roleGroup(c,p.purpose,role))).map(role=>({place:p.id,purpose:p.purpose,role}))),place:c.places.find(p=>p.id===entity.region||p.lane===entity.region)??null})).find(x=>x.home||x.assignments.length||x.place)??null;
   const transit=this.#data.connections.find(x=>["travel.people."+x.id,"travel.horde."+x.id].includes(entity.region));
-  return {...this.#token(r),entity,groups,events,next,complete:next===r.world.eventCount,recent,recentSearchComplete:!!recent||floor===0,transit:transit?{id:transit.id,from:transit.from,to:transit.to}:null};
+  return {...this.#token(r),entity,groups,local,events,next,complete:next===r.world.eventCount,recent,recentSearchComplete:!!recent||floor===0,transit:transit?{id:transit.id,from:transit.from,to:transit.to}:null};
  }
  residue({branch="ordinary",region,site,kind,mode="available",...q}={}){
   const r=this.#read(branch);this.#pin(r,q);const {after,limit}=this.#page(q);if(!["available","historical"].includes(mode)||after>0&&q.revision===undefined)throw Error("Invalid or unpinned residue page");
