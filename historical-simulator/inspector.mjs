@@ -1,0 +1,105 @@
+import {performance} from "node:perf_hooks";
+import {geographyV1,geographyAudit} from "./geography.mjs";
+import {makeGeographicRegistry,startGeographic} from "./geographic-world.mjs";
+import {HistoricalRun} from "./scenario.mjs";
+import {encodeCheckpoint,decodeCheckpoint} from "./checkpoint.mjs";
+import {regionalCapacityAudit} from "./capacity-audit.mjs";
+import {projectOccurrence} from "./history-model.mjs";
+
+const LIVING=["susceptible","resistant","incubating","ill"];
+const size=rs=>rs.reduce((n,r)=>n+r.end-r.start,0n);
+const sum=(counts,states)=>states.reduce((n,s)=>n+(counts[s]??0n),0n);
+const integer=(v,k,min=0,max=Number.MAX_SAFE_INTEGER)=>{if(typeof v==="string"&&/^\d+$/.test(v))v=Number(v);if(!Number.isSafeInteger(v)||v<min||v>max)throw Error("Invalid "+k);return v};
+const ordinal=v=>{if(typeof v==="bigint"&&v>=0n)return v;if(typeof v==="string"&&/^(0|[1-9]\d*)$/.test(v))return BigInt(v);if(Number.isSafeInteger(v)&&v>=0)return BigInt(v);throw Error("Invalid ordinal")};
+const plan=(from,horizon)=>Array.from({length:horizon-from},(_,i)=>({id:"tick-"+(from+i+1),at:BigInt(from+i+1),playable:from+i+1===horizon}));
+const perf=()=>({calls:0,units:0,activations:0,commits:0,clockJumps:0,exhaustions:0,elapsedMs:0});
+const settled=r=>{const n=r.scheduler.next();return !n||n.at>r.world.time};
+const brief=e=>({eventId:e.eventId,at:e.at,kind:e.kind,reason:e.reason,mechanism:e.mechanism,anchors:e.anchors,causes:e.causes});
+const kinds=new Set(["transition","transfer","activity","interaction","resource-flow","condition","detail","residue-change","group-change"]);
+const contains=(r,id)=>r.start<=id&&id<r.end;
+class SimulatorInspector{
+ #data;#registry;#audit;#regions;#runs=new Map();#metrics=new Map();#marks=new Map();#horizon;#generation=0;#capacity;
+ constructor(raw,{horizon=120}={}){
+  this.#data=geographyV1(raw);this.#audit=geographyAudit(this.#data);this.#registry=makeGeographicRegistry(this.#data);this.#regions=new Map(this.#data.regions.map(r=>[r.id,r]));this.#horizon=integer(horizon,"horizon",1,10000);
+  this.#capacity=this.#data.regions.filter(r=>r.model).map(r=>({region:r.id,capacity:r.model.livingCapacity}));
+  this.#runs.set("ordinary",startGeographic(this.#data,{registry:this.#registry,stages:plan(0,this.#horizon)}));this.#metrics.set("ordinary",perf());
+ }
+ #run(branch){const r=this.#runs.get(branch);if(!r)throw Error("Unknown branch");return r}
+ #read(branch){const r=this.#run(branch);if(!settled(r))throw Error("Unsettled boundary; advance to finish current tick before inspection");return r}
+ #token(r){return {generation:this.#generation,branch:r.branch,time:r.world.time,revision:r.world.revision}}
+ #pin(r,q){if(q.generation!==undefined&&integer(q.generation,"generation")!==this.#generation||q.revision!==undefined&&integer(q.revision,"revision")!==r.world.revision)throw Error("Stale inspector observation; reload the page")}
+ #page(q){return {after:integer(q.after??0,"cursor"),limit:integer(q.limit??30,"limit",1,100)}}
+ #groups(){return ["geography.food-workers","geography.service-workers",...(this.#audit.demographicPopulation?["geography.adults","geography.minors"]:[])]}
+ metadata(){return {dataset:this.#data.id,referenceDate:this.#data.referenceDate,audit:this.#audit,regions:structuredClone(this.#data.regions),connections:structuredClone(this.#data.connections),sources:structuredClone(this.#data.sources),policy:structuredClone(this.#data.policy),horizon:this.#horizon,generation:this.#generation}}
+ status(){
+  const branches=[...this.#runs].map(([branch,r])=>{const ready=settled(r),m=this.#metrics.get(branch);return {...r.status(),settled:ready,revision:r.world.revision,events:r.world.eventCount,metrics:{...m,unitsPerSecond:m.elapsedMs?m.units*1000/m.elapsedMs:0},...(ready?{summary:r.world.summary("world"),archive:r.history.stats(),lifecycle:r.world.lifecycleStats()}:{}),nextActivation:r.scheduler.next()}});
+  return {generation:this.#generation,horizon:this.#horizon,branches,marks:[...this.#marks].map(([name,m])=>({name,branches:m.branches})),memory:{rssMiB:process.memoryUsage().rss/1048576,heapMiB:process.memoryUsage().heapUsed/1048576,peakRssMiB:process.resourceUsage().maxRSS/1024}};
+ }
+ advance({branch="ordinary",ticks=1,budget=2048}={}){
+  const r=this.#run(branch),n=integer(ticks,"ticks",1,100),cap=integer(budget,"budget",1,100000),m=this.#metrics.get(branch);
+  let remaining=cap,completed=0;const begin=performance.now();
+  while(completed<n&&remaining>0&&!r.status().complete){const result=r.advance({budget:remaining}),w=result.work;remaining-=w.units;for(const k of ["units","activations","commits","clockJumps","exhaustions"])m[k]+=w[k];if(w.complete)completed++;else break}
+  m.calls++;m.elapsedMs+=performance.now()-begin;return {branch,completed,used:cap-remaining,settled:settled(r),time:r.world.time,complete:r.status().complete};
+ }
+ fork({region,count=8}={}){
+  if(this.#runs.has("knox"))throw Error("Knox branch already exists");const r=this.#read("ordinary"),at=Number(r.world.time),n=ordinal(count);
+  if(at>=this.#horizon||!this.#regions.get(region)?.model||!n||n>(r.world.summary(region).counts.susceptible??0n))throw Error("Invalid outbreak seed or horizon");
+  const child=r.fork({branch:"knox",stages:plan(at,this.#horizon),signals:[{rule:"geo.introduce",key:"outbreak",at:BigInt(at+1),priority:-2000,payload:{region,count:n}}]});
+  this.#runs.set("knox",child);this.#metrics.set("knox",perf());this.#generation++;return {branch:"knox",parent:child.status().parent};
+ }
+ regions({branch="ordinary",region="world",...q}={}){
+  const r=this.#read(branch);this.#pin(r,q);const w=r.world,s=w.summary(region),authored=this.#regions.get(region)??null,groups=Object.fromEntries(this.#groups().map(id=>[id,size(w.groupRanges(id,{region}))]));
+  const children=s.children.map(id=>({id,kind:w.summary(id).kind,name:this.#regions.get(id)?.name??id,summary:w.summary(id)}));
+  return {...this.#token(r),summary:s,authored:structuredClone(authored),groups,children,resources:["food","service-material","spent-service"].map(id=>w.resource(region,id)).filter(Boolean).map(x=>({...x,lastEvent:w.resourceLastEvent(region,x.id)})),conditions:["staffed","alert","operational","outbreak"].map(id=>w.condition(region,id)).filter(Boolean),capacity:authored?.model?{limit:authored.model.livingCapacity,living:sum(s.counts,LIVING),excess:sum(s.counts,LIVING)>authored.model.livingCapacity?sum(s.counts,LIVING)-authored.model.livingCapacity:0n}:null};
+ }
+ capacity({branch="ordinary",...q}={}){const r=this.#read(branch);this.#pin(r,q);return {...this.#token(r),audit:regionalCapacityAudit(r.world,{zones:this.#capacity})}}
+ routes({branch="ordinary",region,...q}={}){
+  const r=this.#read(branch);this.#pin(r,q);const w=r.world,selected=region?new Set(w.leafIds(region)):null;
+  const routes=this.#data.connections.filter(e=>!selected||selected.has(e.from)||selected.has(e.to)).map(e=>{
+   const lanes=[...(e.people?[{id:"travel.people."+e.id,mode:"people"}]:[]),...(e.horde?[{id:"travel.horde."+e.id,mode:"horde"}]:[]),...(e.food?[{id:"cargo."+e.id,mode:"cargo"}]:[])].map(l=>({...l,summary:w.summary(l.id),food:w.resource(l.id,"food")?.amount??0n}));
+   return {...e,condition:w.condition(e.from,"road."+e.id),lanes};
+  });return {...this.#token(r),routes};
+ }
+ ranges({branch="ordinary",region="world",state,...q}={}){
+  const r=this.#read(branch);this.#pin(r,q);const {after,limit}=this.#page(q),ranges=[];let i=0,more=false;
+  for(const x of r.world.ranges(region,state||undefined,"human")){if(i++<after)continue;if(ranges.length===limit){more=true;break}ranges.push(x)}
+  return {...this.#token(r),ranges,next:after+ranges.length,complete:!more};
+ }
+ occurrences({branch="ordinary",region,kind,...q}={}){
+  const r=this.#read(branch);this.#pin(r,q);const {after,limit}=this.#page(q),w=r.world;if(after>w.eventCount||kind&&!kinds.has(kind))throw Error("Invalid event filter");
+  const areas=region?new Set([region,...w.leafIds(region)]):null,occurrences=[];let next=after;
+  // Limit work as well as output. Cursor may advance through a sparse page.
+  const scan=Math.min(w.eventCount,after+2000);
+  for(let i=after;i<scan&&occurrences.length<limit;){const batch=w.events(i,Math.min(128,scan-i));for(const e of batch){i++;next=i;if(kind&&e.kind!==kind)continue;const o=projectOccurrence(e);if(areas&&!o.anchors.some(a=>areas.has(a.region)))continue;occurrences.push(brief(o));if(occurrences.length===limit)break}}
+  return {...this.#token(r),occurrences,next,complete:next===w.eventCount};
+ }
+ occurrence({branch="ordinary",eventId,...q}){const r=this.#read(branch);this.#pin(r,q);const id=integer(eventId,"event",1);return {...this.#token(r),occurrence:r.history.occurrence(id),causal:r.history.causalTrace({eventId:id,limit:30}).nodes.map(brief)}}
+ citizen({branch="ordinary",id,...q}){
+  const r=this.#read(branch);this.#pin(r,q);const n=ordinal(id),entity=r.world.locate(n),{after,limit}=this.#page(q);if(after>r.world.eventCount)throw Error("Invalid citizen cursor");
+  const events=[];let next=after;const scan=Math.min(r.world.eventCount,after+2000);
+  for(let i=after;i<scan&&events.length<limit;){for(const e of r.world.events(i,Math.min(128,scan-i))){i++;next=i;const o=projectOccurrence(e),roles=o.roles.filter(role=>role.ranges.some(x=>contains(x,n)));if(!roles.length)continue;events.push({...brief(o),roles:roles.map(x=>({key:x.key,region:x.region}))});if(events.length===limit)break}}
+  const groups=this.#groups().filter(g=>r.world.groupRanges(g,{region:entity.region}).some(x=>contains(x,n)));
+  return {...this.#token(r),entity,groups,events,next,complete:next===r.world.eventCount};
+ }
+ residue({branch="ordinary",region,site,kind,mode="available",...q}={}){
+  const r=this.#read(branch);this.#pin(r,q);const {after,limit}=this.#page(q);if(!["available","historical"].includes(mode)||after>0&&q.revision===undefined)throw Error("Invalid or unpinned residue page");
+  const args={region:region||undefined,site:site||undefined,kind:kind||undefined,after,limit};
+  return {...this.#token(r),...(mode==="available"?r.history.available({...args,expectedRevision:q.revision===undefined?undefined:integer(q.revision,"revision")}):r.history.discover(args))};
+ }
+ trace({branch="ordinary",region,site,id,...q}){const r=this.#read(branch);this.#pin(r,q);return {...this.#token(r),...r.history.trace({region:region||undefined,site:site||undefined,id})}}
+ compare({region="world"}={}){
+  const a=this.#read("ordinary"),b=this.#read("knox"),x=a.world.summary(region),y=b.world.summary(region),states=[...new Set([...Object.keys(x.counts),...Object.keys(y.counts)])];
+  return {generation:this.#generation,region,aligned:a.world.time===b.world.time,ordinary:{time:a.world.time,summary:x},knox:{time:b.world.time,summary:y},delta:Object.fromEntries(states.map(s=>[s,(y.counts[s]??0n)-(x.counts[s]??0n)])),prefix:b.status().parent};
+ }
+ #capture(){return {format:"simulator-inspector",version:1,dataset:this.#data.id,horizon:this.#horizon,runs:[...this.#runs].map(([id,r])=>{this.#read(id);return [id,r.checkpoint()]})}}
+ export(){return encodeCheckpoint(this.#capture())}
+ restore(encoded){
+  const cp=decodeCheckpoint(encoded);if(cp.format!=="simulator-inspector"||cp.version!==1||cp.dataset!==this.#data.id||cp.horizon!==this.#horizon||!Array.isArray(cp.runs)||cp.runs.length<1||cp.runs.length>2)throw Error("Invalid inspector checkpoint");
+  const runs=new Map();for(const [id,c] of cp.runs){if(!["ordinary","knox"].includes(id)||runs.has(id)||c.branch!==id)throw Error("Invalid checkpoint branch");const r=HistoricalRun.restore({registry:this.#registry,checkpoint:c});if(!settled(r)||r.world.time>BigInt(this.#horizon))throw Error("Invalid checkpoint boundary");runs.set(id,r)}
+  if(!runs.has("ordinary")||runs.has("knox")&&runs.get("knox").status().parent?.branch!=="ordinary")throw Error("Invalid checkpoint lineage");
+  this.#runs=runs;this.#metrics=new Map([...runs.keys()].map(id=>[id,perf()]));this.#generation++;return this.status();
+ }
+ mark(name){if(typeof name!=="string"||!name.trim()||name.length>80||this.#marks.has(name)||this.#marks.size>=8)throw Error("Invalid or duplicate mark (maximum eight)");const encoded=this.export();this.#marks.set(name,{encoded,branches:[...this.#runs].map(([branch,r])=>({branch,time:r.world.time}))});return this.status()}
+ rewind(name){const m=this.#marks.get(name);if(!m)throw Error("Unknown mark");return this.restore(m.encoded)}
+}
+export {SimulatorInspector};
