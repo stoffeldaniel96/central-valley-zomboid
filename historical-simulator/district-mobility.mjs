@@ -67,6 +67,7 @@ function installMobility(scheduler,{configuration:c,resume=false}){
         for(const p of selected){
           const event=w.transfer({from:r.from,to:r.lane,template:"human",state:p.state,count:p.count,reason:"Resolved route departure",causes:conditionLinks(...checks),evidence:{...evidence,route:r.id,origin:r.from,destination:r.to,departedAt:time,earliestArrival:due}});
           departures.push(event.id);
+          if(r.kind==="evacuation")evidence.reservedBefore+=p.count;
         }
         scheduleArrival(schedule,r,due,{route:r.id,departures,departedAt:time,earliestArrival:due});
       }
