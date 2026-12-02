@@ -65,6 +65,14 @@ class HistoricalRun{
     if(work.complete){this.#history.sync();this.#cursor++;this.#playable||=stage.playable}
     return {status:this.status(),stage:scClone(stage),work};
   }
+  extendStages(stages){
+    const next=this.#scheduler.next();
+    if(next&&next.at<=this.#world.time)throw Error("Extension requires a settled boundary");
+    const extra=scStages(stages,this.#stages.at(-1).at),ids=new Set(this.#stages.map(s=>s.id));
+    if(extra[0].at<=this.#stages.at(-1).at||extra.some(s=>ids.has(s.id)))throw Error("Extension must append unique future stages");
+    this.#stages.push(...extra);
+    return this.status();
+  }
   checkpoint(){
     return {format:"historical-run",version:1,providerVersion:this.#def.version,...(this.#def.historyContract.hooks.length||this.#def.historyContract.sites.length||this.#def.historyContract.elaborations.length?{historyContract:scClone(this.#def.historyContract)}:{}),branch:this.#branch,parent:scClone(this.#parent),stages:scClone(this.#stages),cursor:this.#cursor,playable:this.#playable,simulation:captureCheckpoint({world:this.#world,scheduler:this.#scheduler,scenario:this.#def.id,configuration:this.#configuration})};
   }

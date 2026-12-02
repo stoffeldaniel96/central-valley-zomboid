@@ -5,6 +5,7 @@ import {HistoricalRun} from "./scenario.mjs";
 import {encodeCheckpoint,decodeCheckpoint} from "./checkpoint.mjs";
 import {regionalCapacityAudit} from "./capacity-audit.mjs";
 import {projectOccurrence} from "./history-model.mjs";
+import {ActivityIndex} from "./inspector-activity.mjs";
 
 const LIVING=["susceptible","resistant","incubating","ill"];
 const size=rs=>rs.reduce((n,r)=>n+r.end-r.start,0n);
@@ -18,11 +19,11 @@ const brief=e=>({eventId:e.eventId,at:e.at,kind:e.kind,reason:e.reason,mechanism
 const kinds=new Set(["transition","transfer","activity","interaction","resource-flow","condition","detail","residue-change","group-change"]);
 const contains=(r,id)=>r.start<=id&&id<r.end;
 class SimulatorInspector{
- #data;#registry;#audit;#regions;#runs=new Map();#metrics=new Map();#marks=new Map();#horizon;#generation=0;#capacity;
+ #data;#registry;#audit;#regions;#runs=new Map();#metrics=new Map();#marks=new Map();#horizon;#generation=0;#capacity;#activity=new Map();
  constructor(raw,{horizon=120}={}){
   this.#data=geographyV1(raw);this.#audit=geographyAudit(this.#data);this.#registry=makeGeographicRegistry(this.#data);this.#regions=new Map(this.#data.regions.map(r=>[r.id,r]));this.#horizon=integer(horizon,"horizon",1,10000);
   this.#capacity=this.#data.regions.filter(r=>r.model).map(r=>({region:r.id,capacity:r.model.livingCapacity}));
-  this.#runs.set("ordinary",startGeographic(this.#data,{registry:this.#registry,stages:plan(0,this.#horizon)}));this.#metrics.set("ordinary",perf());
+  this.reset({horizon:this.#horizon,initial:true});
  }
  #run(branch){const r=this.#runs.get(branch);if(!r)throw Error("Unknown branch");return r}
  #read(branch){const r=this.#run(branch);if(!settled(r))throw Error("Unsettled boundary; advance to finish current tick before inspection");return r}
@@ -34,6 +35,22 @@ class SimulatorInspector{
  status(){
   const branches=[...this.#runs].map(([branch,r])=>{const ready=settled(r),m=this.#metrics.get(branch);return {...r.status(),settled:ready,revision:r.world.revision,events:r.world.eventCount,metrics:{...m,unitsPerSecond:m.elapsedMs?m.units*1000/m.elapsedMs:0},...(ready?{summary:r.world.summary("world"),archive:r.history.stats(),lifecycle:r.world.lifecycleStats()}:{}),nextActivation:r.scheduler.next()}});
   return {generation:this.#generation,horizon:this.#horizon,branches,marks:[...this.#marks].map(([name,m])=>({name,branches:m.branches})),memory:{rssMiB:process.memoryUsage().rss/1048576,heapMiB:process.memoryUsage().heapUsed/1048576,peakRssMiB:process.resourceUsage().maxRSS/1024}};
+ }
+ reset({horizon=this.#horizon,initial=false}={}){
+  const h=integer(horizon,"horizon",1,10000),run=startGeographic(this.#data,{registry:this.#registry,stages:plan(0,h)});
+  this.#horizon=h;this.#runs=new Map([["ordinary",run]]);this.#metrics=new Map([["ordinary",perf()]]);this.#activity.clear();this.#marks.clear();if(!initial)this.#generation++;
+  return {generation:this.#generation,horizon:h};
+ }
+ extend({ticks=120}={}){
+  const n=integer(ticks,"extension",1,10000),h=integer(this.#horizon+n,"horizon",1,10000);
+  for(const id of this.#runs.keys())this.#read(id);
+  for(const r of this.#runs.values())r.extendStages(plan(this.#horizon,h));
+  this.#horizon=h;this.#generation++;return {horizon:h,generation:this.#generation};
+ }
+ activity({branch="ordinary",window=12,...q}={}){
+  const r=this.#read(branch);this.#pin(r,q);const n=integer(window,"activity window",1,1000);
+  let index=this.#activity.get(branch);if(!index){index=new ActivityIndex(this.#data);this.#activity.set(branch,index)}
+  return {...this.#token(r),...index.observe(r.world,n)};
  }
  advance({branch="ordinary",ticks=1,budget=2048}={}){
   const r=this.#run(branch),n=integer(ticks,"ticks",1,100),cap=integer(budget,"budget",1,100000),m=this.#metrics.get(branch);
@@ -94,10 +111,10 @@ class SimulatorInspector{
  #capture(){return {format:"simulator-inspector",version:1,dataset:this.#data.id,horizon:this.#horizon,runs:[...this.#runs].map(([id,r])=>{this.#read(id);return [id,r.checkpoint()]})}}
  export(){return encodeCheckpoint(this.#capture())}
  restore(encoded){
-  const cp=decodeCheckpoint(encoded);if(cp.format!=="simulator-inspector"||cp.version!==1||cp.dataset!==this.#data.id||cp.horizon!==this.#horizon||!Array.isArray(cp.runs)||cp.runs.length<1||cp.runs.length>2)throw Error("Invalid inspector checkpoint");
-  const runs=new Map();for(const [id,c] of cp.runs){if(!["ordinary","knox"].includes(id)||runs.has(id)||c.branch!==id)throw Error("Invalid checkpoint branch");const r=HistoricalRun.restore({registry:this.#registry,checkpoint:c});if(!settled(r)||r.world.time>BigInt(this.#horizon))throw Error("Invalid checkpoint boundary");runs.set(id,r)}
+  const cp=decodeCheckpoint(encoded);if(cp.format!=="simulator-inspector"||cp.version!==1||cp.dataset!==this.#data.id||!Array.isArray(cp.runs)||cp.runs.length<1||cp.runs.length>2)throw Error("Invalid inspector checkpoint");
+  const h=integer(cp.horizon,"checkpoint horizon",1,10000);const runs=new Map();for(const [id,c] of cp.runs){if(!["ordinary","knox"].includes(id)||runs.has(id)||c.branch!==id)throw Error("Invalid checkpoint branch");const r=HistoricalRun.restore({registry:this.#registry,checkpoint:c});if(!settled(r)||r.world.time>BigInt(h)||c.stages.at(-1).at!==BigInt(h))throw Error("Invalid checkpoint boundary");runs.set(id,r)}
   if(!runs.has("ordinary")||runs.has("knox")&&runs.get("knox").status().parent?.branch!=="ordinary")throw Error("Invalid checkpoint lineage");
-  this.#runs=runs;this.#metrics=new Map([...runs.keys()].map(id=>[id,perf()]));this.#generation++;return this.status();
+  this.#horizon=h;this.#activity.clear();this.#runs=runs;this.#metrics=new Map([...runs.keys()].map(id=>[id,perf()]));this.#generation++;return this.status();
  }
  mark(name){if(typeof name!=="string"||!name.trim()||name.length>80||this.#marks.has(name)||this.#marks.size>=8)throw Error("Invalid or duplicate mark (maximum eight)");const encoded=this.export();this.#marks.set(name,{encoded,branches:[...this.#runs].map(([branch,r])=>({branch,time:r.world.time}))});return this.status()}
  rewind(name){const m=this.#marks.get(name);if(!m)throw Error("Unknown mark");return this.restore(m.encoded)}

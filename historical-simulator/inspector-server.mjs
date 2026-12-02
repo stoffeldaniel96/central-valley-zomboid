@@ -7,9 +7,9 @@ import {syntheticGeography} from "./geographic-inputs.mjs";
 import {SimulatorInspector} from "./inspector.mjs";
 const stringify=v=>JSON.stringify(v,(_,x)=>typeof x==="bigint"?String(x):x);
 const directory=new URL("./inspector-ui/",import.meta.url);
-const assets=new Map([["/",["index.html","text/html; charset=utf-8"]],["/app.js",["app.js","text/javascript; charset=utf-8"]],["/style.css",["style.css","text/css; charset=utf-8"]]]);
-const queries=new Map([["metadata","metadata"],["status","status"],["region","regions"],["capacity","capacity"],["routes","routes"],["ranges","ranges"],["occurrences","occurrences"],["occurrence","occurrence"],["citizen","citizen"],["residue","residue"],["trace","trace"],["compare","compare"],["checkpoint","export"]]);
-const commands=new Map([["advance","advance"],["fork","fork"],["mark","mark"],["rewind","rewind"],["restore","restore"]]);
+const assets=new Map([["/",["index.html","text/html; charset=utf-8"]],["/app.js",["app.js","text/javascript; charset=utf-8"]],["/style.css",["style.css","text/css; charset=utf-8"]],["/map.js",["map.js","text/javascript; charset=utf-8"]],["/california-map.json",["california-map.json","application/json; charset=utf-8"]]]);
+const queries=new Map([["metadata","metadata"],["activity","activity"],["status","status"],["region","regions"],["capacity","capacity"],["routes","routes"],["ranges","ranges"],["occurrences","occurrences"],["occurrence","occurrence"],["citizen","citizen"],["residue","residue"],["trace","trace"],["compare","compare"],["checkpoint","export"]]);
+const commands=new Map([["advance","advance"],["reset","reset"],["extend","extend"],["fork","fork"],["mark","mark"],["rewind","rewind"],["restore","restore"]]);
 function createInspectorServer(inspector){
  const token=randomBytes(24).toString("hex");
  return createServer(async(req,res)=>{
@@ -19,7 +19,7 @@ function createInspectorServer(inspector){
    const host=req.headers.host??"";if(!/^127\.0\.0\.1(?::\d+)?$/.test(host))return send(403,{error:"Local loopback host required"});
    if(req.headers.origin&&req.headers.origin!=="http://"+host)return send(403,{error:"Cross-origin request rejected"});
    const url=new URL(req.url,"http://"+host),path=url.pathname;
-   if(req.method==="GET"&&assets.has(path)){const [file,type]=assets.get(path);return send(200,readFileSync(new URL(file,directory)),type)}
+   if(req.method==="GET"&&assets.has(path)){const [file,type]=assets.get(path);const data=readFileSync(new URL(file,directory));return send(200,type.startsWith("application/json")?JSON.parse(data.toString("utf8")):data,type)}
    if(req.method==="GET"&&path==="/api/session")return send(200,{token});
    if(!path.startsWith("/api/"))return send(404,{error:"Not found"});
    const name=path.slice(5);
