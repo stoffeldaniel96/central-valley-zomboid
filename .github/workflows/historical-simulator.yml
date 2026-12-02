@@ -48,3 +48,6 @@ jobs:
           node historical-simulator/district-workforce.demo.mjs
           node historical-simulator/district-labor.demo.mjs
           node historical-simulator/district-patients.demo.mjs
+          node historical-simulator/district-community.demo.mjs
+          node historical-simulator/community-supply.bench.mjs 128 60
+          node historical-simulator/community-supply.bench.mjs 512 30
