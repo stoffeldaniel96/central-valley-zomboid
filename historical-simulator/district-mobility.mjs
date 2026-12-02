@@ -33,14 +33,17 @@ function proportionalTravel(cohorts,maximum){
   }
   return parts.filter(p=>p.count).map(({state,count})=>({state,count}));
 }
-function transitRegions(){return routes.map(r=>({id:r.lane,kind:"transit",populations:[]}))}
-function installMobility(scheduler,{configuration:c,resume=false}){
-  const w=scheduler.world,byId=new Map(routes.map(r=>[r.id,r]));
+const boundaryRoutes=[{id:"boundary-town-neighbor",from:"town",to:"neighbor",kind:"boundary"},{id:"boundary-neighbor-town",from:"neighbor",to:"town",kind:"boundary"},{id:"horde-town-neighbor",from:"town",to:"neighbor",kind:"horde"},{id:"horde-neighbor-town",from:"neighbor",to:"town",kind:"horde"}].map(r=>({...r,lane:"transit."+r.id}));
+function transitRegions(regional=false){return [...routes,...(regional?boundaryRoutes:[])].map(r=>({id:r.lane,kind:"transit",populations:[]}))}
+function installMobility(scheduler,{configuration:c,resume=false,regional=false}){
+  const activeRoutes=[...routes,...(regional?boundaryRoutes:[])];
+  const w=scheduler.world,byId=new Map(activeRoutes.map(r=>[r.id,r]));
   const road=r=>[w.condition(r.from,"road-open"),w.condition(r.to,"road-open")];
   const open=r=>road(r).every(c=>c.value);
-  const scheduleDeparture=(schedule,r,at)=>schedule("district.departure",{key:r.id,at,priority:r.kind==="evacuation"?0:5,payload:r.id});
+  const scheduleDeparture=(schedule,r,at)=>schedule("district.departure",{key:r.id,at,priority:r.kind==="horde"?5:0,payload:r.id});
   const scheduleArrival=(schedule,r,at,payload)=>schedule("district.arrival",{key:r.id,at,priority:-1400,payload});
-  const reserved=()=>routes.filter(r=>r.kind==="evacuation").reduce((n,r)=>n+sum(counts(w,r.lane),LIVING),0n);
+  const reserved=to=>activeRoutes.filter(r=>r.to===to&&r.kind!=="horde").reduce((n,r)=>n+sum(counts(w,r.lane),LIVING),0n);
+  const capacityFor=r=>BigInt(r.kind==="evacuation"?c.refugeCapacity:r.to==="neighbor"?c.neighborCapacity:c.townCapacity);
   scheduler.register({id:"district.departure",execute:({activation,time,schedule})=>{
     const r=byId.get(activation.payload);if(!r)throw Error("Unknown mobility route");
     // One outstanding trip per directed mode-specific lane. The lane is a
@@ -48,13 +51,18 @@ function installMobility(scheduler,{configuration:c,resume=false}){
     if(w.summary(r.lane).total===0n&&open(r)){
       const from=counts(w,r.from),to=counts(w,r.to),checks=road(r);
       let selected=[],evidence;
-      if(r.kind==="evacuation"){
-        const alert=w.condition(r.from,"alert"),occupancy=sum(to,LIVING),inTransit=reserved(),capacity=BigInt(c.refugeCapacity);
+      if(r.kind!=="horde"){
+        const alert=w.condition(r.from,"alert"),destinationAlert=w.condition(r.to,"alert"),occupancy=sum(to,LIVING),inTransit=reserved(r.to),capacity=capacityFor(r);
         const room=capacity>occupancy+inTransit?capacity-occupancy-inTransit:0n;
-        if(alert.value){
-          selected=proportionalTravel(WALKING.map(state=>({state,count:from[state]??0n})),min(room,BigInt(c.evacuationCap)));
-          checks.push(alert);
-          evidence={mode:r.kind,destinationCapacity:capacity,occupancyBefore:occupancy,reservedBefore:inTransit,periodCap:BigInt(c.evacuationCap)};
+        const cap=BigInt(r.kind==="evacuation"?c.evacuationCap:c.boundaryCap);
+        // The boundary fixture has a declared periodic gross travel demand
+        // during ordinary history; after alerts, only travel toward an
+        // unalerted destination is admitted. It is not a return commute.
+        const allowed=r.kind==="evacuation"?alert.value:!destinationAlert.value&&(alert.value||time%BigInt(c.boundaryPeriod)===0n);
+        if(allowed){
+          selected=proportionalTravel(WALKING.map(state=>({state,count:from[state]??0n})),min(room,cap));
+          checks.push(alert);if(r.kind==="boundary")checks.push(destinationAlert);
+          evidence={mode:r.kind,destinationCapacity:capacity,occupancyBefore:occupancy,reservedBefore:inTransit,periodCap:cap,...(r.kind==="boundary"?{demand:alert.value?"emergency":"declared-periodic"}:{})};
         }
       }else{
         const sourceLiving=sum(from,LIVING),destinationLiving=sum(to,LIVING),n=min(from.reanimated??0n,BigInt(c.hordeCap));
@@ -67,7 +75,7 @@ function installMobility(scheduler,{configuration:c,resume=false}){
         for(const p of selected){
           const event=w.transfer({from:r.from,to:r.lane,template:"human",state:p.state,count:p.count,reason:"Resolved route departure",causes:conditionLinks(...checks),evidence:{...evidence,route:r.id,origin:r.from,destination:r.to,departedAt:time,earliestArrival:due}});
           departures.push(event.id);
-          if(r.kind==="evacuation")evidence.reservedBefore+=p.count;
+          if(r.kind!=="horde")evidence.reservedBefore+=p.count;
         }
         scheduleArrival(schedule,r,due,{route:r.id,departures,departedAt:time,earliestArrival:due});
       }
@@ -84,7 +92,7 @@ function installMobility(scheduler,{configuration:c,resume=false}){
     // no other living ingress to refuge. If a host introduces extra living
     // entities, retain the trip until capacity permits admission.
     const current=counts(w,r.lane);
-    if(r.kind==="evacuation"&&sum(counts(w,r.to),LIVING)+sum(current,LIVING)>BigInt(c.refugeCapacity)){
+    if(r.kind!=="horde"&&sum(counts(w,r.to),LIVING)+sum(current,LIVING)>capacityFor(r)){
       scheduleArrival(schedule,r,time+1n,p);return;
     }
     // Transit models a travelling cohort/carrier, not a detailed vehicle:
@@ -94,6 +102,6 @@ function installMobility(scheduler,{configuration:c,resume=false}){
       w.transfer({from:r.lane,to:r.to,template:"human",state,count:n,reason:"Resolved route arrival",causes:[...p.departures,...conditionLinks(...checks)],evidence:{mode:r.kind,route:r.id,origin:r.from,destination:r.to,departedAt:p.departedAt,earliestArrival:p.earliestArrival,arrivedAt:time}});
     }
   }});
-  if(!resume)for(const r of routes)scheduleDeparture((id,q)=>scheduler.schedule(id,q),r,1n);
+  if(!resume)for(const r of activeRoutes)scheduleDeparture((id,q)=>scheduler.schedule(id,q),r,1n);
 }
 export { mobilityParameters, proportionalTravel, transitRegions, installMobility };

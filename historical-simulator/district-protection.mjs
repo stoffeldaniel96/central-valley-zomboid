@@ -18,11 +18,11 @@ function protectionParameters(raw={}){
   if(c.shelterStaff===0||c.breachThreshold===0||c.careCap>0&&!c.careStock||c.ordinaryDeathReanimation>1)throw Error("Inconsistent protection parameters");
   return c;
 }
-function protectiveRegions(){
-  return REGIONS.flatMap(r=>[{id:shelter(r),kind:"shelter",populations:[]},{id:isolation(r),kind:"isolation",populations:[]}]);
+function protectiveRegions(regions=REGIONS){
+  return regions.flatMap(r=>[{id:shelter(r),kind:"shelter",populations:[]},{id:isolation(r),kind:"isolation",populations:[]}]);
 }
-function initializeProtection(w,c){
-  for(const r of REGIONS){
+function initializeProtection(w,c,regions=REGIONS){
+  for(const r of regions){
     for(const region of [r,shelter(r)]){
       w.defineResource({region,id:"response",unit:"q",amount:c.responseStock});
       w.defineResource({region,id:"care",unit:"q",amount:c.careStock});
@@ -33,9 +33,9 @@ function initializeProtection(w,c){
     w.defineCondition({region:shelter(r),id:"secured",value:true});
   }
 }
-function addProtectionSupply(network,c){
+function addProtectionSupply(network,c,regions=REGIONS){
   if(!c.shelterSupplyCap)return;
-  for(const r of REGIONS)if(c[r+"Shelter"]&&c.shelterFoodPerSlot){
+  for(const r of regions)if(c[r+"Shelter"]&&c.shelterFoodPerSlot){
     network.addRoute({id:"shelter.supply."+r,from:r,to:shelter(r),resource:"food",unit:"q",target:q(c[r+"Shelter"])*q(c.shelterFoodPerSlot),capacity:c.shelterSupplyCap,
       sourceFloor:q(c[r])*q(c.mealReserve),requirements:[{region:r,id:"supply-available",value:true},{region:shelter(r),id:"admission-open",value:true},{region:shelter(r),id:"secured",value:true}],period:1,first:1,priority:-25});
   }
@@ -46,7 +46,7 @@ function registerProtectionInteractions(registry,c){
   if(c.defenseCap)registry.register({...common,id:"response.defense",roles:[responder,{id:"threat",selector:{all:["human"],states:["reanimated"]},to:"destroyed"}],costs:[{id:"response",unit:"q",perBatch:1}],priority:1,maxBatches:c.defenseCap});
   if(c.careCap)registry.register({...common,id:"response.care",roles:[responder,{id:"patient",selector:{all:["human"],states:["ill"]},to:"resistant"}],costs:[{id:"care",unit:"q",perBatch:1}],priority:2,maxBatches:c.careCap});
 }
-function installProtection(scheduler,{configuration:c,resume=false}){
+function installProtection(scheduler,{configuration:c,resume=false,regions=REGIONS,maintainedIsolation=false}){
   const w=scheduler.world;
   const condition=(r,id)=>w.condition(r,id);
   const set=(r,id,value,reason,evidence,causes=[])=>{
@@ -71,11 +71,11 @@ function installProtection(scheduler,{configuration:c,resume=false}){
     // Isolation is a finite local container, not a state change. Only
     // observable illness is admitted; latent infection is not detected.
     let room=q(c.isolationCapacity)>total(w,iso)?q(c.isolationCapacity)-total(w,iso):0n,allowance=q(c.isolationAdmission);
-    if(alert.value&&staff.value){
+    if(alert.value&&staff.value&&(!maintainedIsolation||condition(iso,"secured").value)){
       for(const from of [r,s]){
         const n=min(room,allowance,counts(w,from).ill??0n);
         if(n){
-          transfer(from,iso,"ill",n,"Resolved symptomatic isolation",{capacity:q(c.isolationCapacity),occupancyBefore:q(c.isolationCapacity)-room,periodCap:q(c.isolationAdmission)},links(alert,staff));
+          transfer(from,iso,"ill",n,"Resolved symptomatic isolation",{capacity:q(c.isolationCapacity),occupancyBefore:q(c.isolationCapacity)-room,periodCap:q(c.isolationAdmission)},links(alert,staff,...(maintainedIsolation?[condition(iso,"secured")]:[])));
           room-=n;allowance-=n;
         }
       }
@@ -105,9 +105,9 @@ function installProtection(scheduler,{configuration:c,resume=false}){
   // never fabricates physical objects or unobserved damage.
   scheduler.register({id:"protection.security",execute:({activation})=>{
     const {region,secured}=activation.payload??{};
-    if(!REGIONS.includes(region)||typeof secured!=="boolean")throw Error("Invalid shelter security signal");
+    if(!regions.includes(region)||typeof secured!=="boolean")throw Error("Invalid shelter security signal");
     set(shelter(region),"secured",secured,"Explicit shelter security signal",{input:"scenario-signal"});
   }});
-  if(!resume)for(const r of REGIONS)scheduler.schedule("protection.observation",{key:r,at:1n,priority:-1300,payload:r});
+  if(!resume)for(const r of regions)scheduler.schedule("protection.observation",{key:r,at:1n,priority:-1300,payload:r});
 }
 export { protectionParameters, protectiveRegions, initializeProtection, addProtectionSupply, registerProtectionInteractions, installProtection };
