@@ -8,19 +8,37 @@ function simCopy(v){if(Array.isArray(v))return v.map(simCopy);if(v&&typeof v==="
 
 function compareActivation(a,b){return a.at<b.at?-1:a.at>b.at?1:a.priority-b.priority||(a.rule<b.rule?-1:a.rule>b.rule?1:a.key<b.key?-1:a.key>b.key?1:0)}
 
+function activationEqual(a,b){
+  if(a===b)return true;
+  if(!a||!b||typeof a!=="object"||typeof b!=="object"||Array.isArray(a)!==Array.isArray(b))return false;
+  const keys=Object.keys(a);return keys.length===Object.keys(b).length&&keys.every(k=>Object.hasOwn(b,k)&&activationEqual(a[k],b[k]));
+}
 class ActivationHeap {
-  #items=[];
+  #items=[];#positions=new Map();
   get size(){return this.#items.length}
-  peek(){return this.#items[0]??null}
-  push(item){const a=this.#items;let i=a.length;a.push(item);while(i){const p=(i-1)>>1;if(compareActivation(a[p],item)<=0)break;a[i]=a[p];i=p}a[i]=item}
-  pop(){const a=this.#items;if(!a.length)return null;const first=a[0],last=a.pop();if(a.length){let i=0;while(i*2+1<a.length){let j=i*2+1;if(j+1<a.length&&compareActivation(a[j+1],a[j])<0)j++;if(compareActivation(last,a[j])<=0)break;a[i]=a[j];i=j}a[i]=last}return first}
+  peek(){return this.#items[0]?.task??null}
+  #swap(i,j){const a=this.#items;[a[i],a[j]]=[a[j],a[i]];this.#positions.set(a[i].key,i);this.#positions.set(a[j].key,j)}
+  #up(i){while(i){const p=Math.floor((i-1)/2);if(compareActivation(this.#items[p].task,this.#items[i].task)<=0)break;this.#swap(i,p);i=p}return i}
+  #down(i){const a=this.#items;while(i*2+1<a.length){let j=i*2+1;if(j+1<a.length&&compareActivation(a[j+1].task,a[j].task)<0)j++;if(compareActivation(a[i].task,a[j].task)<=0)break;this.#swap(i,j);i=j}}
+  set(key,task){
+    const i=this.#positions.get(key),item={key,task};
+    if(i!==undefined){
+      if(activationEqual(this.#items[i].task,task))return false;
+      this.#items[i]=item;this.#down(this.#up(i));
+    }else{this.#positions.set(key,this.#items.length);this.#items.push(item);this.#up(this.#items.length-1)}
+    return true;
+  }
+  remove(key){const i=this.#positions.get(key);if(i===undefined)return false;const a=this.#items,last=a.pop();this.#positions.delete(key);if(i<a.length){a[i]=last;this.#positions.set(last.key,i);this.#down(this.#up(i))}return true}
+  pop(){const first=this.#items[0];if(!first)return null;this.remove(first.key);return first.task}
+  keys(){return this.#positions.keys()}
 }
 
 class ActivationScheduler {
-  #world; #rules=new Map(); #explicit=new Map(); #queue=new ActivationHeap(); #blocked=new Map(); #cacheRevision=null; #effectRevision=null; #dirty=true; #running=false;
+  #world; #rules=new Map(); #explicit=new Map(); #queue=new ActivationHeap(); #queueStats={refreshes:0,upserts:0,removals:0}; #blocked=new Map(); #cacheRevision=null; #effectRevision=null; #dirty=true; #running=false;
   constructor({world}){if(!world||typeof world.nextLifecycleDeadline!=="function")throw new Error("Macro world required");this.#world=world}
   get time(){return this.#world.time}
   get world(){return this.#world}
+  queueStats(){return {...this.#queueStats,pending:this.#queue.size}}
   register({id,plan,execute}){
     if(this.#running)throw new Error("Cannot register during advance");
     simId(id);if(this.#rules.has(id)||typeof execute!=="function"||(plan!==undefined&&typeof plan!=="function"))throw new Error("Invalid activation rule");
@@ -45,8 +63,8 @@ class ActivationScheduler {
     if(!this.#dirty&&this.#cacheRevision===rev)return;
     const effectRev=this.#world.effectRevision;
     if(this.#effectRevision!==effectRev)this.#blocked.clear();
-    const q=new ActivationHeap(),seen=new Set();
-    for(const [k,t] of this.#explicit){if(t.at<this.time)throw new Error("Explicit activation was bypassed by external clock advancement");q.push(t);seen.add(k)}
+    const desired=new Map(),seen=new Set();
+    for(const [k,t] of this.#explicit){if(t.at<this.time)throw new Error("Explicit activation was bypassed by external clock advancement");desired.set(k,t);seen.add(k)}
     for(const rule of this.#rules.values()){
       if(!rule.plan)continue;
       const tasks=rule.plan({world:this.#world,time:this.time})??[];
@@ -56,11 +74,14 @@ class ActivationScheduler {
         if(seen.has(k))throw new Error("Duplicate activation key");
         seen.add(k);
         if(this.#blocked.get(k)===effectRev)continue;
-        q.push(t);
+        desired.set(k,t);
       }
     }
     if(this.#world.revision!==rev)throw new Error("Planner mutated world");
-    this.#queue=q;this.#cacheRevision=rev;this.#effectRevision=effectRev;this.#dirty=false;
+    this.#queueStats.refreshes++;
+    for(const k of [...this.#queue.keys()])if(!desired.has(k)){this.#queue.remove(k);this.#queueStats.removals++}
+    for(const [k,t] of desired)if(this.#queue.set(k,t))this.#queueStats.upserts++;
+    this.#cacheRevision=rev;this.#effectRevision=effectRev;this.#dirty=false;
   }
   next(){
     this.#refresh();
