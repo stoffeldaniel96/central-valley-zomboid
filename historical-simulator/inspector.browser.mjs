@@ -34,7 +34,7 @@ try{
  await page.locator("#marks").selectOption("Common prefix");await page.locator("#rewind").click();await wait("Restored bookmarked timeline.");
  assert.equal((await page.locator("#branch option").count()),1);assert.match(await page.locator("#status").innerText(),/ordinary · tick 6/);
  await page.locator("#ticks").fill("1");await page.locator("#speed").selectOption("50");await page.locator("#play").click();await page.waitForFunction(()=>Number(document.querySelector("#status").textContent.match(/tick (\d+)/)[1])>=7);await page.locator("#pause").click();
- await page.waitForTimeout(300);const stopped=await page.locator("#status").innerText();await page.waitForTimeout(250);assert.equal(await page.locator("#status").innerText(),stopped);
+ await idle();await page.waitForTimeout(300);const stopped=await page.locator("#status").innerText();await page.waitForTimeout(250);assert.equal(await page.locator("#status").innerText(),stopped);
  await page.locator("#runLength").fill("20");await page.locator("#extend").click();await wait("Extended both branches to tick 56.");assert.match(await page.locator("#status").innerText(),/56/);
  page.once("dialog",d=>d.accept());await page.locator("#runLength").fill("10");await page.locator("#reset").click();await wait("New ordinary run at tick zero.");assert.match(await page.locator("#status").innerText(),/tick 0 \/ 10/);assert.deepEqual(errors,[]);console.log("H6 browser acceptance passed: authored geography, controls, all nine views, citizen/occurrence selection, branch fork and timeline restore");
  // Exercise the detailed pilot using the same browser, independent server.

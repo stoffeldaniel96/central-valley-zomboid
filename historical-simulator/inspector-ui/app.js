@@ -195,7 +195,17 @@ async function refresh(){
  current=await api("region",{branch,region});graph();renderSummary();await renderMap();await renderLocal();await renderView();
 }
 async function advance(){const result=await api("advance",{branch,ticks:Number($("ticks").value),budget:Number($("budget").value)},true);resetPage();await refresh();if(result.complete)stop();message("Processed "+fmt(result.used)+" work units; "+result.completed+" completed tick(s).")}
-function stop(){playing=false;clearTimeout(timer);timer=null;$("pause").disabled=true;const complete=status?.branches.find(x=>x.branch===branch)?.complete;$("play").disabled=!!complete;$("step").disabled=!!complete}
+function stop(){
+ playing=false;clearTimeout(timer);timer=null;$("pause").disabled=true;
+ const bs=status?.branches,b=bs?.find(x=>x.branch===branch);$("play").disabled=!!b?.complete;$("step").disabled=!!b?.complete;
+ // Pause may be clicked during a refresh, after playback controls were
+ // rendered but before act() releases its busy lock. Restore controls
+ // from the latest authoritative snapshot even in that case.
+ if(!b)return;
+ const unsettled=bs.some(x=>!x.settled);
+ $("extend").disabled=unsettled||status.horizon>=10000;$("reset").disabled=false;$("mark").disabled=unsettled;$("export").disabled=unsettled;$("rewind").disabled=false;$("import").disabled=false;
+ $("fork").disabled=!b.settled||branch!=="ordinary"||bs.length>1||(!meta.regions.find(r=>r.id===region)?.model&&!meta.localActivity?.some(c=>c.city===region))||b.complete;
+}
 async function loop(){if(!playing)return;await act(advance);if(playing)timer=setTimeout(loop,Number($("speed").value))}
 async function act(fn){if(busy)return;busy=true;document.body.dataset.busy="true";try{await fn()}catch(e){stop();message(e.message,true)}finally{busy=false;document.body.dataset.busy="false"}}
 $("branch").addEventListener("change",()=>act(async()=>{stop();branch=$("branch").value;resetPage();await refresh()}));
