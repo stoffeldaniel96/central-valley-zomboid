@@ -54,7 +54,7 @@ test(()=>{
 test(()=>{
   const c={foodReserve:8,initialFoodPerCitizen:2,mealReserve:2,protection:{ordinaryDeathReanimation:1,isolationCapacity:0,farmShelter:0,townShelter:0,refugeShelter:0,defenseCap:0}};
   const o=startDistrict({registry,protective:true,configuration:c});o.advance();
-  const k=finish(forkKnox(o,{signals:[{rule:"district.road",key:"close-farm",at:7n,priority:-2100,payload:{region:"farm",open:false}},{rule:"district.road",key:"close-refuge",at:7n,priority:-2100,payload:{region:"refuge",open:false}}]}));
+  const k=finish(forkKnox(o,{playableAt:120n,signals:[{rule:"district.road",key:"close-farm",at:7n,priority:-2100,payload:{region:"farm",open:false}},{rule:"district.road",key:"close-refuge",at:7n,priority:-2100,payload:{region:"refuge",open:false}}]}));
   const ev=k.world.events(),ordinaryDeaths=ev.filter(e=>e.to==="dead"&&e.lifecycle?.requirement==="nutrition"&&e.id>k.world.condition("world","outbreak").lastEvent);
   a(ordinaryDeaths.length>0,"Expected resource-caused ordinary deaths");
   for(const death of ordinaryDeaths)a(ev.some(e=>e.evidence?.deathEvent===death.id),"Missing ordinary-death response");
