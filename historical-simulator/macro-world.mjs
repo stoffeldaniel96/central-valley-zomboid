@@ -945,6 +945,7 @@ class MacroWorld {
     const g=this.#groups.get(id);if(!g)throw Error("Unknown group");
     return intersectMembers(this.ranges(region,state,template),g.ranges);
   }
+  groupLastEvent(id){const g=this.#groups.get(id);if(!g)throw Error("Unknown group");return g.lastEvent??null}
   groupMembers(id){const g=this.#groups.get(id);if(!g)throw Error("Unknown group");return g.ranges.map(r=>({...r}))}
   group(id){
     const g=this.#groups.get(id);if(!g)throw new Error("Unknown group");

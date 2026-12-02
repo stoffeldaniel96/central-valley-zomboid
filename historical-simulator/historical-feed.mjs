@@ -8,7 +8,10 @@ function describe(o,names){
  const actor=roleCount("actor"),site=name(e.place??o.anchors.find(a=>a.relation==="scope")?.region),home=name(e.home),quantity=e.amount;
  const resource=e.resourceLabel??"Groceries",units=e.resource??"food";
  let headline,summary,category;
- if(id==="social.contact"){
+ if(o.kind==="group-change"&&id.startsWith("delegated-authority:")&&e.action){
+  category="organizations";headline="Delegated role membership changes";
+  summary="Citizen #"+e.actor+" "+(e.action==="appoint"?"appoints citizen #"+e.subject:e.action==="revoke"?"revokes the delegated authority of citizen #"+e.subject:"resigns from their role")+" as "+e.role+" for "+e.organization+" at "+name(e.facility)+". Administrative membership change; private motivations and consent are not inferred.";
+ }else if(id==="social.contact"){
   category="social";headline=e.report?"Information passes between individuals":"Interpersonal contact";
   const ids=o.roles.map(r=>String(r.ranges[0].start));
   summary="Citizens #"+ids[0]+" and #"+ids[1]+" have a resolved contact at "+site+".";

@@ -1,6 +1,6 @@
 import {assessReport} from "./epistemic-context.mjs";
 import {SocialLedger} from "./social-ledger.mjs";
-import {authoritySnapshot,commitAuthorizedAction} from "./organizational-authority.mjs";
+import {authoritySnapshot,commitAuthorizedAction,commitRoleChange} from "./organizational-authority.mjs";
 import {organizationSnapshot,operator} from "./organizations.mjs";
 import {readInstitution,sitePolicies} from "./institutional-capacity.mjs";
 import {TemporalMeasurements} from "./temporal-measurements.mjs";
@@ -108,6 +108,14 @@ class SimulatorInspector{
   if(!c?.coordination?.authority||generation===undefined||revision===undefined||!settled(r)||r.status().complete)throw Error("Authorized action requires a pinned settled snapshot");
   this.#pin(r,{generation,revision});
   const result=commitAuthorizedAction(r.world,c,{...request,actor:ordinal(request?.actor)},assignmentGroup,{expectedRevision:r.world.revision});
+  return {...this.#token(r),...result};
+ }
+ // Trusted, explicit individual request; never an organization-level decision.
+ authorizedRoleChange({branch="ordinary",city,generation,revision,request}={}){
+  const r=this.#read(branch),c=(this.#data.localActivity??[]).find(c=>c.city===city);
+  if(!c?.coordination?.authority||generation===undefined||revision===undefined||!settled(r)||r.status().complete)throw Error("Role change requires a pinned settled snapshot");
+  this.#pin(r,{generation,revision});
+  const result=commitRoleChange(r.world,c,{...request,actor:ordinal(request?.actor),subject:ordinal(request?.subject)},assignmentGroup,{expectedRevision:r.world.revision});
   return {...this.#token(r),...result};
  }
  organizationSignal({branch="ordinary",city,kind,id,active}={}){
