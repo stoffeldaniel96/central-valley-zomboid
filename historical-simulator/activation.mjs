@@ -39,6 +39,10 @@ class ActivationScheduler {
   get time(){return this.#world.time}
   get world(){return this.#world}
   queueStats(){return {...this.#queueStats,pending:this.#queue.size}}
+  // Bounded read-only explicit-task query for providers that need to
+  // account for outstanding commitments. No checkpoint refresh or mutation.
+  pendingExplicit(rule){if(!this.#rules.has(rule))return [];return [...this.#explicit.values()].filter(t=>t.rule===rule).map(simCopy)}
+
   register({id,plan,planDelta,execute,saveState,loadState}){
     if(this.#running)throw new Error("Cannot register during advance");
     simId(id);if(this.#rules.has(id)||typeof execute!=="function"||(plan!==undefined&&typeof plan!=="function")||(planDelta!==undefined&&typeof planDelta!=="function")||(plan&&planDelta))throw new Error("Invalid activation rule");

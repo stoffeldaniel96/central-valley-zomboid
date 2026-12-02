@@ -1,3 +1,5 @@
+import {normalizeCoordination,compileCoordination} from "./coordination-template.mjs";
+import {allocateOpportunities} from "./opportunity-competition.mjs";
 import {stratifiedRanges,selectExact} from "./selection.mjs";
 import {installCommerce,initializeCommerce,normalizeCommerce} from "./commerce.mjs";
 import {acquisitionSpec,isDestination,managesFood} from "./acquisition-template.mjs";
@@ -16,7 +18,7 @@ function localActivityV1(raw,regions,sources){
  const occupied=new Set(),cities=new Set();
  const result=raw.map(c=>{
   const bad=()=>{throw Error("Invalid local activity contract for "+c?.city)};
-  if(!c||typeof c!=="object"||Object.keys(c).some(k=>!["version","city","source","dayTicks","homes","places","studentPercent","shoppingPercent","leisurePercent","commerce"].includes(k))||![1,2].includes(c.version)||cities.has(c.city)||!sources.has(c.source)||regions.get(c.city)?.model||!regions.has(c.city))bad();
+  if(!c||typeof c!=="object"||Object.keys(c).some(k=>!["version","city","source","dayTicks","homes","places","studentPercent","shoppingPercent","leisurePercent","commerce","coordination"].includes(k))||![1,2].includes(c.version)||cities.has(c.city)||!sources.has(c.source)||regions.get(c.city)?.model||!regions.has(c.city))bad();
   cities.add(c.city);
   const int=(v,min,max)=>{if(!Number.isSafeInteger(v)||v<min||v>max)bad();return v};
   const dayTicks=int(c.dayTicks,24,168);
@@ -41,7 +43,8 @@ function localActivityV1(raw,regions,sources){
   // children or extra baseline people within a detailed city.
   if([...regions.values()].filter(r=>r.parent===c.city).some(r=>!occupied.has(r.id)))bad();
   const commerce=c.commerce===undefined?undefined:normalizeCommerce(c.commerce,{version:c.version,places,dayTicks});
-  return {version:c.version,city:c.city,source:c.source,dayTicks,homes,places,...(commerce?{commerce}:{}),studentPercent:int(c.studentPercent,0,100),shoppingPercent:int(c.shoppingPercent,0,100),leisurePercent:int(c.leisurePercent,0,100)};
+  const coordination=c.coordination===undefined?undefined:normalizeCoordination(c.coordination,{version:c.version,places,commerce});
+  return {version:c.version,city:c.city,source:c.source,dayTicks,homes,places,...(commerce?{commerce}:{}),...(coordination?{coordination}:{}),studentPercent:int(c.studentPercent,0,100),shoppingPercent:int(c.shoppingPercent,0,100),leisurePercent:int(c.leisurePercent,0,100)};
  });
  return result.sort((a,b)=>a.city.localeCompare(b.city));
 }
@@ -96,6 +99,58 @@ function installLocalActivity(scheduler,configs,{resume=false,regions}){
  const phase=(time,c)=>Number(time%BigInt(c.dayTicks));
  const open=(p)=>!w.condition(p.id,"alert").value;
  const commerce=installCommerce(scheduler,configs,{regions,move,members,phase,open,assignmentGroup,homeGroup});
+ const coordinationModels=new Map(configs.filter(c=>c.coordination).map(c=>[c.city,compileCoordination(c.coordination)]));
+ function coordinatedDepartures(c,time,t,weekday,schedule){
+  const candidates=[],capacities=new Map(),pending=new Map(),model=coordinationModels.get(c.city);
+  const q=acquisitionSpec(c);
+  // Outstanding demands remain reserved from departure until delivery.
+  // Read the existing explicit manifests, which already survive checkpoints.
+  for(const rule of ["commerce.arrive","commerce.checkout","commerce.home"])for(const task of scheduler.pendingExplicit(rule)){
+   const a=task.payload;if(a.city!==c.city)continue;
+   for(const m of a.manifest??a.returns??[]){const key=JSON.stringify(["demand",c.city,m.home,q.stock]),amount=m.requested??m.amount;pending.set(key,(pending.get(key)??0n)+amount)}
+  }
+  for(const p of c.places){
+   if(!open(p)||w.summary(p.lane).total)continue;
+   const staffDay=p.days.includes(weekday),visitorDay=!isDestination(c,p)&&p.visitorDays.includes(weekday);
+   const roles=[...(staffDay&&t===p.start?["staff"]:[]),...(visitorDay&&t===p.visitorStart?["visitor"]:[])];
+   const acquire=isDestination(c,p)&&staffDay&&t===p.visitorStart;
+   if(!roles.length&&!acquire)continue;
+   const key="site:"+p.id,room=regions.get(p.id).model.livingCapacity-w.summary(p.id).total;
+   if(room<=0n)continue;capacities.set(key,room);
+   if(acquire)candidates.push(...commerce.competitionOffers(c,p,time,capacities,pending));
+   for(const role of roles)for(const home of c.homes){
+    if(w.condition(home,"alert").value)continue;
+    const ranges=members(assignmentGroup(c,p,role),home,WALKING);
+    if(!ranges.length)continue;
+    const m=model(p,role);
+    candidates.push({id:JSON.stringify(["attendance",p.id,role,home]),kind:"attendance",place:p,home,role,ranges,maximum:size(ranges),weight:m.weight,claims:[{key,perEntity:1n}],project:m.project});
+   }
+  }
+  if(!candidates.length)return;
+  const plan=allocateOpportunities({candidates,capacities,seed:c.city+":"+time}),byId=new Map(candidates.map(x=>[x.id,x])),byPlace=new Map();
+  for(const row of plan.allocations){
+   const offer=byId.get(row.id);
+   // Record only actual overlap with competing eligible cohorts. Other
+   // alternatives remain hypotheses; they are not additional occurrences.
+   const alternatives=plan.decisions.filter(x=>x.id!==row.id&&byId.get(x.id).home===offer.home&&x.initialCount>0n).map(x=>({id:x.id,initialScore:x.initialScore,initialCount:x.initialCount,allocated:x.allocated,reason:x.reason}));
+   const competition={policyVersion:c.coordination.version,rankedScore:row.score,eligibleCount:row.eligibleCount,allocated:row.allocated,alternatives};
+   const entry={offer,allocation:{...row,competition}},list=byPlace.get(offer.place.id)??[];list.push(entry);byPlace.set(offer.place.id,list);
+  }
+  for(const [id,entries] of byPlace){
+   const p=entries[0].offer.place,acquire=entries.filter(x=>x.offer.kind==="acquire"),attendanceEntries=entries.filter(x=>x.offer.kind==="attendance");
+   // A single site cannot host acquisition and a scheduled outbound role
+   // in this profile: template validation and windows keep them apart.
+   if(acquire.length&&attendanceEntries.length)throw Error("Mixed site departure primitives");
+   if(acquire.length){commerce.commitCompetition(c,p,time,schedule,acquire);continue}
+   const ids=[];
+   for(const {offer,allocation} of attendanceEntries){
+    const evidence={source:c.source,city:c.city,purpose:p.purpose,role:offer.role,direction:"outbound",home:offer.home,destination:p.id,departedAt:time,earliestArrival:time+1n,motivation:allocation.projection,competition:allocation.competition};
+    const causes=attendance(offer.home,allocation.ranges,"local.intention",evidence);
+    ids.push(...move(offer.home,p.lane,allocation.ranges,"Depart for "+p.purpose,evidence,causes));
+   }
+   if(ids.length)schedule("local.arrive",{key:p.lane,at:time+1n,priority:-1400,payload:{city:c.city,purpose:p.purpose,place:p.id,direction:"outbound",at:time,causes:ids}});
+  }
+ }
  const observe=(c,p)=>{
   const staff=members(assignmentGroup(c,p,"staff"),p.id,WALKING),evidence={source:c.source,city:c.city,place:p.id,purpose:p.purpose,phase:phase(w.time,c),classification:"actual co-location and declared schedule; no pairwise inference"};
   const staffIds=c.version===1||phase(w.time,c)===p.start+1?attendance(p.id,staff,"local."+p.purpose+".attendance",evidence):[];
@@ -125,11 +180,12 @@ function installLocalActivity(scheduler,configs,{resume=false,regions}){
    if(n)w.commitResourceFlow({expectedRevision:w.revision,flowId:"local.food."+dest,kind:"transport",inputs:[line(producer,n)],outputs:[line(dest,n)],reason:"Distribute local food stock",evidence:{source:c.source,city:c.city}});
   }
   if(c.commerce)commerce.replenish(c,time);
+  if(c.coordination)coordinatedDepartures(c,time,t,weekday,schedule);
   for(const p of c.places){
    const staffDay=c.version===1||p.days.includes(weekday),visitorDay=!(isDestination(c,p))&&(c.version===1||p.visitorDays.includes(weekday));
-   if(isDestination(c,p)&&staffDay&&t===p.visitorStart)commerce.depart(c,p,time,schedule);
+   if(!c.coordination&&isDestination(c,p)&&staffDay&&t===p.visitorStart)commerce.depart(c,p,time,schedule);
    const manifest=(direction,ids)=>{if(ids.length)schedule("local.arrive",{key:p.lane,at:time+1n,priority:-1400,payload:{city:c.city,purpose:p.purpose,...(c.version===2?{place:p.id}:{}),direction,at:time,causes:ids}})};
-   if(t===p.start&&staffDay||t===p.visitorStart&&visitorDay){
+   if(!c.coordination&&(t===p.start&&staffDay||t===p.visitorStart&&visitorDay)){
     const ids=[];
     if(open(p)){
      if(w.summary(p.lane).total)throw Error("Local lane busy");

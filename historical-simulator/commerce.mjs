@@ -80,6 +80,34 @@ function installCommerce(scheduler,configs,{regions,move,members,phase,open,assi
   }
   if(manifest.length)schedule("commerce.arrive",{key:p.lane,at:time+1n,priority:-1400,payload:{city:c.city,place:p.id,departedAt:time,manifest,causes}});
  }
+ // Competition adapter: preview the same acquisition mechanics without
+ // moving anyone. Demand claims are shared across all destination offers.
+ function competitionOffers(c,p,time,capacities,pending){
+  if(!open(p)||w.summary(p.lane).total||!members(assignmentGroup(c,p,"staff"),p.id,WALK).length)return [];
+  const q=acquisitionSpec(c),offers=[],siteKey="site:"+p.id;
+  for(const home of c.homes){
+   if(w.condition(home,"alert").value)continue;
+   const population=living(c,home),current=stock(c,home),target=population*BigInt(q.targetPerResident),demandKey=JSON.stringify(["demand",c.city,home,q.stock]),outstanding=pending.get(demandKey)??0n,deficit=max(0n,target-current-outstanding);
+   if(!population||!deficit)continue;
+   if(!capacities.has(demandKey))capacities.set(demandKey,deficit);
+   const eligible=w.groupRanges(q.customerGroup,{region:home,template:"human"}).filter(r=>WALK.includes(r.state)),rs=intersect(eligible,w.groupMembers(homeGroup(c,home)));
+   if(!rs.length)continue;
+   offers.push({id:JSON.stringify(["acquire",p.id,home]),kind:"acquire",place:p,home,ranges:rs,maximum:BigInt(q.maxShoppersPerHome),weight:c.coordination.acquisitionWeight,claims:[{key:siteKey,perEntity:1n},{key:demandKey,perEntity:BigInt(q.carryPerShopper),partial:true}],demandKey,
+    project:({debits})=>projectAcquisitionMotivation(q,{population,stock:current+outstanding,requested:debits.find(d=>d.key===demandKey).amount,place:p.id},models.get(c.city)),
+    details:{home,stockBefore:current,target,outstanding,trigger:null,classification:"residential-pool demand, not individual pantry",departedAt:time,earliestArrival:time+1n}});
+  }
+  return offers;
+ }
+ function commitCompetition(c,p,time,schedule,entries){
+  const manifest=[],causes=[];
+  for(const {offer,allocation} of entries){
+   const requested=allocation.debits.find(d=>d.key===offer.demandKey).amount,details=ev(c,p,{...offer.details,requested,motivation:allocation.projection,competition:allocation.competition});
+   const pressure=record(offer.home,allocation.ranges,"commerce.replenishment-intention",details);
+   const departures=move(offer.home,p.lane,allocation.ranges,"Depart to replenish "+acquisitionSpec(c).label,details,pressure);
+   manifest.push({home:offer.home,ranges:rawRanges(allocation.ranges),requested,departures});causes.push(...departures);
+  }
+  if(manifest.length)schedule("commerce.arrive",{key:p.lane,at:time+1n,priority:-1400,payload:{city:c.city,place:p.id,departedAt:time,manifest,causes}});
+ }
  // The range intersection below is deliberately exact even when residents
  // have moved between geographic pools. No identity is allocated here.
  function intersect(rs,groups){const out=[];let i=0,j=0;while(i<rs.length&&j<groups.length){const r=rs[i],g=groups[j],start=max(r.start,g.start),end=min(r.end,g.end);if(start<end)out.push({...r,start,end});if(r.end<=g.end)i++;else j++}return out}
@@ -132,6 +160,6 @@ function installCommerce(scheduler,configs,{regions,move,members,phase,open,assi
    const prior=w.condition(p.id,acquisitionSpec(c).deliveryCondition);if(prior.value!==a.open)w.setCondition({expectedRevision:w.revision,region:p.id,id:acquisitionSpec(c).deliveryCondition,value:a.open,reason:"Explicit supply availability signal",evidence:{source:"scenario-signal",...(c.commerce.version===2?{acquisitionTemplate:c.commerce.id,resource:c.commerce.stock,resourceLabel:c.commerce.label,deliveryCondition:c.commerce.deliveryCondition}:{})}});
   }});
  }
- return {depart,replenish};
+ return {depart,replenish,competitionOffers,commitCompetition};
 }
 export {normalizeCommerce,initializeCommerce,installCommerce};
