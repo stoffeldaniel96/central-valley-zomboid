@@ -1,3 +1,4 @@
+import { OwnershipIndex, findOwnedRun } from "./ownership.mjs";
 import { lifecycleSchema, lifecycleAllows, lifecycleReserves, lifecycleEqual, lifecycleDrain, lifecycleDeadline, lifecycleExhausted, lifecycleMeasurements } from "./lifecycle.mjs";
 
 // H2 macro-first identity ranges; counts are BigInt, end exclusive.
@@ -28,7 +29,7 @@ function detailEqual(a,b){
 }
 
 class MacroWorld {
-  #id; #root; #nodes=new Map(); #events=[]; #total=0n;
+  #id; #root; #nodes=new Map(); #owners=new OwnershipIndex(); #changes=[]; #events=[]; #total=0n;
   #templates=new Map(); #groups=new Map(); #details=new Map(); #detailProfiles=new Map(); #resources=new Map(); #conditions=new Map(); #revision=0; #effectRevision=0; #time=0n;
 
   constructor({id,root="world",count,initialState="living",templates,populations}){
@@ -62,6 +63,7 @@ class MacroWorld {
       this.#total+=n;
     }
     this.#nodes.set(root,{id:root,kind:"world",parent:null,children:[],runs:normalize(runs)});
+    if(this.#total)this.#owners.assign(0n,this.#total,root);
   }
 
   get id(){return this.#id}
@@ -70,6 +72,15 @@ class MacroWorld {
   get time(){return this.#time}
   get eventCount(){return this.#events.length}
   get effectRevision(){return this.#effectRevision}
+  changesSince(cursor=0){
+    if(!Number.isSafeInteger(cursor)||cursor<0||cursor>this.#effectRevision)throw new RangeError("Invalid change cursor");
+    const regions=new Set();let topology=false,global=false;
+    for(let i=cursor;i<this.#changes.length;i++){const c=this.#changes[i];for(const region of c.regions)regions.add(region);topology||=c.topology;global||=c.global;}
+    return {cursor:this.#effectRevision,regions:[...regions],topology,global};
+  }
+  #note(regions,{topology=false,global=false}={}){this.#effectRevision++;this.#changes.push({regions:[...new Set(regions)],topology,global});}
+  #assignOwner(ranges,region){for(const r of ranges)this.#owners.assign(r.start,r.end,region);}
+  *ownershipRanges(){yield* this.#owners.ranges()}
   templates(){return [...this.#templates.values()].map(t=>({id:t.id,states:t.states?[...t.states]:null,tags:[...t.tags],creationStates:[...t.creationStates],lifecycle:structuredCopy(t.lifecycle)}))}
   #checkState(template,state){
     const t=this.#templates.get(template);
@@ -131,8 +142,8 @@ class MacroWorld {
       }
       prepared.push({id:c.id,kind:c.kind,parent:region,children:[],runs:normalize(selected)});
     }
-    node.children=prepared.map(c=>c.id);node.runs=[];for(const c of prepared)this.#nodes.set(c.id,c);
-    this.#revision++;this.#effectRevision++;
+    node.children=prepared.map(c=>c.id);node.runs=[];for(const c of prepared){this.#nodes.set(c.id,c);this.#assignOwner(c.runs,c.id);}
+    this.#revision++;this.#note([region,...node.children],{topology:true});
     return this.summary(region);
   }
   #plan(node,count,predicate){
@@ -146,7 +157,17 @@ class MacroWorld {
     if(remaining)throw new Error("Insufficient matching population");
     return plans;
   }
-  #record(kind,reason,details){const event=structuredCopy({id:this.#events.length+1,at:this.#time,kind,reason,...details});this.#events.push(event);this.#revision++;this.#effectRevision++;return structuredCopy(event)}
+  #record(kind,reason,details){
+    const event=structuredCopy({id:this.#events.length+1,at:this.#time,kind,reason,...details});
+    this.#events.push(event);this.#revision++;
+    const regions=[];
+    if(typeof event.region==="string")regions.push(event.region);
+    if(kind==="transfer")regions.push(event.from,event.to);
+    for(const p of event.effects??[])if(typeof p.region==="string")regions.push(p.region);
+    for(const s of [...(event.resources??[]),...(event.opportunity?.resources??[])])regions.push(s.region);
+    this.#note(regions,{global:!regions.length});
+    return structuredCopy(event);
+  }
   #predicate(template,state){
     if(template!==undefined&&!this.#templates.has(template))throw new Error("Unknown template");
     return r=>(template===undefined||r.template===template)&&(state===undefined||r.state===state);
@@ -174,7 +195,7 @@ class MacroWorld {
     if(!n||source===target||source.children.length||target.children.length)throw new Error("Transfer requires two different leaf containers");
     if(template===undefined&&new Set([...this.ranges(from,state)].map(r=>r.template)).size>1)throw new Error("Mixed transfer requires template");
     const [p]=this.#plan(source,n,this.#predicate(template,state));
-    const merged=normalize([...target.runs,...p.selected]);source.runs=p.rest;target.runs=merged;
+    const merged=normalize([...target.runs,...p.selected]);source.runs=p.rest;target.runs=merged;this.#assignOwner(p.selected,to);
     return this.#record("transfer",reason,{from,to,template:template??null,state,count:n,ranges:p.selected.map(r=>({...r})),...(opportunity?{opportunity}: {})});
   }
   // Exact-identity mutations are still macro transactions; no detail cache
@@ -182,9 +203,10 @@ class MacroWorld {
   #selectEntity(ordinal){
     const id=quantity(ordinal,"entity ordinal");
     if(id>=this.#total)throw new RangeError("Unknown entity");
-    for(const leaf of this.#leaves(this.#node(this.#root))){
-      const r=leaf.runs.find(r=>id>=r.start&&id<r.end);
-      if(!r)continue;
+    const owner=this.#owners.lookup(id);
+    if(owner!==null){
+      const leaf=this.#node(owner),r=findOwnedRun(leaf.runs,id);
+      if(!r)throw new Error("Ownership index mismatch");
       const selected={...r,start:id,end:id+1n},rest=leaf.runs.filter(x=>x!==r);
       if(r.start<id)rest.push({...r,end:id});
       if(id+1n<r.end)rest.push({...r,start:id+1n});
@@ -208,7 +230,7 @@ class MacroWorld {
     if(target===leaf||target.children.length)throw new Error("Invalid entity destination");
     const links=this.#validateCauses(causes),sourceRuns=normalize(rest),targetRuns=normalize([...target.runs,selected]);
     const event=this.#record("transfer",reason,{from:leaf.id,to,template:selected.template,state:selected.state,count:1n,ranges:[selected],causes:links});
-    leaf.runs=sourceRuns;target.runs=targetRuns;return event;
+    leaf.runs=sourceRuns;target.runs=targetRuns;this.#assignOwner([selected],to);return event;
   }
   bindDetailProfile(template,profile){
     if(!this.#templates.has(template))throw new Error("Unknown detail template");name(profile,"profile id");
@@ -243,7 +265,8 @@ class MacroWorld {
   locate(ordinal){
     const id=quantity(ordinal,"entity ordinal");
     if(id>=this.#total)throw new RangeError("Unknown entity");
-    for(const r of this.ranges())if(id>=r.start&&id<r.end)return {world:this.#id,ordinal:id,region:r.region,template:r.template,state:r.state,...(r.reserves?{reserves:{...r.reserves}}:{})};
+    const region=this.#owners.lookup(id),r=region===null?null:findOwnedRun(this.#node(region).runs,id);
+    if(r)return {world:this.#id,ordinal:id,region,template:r.template,state:r.state,...(r.reserves?{reserves:{...r.reserves}}:{})};
     throw new Error("Entity conservation failure");
   }
   *ranges(region=this.#root,state,template){
@@ -334,7 +357,7 @@ class MacroWorld {
     let stocks=this.#resources.get(region);
     if(!stocks){stocks=new Map();this.#resources.set(region,stocks)}
     if(stocks.has(id))throw new Error("Duplicate resource stock");
-    stocks.set(id,{unit,amount:n,lastEvent:null});this.#revision++;this.#effectRevision++;
+    stocks.set(id,{unit,amount:n,lastEvent:null});this.#revision++;this.#note([region]);
     return this.resource(region,id);
   }
   resource(region,id){
@@ -347,7 +370,7 @@ class MacroWorld {
     this.#node(region);name(id,"condition id");
     if(typeof value!=="boolean"||this.#time!==0n||this.#events.length)throw new Error("Invalid condition initialization");
     const key=JSON.stringify([region,id]);if(this.#conditions.has(key))throw new Error("Duplicate condition");
-    this.#conditions.set(key,{value,lastEvent:null});this.#revision++;this.#effectRevision++;
+    this.#conditions.set(key,{value,lastEvent:null});this.#revision++;this.#note([region]);
     return this.condition(region,id);
   }
   condition(region,id){
@@ -460,7 +483,7 @@ class MacroWorld {
     const runs=normalize([...rest,...participants.flatMap(p=>p.result),...created]);
     const detail=structuredCopy({region,interactionId,batches:n,participants:participants.map(({result,...p})=>p),effects,created,resources,requirements:checks,causes:[...links].sort((a,b)=>a-b),evidence});
     const event=this.#record("interaction",reason,detail);
-    node.runs=runs;this.#total=total;
+    node.runs=runs;this.#total=total;this.#assignOwner(created,region);
     for(const s of resources){const stock=this.#resources.get(s.region).get(s.id);stock.amount=s.after;stock.lastEvent=event.id;}
     return event;
   }
@@ -508,7 +531,7 @@ class MacroWorld {
     let event;
     if(effect.kind==="transition")event=this.#applySelectedTransition(plans,{region,template,from:state,to:effect.to,count:n,reason,opportunity:detail});
     else if(effect.kind==="transfer"){
-      const target=this.#node(effect.to),p=plans[0];target.runs=normalize([...target.runs,...p.selected]);p.leaf.runs=p.rest;
+      const target=this.#node(effect.to),p=plans[0];target.runs=normalize([...target.runs,...p.selected]);p.leaf.runs=p.rest;this.#assignOwner(p.selected,effect.to);
       event=this.#record("transfer",reason,{from:region,to:effect.to,template,state,count:n,ranges:p.selected,opportunity:detail});
     }
     else {
@@ -535,7 +558,7 @@ class MacroWorld {
       if(last&&last.end>r.start)throw new Error("Overlapping group membership");
       if(last&&last.end===r.start)last.end=r.end;else ranges.push({...r});
     }
-    this.#groups.set(id,{id,kind,ranges});this.#revision++;this.#effectRevision++;
+    this.#groups.set(id,{id,kind,ranges});this.#revision++;this.#note([],{global:true});
     return this.group(id);
   }
   group(id){
