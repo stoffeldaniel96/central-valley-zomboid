@@ -623,8 +623,20 @@ class MacroWorld {
       const n=quantity(workers.count),node=this.#node(workers.region);
       if(!n||node.children.length)throw new Error("Invalid worker cohort");
       this.#checkState(workers.template,workers.state);
-      const [plan]=this.#plan(node,n,this.#predicate(workers.template,workers.state));
-      participants={region:workers.region,template:workers.template,state:workers.state,count:n,ranges:plan.selected};
+      let ranges;
+      if(workers.ranges!==undefined){
+        const selected=this.#identitySegments(workers.ranges);
+        if(selected.some(p=>p.leaf!==node||p.run.template!==workers.template||p.run.state!==workers.state)||selected.reduce((s,p)=>s+p.run.end-p.run.start,0n)!==n)throw Error("Exact worker state or location mismatch");
+        ranges=selected.map(p=>p.run);
+        if(workers.group!==undefined){
+          const members=this.groupMembers(workers.group);let i=0;
+          for(const r of ranges){while(i<members.length&&members[i].end<=r.start)i++;if(i===members.length||members[i].start>r.start||members[i].end<r.end)throw Error("Worker outside assigned group")}
+        }
+      }else{
+        if(workers.group!==undefined)throw Error("Assigned workers require exact ranges");
+        const [plan]=this.#plan(node,n,this.#predicate(workers.template,workers.state));ranges=plan.selected;
+      }
+      participants={region:workers.region,template:workers.template,state:workers.state,count:n,ranges,...(workers.group===undefined?{}:{group:workers.group})};
     }
     const combined=new Map();
     for(const [side,entries] of [["debit",inputs],["credit",outputs]])for(const entry of entries){
@@ -774,6 +786,7 @@ class MacroWorld {
     this.#groups.set(id,{id,kind,ranges});this.#revision++;this.#note([],{global:true});
     return this.group(id);
   }
+  groupMembers(id){const g=this.#groups.get(id);if(!g)throw Error("Unknown group");return g.ranges.map(r=>({...r}))}
   group(id){
     const g=this.#groups.get(id);if(!g)throw new Error("Unknown group");
     const intersections=[];

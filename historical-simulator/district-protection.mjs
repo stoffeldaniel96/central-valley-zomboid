@@ -33,11 +33,11 @@ function initializeProtection(w,c,regions=REGIONS){
     w.defineCondition({region:shelter(r),id:"secured",value:true});
   }
 }
-function addProtectionSupply(network,c,regions=REGIONS){
+function addProtectionSupply(network,c,regions=REGIONS,{localSupply=false}={}){
   if(!c.shelterSupplyCap)return;
   for(const r of regions)if(c[r+"Shelter"]&&c.shelterFoodPerSlot){
     network.addRoute({id:"shelter.supply."+r,from:r,to:shelter(r),resource:"food",unit:"q",target:q(c[r+"Shelter"])*q(c.shelterFoodPerSlot),capacity:c.shelterSupplyCap,
-      sourceFloor:q(c[r])*q(c.mealReserve),requirements:[{region:r,id:"supply-available",value:true},{region:shelter(r),id:"admission-open",value:true},{region:shelter(r),id:"secured",value:true}],period:1,first:1,priority:-25});
+      sourceFloor:q(c[r])*q(c.mealReserve),requirements:[...(localSupply?[]:[{region:r,id:"supply-available",value:true}]),{region:shelter(r),id:"admission-open",value:true},{region:shelter(r),id:"secured",value:true}],period:1,first:1,priority:-25});
   }
 }
 function registerProtectionInteractions(registry,c){
