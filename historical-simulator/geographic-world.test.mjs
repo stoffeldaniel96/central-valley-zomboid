@@ -30,7 +30,7 @@ test("ordinary world, cargo, travel and causal archive share one authoritative p
  assert.ok(departures.length&&arrivals.length);
  for(const e of arrivals){assert.ok(e.causes.some(id=>events[id-1].reason==="Resolved geographic departure"));assert.ok(e.at-e.evidence.departedAt>=2n)}
  const cargo=events.find(e=>e.reason==="Resolved shipment arrival");assert.ok(cargo);assert.ok(cargo.causes.some(id=>events[id-1].reason==="Resolved shipment dispatch"));
- assert.ok(events.some(e=>e.reason==="Resolved local food production"&&e.workers?.ranges?.length||e.reason==="Resolved local food production"));
+ assert.ok(events.some(e=>e.reason==="Resolved local food production"));assert.ok(events.some(e=>e.reason==="Resolved carried travel food"));assert.ok(events.some(e=>e.reason==="Resolved arrival of carried food"));
  assert.ok(ordinary.history.available({site:"record."+first,kind:"movement-record"}).residue.length);
  let end=0n;for(const r of w.ownershipRanges()){assert.equal(r.start,end);end=r.end}assert.equal(end,w.total);
 });

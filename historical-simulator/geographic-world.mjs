@@ -116,10 +116,15 @@ function bind(d,{world:w,resume}){
    const from=counts(w,r.from),to=counts(w,r.to),dest=sum(to,LIVING),capacity=regions.get(r.to).model.livingCapacity;
    const reserved=incoming.get(r.to).reduce((n,x)=>n+sum(counts(w,x.lane),LIVING),0n),room=capacity>dest+reserved?capacity-dest-reserved:0n;
    const alert=condition(w,r.from,"alert"),destinationAlert=condition(w,r.to,"alert");
-   const selected=r.mode==="people"?(!destinationAlert.value?proportionalTravel(LIVING.slice(0,3).map(state=>({state,count:from[state]??0n})),min(room,r.cap)):[]):dest>sum(from,LIVING)&&(from.reanimated??0n)>0n?[{state:"reanimated",count:min(r.cap,from.reanimated)}]:[];
+   const carryPerPerson=p.mealReserve*(1n+(r.travelTicks+p.mealReserve-1n)/p.mealReserve);
+   const selected=r.mode==="people"?(!destinationAlert.value?proportionalTravel(LIVING.slice(0,3).map(state=>({state,count:from[state]??0n})),min(room,r.cap,stock(w,r.from,"food")/carryPerPerson)):[]):dest>sum(from,LIVING)&&(from.reanimated??0n)>0n?[{state:"reanimated",count:min(r.cap,from.reanimated)}]:[];
    if(selected.length){
     const due=time+r.travelTicks,departures=[];
     for(const x of selected)departures.push(selectedTransfer(w,{from:r.from,to:r.lane,template:"human",state:x.state,count:x.count,reason:"Resolved geographic departure",causes:links(access,alert,destinationAlert),evidence:{route:r.id,mode:r.mode,destination:r.to,departedAt:time,earliestArrival:due,source:r.source}},select).id);
+    if(r.mode==="people"){
+     const amount=selected.reduce((n,x)=>n+x.count,0n)*carryPerPerson;
+     w.commitResourceFlow({expectedRevision:w.revision,kind:"transport",flowId:"geo.travel-food."+r.id,inputs:[line(r.from,"food",amount)],outputs:[line(r.lane,"food",amount)],causes:departures,reason:"Resolved carried travel food",evidence:{route:r.id}});
+    }
     arrive(schedule,r,due,{lane:r.lane,departures,departedAt:time,earliestArrival:due});
    }
   }
@@ -130,7 +135,9 @@ function bind(d,{world:w,resume}){
   if(!r||a.earliestArrival!==a.departedAt+r.travelTicks||time<a.earliestArrival||!Array.isArray(a.departures)||!a.departures.length||a.departures.some(id=>{const e=w.events(id-1,1)[0];return !e||e.kind!=="transfer"||e.to!==r.lane||e.from!==r.from||e.at!==a.departedAt||e.evidence?.route!==r.id}))throw Error("Invalid geographic travel manifest");
   const access=condition(w,r.from,road(r)),current=counts(w,r.lane);
   if(!access.value||r.mode==="people"&&sum(counts(w,r.to),LIVING)+sum(current,LIVING)>regions.get(r.to).model.livingCapacity){arrive(schedule,r,time+1n,a);return}
-  for(const state of STATES){const n=current[state]??0n;if(n)w.transfer({from:r.lane,to:r.to,template:"human",state,count:n,reason:"Resolved geographic arrival",causes:[...a.departures,...links(access)],evidence:{route:r.id,mode:r.mode,origin:r.from,departedAt:a.departedAt,arrivedAt:time}})}
+  const arrivals=[];
+  for(const state of STATES){const n=current[state]??0n;if(n)arrivals.push(w.transfer({from:r.lane,to:r.to,template:"human",state,count:n,reason:"Resolved geographic arrival",causes:[...a.departures,...links(access)],evidence:{route:r.id,mode:r.mode,origin:r.from,departedAt:a.departedAt,arrivedAt:time}}).id)}
+  const remainder=stock(w,r.lane,"food");if(remainder)w.commitResourceFlow({expectedRevision:w.revision,kind:"transport",flowId:"geo.travel-food.arrival."+r.id,inputs:[line(r.lane,"food",remainder)],outputs:[line(r.to,"food",remainder)],causes:arrivals,reason:"Resolved arrival of carried food",evidence:{route:r.id}});
  }});
  scheduler.register({id:"geo.road",execute:({activation})=>{const {route,open}=activation.payload??{},r=edges.get(route);if(!r||typeof open!=="boolean")throw Error("Invalid geographic route signal");set(r.from,road(r),open,"Explicit geographic route availability",{route,source:"scenario-signal"})}});
  scheduler.register({id:"geo.introduce",execute:({activation})=>{

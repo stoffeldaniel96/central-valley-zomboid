@@ -18,11 +18,11 @@ function syntheticGeography(sites=8,population=1000n){
   regions.push(area(id,"world",population,source.id,{producer:i%4!==1}));
   connections.push(route("ring."+i,id,next,{food:population*4n,foodFloor:population*4n}));
  }
- return {format:"historical-geography",version:1,id:"synthetic-ring-"+sites+"-"+population,referenceDate:"2020-04-01",sources:[source],regions,connections,policy};
+ return {format:"historical-geography",version:1,id:"synthetic-ring-"+sites+"-"+population,referenceDate:"2020-04-01",sources:[{...source}],regions,connections,policy:{...policy}};
 }
 function californiaPopulation2020(){
  const census=(id,reference,description)=>({id,kind:"observed",reference,description});
- const sources=[source,
+ const sources=[{...source},
  census("census-ca","https://www.census.gov/quickfacts/fact/table/CA/PST040225","April 1 2020 decennial census resident population, California: 39538223."),
  census("census-stanislaus","https://www.census.gov/quickfacts/fact/table/stanislauscountycalifornia/PST040225","April 1 2020 decennial census resident population, Stanislaus County: 552878."),
  census("census-turlock","https://www.census.gov/quickfacts/fact/table/turlockcitycalifornia/POP060220","April 1 2020 decennial census resident population, Turlock city: 72740."),
@@ -35,6 +35,6 @@ function californiaPopulation2020(){
  area("stanislaus-remainder","us-ca-06099",county-turlock-modesto,"census-remainder"),
  area("california-remainder","us-ca",ca-county,"census-remainder")];
  const connections=[route("sr99-north","turlock","modesto",{source:"sr99",people:100,food:400,horde:50}),route("sr99-south","modesto","turlock",{source:"sr99",people:100,food:400,horde:50})];
- return {format:"historical-geography",version:1,id:"california-population-2020",referenceDate:"2020-04-01",sources,regions,connections,policy};
+ return {format:"historical-geography",version:1,id:"california-population-2020",referenceDate:"2020-04-01",sources,regions,connections,policy:{...policy}};
 }
 export {syntheticGeography,californiaPopulation2020};

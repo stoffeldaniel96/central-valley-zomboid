@@ -51,3 +51,8 @@ jobs:
           node historical-simulator/district-community.demo.mjs
           node historical-simulator/community-supply.bench.mjs 128 60
           node historical-simulator/community-supply.bench.mjs 512 30
+      - name: Authored geography integrated scale and calibration
+        run: |
+          node historical-simulator/geographic-world.bench.mjs ring 32 10000 24
+          node historical-simulator/geographic-world.bench.mjs ring 128 312500 18
+          node historical-simulator/geographic-world.bench.mjs california 0 0 24
