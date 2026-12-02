@@ -33,9 +33,7 @@ function initializeLivelihood(w,c,regions){
   for(const role of Object.keys(GROUPS))w.defineGroup({id:GROUPS[role],kind:"occupation",members:members[role].map(({start,end})=>({start,end}))});
 }
 function assigned(w,role,region){
-  const members=w.groupMembers(GROUPS[role]);
-  if(!members.length)return [];
-  return w.identityRanges({ranges:members,template:"human"}).filter(r=>r.region===region&&HEALTHY.includes(r.state));
+  return w.groupRanges(GROUPS[role],{region,template:"human"}).filter(r=>HEALTHY.includes(r.state));
 }
 function assignedCount(w,role,region){return size(assigned(w,role,region))}
 function staffingThreshold(c,r){return (q(c[r+"Staff"])*q(c.serviceThresholdPercent)+99n)/100n}

@@ -1,3 +1,4 @@
+import { intersectMembers } from "./membership-locality.mjs";
 import { selectExact } from "./selection.mjs";
 import { DeadlineIndex } from "./deadlines.mjs";
 import { historicalContract } from "./history-model.mjs";
@@ -916,6 +917,10 @@ class MacroWorld {
     }
     for(const s of resources){const stock=this.#resources.get(region).get(s.id);stock.amount=s.after;stock.lastEvent=event.id}
     return event;
+  }
+  groupRanges(id,{region=this.#root,template,state}={}){
+    const g=this.#groups.get(id);if(!g)throw Error("Unknown group");
+    return intersectMembers(this.ranges(region,state,template),g.ranges);
   }
   groupMembers(id){const g=this.#groups.get(id);if(!g)throw Error("Unknown group");return g.ranges.map(r=>({...r}))}
   group(id){
