@@ -5,6 +5,7 @@ import {normalizeSettlement,planSettlement} from "./settlement.mjs";
 import {AssetCustody} from "./asset-custody.mjs";
 import {DeferredPayments} from "./deferred-payment.mjs";
 import {ServiceContracts} from "./service-contracts.mjs";
+import {proveEconomicAuthority} from "./economic-authority.mjs";
 const mechanism="economy.exchange.v1",tradeMechanism="economy.settlement.v1",custodyMechanism="economy.custody.v1",clearingMechanism="economy.clearing.v1",repaymentMechanism="economy.repayment.v1",agreementMechanism="economy.service-agreement.v1",earnMechanism="economy.service-earned.v1",eligible=["susceptible","resistant","incubating"];
 const kinds=["individual","household","organization","public","boundary"];
 const validId=x=>typeof x==="string"&&x.trim()===x&&x.length>0&&x.length<=200;
@@ -117,22 +118,26 @@ class EconomicLedger{
   for(const x of postings){const a=this.#lookup(x.account);a.balance=x.after;a.lastEvent=e.id}
   this.#deferred.applyPresentation(plan,e.id);if(plan.outcome==="cleared")this.#transactions++;
  }
- #repaymentPlan(request,region,tick,readCondition,subjectFor){
-  plain(request,["id","reduction","offer","debtorAssent"]);
+ #authority(grant,organization,actor,region,permission,before,readCondition){return proveEconomicAuthority(this.#config.settlement.authority,{grant,organization,actor,region,permission,member:(id,n)=>this.#world.groupMembershipBefore(id,n,before),condition:readCondition})}
+ #repaymentPlan(request,region,tick,readCondition,subjectFor,before){
+  plain(request,["id","reduction","offer","debtorAssent","grant"]);
   if(!this.#deferred||request.debtorAssent!==true)throw Error("Repayment requires explicit debtor assent and obligation");
-  const plan=planSettlement(this.#config.settlement,request.offer,id=>this.#lookup(id),region,readCondition,subjectFor,tick,x=>this.#custody.check(x,id=>this.#lookup(id)),undefined,"repayment");
-  const change=this.#deferred.repayment(request.id,request.reduction,plan);
+  const o=this.#deferred.state(request.id),organization=typeof o.debtor==="bigint"?null:o.debtor.id,representative=integer(request.offer?.buyer);
+  if(organization===null&&request.grant!==undefined)throw Error("Unexpected organizational repayment grant");
+  const authority=organization===null?null:this.#authority(request.grant,organization,representative,region,"repayment",before,readCondition);
+  const plan=planSettlement(this.#config.settlement,request.offer,id=>this.#lookup(id),region,readCondition,subjectFor,tick,x=>this.#custody.check(x,id=>this.#lookup(id)),undefined,"repayment",organization);
+  const change=this.#deferred.repayment(request.id,request.reduction,plan,representative);
   const postings=change.applied?this.#plan(plan.postings,plan.actors).postings:[];
   const offer={buyer:plan.buyer,seller:plan.seller,purpose:plan.purpose,legs:plan.legs,assessments:plan.assessments,...(plan.bundleAssessments.length?{bundleAssessments:plan.bundleAssessments}:{})};
-  const evidence={version:1,source:this.#config.source,actors:plan.actors,request:{id:change.id,reduction:change.requested,offer,debtorAssent:true},change,outcome:plan.outcome,issues:plan.issues,checks:plan.checks,decisions:plan.decisions,methodEvidence:plan.methodEvidence,custodyEvidence:plan.custodyEvidence,postings};
-  const causes=unique([...this.#tradeCauses(plan),change.prior].filter(Number.isSafeInteger)).sort((a,b)=>a-b);
+  const evidence={version:1,source:this.#config.source,actors:plan.actors,request:{id:change.id,reduction:change.requested,offer,debtorAssent:true,...(authority?{grant:authority.grant}:{})},...(authority?{authority}:{}),change,outcome:plan.outcome,issues:plan.issues,checks:plan.checks,decisions:plan.decisions,methodEvidence:plan.methodEvidence,custodyEvidence:plan.custodyEvidence,postings};
+  const causes=unique([...this.#tradeCauses(plan),change.prior,...(authority?.causes??[])].filter(Number.isSafeInteger)).sort((a,b)=>a-b);
   const custodyChanges=change.applied?this.#custody.trade(plan.legs,id=>this.#lookup(id)):[];
   return {evidence,causes,custodyChanges};
  }
  #applyRepayment(e){
   const p=e.evidence;if(!this.#deferred||p?.version!==1||p.source!==this.#config.source||e.kind!=="interaction"||!e.observation||!Array.isArray(p.actors))throw Error("Invalid repayment journal");
   this.#participants(e,p.actors);
-  const result=this.#repaymentPlan(p.request,e.region,e.at,(r,id)=>this.#world.conditionBefore(r,id,e.id),actor=>{const role=e.participants.find(r=>r.ranges[0].start===actor);return this.#subject(role.template,role.state)});
+  const result=this.#repaymentPlan(p.request,e.region,e.at,(r,id)=>this.#world.conditionBefore(r,id,e.id),actor=>{const role=e.participants.find(r=>r.ranges[0].start===actor);return this.#subject(role.template,role.state)},e.id);
   const equal=(a,b)=>JSON.stringify(a,(_,v)=>typeof v==="bigint"?String(v)+"n":v)===JSON.stringify(b,(_,v)=>typeof v==="bigint"?String(v)+"n":v);
   if(!equal(p,result.evidence)||result.causes.some(c=>!e.causes.includes(c)))throw Error("Repayment replay mismatch");
   for(const x of p.postings){const a=this.#lookup(x.account);a.balance=x.after;a.lastEvent=e.id}
@@ -143,9 +148,10 @@ class EconomicLedger{
  #applyAgreement(e){
   const p=e.evidence;if(!this.#services||p?.version!==1||p.source!==this.#config.source||!Array.isArray(p.actors)||e.kind!=="interaction"||!e.observation)throw Error("Invalid service agreement journal");
   this.#participants(e,p.actors);
-  const contract=this.#services.agree(p.request,{id:e.id,at:e.at,region:e.region}),actors=[contract.debtor,contract.worker].sort(cmp);
+  const contract=this.#services.agree(p.request,{id:e.id,at:e.at,region:e.region}),actors=[contract.representative??contract.debtor,contract.worker].sort(cmp);
+  const authority=contract.representative===undefined?null:this.#authority(contract.grant,contract.debtor.id,contract.representative,e.region,"service-agreement",e.id,(r,id)=>this.#world.conditionBefore(r,id,e.id));
   const equal=(a,b)=>JSON.stringify(a,(_,v)=>typeof v==="bigint"?String(v)+"n":v)===JSON.stringify(b,(_,v)=>typeof v==="bigint"?String(v)+"n":v);
-  if(!equal(actors,p.actors)||!equal(contract,p.contract))throw Error("Service agreement replay mismatch");
+  if(!equal(actors,p.actors)||!equal(contract,p.contract)||!equal(authority,p.authority??null)||(authority?.causes??[]).some(c=>!e.causes.includes(c)))throw Error("Service agreement replay mismatch");
   this.#services.applyAgreement(contract);
  }
  #applyEarned(e){
@@ -210,9 +216,9 @@ class EconomicLedger{
  repay(request,{expectedRevision}={}){
   const w=this.#world;if(expectedRevision!==w.revision)throw Error("Stale obligation repayment");
   if(!this.#deferred)throw Error("Deferred payment profile not enabled");
-  this.#sync();const o=this.#deferred.state(request?.id),actors=[o.debtor,o.creditor].sort(cmp),people=actors.map(id=>w.locate(id)),region=people[0].region;
+  this.#sync();const o=this.#deferred.state(request?.id),actors=[typeof o.debtor==="bigint"?o.debtor:integer(request.offer?.buyer),o.creditor].sort(cmp),people=actors.map(id=>w.locate(id)),region=people[0].region;
   if(people.some(e=>e.template!=="human"||!eligible.includes(e.state)||e.region!==region))throw Error("Repayment actors must be eligible and co-located");
-  const result=this.#repaymentPlan(request,region,w.time,(r,id)=>w.condition(r,id),actor=>{const e=people[actors.indexOf(actor)];return this.#subject(e.template,e.state)});
+  const result=this.#repaymentPlan(request,region,w.time,(r,id)=>w.condition(r,id),actor=>{const e=people[actors.indexOf(actor)];return this.#subject(e.template,e.state)},w.eventCount+1);
   const event=w.commitInteraction({expectedRevision,region,interactionId:repaymentMechanism,batches:1n,observation:true,roles:people.map((e,i)=>({id:"party."+i,template:"human",state:e.state,count:1n,ranges:[{start:actors[i],end:actors[i]+1n}]})),reason:result.evidence.change.applied?"Individuals agree alternative tender reduces debt":"Proposed repayment does not settle",causes:result.causes,evidence:result.evidence});
   this.#sync();return {eventId:event.id,outcome:result.evidence.outcome,issues:structuredClone(result.evidence.issues),change:structuredClone(result.evidence.change),postings:structuredClone(result.evidence.postings),obligation:this.obligation(o.id)};
  }
@@ -224,8 +230,9 @@ class EconomicLedger{
   this.#sync();const debtor=integer(request?.debtor),worker=integer(request?.worker),actors=[debtor,worker].sort(cmp),people=actors.map(id=>w.locate(id)),region=people[0].region;
   if(debtor===worker||people.some(e=>e.template!=="human"||!eligible.includes(e.state)||e.region!==region))throw Error("Service parties must be eligible and co-located");
   const contract=this.#services.agree(request,{id:w.eventCount+1,at:w.time,region});
-  const normalized={policy:contract.policy,debtor,worker,duration:contract.until-contract.openedAt,debtorAssent:true,workerAssent:true};
-  const e=w.commitInteraction({expectedRevision,region,interactionId:agreementMechanism,batches:1n,observation:true,roles:people.map((p,i)=>({id:"party."+i,template:"human",state:p.state,count:1n,ranges:[{start:actors[i],end:actors[i]+1n}]})),reason:"Individuals agree compensation for qualifying future service",evidence:{version:1,source:this.#config.source,actors,request:normalized,contract}});
+  const authority=contract.representative===undefined?null:this.#authority(contract.grant,contract.debtor.id,debtor,region,"service-agreement",w.eventCount+1,(r,id)=>w.condition(r,id));
+  const normalized={policy:contract.policy,debtor,worker,duration:contract.until-contract.openedAt,debtorAssent:true,workerAssent:true,...(authority?{organization:authority.organization,grant:authority.grant}:{})};
+  const e=w.commitInteraction({expectedRevision,region,interactionId:agreementMechanism,batches:1n,observation:true,roles:people.map((p,i)=>({id:"party."+i,template:"human",state:p.state,count:1n,ranges:[{start:actors[i],end:actors[i]+1n}]})),reason:"Individuals agree compensation for qualifying future service",causes:authority?.causes??[],evidence:{version:1,source:this.#config.source,actors,request:normalized,contract,...(authority?{authority}:{})}});
   this.#sync();return {eventId:e.id,contract:this.serviceContract(e.id)};
  }
  // Explicit recognition of already performed service. Only the claimant

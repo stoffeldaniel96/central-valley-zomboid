@@ -67,7 +67,7 @@ function groupPlan(groups,{kind,fromGroup,toGroup,ranges}){
 
 class MacroWorld {
   #id; #root; #nodes=new Map(); #owners=new OwnershipIndex(); #deadlines=new DeadlineIndex(); #lifecycleStats={leafReindexes:0,leafMaterializations:0,deadlineLeaves:0}; #changes=[]; #events=[]; #total=0n;
-  #templates=new Map(); #groups=new Map(); #details=new Map(); #detailProfiles=new Map(); #resources=new Map(); #conditions=new Map(); #revision=0; #effectRevision=0; #time=0n; #historyContract=null; #residueStates=new Map(); #conditionJournal=null;
+  #templates=new Map(); #groups=new Map(); #details=new Map(); #detailProfiles=new Map(); #resources=new Map(); #conditions=new Map(); #revision=0; #effectRevision=0; #time=0n; #historyContract=null; #residueStates=new Map(); #conditionJournal=null; #groupJournal=null;
 
   constructor({id,root="world",count,initialState="living",templates,populations}){
     this.#id=name(id,"world id"); this.#root=name(root,"root");
@@ -357,6 +357,7 @@ class MacroWorld {
   #record(kind,reason,details){
     const event=structuredCopy({id:this.#events.length+1,at:this.#time,kind,reason,...details});
     this.#events.push(event);this.#revision++;
+    if(kind==="group-change"&&this.#groupJournal!==null)for(const id of new Set([event.fromGroup,event.toGroup].filter(x=>x!==null))){const rows=this.#groupJournal.get(id)??[];rows.push(event);this.#groupJournal.set(id,rows)}
     if(kind==="condition"&&this.#conditionJournal!==null){const k=JSON.stringify([event.region,event.condition]),rows=this.#conditionJournal.get(k)??[];rows.push(event);this.#conditionJournal.set(k,rows)}
     const regions=[];
     if(typeof event.region==="string")regions.push(event.region);
@@ -987,6 +988,18 @@ class MacroWorld {
     return intersectMembers(this.ranges(region,state,template),g.ranges);
   }
   foundedGroups(prefix=""){if(typeof prefix!=="string")throw Error("Invalid group prefix");return [...this.#groups.values()].filter(g=>g.foundingEvent!==undefined&&g.id.startsWith(prefix)).map(g=>structuredCopy({id:g.id,kind:g.kind,members:g.ranges,foundingEvent:g.foundingEvent,lastEvent:g.lastEvent}))}
+  groupMembershipBefore(id,ordinal,before=this.#events.length+1){
+    const actor=quantity(ordinal,"group member identity"),g=this.#groups.get(id);
+    if(!g||!Number.isSafeInteger(before)||before<1||before>this.#events.length+1)throw Error("Invalid historical group boundary");
+    const contains=rs=>rs.some(r=>r.start<=actor&&actor<r.end);
+    let member=contains(g.ranges),lastEvent=g.lastEvent??null;
+    if(lastEvent===null||lastEvent<before)return {member,lastEvent};
+    if(this.#groupJournal===null){this.#groupJournal=new Map();for(const e of this.#events)if(e.kind==="group-change")for(const k of new Set([e.fromGroup,e.toGroup].filter(x=>x!==null))){const rows=this.#groupJournal.get(k)??[];rows.push(e);this.#groupJournal.set(k,rows)}}
+    const rows=this.#groupJournal.get(id)??[];
+    if(rows.at(-1)?.id!==lastEvent)throw Error("Invalid historical group journal");
+    let i=rows.length-1;for(;i>=0&&rows[i].id>=before;i--){const e=rows[i];if(contains(e.ranges)){if(e.toGroup===id)member=false;if(e.fromGroup===id)member=true}}
+    return {member,lastEvent:rows[i]?.id??null};
+  }
   groupLastEvent(id){const g=this.#groups.get(id);if(!g)throw Error("Unknown group");return g.lastEvent??null}
   groupMembers(id){const g=this.#groups.get(id);if(!g)throw Error("Unknown group");return g.ranges.map(r=>({...r}))}
   group(id){

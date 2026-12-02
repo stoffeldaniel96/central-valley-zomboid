@@ -9,7 +9,7 @@ function normalizeServices(raw,units){
  const ids=new Set(),byUnit=new Set(units.map(u=>u.unit));
  return raw.map(x=>{
   plain(x,["id","kind","mechanism","role","unit","rate","maxTicks"]);
-  if(!token(x.id)||ids.has(x.id)||!token(x.mechanism)||/^(economy|obligation)\./.test(x.mechanism)||!["activity","interaction"].includes(x.kind)||!byUnit.has(x.unit)||x.kind==="interaction"&&!token(x.role)||x.kind==="activity"&&x.role!==undefined)throw Error("Invalid qualifying service policy");
+  if(!token(x.id)||ids.has(x.id)||!token(x.mechanism)||/^(economy|obligation)\./.test(x.mechanism)||!["activity","interaction","resource-flow"].includes(x.kind)||!byUnit.has(x.unit)||x.kind==="interaction"&&!token(x.role)||x.kind!=="interaction"&&x.role!==undefined)throw Error("Invalid qualifying service policy");
   const rate=integer(x.rate),maxTicks=integer(x.maxTicks);if(!rate||!maxTicks)throw Error("Invalid compensation rate or term");
   ids.add(x.id);return {id:x.id,kind:x.kind,mechanism:x.mechanism,...(x.role===undefined?{}:{role:x.role}),unit:x.unit,rate,maxTicks};
  }).sort((a,b)=>cmp(a.id,b.id));
@@ -18,10 +18,11 @@ class ServiceContracts{
  #policies;#contracts=new Map();#credited=new Map();
  constructor(policies){this.#policies=new Map(policies.map(p=>[p.id,p]))}
  agree(request,{id,at,region}){
-  plain(request,["policy","debtor","worker","duration","debtorAssent","workerAssent"]);
+  plain(request,["policy","debtor","worker","duration","debtorAssent","workerAssent","organization","grant"]);
   const policy=this.#policies.get(request.policy),debtor=integer(request.debtor),worker=integer(request.worker),duration=integer(request.duration);
   if(!policy||debtor===worker||request.debtorAssent!==true||request.workerAssent!==true||!duration||duration>policy.maxTicks)throw Error("Invalid service agreement or assent");
-  return {id,policy:policy.id,debtor,worker,region,openedAt:at,until:at+duration,unit:policy.unit,rate:policy.rate,credited:0,lastEvent:id};
+  if((request.organization===undefined)!==(request.grant===undefined)||request.organization!==undefined&&(!token(request.organization)||!token(request.grant)))throw Error("Invalid organizational service scope");
+  return {id,policy:policy.id,debtor:request.organization===undefined?debtor:{kind:"organization",id:request.organization},...(request.organization===undefined?{}:{representative:debtor,grant:request.grant}),worker,region,openedAt:at,until:at+duration,unit:policy.unit,rate:policy.rate,credited:0,lastEvent:id};
  }
  applyAgreement(contract){this.#contracts.set(contract.id,contract)}
  state(id){if(!Number.isSafeInteger(id)||!this.#contracts.has(id))throw Error("Unknown service contract");return structuredClone(this.#contracts.get(id))}
@@ -30,8 +31,8 @@ class ServiceContracts{
   const c=this.state(request.contract),worker=integer(request.worker),p=this.#policies.get(c.policy);
   if(worker!==c.worker||!Number.isSafeInteger(request.serviceEvent)||request.serviceEvent<=c.id||request.serviceEvent>=id)throw Error("Invalid service evidence chronology or worker");
   const e=event(request.serviceEvent);
-  if(!e||e.id!==request.serviceEvent||e.kind!==p.kind||e.assessment||e.region!==c.region||e.at<c.openedAt||e.at>=c.until||e.at>at||(p.kind==="activity"?e.activityId:e.interactionId)!==p.mechanism)throw Error("Service occurrence does not qualify");
-  const role=p.kind==="activity"?e:e.participants.find(x=>x.id===p.role);
+  if(!e||e.id!==request.serviceEvent||e.kind!==p.kind||e.assessment||(e.kind==="resource-flow"?e.participants?.region:e.region)!==c.region||e.at<c.openedAt||e.at>=c.until||e.at>at||(p.kind==="activity"?e.activityId:p.kind==="resource-flow"?e.flowId:e.interactionId)!==p.mechanism||p.kind==="resource-flow"&&e.flowKind!=="production")throw Error("Service occurrence does not qualify");
+  const role=p.kind==="activity"?e:p.kind==="resource-flow"?e.participants:e.participants.find(x=>x.id===p.role);
   if(role?.template!=="human"||!["susceptible","resistant","incubating"].includes(role.state)||!role.ranges?.some(r=>r.start<=worker&&worker<r.end))throw Error("Worker did not perform qualifying service");
   const key=String(worker)+":"+e.id;if(this.#credited.has(key))throw Error("Service occurrence already compensated");
   const obligation={id,method:null,document:null,debtor:c.debtor,creditor:worker,from:null,to:null,unit:c.unit,amount:c.rate,issuedAt:at,earliestAt:null,expiresAt:null,status:"outstanding",lastEvent:id,presentations:0,origin:{kind:"service",contract:c.id,event:e.id,earnedAt:e.at}};

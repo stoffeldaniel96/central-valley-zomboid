@@ -59,9 +59,9 @@ class DeferredPayments{
   return {request:{id:o.id,actor,terminal:terminal.id},outcome,issues,checks,documentEvent:document.lastEvent,postings,causes};
  }
  applyPresentation(plan,event){const o=this.#records.get(plan.request.id);o.lastEvent=event;o.presentations++;if(plan.outcome==="cleared"){o.status="cleared";this.#counts.cleared++}else this.#counts.failedPresentations++}
- repayment(id,reduction,plan){
+ repayment(id,reduction,plan,representative){
   const o=this.state(id),n=integer(reduction);
-  if(o.status!=="outstanding"||!n||n>o.remaining||plan.buyer!==o.debtor||plan.seller!==o.creditor)throw Error("Invalid obligation reduction or parties");
+  if(o.status!=="outstanding"||!n||n>o.remaining||plan.buyer!==(typeof o.debtor==="bigint"?o.debtor:representative)||plan.seller!==o.creditor)throw Error("Invalid obligation reduction or parties");
   const applied=plan.outcome==="settled"?n:0n;
   return {id,unit:o.unit,requested:n,applied,before:o.remaining,after:o.remaining-applied,prior:o.lastEvent,mandateSuperseded:o.mandateSuperseded||applied>0n};
  }

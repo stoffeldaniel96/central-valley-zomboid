@@ -301,3 +301,38 @@ test("compressed service range credits only the contracted worker; no eager wage
  assert.equal(o.obligation.amount,250n);assert.equal(l.stats().services.creditedOccurrences,1);assert.equal(l.stats().obligations.issued,1);assert.equal(w.summary("world").total,40000000n);
  assert.throws(()=>l.recognizeService({contract:c.eventId,worker:2n,serviceEvent:e.id},{expectedRevision:w.revision}),/chronology or worker/);
 });
+
+test("organizational wage debt derives from actual production, and another authorized person can pay it",()=>{
+ const {w,config}=serviceFixture(),s=config.settlement;
+ const org="reference.workshop";
+ w.defineGroup({id:"reference.staff",kind:"staff",members:[{start:0n,end:4n}]});
+ w.defineGroup({id:"reference.payroll",kind:"payroll-authority",members:[{start:0n,end:1n},{start:2n,end:3n}]});
+ w.defineCondition({region:"world",id:"workshop-open",value:true});
+ w.defineResource({region:"world",id:"product",unit:"lot",amount:0n});
+ config.accounts.push({id:"workshop-funds",owner:{kind:"organization",id:org},unit:"deposit.cent",opening:1000n,signers:[0n,2n]});
+ config.accounts.find(a=>a.id==="deposit.cent.source").opening-=1000n;
+ s.era.methods.push({id:"payroll-transfer",form:"claim",units:["deposit.cent"],introduced:"1900-01-01",deployment:"portable",senderAccess:"open",recipientAccess:"open",workflow:"immediate"});
+ s.terminals.push({id:"payroll-desk",region:"world",units:["deposit.cent"],methods:["payroll-transfer"],requires:[{region:"world",id:"network",value:true}]});
+ s.credentials.push({id:"workshop-credential",account:"workshop-funds",holder:2n,methods:["payroll-transfer"]});
+ s.authority=[{id:"workshop-payroll",organization:org,region:"world",group:"reference.payroll",staffGroup:"reference.staff",permissions:["service-agreement","repayment"],requires:[{region:"world",id:"workshop-open",value:true}]}];
+ s.deferred.services.push({id:"produce",kind:"resource-flow",mechanism:"reference.production",unit:"deposit.cent",rate:500n,maxTicks:5n});
+ const l=new EconomicLedger(w,config);
+ const agree=actor=>l.agreeService({policy:"produce",debtor:actor,worker:1n,duration:3n,debtorAssent:true,workerAssent:true,organization:org,grant:"workshop-payroll"},{expectedRevision:w.revision});
+ assert.throws(()=>agree(3n),/lacks economic authority membership/);
+ const c=agree(0n);assert.deepEqual(c.contract.debtor,{kind:"organization",id:org});assert.equal(c.contract.representative,0n);
+ const flow=worker=>w.commitResourceFlow({expectedRevision:w.revision,flowId:"reference.production",kind:"production",boundary:"reference input",outputs:[{region:"world",id:"product",unit:"lot",amount:1n}],workers:{region:"world",template:"human",state:"susceptible",count:1n,ranges:[{start:worker,end:worker+1n}],group:"reference.staff"},reason:"Actual committed production"});
+ const wrong=flow(3n);assert.throws(()=>l.recognizeService({contract:c.eventId,worker:1n,serviceEvent:wrong.id},{expectedRevision:w.revision}),/did not perform/);
+ const actual=flow(1n),earned=l.recognizeService({contract:c.eventId,worker:1n,serviceEvent:actual.id},{expectedRevision:w.revision});
+ assert.deepEqual(earned.obligation.debtor,{kind:"organization",id:org});assert.equal(earned.obligation.amount,500n);
+ const pay=()=>l.repay({id:earned.eventId,reduction:500n,grant:"workshop-payroll",debtorAssent:true,offer:{buyer:2n,seller:1n,purpose:"pay actual earned compensation",legs:[{from:"workshop-funds",to:"deposit.cent.b",amount:500n,method:"payroll-transfer",terminal:"payroll-desk",credential:"workshop-credential"}],assessments:[{actor:1n,value:9000,basis:"worker accepts compensation"}]}},{expectedRevision:w.revision});
+ w.setCondition({region:"world",id:"workshop-open",value:false,reason:"closed"});
+ assert.throws(pay,/Economic authority unavailable/);
+ w.setCondition({region:"world",id:"workshop-open",value:true,reason:"reopened"});
+ const result=pay();assert.equal(result.obligation.status,"cleared");assert.equal(l.account("workshop-funds").balance,500n);assert.equal(l.account("deposit.cent.b").balance,500n);assert.equal(l.account("deposit.cent.a").balance,2000n);
+ w.commitGroupChange({expectedRevision:w.revision,region:"world",template:"human",states:["susceptible"],ranges:[{start:2n,end:3n}],kind:"payroll-authority",fromGroup:"reference.payroll",toGroup:null,reason:"Representative resigns"});
+ assert.equal(w.groupMembershipBefore("reference.payroll",2n,result.eventId).member,true);
+ assert.equal(w.groupMembershipBefore("reference.payroll",2n).member,false);
+ const restored=new EconomicLedger(MacroWorld.fromCheckpoint(w.checkpoint()),config);
+ assert.deepEqual(restored.stats(),l.stats());assert.deepEqual(restored.obligation(earned.eventId),l.obligation(earned.eventId));
+ assert.ok(l.stats().units.every(u=>u.held+u.boundary===0n));assert.equal(w.resource("world","product").amount,2n);
+});
