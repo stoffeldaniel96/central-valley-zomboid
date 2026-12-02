@@ -663,6 +663,35 @@ Emergency response conditions depend on observed local alert and staffing. Optio
 
 This is still synthetic: per-tick observed staffing is an aggregate public health-state pool, not individual job assignment; isolation consumes space and holds all occupants including reanimated citizens, but does not yet model guard maintenance, release/disposal, or isolation security failure. Shelter stock transfers are abstract, not travelling supply carriers. Symptomatic people cannot yet choose individual behavior or recover except the explicitly enabled fictional care rule. All three provider versions are separate so prior checkpoints remain compatible.
 
+## H5D — Exact compressed identity transitions and ordinary-death policy
+
+The generic macro world now exposes `identityRanges({ranges,template,state})` to resolve specified compressed identities in their actual current ownership/state, and `transitionRanges({ranges,expectedRevision,template,from,to,reason,causes,evidence})` to atomically transition the exact disjoint ranges across one or more leaves. It uses the interval ownership index and binary search of runs, never expands individual identities, and rejects stale revisions, invalid/overlapping ranges, mismatched state, invalid lifecycle edges and causal references before committing. The same transition event format, ownership namespace, reserves and historical projection remain authoritative.
+
+Enable `configuration.protection.ordinaryDeathReanimation:1` in the protective provider to opt into a fictional post-outbreak ordinary-death policy. It scans new ledger events incrementally, schedules one causal response per relevant ordinary human death event, and uses exact current-state identity intersections. A corpse moved after death is processed at its current location; terminally destroyed identities are excluded. Deaths committed before the outbreak activation event remain ordinary dead. The policy transitions eligible dead identities to the existing infected-corpse phase, whose mandatory lifecycle timer then handles reanimation. Default remains off and the earlier providers are unchanged. This is a configurable fictional rule, not a claim of exact Knox canon or real biology. The scheduler's event cursor and pending tasks persist through checkpoint restore. Six tests cover exact cross-leaf transitions in a 10^24-identity world, atomic rejection, ordinary control, pre/post activation distinction, corpse movement and terminal exclusion, checkpoint continuation, and actual food-exhaustion deaths after route closure.
+
+### Verified H5C/D results
+
+Native CI run [46818190420](https://github.com/stoffeldaniel96/central-valley-zomboid/actions/runs/46818190420) at code commit 77abde358c834c6547935a860626ae20e4155689 passed 18/18 original H3K suites, 28/28 current suites (including 11 protective-response and 6 exact-range/death-policy tests), six heterogeneous/archive benchmarks and all scenario comparisons. The first H5D run's scarcity assertion failed because finite food stocks were sufficient at tick 36. Extending the route closure to tick 120 exercises actual resource exhaustion; the corrected suite passed.
+
+All sensitivity cases below use the same 200 identities and ordinary prefix; ordinary control retains 200 living in each comparison.
+
+| Configuration | Tick | Living | Reanimated | Destroyed | Sheltered living | Isolated reanimated | Events | Residue |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Protection disabled | 36 | 0 | 200 | 0 | 0 | 0 | 295 | 305 |
+| Default | 36 | 188 | 12 | 0 | 36 | 12 | 208 | 272 |
+| Default sustained | 120 | 188 | 12 | 0 | 36 | 12 | 586 | 776 |
+| No isolation | 36 | 0 | 194 | 6 | 0 | 0 | 413 | 477 |
+| Limited isolation | 36 | 0 | 183 | 17 | 0 | 10 | 475 | 548 |
+| Isolation only | 36 | 188 | 12 | 0 | 0 | 12 | 150 | 181 |
+| Optional fictional recovery | 36 | 196 | 4 | 0 | 36 | 4 | 214 | 285 |
+| Shelter supply shortage | 72 | 188 | 12 | 0 | 0 | 12 | 278 | 345 |
+
+The default protective fixture fails a host-living budget of 20 by 168 citizens and a budget of 100 by 88; a capacity of 200 accommodates it. This is reported, never enforced by deletion or forced mortality. The result is especially sensitive to isolation: the current isolation leaves retain their reanimated occupants indefinitely and lack a maintenance/security/release lifecycle. These values are synthetic sensitivity results, not a calibrated survival target.
+
+### H5E continuation
+
+Prioritize generic regional boundary exchange and population continuity, then travelling resource deliveries and maintenance/security of institutional facilities (including isolation). Introduce differentiated long-term survival and ordinary mortality providers, grounded in actual resources and events; retain the ordinary control and versioned provider compatibility. Keep host admission/realization limits distinct from world truth and avoid a predetermined living quota. The reference fixtures are not geography importers, calibrated disease models, complete civilian behavior models or a native Zomboid adapter. Individual professions/relationships, real geographic routes, physical objects and host-side integration remain future work.
+
 ## Next delivery gates
 
 | Gate | Acceptance |
@@ -681,7 +710,7 @@ This is still synthetic: per-tick observed staffing is an aggregate public healt
 | H3J | Implemented: staged historical orchestration and checkpoint-based branching |
 | H3K | Implemented foundation: independent service, settled boundaries, exclusive realization leases, idempotent host commands and local JSON-lines adapter |
 | H4 | Implemented baseline: typed causal occurrences, resource effects, explicit constrained batch elaboration, historical hooks, independent residue discovery and authoritative residue lifecycle; native archive benchmarks |
-| H5 | In progress (H5A/B verified): ordinary/Knox fork, persistent infection/death/reanimation, staffing and resource dependencies, delayed mobility, refuge reservations, horde movement and convergence audit; protective responses and calibration remain |
+| H5 | In progress (H5A–D verified): ordinary/Knox fork, persistent infection/death/reanimation, staffing/resource dependencies, delayed mobility, refuge reservations, horde movement, protective responses, optional ordinary-death policy, exact identity transitions and sensitivity audits; boundary exchange, facility lifecycle and calibration remain |
 | H6 | Standalone inspector: regional populations, time controls, citizen/event traces and horde flows |
 | H7 | Durable versioned checkpoints, deterministic continuation, event log compaction and integrity tests |
 | H8 | Live scheduling with mandatory deadlines, preemptible optional work and host-safe resource budgets |
