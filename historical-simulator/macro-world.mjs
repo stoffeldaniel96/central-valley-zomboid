@@ -693,7 +693,7 @@ class MacroWorld {
     const has=ranges=>(ranges??[]).some(r=>id>=r.start&&id<r.end);
     return this.#events.slice(after).filter(e=>has(e.ranges)||has(e.created)||(e.effects??[]).some(p=>has(p.ranges))||(Array.isArray(e.participants)?e.participants.some(p=>has(p.ranges)):has(e.participants?.ranges))).map(structuredCopy);
   }
-  events(after=0){if(!Number.isSafeInteger(after)||after<0)throw new RangeError("Invalid cursor");return this.#events.slice(after).map(structuredCopy)}
+  events(after=0,limit=Number.MAX_SAFE_INTEGER){if(!Number.isSafeInteger(after)||after<0||!Number.isSafeInteger(limit)||limit<0)throw new RangeError("Invalid event page");return this.#events.slice(after,after+limit).map(structuredCopy)}
 }
 
 export { MacroWorld };
