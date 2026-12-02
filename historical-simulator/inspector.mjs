@@ -96,7 +96,13 @@ class SimulatorInspector{
   const events=[];let next=after;const scan=Math.min(r.world.eventCount,after+2000);
   for(let i=after;i<scan&&events.length<limit;){for(const e of r.world.events(i,Math.min(128,scan-i))){i++;next=i;const o=projectOccurrence(e),roles=o.roles.filter(role=>role.ranges.some(x=>contains(x,n)));if(!roles.length)continue;events.push({...brief(o),roles:roles.map(x=>({key:x.key,region:x.region}))});if(events.length===limit)break}}
   const groups=this.#groups().filter(g=>r.world.groupRanges(g,{region:entity.region}).some(x=>contains(x,n)));
-  return {...this.#token(r),entity,groups,events,next,complete:next===r.world.eventCount};
+  // Bounded newest-first lookup, independent of the forward history page.
+  let recent=null;const floor=Math.max(0,r.world.eventCount-2000);
+  for(let end=r.world.eventCount;end>floor&&!recent;){const start=Math.max(floor,end-128),batch=r.world.events(start,end-start);end=start;
+   for(let i=batch.length-1;i>=0;i--){const o=projectOccurrence(batch[i]),roles=o.roles.filter(role=>role.ranges.some(x=>contains(x,n)));if(roles.length){recent={...brief(o),roles:roles.map(x=>({key:x.key,region:x.region}))};break}}
+  }
+  const transit=this.#data.connections.find(x=>["travel.people."+x.id,"travel.horde."+x.id].includes(entity.region));
+  return {...this.#token(r),entity,groups,events,next,complete:next===r.world.eventCount,recent,recentSearchComplete:!!recent||floor===0,transit:transit?{id:transit.id,from:transit.from,to:transit.to}:null};
  }
  residue({branch="ordinary",region,site,kind,mode="available",...q}={}){
   const r=this.#read(branch);this.#pin(r,q);const {after,limit}=this.#page(q);if(!["available","historical"].includes(mode)||after>0&&q.revision===undefined)throw Error("Invalid or unpinned residue page");

@@ -66,7 +66,12 @@ async function renderView(){
  if(tab==="citizen"){
   const v=heading("Persistent citizen investigation","Select an ordinal from a range, or enter any exact world-relative ordinal. No individual records are synthesized for display.");
   const c=node("div",undefined,"controls"),input=node("input");input.value=citizen;input.placeholder="Citizen ordinal";input.setAttribute("aria-label","Citizen ordinal");c.append(input,button("Find citizen",async()=>{citizen=input.value;resetPage();await renderView()},""));v.append(c);if(!citizen)return;const p=await api("citizen",{...q,id:citizen});
-  v.append(table(["Ordinal","Current region","State","Membership"],[[p.entity.ordinal,button(name(p.entity.region),()=>selectRegion(p.entity.region)),p.entity.state,p.groups.join(", ")] ]),node("h3","Committed participant history"),eventTable(p.events));pager(v,p);return;
+  v.append(table(["Ordinal","Current region","State","Membership"],[[p.entity.ordinal,button(name(p.entity.region),()=>selectRegion(p.entity.region)),p.entity.state,p.groups.join(", ")||"Unassigned / unknown"] ]));
+  if(p.transit)v.append(node("p","In transit: "+name(p.transit.from)+" → "+name(p.transit.to)+". Exact position along the route is not modeled."));
+  v.append(node("h3","Most recent recorded participation"));
+  if(p.recent)v.append(eventTable([p.recent]),node("p","Recorded at tick "+p.recent.at+"; this is not a claim about the citizen's current action.","muted"));
+  else v.append(node("p",p.recentSearchComplete?"No recorded participation yet.":"No participation found in the newest 2,000 events; browse earlier history below.","muted"));
+  v.append(node("h3","Committed participant history"),eventTable(p.events));pager(v,p);return;
  }
  if(tab==="compare"){
   const v=heading("Ordinary / Knox comparison","Branches share a committed prefix. Compare only aligned ticks for meaningful differences.");if(!status.branches.some(b=>b.branch==="knox")){v.append(node("p","Fork Knox from a settled ordinary tick using the selected geographic leaf."));return}
@@ -86,7 +91,7 @@ async function renderMap(){
  activityData=await api("activity",{...pin(),window:$("mapWindow").value});
  const l=activityMap.render(activityData,meta.regions,{mode:$("mapMode").value,selected:region,routeOverlay:$("mapRoutes").checked});
  const legend=$("mapLegend");legend.replaceChildren(node("span","0"));for(const color of l.palette){const sw=node("i");sw.style.background=color;legend.append(sw)}legend.append(node("span",fmt(l.max)+" max · log color scale"));
- $("mapHint").textContent=l.description+" · ticks "+activityData.from+"–"+activityData.through+" · "+(l.geometry?"County polygons include their city populations; city dots are reference locations, not additive.":"Schematic layout: no geographic geometry for this dataset.")+" Click an area to inspect it. Scroll to zoom; drag to pan.";
+ $("mapHint").textContent=l.description+" · ticks "+activityData.from+"–"+activityData.through+" · "+(l.geometry?"County polygons include their city populations; city dots are reference locations, not additive.":"Schematic layout: no geographic geometry for this dataset.")+" Only "+activityData.coverage.connectedAreas+" of "+activityData.coverage.areas+" population areas have authored routes. Click an area to inspect it. Scroll to zoom; drag to pan.";
  const totals=$("activityTotals");const a=activityData.summary;totals.replaceChildren(...[["Present in areas",activityData.present],["In transit",activityData.transit],["Meal participations",a.meals],["Work participations",a.work],["Encounter participations",a.interactions],["Connected areas",activityData.coverage.connectedAreas+" / "+activityData.coverage.areas]].map(([label,value])=>{const e=node("div",undefined,"metric");e.append(node("strong",fmt(value)),node("span",label));return e}));
 }
 async function refresh(){
