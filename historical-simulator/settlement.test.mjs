@@ -38,3 +38,27 @@ test("no global issuer switch: different actor thresholds and personal assessmen
  const q=offer("note.5",1n,5500),r=l.settle(q,{expectedRevision:w.revision});assert.equal(r.outcome,"refused");assert.equal(r.decisions[0].actor,1n);assert.equal(r.decisions[0].accepted,false);assert.equal(r.decisions[1].accepted,true);
  assert.equal(l.settle(offer("note.5",1n,6500),{expectedRevision:w.revision}).outcome,"settled");
 });
+
+test("replay checks exact historical infrastructure instead of accepting stale evidence",()=>{
+ const {w,config}=fixture(),l=new EconomicLedger(w,config),cmd=q=>l.settle(q,{expectedRevision:w.revision});
+ const before=cmd(offer("deposit.cent",100n)),outage=w.setCondition({region:"world",id:"power",value:false,reason:"power unavailable"}),during=cmd(offer("deposit.cent",100n));
+ const recovery=w.setCondition({region:"world",id:"power",value:true,reason:"power restored"}),after=cmd(offer("deposit.cent",100n));
+ assert.deepEqual(w.conditionBefore("world","power",before.eventId),{region:"world",id:"power",value:true,lastEvent:null});
+ assert.deepEqual(w.conditionBefore("world","power",during.eventId),{region:"world",id:"power",value:false,lastEvent:outage.id});
+ assert.deepEqual(w.conditionBefore("world","power",after.eventId),{region:"world",id:"power",value:true,lastEvent:recovery.id});
+ const restored=MacroWorld.fromCheckpoint(w.checkpoint());assert.deepEqual(new EconomicLedger(restored,config).stats(),l.stats());
+ const corrupted=w.checkpoint(),check=corrupted.events[during.eventId-1].evidence.checks.find(c=>c.id==="power");check.lastEvent=null;check.value=true;
+ assert.throws(()=>new EconomicLedger(MacroWorld.fromCheckpoint(corrupted),config).stats(),/infrastructure provenance/);
+ w.setCondition({region:"world",id:"power",value:false,reason:"second interruption"});
+ assert.equal(w.conditionBefore("world","power",after.eventId).value,true);
+});
+test("terminal location and both counterparties matter; no implicit note conversion",()=>{
+ const {w,config}=fixture();config.settlement.terminals[0].region="remote-terminal";
+ const l=new EconomicLedger(w,config),cmd=q=>l.settle(q,{expectedRevision:w.revision});
+ const unavailable=cmd(offer("deposit.cent",100n));assert.equal(unavailable.outcome,"infeasible");assert.ok(unavailable.issues.some(x=>x.reason==="terminal-not-present"));
+ const q=offer("note.5",1n);q.assessments[1].value=0;
+ const refused=cmd(q);assert.equal(refused.outcome,"refused");assert.equal(refused.decisions[1].actor,0n);
+ assert.equal(l.account("note.5.a").balance,4n);assert.equal(l.account("deposit.cent.a").balance,2000n);
+ const invalid=offer("note.5",1n);invalid.legs[0].to="deposit.cent.b";const count=w.eventCount;
+ assert.throws(()=>cmd(invalid),/exact tender leg/);assert.equal(w.eventCount,count);
+});

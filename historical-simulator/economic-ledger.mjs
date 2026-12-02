@@ -66,14 +66,15 @@ class EconomicLedger{
  }
  #applyTrade(e){
   const p=e.evidence,s=this.#config.settlement;
-  if(!s||p?.version!==1||p.source!==this.#config.source||!p.offer||!Array.isArray(p.postings))throw Error("Invalid settlement journal");
+  if(!s||p?.version!==1||p.source!==this.#config.source||!p.offer||!Array.isArray(p.actors)||!Array.isArray(p.checks)||!Array.isArray(p.postings)||e.kind!=="interaction"||!e.observation)throw Error("Invalid settlement journal");
   this.#participants(e,p.actors);
   let index=0;
   const plan=planSettlement(s,p.offer,id=>this.#lookup(id),e.region,(region,id)=>{
    const c=p.checks?.[index++];
    if(!c||c.region!==region||c.id!==id)throw Error("Invalid settlement condition evidence");
-   if(c.lastEvent!==null){const prior=this.#world.events(c.lastEvent-1,1)[0];if(!prior||prior.id>=e.id||prior.kind!=="condition"||prior.region!==region||prior.condition!==id||prior.after!==c.value||!e.causes.includes(prior.id))throw Error("Invalid settlement infrastructure provenance")}
-   return c;
+   const actual=this.#world.conditionBefore(region,id,e.id);
+   if(!actual||c.value!==actual.value||c.lastEvent!==actual.lastEvent||actual.lastEvent!==null&&!e.causes.includes(actual.lastEvent))throw Error("Invalid settlement infrastructure provenance");
+   return actual;
   });
   const equal=(a,b)=>JSON.stringify(a,(_,v)=>typeof v==="bigint"?String(v)+"n":v)===JSON.stringify(b,(_,v)=>typeof v==="bigint"?String(v)+"n":v);
   if(index!==p.checks.length||!equal(plan.actors,p.actors)||!equal(plan.decisions,p.decisions)||!equal(plan.checks,p.checks)||!equal(plan.issues,p.issues)||plan.outcome!==p.outcome)throw Error("Settlement replay mismatch");

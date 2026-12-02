@@ -67,7 +67,7 @@ function groupPlan(groups,{kind,fromGroup,toGroup,ranges}){
 
 class MacroWorld {
   #id; #root; #nodes=new Map(); #owners=new OwnershipIndex(); #deadlines=new DeadlineIndex(); #lifecycleStats={leafReindexes:0,leafMaterializations:0,deadlineLeaves:0}; #changes=[]; #events=[]; #total=0n;
-  #templates=new Map(); #groups=new Map(); #details=new Map(); #detailProfiles=new Map(); #resources=new Map(); #conditions=new Map(); #revision=0; #effectRevision=0; #time=0n; #historyContract=null; #residueStates=new Map();
+  #templates=new Map(); #groups=new Map(); #details=new Map(); #detailProfiles=new Map(); #resources=new Map(); #conditions=new Map(); #revision=0; #effectRevision=0; #time=0n; #historyContract=null; #residueStates=new Map(); #conditionJournal=null;
 
   constructor({id,root="world",count,initialState="living",templates,populations}){
     this.#id=name(id,"world id"); this.#root=name(root,"root");
@@ -357,6 +357,7 @@ class MacroWorld {
   #record(kind,reason,details){
     const event=structuredCopy({id:this.#events.length+1,at:this.#time,kind,reason,...details});
     this.#events.push(event);this.#revision++;
+    if(kind==="condition"&&this.#conditionJournal!==null){const k=JSON.stringify([event.region,event.condition]),rows=this.#conditionJournal.get(k)??[];rows.push(event);this.#conditionJournal.set(k,rows)}
     const regions=[];
     if(typeof event.region==="string")regions.push(event.region);
     if(kind==="transfer")regions.push(event.from,event.to);
@@ -636,6 +637,23 @@ class MacroWorld {
     this.#node(region);name(id,"condition id");
     const s=this.#conditions.get(JSON.stringify([region,id]));
     return s?{region,id,...s}:null;
+  }
+  // Query the actual condition immediately before a committed occurrence.
+  // A lazily built sparse journal avoids repeated scans of unrelated history.
+  conditionBefore(region,id,before){
+    if(!Number.isSafeInteger(before)||before<1||before>this.#events.length+1)throw Error("Invalid historical condition boundary");
+    const current=this.condition(region,id);if(!current)return null;
+    if(current.lastEvent===null||current.lastEvent<before)return current;
+    if(this.#conditionJournal===null){
+      this.#conditionJournal=new Map();
+      for(const e of this.#events)if(e.kind==="condition"){const k=JSON.stringify([e.region,e.condition]),rows=this.#conditionJournal.get(k)??[];rows.push(e);this.#conditionJournal.set(k,rows)}
+    }
+    const rows=this.#conditionJournal.get(JSON.stringify([region,id]))??[];
+    if(!rows.length||rows.at(-1).id!==current.lastEvent||rows.at(-1).after!==current.value)throw Error("Invalid condition history");
+    let lo=0,hi=rows.length;while(lo<hi){const mid=(lo+hi)>>>1;if(rows[mid].id<before)lo=mid+1;else hi=mid}
+    const prior=rows[lo-1],value=prior?prior.after:rows[0].before;
+    if(typeof value!=="boolean"||rows[lo]&&rows[lo].before!==value)throw Error("Invalid historical condition continuity");
+    return {region,id,value,lastEvent:prior?.id??null};
   }
   #validateCauses(causes){
     if(!Array.isArray(causes)||causes.some(c=>!Number.isSafeInteger(c)||c<1||c>this.#events.length))throw new Error("Unknown causal event");
