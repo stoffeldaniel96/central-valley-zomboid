@@ -1,4 +1,4 @@
-# Historical / Live Simulator — H3D
+# Historical / Live Simulator — H3E
 
 An independent, headless simulation engine. Central Valley and Project Zomboid are its first consumers, not its dependencies. This workstream is independent of the terrain/elevation branch of development.
 
@@ -396,6 +396,28 @@ The demo represents eight billion identities in two regions, synthesizes a dense
 
 H3D is reversible **detail materialization**, not reversible geographic partitioning or agent control handoff. No independent micro-level executive scheduler, sparse behavioral trait integration, physical host ownership, region consolidation with dependency preservation, durable profile registry, provider migration, indexed ordinal/history lookup or parallel execution yet. Macro lookup and batch range discovery still scan ranges; local dense synthesis is optional and bounded by its original fixed-width IDs. Active caches are separately limited per store, not a distributed memory budget. The low-level macro mutation APIs are trusted single-writer operations, not a security boundary. A generator must not mutate the world; revision checks detect but cannot roll back such writes. Treat unmodeled historical facts as unknown rather than using generated profiles to contradict established evidence.
 
+## H3E — Indexed ownership and incremental regional planning
+
+The world now maintains a sparse ownership interval treap (`ownership.mjs`) independent of lifecycle/reserve ranges. It maps global BigInt identity ordinals to owning leaves. The initial world is one ownership interval; partition, transfers (aggregate, exact identity, or opportunity), and creation assign only affected intervals. Adjacent equal owners coalesce. State changes do not alter this index. `locate` and exact-identity transactions use indexed ownership and binary search over the leaf's sorted cohort ranges. Expected treap lookup/update complexity is logarithmic in ownership fragmentation (not citizen count); the deterministic 64-bit priority mixer does not guarantee worst-case balance for adversarial arbitrary-precision ordinals. The index is derived in-memory state and will require reconstruction/verification on checkpoint load.
+
+The world exposes `changesSince(cursor)` over a regional change journal, aligned to effectRevision. It reports touched containers, topology changes, and a conservative global invalidation signal. Population effects, transfers, stock changes, conditions, details, and topology changes are recorded. Mere time passage without a lifecycle effect does not mark a region dirty. Group definitions currently trigger global invalidation. Journal storage and cursor processing are in-memory and unbounded until checkpoint/compaction work.
+
+- Encounter planning caches eligible leaf/rule pairs. It re-matches only dirty leaves, new leaves, or rules that explicitly depend on a changed remote condition region. Topology changes remove obsolete leaf plans. Absolute cadence is recalculated from the eligible cache, and execution rechecks feasibility. A remote dependency currently invalidates all leaves for its affected rule, conservatively even when a different fact in that region changes.
+- Maintenance planning caches absolute future deadlines per leaf. Constant depletion leaves these predictions valid across clock jumps. Local effects invalidate affected leaves; overdue blocked tasks refresh their reserve signatures. The scheduler's legacy global no-op wake semantics remain unchanged, including for external context providers. No claim of dependency-specific wake suppression is made yet.
+- Existing scheduler order, mandatory lifecycle precedence, resource conservation, exact identity assignment and deterministic historical outcomes are retained in regression fixtures.
+
+### Validation
+
+```sh
+node historical-simulator/indexing.test.mjs
+```
+
+Nine new tests cover random interval updates against a 500-element oracle (1,000 updates), arbitrary-precision ranges, transfer/partition/creation ownership consistency, opportunity transfers, change journal semantics, regional encounter invalidation, remote dependencies, topology changes and cached maintenance deadlines. A 100-region fixture initially matches 100 leaf/rule pairs; a clock-only advance adds zero matches, and a transfer affecting two leaves adds just two matches (98% fewer than full rematching). This measures planner invocation counts, not elapsed runtime or whole-engine speedup. The consolidated 128-test suite passed against the committed source in the available JS execution environment; actual Node module execution remains unverified.
+
+### Remaining H3 work
+
+The scheduler still rebuilds its global activation heap and visits cached eligible tasks on refresh, and mandatory lifecycle depletion/deadline discovery still scans existing ranges. Stock transactions, local range array operations, topology changes, remote dependency fan-out and ledger queries retain their current costs. Full regional activation heaps, lazy reserve clocks/deadline indexing, geometric proximity, automatic fidelity policies, reversible geographic consolidation, durable checkpoints and host leases remain outstanding. Next prioritize indexed lifecycle deadlines and bounded scheduler updates before increasing population heterogeneity or adding live host integration.
+
 ## Next delivery gates
 
 | Gate | Acceptance |
@@ -406,7 +428,8 @@ H3D is reversible **detail materialization**, not reversible geographic partitio
 | H3B | Implemented: directed region and condition dependencies, bounded resource production and transport, worker capacity, causal stock references, connected-world normal/outage/recovery fixtures |
 | H3C | Implemented: generic co-location interactions, disjoint multi-role selection, atomic transitions and creation, resource costs and identity history queries |
 | H3D | Implemented: bounded individual detail materialization, authoritative exact-identity transactions, sparse committed facts, stable dense-local/global mapping and reaggregation of equivalent macro ranges |
-| H3E+ | Indexed spatial partitions and activation dependencies, reversible geographic refinement, behavioral detail integration, container/group lifecycles, geographic adapters and host realization |
+| H3E | Implemented: interval ownership index, regional change journal, cached encounter eligibility and maintenance deadlines |
+| H3F+ | Indexed lifecycle deadlines, incremental activation queues, reversible geographic refinement, behavioral detail integration, container/group lifecycles, geographic adapters and host realization |
 | H4 | Typed event rules and effects, force/opportunity resolution with causal evidence, resource accounting, hooks, constrained historical elaboration, independently discoverable residue |
 | H5 | Configurable Knox scenario and non-apocalyptic control; infection, mortality, reanimation, evacuation and convergence constraints |
 | H6 | Standalone inspector: regional populations, time controls, citizen/event traces and horde flows |
