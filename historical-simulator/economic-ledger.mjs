@@ -4,7 +4,8 @@
 import {normalizeSettlement,planSettlement} from "./settlement.mjs";
 import {AssetCustody} from "./asset-custody.mjs";
 import {DeferredPayments} from "./deferred-payment.mjs";
-const mechanism="economy.exchange.v1",tradeMechanism="economy.settlement.v1",custodyMechanism="economy.custody.v1",clearingMechanism="economy.clearing.v1",repaymentMechanism="economy.repayment.v1",eligible=["susceptible","resistant","incubating"];
+import {ServiceContracts} from "./service-contracts.mjs";
+const mechanism="economy.exchange.v1",tradeMechanism="economy.settlement.v1",custodyMechanism="economy.custody.v1",clearingMechanism="economy.clearing.v1",repaymentMechanism="economy.repayment.v1",agreementMechanism="economy.service-agreement.v1",earnMechanism="economy.service-earned.v1",eligible=["susceptible","resistant","incubating"];
 const kinds=["individual","household","organization","public","boundary"];
 const validId=x=>typeof x==="string"&&x.trim()===x&&x.length>0&&x.length<=200;
 const plain=(x,keys)=>{if(!x||typeof x!=="object"||Array.isArray(x)||Object.keys(x).some(k=>!keys.includes(k)))throw Error("Invalid economic contract")};
@@ -34,8 +35,8 @@ function normalizeEconomy(raw){
  return {version:1,source:raw.source,accounts,...(raw.settlement===undefined?{}:{settlement:normalizeSettlement(raw.settlement,accounts)})};
 }
 class EconomicLedger{
- #world;#config;#accounts=new Map();#cursor=0;#transactions=0;#attempts=0;#refused=0;#infeasible=0;#custody=null;#deferred=null;
- constructor(world,raw){this.#world=world;this.#config=normalizeEconomy(raw);for(const x of this.#config.accounts)this.#accounts.set(x.id,{...x,balance:x.opening,lastEvent:null});if(this.#config.settlement?.custody)this.#custody=new AssetCustody(this.#config.settlement);if(this.#config.settlement?.deferred)this.#deferred=new DeferredPayments(this.#config.settlement)}
+ #world;#config;#accounts=new Map();#cursor=0;#transactions=0;#attempts=0;#refused=0;#infeasible=0;#custody=null;#deferred=null;#services=null;
+ constructor(world,raw){this.#world=world;this.#config=normalizeEconomy(raw);for(const x of this.#config.accounts)this.#accounts.set(x.id,{...x,balance:x.opening,lastEvent:null});if(this.#config.settlement?.custody)this.#custody=new AssetCustody(this.#config.settlement);if(this.#config.settlement?.deferred)this.#deferred=new DeferredPayments(this.#config.settlement);if(this.#config.settlement?.deferred?.services)this.#services=new ServiceContracts(this.#config.settlement.deferred.services)}
  get configuration(){return structuredClone(this.#config)}
  #plan(raw,actors){
   if(!Array.isArray(raw)||raw.length<2||raw.length>64||!Array.isArray(actors)||!actors.length||actors.length>32||unique(actors).length!==actors.length||actors.some(a=>typeof a!=="bigint"||a<0n))throw Error("Invalid economic participants or postings");
@@ -139,13 +140,30 @@ class EconomicLedger{
   this.#deferred.applyRepayment(p.change,e.id);
   if(p.change.applied)this.#transactions++;
  }
- #sync(){const r=this.#world.mechanismEvents(this.#cursor,[mechanism,tradeMechanism,custodyMechanism,clearingMechanism,repaymentMechanism]);for(const e of r.events){if(e.interactionId===tradeMechanism)this.#applyTrade(e);else if((e.activityId??e.interactionId)===custodyMechanism)this.#applyCustody(e);else if(e.activityId===clearingMechanism)this.#applyClearing(e);else if(e.interactionId===repaymentMechanism)this.#applyRepayment(e);else {if(this.#config.settlement)throw Error("Abstract exchange cannot bypass settlement");this.#apply(e)}this.#cursor=e.id}this.#cursor=r.next}
+ #applyAgreement(e){
+  const p=e.evidence;if(!this.#services||p?.version!==1||p.source!==this.#config.source||!Array.isArray(p.actors)||e.kind!=="interaction"||!e.observation)throw Error("Invalid service agreement journal");
+  this.#participants(e,p.actors);
+  const contract=this.#services.agree(p.request,{id:e.id,at:e.at,region:e.region}),actors=[contract.debtor,contract.worker].sort(cmp);
+  const equal=(a,b)=>JSON.stringify(a,(_,v)=>typeof v==="bigint"?String(v)+"n":v)===JSON.stringify(b,(_,v)=>typeof v==="bigint"?String(v)+"n":v);
+  if(!equal(actors,p.actors)||!equal(contract,p.contract))throw Error("Service agreement replay mismatch");
+  this.#services.applyAgreement(contract);
+ }
+ #applyEarned(e){
+  const p=e.evidence;if(!this.#services||p?.version!==1||p.source!==this.#config.source||!Array.isArray(p.actors)||e.kind!=="activity")throw Error("Invalid earned obligation journal");
+  this.#participants(e,p.actors);
+  const plan=this.#services.earn(p.request,{id:e.id,at:e.at,event:id=>this.#world.events(id-1,1)[0]});
+  const equal=(a,b)=>JSON.stringify(a,(_,v)=>typeof v==="bigint"?String(v)+"n":v)===JSON.stringify(b,(_,v)=>typeof v==="bigint"?String(v)+"n":v);
+  if(!equal(p.actors,[plan.request.worker])||!equal(p.obligation,plan.obligation)||plan.causes.some(c=>!e.causes.includes(c)))throw Error("Earned obligation replay mismatch");
+  this.#services.applyEarn(plan);this.#deferred.applyIssue(plan.obligation);
+ }
+ #sync(){const r=this.#world.mechanismEvents(this.#cursor,[mechanism,tradeMechanism,custodyMechanism,clearingMechanism,repaymentMechanism,agreementMechanism,earnMechanism]);for(const e of r.events){if(e.interactionId===tradeMechanism)this.#applyTrade(e);else if((e.activityId??e.interactionId)===custodyMechanism)this.#applyCustody(e);else if(e.activityId===clearingMechanism)this.#applyClearing(e);else if(e.interactionId===repaymentMechanism)this.#applyRepayment(e);else if(e.interactionId===agreementMechanism)this.#applyAgreement(e);else if(e.activityId===earnMechanism)this.#applyEarned(e);else {if(this.#config.settlement)throw Error("Abstract exchange cannot bypass settlement");this.#apply(e)}this.#cursor=e.id}this.#cursor=r.next}
+ serviceContract(id){this.#sync();if(!this.#services)throw Error("Service contracts not enabled");return this.#services.state(id)}
  obligation(id){this.#sync();if(!this.#deferred)throw Error("Deferred payment profile not enabled");return this.#deferred.state(id)}
  custodyState(asset){this.#sync();if(!this.#custody)throw Error("Custody profile not enabled");return this.#custody.state(asset,id=>this.#lookup(id))}
  account(id){this.#sync();const a=this.#accounts.get(id);if(!a)throw Error("Unknown economic account");return structuredClone(a)}
  stats(){
   this.#sync();const totals=new Map();for(const a of this.#accounts.values()){const t=totals.get(a.unit)??{unit:a.unit,held:0n,boundary:0n};if(a.owner.kind==="boundary")t.boundary+=a.balance;else t.held+=a.balance;totals.set(a.unit,t)}
-  return {source:this.#config.source,accounts:this.#accounts.size,transactions:this.#transactions,...(this.#config.settlement?{attempts:this.#attempts,refused:this.#refused,infeasible:this.#infeasible}:{}),...(this.#custody?{touchedCustodyAssets:this.#custody.touched}:{}),...(this.#deferred?{obligations:this.#deferred.stats()}:{}),units:[...totals.values()].sort((a,b)=>cmp(a.unit,b.unit))};
+  return {source:this.#config.source,accounts:this.#accounts.size,transactions:this.#transactions,...(this.#config.settlement?{attempts:this.#attempts,refused:this.#refused,infeasible:this.#infeasible}:{}),...(this.#custody?{touchedCustodyAssets:this.#custody.touched}:{}),...(this.#deferred?{obligations:this.#deferred.stats()}:{}),...(this.#services?{services:this.#services.stats()}:{}),units:[...totals.values()].sort((a,b)=>cmp(a.unit,b.unit))};
  }
  // Trusted in-process command. The caller supplies actual individuals, and
  // the adapter must validate present authority beyond the authored grants.
@@ -197,6 +215,30 @@ class EconomicLedger{
   const result=this.#repaymentPlan(request,region,w.time,(r,id)=>w.condition(r,id),actor=>{const e=people[actors.indexOf(actor)];return this.#subject(e.template,e.state)});
   const event=w.commitInteraction({expectedRevision,region,interactionId:repaymentMechanism,batches:1n,observation:true,roles:people.map((e,i)=>({id:"party."+i,template:"human",state:e.state,count:1n,ranges:[{start:actors[i],end:actors[i]+1n}]})),reason:result.evidence.change.applied?"Individuals agree alternative tender reduces debt":"Proposed repayment does not settle",causes:result.causes,evidence:result.evidence});
   this.#sync();return {eventId:event.id,outcome:result.evidence.outcome,issues:structuredClone(result.evidence.issues),change:structuredClone(result.evidence.change),postings:structuredClone(result.evidence.postings),obligation:this.obligation(o.id)};
+ }
+ // An agreement is an actual bilateral occurrence, never an institutional
+ // decision. A configured rate applies to later qualifying service events.
+ agreeService(request,{expectedRevision}={}){
+  const w=this.#world;if(expectedRevision!==w.revision)throw Error("Stale service agreement");
+  if(!this.#services)throw Error("Service contracts not enabled");
+  this.#sync();const debtor=integer(request?.debtor),worker=integer(request?.worker),actors=[debtor,worker].sort(cmp),people=actors.map(id=>w.locate(id)),region=people[0].region;
+  if(debtor===worker||people.some(e=>e.template!=="human"||!eligible.includes(e.state)||e.region!==region))throw Error("Service parties must be eligible and co-located");
+  const contract=this.#services.agree(request,{id:w.eventCount+1,at:w.time,region});
+  const normalized={policy:contract.policy,debtor,worker,duration:contract.until-contract.openedAt,debtorAssent:true,workerAssent:true};
+  const e=w.commitInteraction({expectedRevision,region,interactionId:agreementMechanism,batches:1n,observation:true,roles:people.map((p,i)=>({id:"party."+i,template:"human",state:p.state,count:1n,ranges:[{start:actors[i],end:actors[i]+1n}]})),reason:"Individuals agree compensation for qualifying future service",evidence:{version:1,source:this.#config.source,actors,request:normalized,contract}});
+  this.#sync();return {eventId:e.id,contract:this.serviceContract(e.id)};
+ }
+ // Explicit recognition of already performed service. Only the claimant
+ // participates in this record; the actual service and prior agreement
+ // supply evidence, and no new work or debtor attendance is fabricated.
+ recognizeService(request,{expectedRevision}={}){
+  const w=this.#world;if(expectedRevision!==w.revision)throw Error("Stale service recognition");
+  if(!this.#services)throw Error("Service contracts not enabled");
+  this.#sync();const worker=integer(request?.worker),person=w.locate(worker);
+  if(person.template!=="human"||!eligible.includes(person.state))throw Error("Invalid service claimant");
+  const plan=this.#services.earn(request,{id:w.eventCount+1,at:w.time,event:id=>w.events(id-1,1)[0]});
+  const e=w.recordParticipation({expectedRevision,region:person.region,activityId:earnMechanism,template:"human",state:person.state,ranges:[{start:worker,end:worker+1n}],reason:"Individual recognizes compensation for committed service",causes:plan.causes,evidence:{version:1,source:this.#config.source,actors:[worker],request:plan.request,obligation:plan.obligation}});
+  this.#sync();return {eventId:e.id,obligation:this.obligation(e.id)};
  }
  // Resolve an actual bilateral proposal. Neither rejection nor physical
  // infeasibility changes balances. Attempts are exact observed encounters.

@@ -1,12 +1,13 @@
 // An accepted deferred tender is a paired receivable/payable, not money.
 // A finite single-use physical document evidences the mandate. No institution
 // acts autonomously; the creditor explicitly presents the signed document.
+import {normalizeServices} from "./service-contracts.mjs";
 const plain=(x,keys)=>{if(!x||typeof x!=="object"||Array.isArray(x)||Object.keys(x).some(k=>!keys.includes(k)))throw Error("Invalid deferred payment contract")};
 const cmp=(a,b)=>a<b?-1:a>b?1:0;
 const integer=x=>{if(typeof x==="bigint"&&x>=0n)return x;if(typeof x==="string"&&/^(0|[1-9]\d*)$/.test(x)||Number.isSafeInteger(x)&&x>=0)return BigInt(x);throw Error("Invalid deferred payment integer")};
-function normalizeDeferred(raw,{era,custody,terminals,credentials}){
- plain(raw,["version","rules"]);
- if(raw.version!==1||!era||!custody||!Array.isArray(raw.rules)||!raw.rules.length||raw.rules.length>256)throw Error("Deferred payment requires calendar and physical custody");
+function normalizeDeferred(raw,{era,custody,terminals,credentials,units}){
+ plain(raw,["version","rules","services"]);
+ if(raw.version!==1||!era||!custody||!Array.isArray(raw.rules)||(!raw.rules.length&&raw.services===undefined)||raw.rules.length>256)throw Error("Deferred payment requires calendar and physical custody");
  const seen=new Set(),methods=new Map(era.methods.map(m=>[m.id,m]));
  const rules=raw.rules.map(x=>{
   plain(x,["method","minimumDelay","presentationWindow"]);
@@ -17,7 +18,7 @@ function normalizeDeferred(raw,{era,custody,terminals,credentials}){
  }).sort((a,b)=>cmp(a.method,b.method));
  // A single-use document must not also act as a reusable immediate credential.
  for(const c of credentials)if(c.methods?.some(m=>seen.has(m))&&(c.methods.length!==1||!seen.has(c.methods[0])))throw Error("Deferred document must bind one exclusive method");
- return {version:1,rules};
+ return {version:1,rules,...(raw.services===undefined?{}:{services:normalizeServices(raw.services,units)})};
 }
 class DeferredPayments{
  #rules;#records=new Map();#documents=new Map();#terminals;#counts={issued:0,cleared:0,failedPresentations:0,repayments:0};
@@ -29,14 +30,15 @@ class DeferredPayments{
   if(!rule||this.#documents.has(leg.credential))throw Error("Deferred document already issued or unsupported");
   return {id,method:leg.method,document:leg.credential,debtor:BigInt(a.owner.id),creditor:BigInt(b.owner.id),from:a.id,to:b.id,unit:a.unit,amount:leg.amount,issuedAt:at,earliestAt:at+rule.minimumDelay,expiresAt:at+rule.presentationWindow,status:"outstanding",lastEvent:id,presentations:0};
  }
- applyIssue(record){this.#records.set(record.id,record);this.#documents.set(record.document,record.id);this.#counts.issued++}
+ applyIssue(record){this.#records.set(record.id,record);if(record.document!==null)this.#documents.set(record.document,record.id);this.#counts.issued++}
  state(id){if(!Number.isSafeInteger(id)||id<1||!this.#records.has(id))throw Error("Unknown payment obligation");const o=this.#records.get(id);return structuredClone({...o,remaining:o.remaining??(o.status==="cleared"?0n:o.amount),mandateSuperseded:o.mandateSuperseded??false})}
  // The original signature authorizes exactly this amount and payee; no new
  // debtor attendance is invented. The creditor must physically present it.
  plan(request,{region,at,account,readCondition,custody}){
   plain(request,["id","actor","terminal"]);
   const o=this.state(request.id),actor=integer(request.actor),terminal=this.#terminals.get(request.terminal);
-  if(o.status!=="outstanding"||actor!==o.creditor||!terminal?.methods?.includes(o.method)||!terminal.units.includes(o.unit))throw Error("Invalid obligation presentation authority");
+  if(o.document===null||o.status!=="outstanding"||actor!==o.creditor||!terminal?.methods?.includes(o.method)||!terminal.units.includes(o.unit))throw Error("Invalid obligation presentation authority");
+  if(o.document===null)throw Error("Obligation has no signed payment mandate");
   if(o.mandateSuperseded)throw Error("Original mandate superseded by repayment");
   if(at<o.earliestAt)throw Error("Presentation before clearing delay");
   const issues=[],checks=[];

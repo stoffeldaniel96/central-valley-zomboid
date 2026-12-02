@@ -262,3 +262,42 @@ test("expired or lost paper debt remains repayable independently of the original
  assert.equal(l.account("deposit.cent.a").balance,2000n);assert.equal(l.account("note.5.b").balance,1n);
  assert.ok(l.stats().units.every(x=>x.held+x.boundary===0n));
 });
+
+function serviceFixture(){
+ const {w,config}=deferredFixture();
+ config.settlement.deferred={version:1,rules:[],services:[{id:"repair",kind:"interaction",mechanism:"reference.repair",role:"worker",unit:"deposit.cent",rate:500n,maxTicks:5n},{id:"shift",kind:"activity",mechanism:"reference.completed-shift",unit:"deposit.cent",rate:250n,maxTicks:5n}]};
+ return {w,config};
+}
+test("service agreement earns compensation only for actual exact qualifying participation",()=>{
+ const {w,config}=serviceFixture(),l=new EconomicLedger(w,config);
+ const agree=(policy="repair")=>l.agreeService({policy,debtor:0n,worker:1n,duration:3n,debtorAssent:true,workerAssent:true},{expectedRevision:w.revision});
+ const earn=(contract,serviceEvent,worker=1n)=>l.recognizeService({contract,serviceEvent,worker},{expectedRevision:w.revision});
+ const act=(id,worker,assessment=false)=>w[assessment?"recordAssessment":"recordParticipation"]({expectedRevision:w.revision,region:"world",activityId:id,template:"human",state:"susceptible",ranges:[{start:worker,end:worker+1n}],reason:"reference event"});
+ const repair=(worker,client)=>w.commitInteraction({expectedRevision:w.revision,region:"world",interactionId:"reference.repair",batches:1n,observation:true,roles:[{id:"worker",template:"human",state:"susceptible",count:1n,ranges:[{start:worker,end:worker+1n}]},{id:"client",template:"human",state:"susceptible",count:1n,ranges:[{start:client,end:client+1n}]}],reason:"actual reference service"});
+ const early=repair(1n,0n),agreement=agree(),id=agreement.eventId;
+ assert.equal(l.stats().obligations.outstanding,0);assert.throws(()=>earn(id,early.id),/chronology/);
+ const wrongRole=repair(0n,1n);assert.throws(()=>earn(id,wrongRole.id),/did not perform/);
+ const real=repair(1n,0n),overlap=agree(),earned=earn(id,real.id);
+ assert.equal(earned.obligation.amount,500n);assert.equal(earned.obligation.document,null);assert.equal(earned.obligation.creditor,1n);assert.equal(l.account("deposit.cent.a").balance,2000n);
+ assert.throws(()=>earn(id,real.id),/already compensated/);assert.throws(()=>earn(overlap.eventId,real.id),/chronology/);
+ const another=repair(1n,0n);earn(overlap.eventId,another.id);assert.throws(()=>earn(id,another.id),/already compensated/);
+ const shift=agree("shift"),assessment=act("reference.completed-shift",1n,true),other=act("reference.completed-shift",2n);
+ assert.throws(()=>earn(shift.eventId,assessment.id),/does not qualify/);assert.throws(()=>earn(shift.eventId,other.id),/did not perform/);
+ const actual=act("reference.completed-shift",1n);
+ w.advanceLifecycle(3n);const expired=act("reference.completed-shift",1n);
+ assert.throws(()=>earn(shift.eventId,expired.id),/does not qualify/);
+ const late=earn(shift.eventId,actual.id);assert.equal(late.obligation.amount,250n);
+ assert.ok(w.events(late.eventId-1,1)[0].causes.includes(actual.id));
+ assert.deepEqual(l.stats().obligations.units,[{unit:"deposit.cent",payable:1250n,receivable:1250n}]);
+ const paid=l.repay(repayment(earned.eventId,500n),{expectedRevision:w.revision});assert.equal(paid.obligation.status,"cleared");assert.equal(l.account("note.5.a").balance,3n);
+ const restored=new EconomicLedger(MacroWorld.fromCheckpoint(w.checkpoint()),config);assert.deepEqual(restored.stats(),l.stats());assert.deepEqual(restored.serviceContract(id),l.serviceContract(id));
+ const bad=w.checkpoint();bad.events[late.eventId-1].evidence.obligation.amount=999n;
+ assert.throws(()=>new EconomicLedger(MacroWorld.fromCheckpoint(bad),config).stats(),/Earned obligation replay mismatch/);
+});
+test("compressed service range credits only the contracted worker; no eager wage expansion",()=>{
+ const {w,config}=serviceFixture(),l=new EconomicLedger(w,config),c=l.agreeService({policy:"shift",debtor:0n,worker:1n,duration:2n,debtorAssent:true,workerAssent:true},{expectedRevision:w.revision});
+ const e=w.recordParticipation({expectedRevision:w.revision,region:"world",activityId:"reference.completed-shift",template:"human",state:"susceptible",ranges:[{start:1n,end:30000000n}],reason:"compressed actual service cohort"});
+ const o=l.recognizeService({contract:c.eventId,worker:1n,serviceEvent:e.id},{expectedRevision:w.revision});
+ assert.equal(o.obligation.amount,250n);assert.equal(l.stats().services.creditedOccurrences,1);assert.equal(l.stats().obligations.issued,1);assert.equal(w.summary("world").total,40000000n);
+ assert.throws(()=>l.recognizeService({contract:c.eventId,worker:2n,serviceEvent:e.id},{expectedRevision:w.revision}),/chronology or worker/);
+});

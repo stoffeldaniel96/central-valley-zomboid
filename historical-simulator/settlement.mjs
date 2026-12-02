@@ -46,7 +46,7 @@ function normalizeSettlement(raw,accounts){
   return x.motivation===undefined?{actor,minimum:rating(x.minimum)}:{actor,motivation:normalizeMotivation(x.motivation)};
  }).sort((a,b)=>cmp(a.actor,b.actor));
  const custody=raw.custody===undefined?null:normalizeCustody(raw.custody,accounts,units,credentials);
- return {version:1,units,terminals,credentials,acceptance,...(era?{era}:{}),...(custody?{custody}:{}),...(raw.deferred===undefined?{}:{deferred:normalizeDeferred(raw.deferred,{era,custody,terminals,credentials})})};
+ return {version:1,units,terminals,credentials,acceptance,...(era?{era}:{}),...(custody?{custody}:{}),...(raw.deferred===undefined?{}:{deferred:normalizeDeferred(raw.deferred,{era,custody,terminals,credentials,units})})};
 }
 // An assessment is explicitly attributed to the recipient, not derived
 // from actual issuer status. It represents a trusted personal projection

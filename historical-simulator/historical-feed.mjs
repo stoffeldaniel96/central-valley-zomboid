@@ -9,6 +9,8 @@ function describe(o,names){
  const resource=e.resourceLabel??"Groceries",units=e.resource??"food";
  let headline,summary,category;
  if(id==="economy.custody.v1"&&e.version===1){category="daily-life";headline="Physical custody changes";summary="Citizen #"+e.request.actor+" "+e.request.action+" moves "+e.plan.amount+" units of "+e.request.asset.id+". Title remains with citizen #"+e.plan.titleOwner+".";}
+ else if(id==="economy.service-agreement.v1"&&e.version===1){category="commerce";headline="Individuals agree service compensation";summary="Citizen #"+e.contract.debtor+" agrees compensation for citizen #"+e.contract.worker+" under policy "+e.contract.policy+".";}
+ else if(id==="economy.service-earned.v1"&&e.version===1){category="commerce";headline="Compensation earned through recorded service";summary="Citizen #"+e.obligation.creditor+" earns "+e.obligation.amount+" "+e.obligation.unit+" for occurrence #"+e.obligation.origin.event+". No funds transferred.";}
  else if(id==="economy.repayment.v1"&&e.version===1){category="commerce";headline=e.change.applied?"Outstanding debt reduced":"Proposed repayment unsuccessful";summary="Obligation #"+e.change.id+": "+(e.change.applied?"Agreed tender reduces debt by "+e.change.applied+" "+e.change.unit+". Remaining: "+e.change.after+".":"No debt or assets transferred.");}
  else if(id==="economy.clearing.v1"&&e.version===1){category="commerce";headline=e.plan.outcome==="cleared"?"Deferred payment cleared":"Deferred payment remains unpaid";summary="Citizen #"+e.request.actor+" presents payment obligation #"+e.request.id+". "+(e.plan.outcome==="cleared"?"Signed mandate settled.":"No funds transferred; obligation remains outstanding.");}
  else if(id==="economy.settlement.v1"&&e.version===1){

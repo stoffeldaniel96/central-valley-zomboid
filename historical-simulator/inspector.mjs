@@ -161,6 +161,15 @@ class SimulatorInspector{
   const r=this.#read(branch);if(generation===undefined||revision===undefined||r.status().complete)throw Error("Custody action requires a pinned settled snapshot");this.#pin(r,{generation,revision});
   return {...this.#token(r),...this.#ledger(r.world).moveCustody(request,{expectedRevision:r.world.revision})};
  }
+ serviceAgreement({branch="ordinary",id,...q}={}){const r=this.#read(branch);this.#pin(r,q);return {...this.#token(r),contract:this.#ledger(r.world).serviceContract(integer(id,"contract id",1,Number.MAX_SAFE_INTEGER))}}
+ authorizedServiceAgreement({branch="ordinary",generation,revision,request}={}){
+  const r=this.#read(branch);if(generation===undefined||revision===undefined||r.status().complete)throw Error("Service agreement requires a pinned settled snapshot");this.#pin(r,{generation,revision});
+  return {...this.#token(r),...this.#ledger(r.world).agreeService(request,{expectedRevision:r.world.revision})};
+ }
+ recognizeEarnedService({branch="ordinary",generation,revision,request}={}){
+  const r=this.#read(branch);if(generation===undefined||revision===undefined||r.status().complete)throw Error("Service recognition requires a pinned settled snapshot");this.#pin(r,{generation,revision});
+  return {...this.#token(r),...this.#ledger(r.world).recognizeService(request,{expectedRevision:r.world.revision})};
+ }
  paymentObligation({branch="ordinary",id,...q}={}){const r=this.#read(branch);this.#pin(r,q);return {...this.#token(r),obligation:this.#ledger(r.world).obligation(integer(id,"obligation id",1,Number.MAX_SAFE_INTEGER))}}
  authorizedObligationRepayment({branch="ordinary",generation,revision,request}={}){
   const r=this.#read(branch);if(generation===undefined||revision===undefined||r.status().complete)throw Error("Obligation repayment requires a pinned settled snapshot");this.#pin(r,{generation,revision});
