@@ -73,7 +73,7 @@ function protectiveConfig(raw=null){
 }
 function regionalConfig(raw=null){
   if(raw!==null&&(!raw||typeof raw!=="object"||Array.isArray(raw)))throw Error("Invalid district configuration");
-  const {regional={},...base}=raw??{},c={...protectiveConfig(base),...regionalParameters(regional),neighborShelter:20};
+  const {regional={},...base}=raw??{},c={...protectiveConfig(base),...regionalParameters(regional)};
   if(c.townCapacity<c.town)throw Error("Town capacity below initial population");return c;
 }
 function initializeDistrict(raw,{mobile=false,protective=false,regional=false}={}){
@@ -211,14 +211,14 @@ function districtSnapshot(w,{maxLiving=null}={}){
     const counts=w.summary(region).byTemplate.human?.counts??{};
     return {region,counts:Object.fromEntries(STATES.map(s=>[s,counts[s]??0n])),living:sum(counts,LIVING),reanimated:counts.reanimated??0n,food:w.resource(region,"food").amount,staffed:w.condition(region,"staffed").value,alert:w.condition(region,"alert").value,supply:w.condition(region,"supply-available").value};
   });
-  const other=w.leafIds().filter(id=>!publicRegions.includes(id)&&!id.startsWith("cargo.")).map(region=>{
+  const other=w.leafIds().filter(id=>!publicRegions.includes(id)).map(region=>{
     const counts=w.summary(region).byTemplate.human?.counts??{};
     return {region,counts:Object.fromEntries(STATES.map(s=>[s,counts[s]??0n])),living:sum(counts,LIVING),reanimated:counts.reanimated??0n};
   });
-  const transit=other.filter(r=>r.region.startsWith("transit.")),facilities=other.filter(r=>!r.region.startsWith("transit.")).map(r=>({...r,food:w.resource(r.region,"food")?.amount??null,secured:w.condition(r.region,"secured")?.value??null}));
+  const transit=other.filter(r=>r.region.startsWith("transit.")),facilities=other.filter(r=>!r.region.startsWith("transit.")&&!r.region.startsWith("cargo.")).map(r=>({...r,food:w.resource(r.region,"food")?.amount??null,secured:w.condition(r.region,"secured")?.value??null}));
   const totals=Object.fromEntries(STATES.map(s=>[s,[...regions,...other].reduce((n,r)=>n+r.counts[s],0n)])),living=sum(totals,LIVING);
   if(maxLiving!==null&&(!Number.isSafeInteger(maxLiving)||maxLiving<0))throw Error("Invalid living convergence limit");
-  const cargo=w.leafIds().filter(id=>id.startsWith("cargo.")).map(region=>({region,food:w.resource(region,"food").amount}));
+  const cargo=other.filter(r=>r.region.startsWith("cargo.")).map(r=>({...r,food:w.resource(r.region,"food").amount}));
   return {time:w.time,total:w.total,totals,living,reanimated:totals.reanimated,regions,...(cargo.length?{cargo}:{}),...(transit.length?{transit}:{}),...(facilities.length?{facilities}:{}),convergence:maxLiving===null?null:{maximumLiving:q(maxLiving),met:living<=q(maxLiving),excess:living>q(maxLiving)?living-q(maxLiving):0n}};
 }
 export { makeDistrictRegistry, startDistrict, forkKnox, districtSnapshot, config as districtConfiguration };

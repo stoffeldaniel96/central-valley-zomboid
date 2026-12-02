@@ -42,3 +42,4 @@ jobs:
           node historical-simulator/district.demo.mjs --mobile
           node historical-simulator/district.demo.mjs --protective
           node historical-simulator/district-sensitivity.demo.mjs
+          node historical-simulator/district-regional.demo.mjs

@@ -1,6 +1,6 @@
 import { DelayedResourceRoutes } from "./shipments.mjs";
 const q=BigInt;
-const DEFAULTS={neighbor:60,neighborStaff:15,neighborCapacity:100,townCapacity:180,boundaryCap:4,boundaryPeriod:6,cargoTravelTicks:2,isolationMaintenance:18,isolationMaintenanceCost:1,isolationGuardStaff:8,isolationReleaseCap:4};
+const DEFAULTS={neighbor:60,neighborStaff:15,neighborCapacity:100,neighborShelter:20,townCapacity:180,boundaryCap:4,boundaryPeriod:6,cargoTravelTicks:2,isolationMaintenance:18,isolationMaintenanceCost:1,isolationGuardStaff:8,isolationReleaseCap:4};
 function regionalParameters(raw={}){
   if(!raw||typeof raw!=="object"||Array.isArray(raw))throw Error("Invalid regional parameters");
   const c={...DEFAULTS,...raw};

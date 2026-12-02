@@ -12,7 +12,7 @@ class DelayedResourceRoutes{
       const s=w.resource(r,def.resource);
       if(!s||s.unit!==def.unit||w.summary(r).children.length)throw Error("Invalid shipment stock");
     }
-    if(w.summary(def.lane).kind!=="cargo-transit")throw Error("Shipment lane must be dedicated cargo transit");
+    if(w.summary(def.lane).kind!=="cargo-transit"||[def.from,def.to].some(x=>w.summary(x).kind==="cargo-transit"))throw Error("Shipment lane must be dedicated cargo transit");
     const conditions=raw=>{
       if(!Array.isArray(raw))throw Error("Invalid shipment conditions");
       return raw.map(c=>{if(typeof c.value!=="boolean"||!w.condition(c.region,c.id))throw Error("Unknown shipment condition");return {region:c.region,id:c.id,value:c.value}});
@@ -25,6 +25,7 @@ class DelayedResourceRoutes{
   install(scheduler,{id="shipments",resume=false}={}){
     if(this.#installed||scheduler.world!==this.#world)throw Error("Invalid shipment installation");
     const w=this.#world,dispatchId=id+".dispatch",arrivalId=id+".arrival";
+    if(!resume)for(const r of this.#routes.values())if(r.first<w.time||w.resource(r.lane,r.resource).amount!==0n)throw Error("Invalid initial shipment lane");
     const open=checks=>checks.every(c=>w.condition(c.region,c.id).value===c.value);
     const stock=(r,region)=>w.resource(region,r.resource).amount;
     const line=(r,region,amount)=>({region,id:r.resource,unit:r.unit,amount});
@@ -50,7 +51,6 @@ class DelayedResourceRoutes{
       transfer(r,r.lane,r.to,p.amount,"arrival",r.arrival,{departedAt:p.departedAt,earliestArrival:p.earliestArrival,arrivedAt:time,amount:p.amount},[p.dispatchEvent]);
     }});
     if(!resume)for(const r of this.#routes.values()){
-      if(r.first<w.time||stock(r,r.lane)!==0n)throw Error("Invalid initial shipment lane");
       scheduler.schedule(dispatchId,{key:r.id,at:r.first,priority:-30,payload:r.id});
     }
     this.#installed=true;
