@@ -34,7 +34,10 @@ function events(i,kind,mechanism,tick){
  let after=0,out=[];while(true){const p=i.occurrences({region:city,kind,after,limit:100});for(const e of p.occurrences)if(e.at===BigInt(tick)&&e.mechanism.id===mechanism)out.push(i.occurrence({eventId:e.eventId}).occurrence);if(p.complete)break;after=p.next}return out;
 }
 test("yesterday's actual participants and unsatisfied residents make different decisions next day",()=>{
- const d=refineCompetitionCity(raw,city,policy),i=new SimulatorInspector(d,{horizon:48});assert.deepEqual(geographyV1(d),d);
+ const baseline=refineCompetitionCity(raw,city,policy);
+ // Deliberately constrain resolved service so both satisfied and
+ // unsatisfied residents remain available for the following day.
+ const d=geographyV1({...baseline,id:baseline.id+"-limited-service-fixture",localActivity:baseline.localActivity.map(c=>({...c,places:c.places.map(p=>p.purpose==="recreation"?{...p,visitorsPerStaff:2}:p)}))}),i=new SimulatorInspector(d,{horizon:48});assert.deepEqual(geographyV1(d),d);
  advance(i,19);const first=events(i,"interaction","local.recreation.encounter",19).flatMap(o=>o.roles.filter(r=>r.key.startsWith("participant:visitor.")).flatMap(r=>r.ranges));assert.ok(first.length);
  advance(i,41);const cp=i.export();advance(i,42);
  const next=events(i,"activity","local.intention",42).filter(o=>o.evidence.purpose==="recreation"&&o.evidence.role==="visitor");
