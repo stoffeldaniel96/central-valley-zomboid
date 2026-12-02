@@ -1,3 +1,4 @@
+import {acquisitionSpec,isDestination} from "./acquisition-template.mjs";
 import {historicalFeed} from "./historical-feed.mjs";
 import {buildRealization,retainContinuity} from "./realization.mjs";
 import {performance} from "node:perf_hooks";
@@ -61,9 +62,9 @@ class SimulatorInspector{
   const r=this.#read(branch);this.#pin(r,q);const w=r.world,c=(this.#data.localActivity??[]).find(c=>c.city===city);if(!c)throw Error("Unknown detailed city");
   const a=this.activity({branch,window,...q}),rows=new Map(a.rows.map(x=>[x.id,x])),assigned=id=>size(w.groupMembers(id));
   const at=(group,region)=>size(w.groupRanges(group,{region}));
-  const households=this.#households(w),homes=c.homes.map(id=>({...rows.get(id),assigned:assigned(homeGroup(c,id)),atHome:at(homeGroup(c,id),id),households:households.controls(id),...(c.commerce?{food:w.resource(id,"food").amount,foodTarget:this.#regions.get(id).model.foodTarget}:{} )}));
-  const places=c.places.map(p=>({...p,...rows.get(p.id),lane:p.lane,staffAssigned:assigned(assignmentGroup(c,p,"staff")),staffPresent:at(assignmentGroup(c,p,"staff"),p.id),visitorAssigned:p.visitorStart===null?0n:assigned(assignmentGroup(c,p,"visitor")),visitorPresent:c.commerce&&p.purpose==="retail"?rows.get(p.id).present-at(assignmentGroup(c,p,"staff"),p.id):p.visitorStart===null?0n:at(assignmentGroup(c,p,"visitor"),p.id),capacity:this.#regions.get(p.id).model.livingCapacity,alert:w.condition(p.id,"alert").value,lanePresent:rows.get(p.lane).present,laneActivity:rows.get(p.lane).activity,...(c.commerce&&p.purpose==="retail"?{food:w.resource(p.id,"food").amount,foodTarget:this.#regions.get(p.id).model.foodTarget,deliveryOpen:w.condition(p.id,"grocery-deliveries").value,cargo:w.resource(p.lane,"grocery-cargo").amount}:{} )}));
-  return {...this.#token(r),city,version:c.version,commerce:c.commerce??null,weekday:Number(w.time/BigInt(c.dayTicks)%7n),day:Number(w.time/BigInt(c.dayTicks))+1,phase:Number(w.time%BigInt(c.dayTicks)),dayTicks:c.dayTicks,source:c.source,citySummary:w.summary(city),homes,places,lanes:c.places.map(p=>rows.get(p.lane)),window:a.window,from:a.from,through:a.through};
+  const acquisition=acquisitionSpec(c),households=this.#households(w),homes=c.homes.map(id=>({...rows.get(id),assigned:assigned(homeGroup(c,id)),atHome:at(homeGroup(c,id),id),households:households.controls(id),...(acquisition?{food:w.resource(id,acquisition.stock).amount,foodTarget:acquisition.initial?this.#regions.get(id).population*BigInt(acquisition.targetPerResident):this.#regions.get(id).model.foodTarget}:{} )}));
+  const places=c.places.map(p=>({...p,...rows.get(p.id),lane:p.lane,staffAssigned:assigned(assignmentGroup(c,p,"staff")),staffPresent:at(assignmentGroup(c,p,"staff"),p.id),visitorAssigned:p.visitorStart===null?0n:assigned(assignmentGroup(c,p,"visitor")),visitorPresent:isDestination(c,p)?rows.get(p.id).present-at(assignmentGroup(c,p,"staff"),p.id):p.visitorStart===null?0n:at(assignmentGroup(c,p,"visitor"),p.id),capacity:this.#regions.get(p.id).model.livingCapacity,alert:w.condition(p.id,"alert").value,lanePresent:rows.get(p.lane).present,laneActivity:rows.get(p.lane).activity,...(isDestination(c,p)?{food:w.resource(p.id,acquisition.stock).amount,foodTarget:acquisition.initial?this.#regions.get(c.city).population*BigInt(acquisition.initial.destinationTargetPerCity):this.#regions.get(p.id).model.foodTarget,deliveryOpen:w.condition(p.id,acquisition.deliveryCondition).value,cargo:w.resource(p.lane,acquisition.cargo).amount}:{} )}));
+  return {...this.#token(r),city,version:c.version,commerce:c.commerce??null,acquisition:acquisition?{id:acquisition.id,label:acquisition.label,stock:acquisition.stock,unit:acquisition.unit,destinationPurpose:acquisition.destinationPurpose}:null,weekday:Number(w.time/BigInt(c.dayTicks)%7n),day:Number(w.time/BigInt(c.dayTicks))+1,phase:Number(w.time%BigInt(c.dayTicks)),dayTicks:c.dayTicks,source:c.source,citySummary:w.summary(city),homes,places,lanes:c.places.map(p=>rows.get(p.lane)),window:a.window,from:a.from,through:a.through};
  }
  feed({branch="ordinary",region="world",category="all",before,limit=30,...q}={}){
   const r=this.#read(branch);this.#pin(r,q);
@@ -71,7 +72,7 @@ class SimulatorInspector{
   return {...this.#token(r),...historicalFeed(r.world,this.#data,{region,category,before:before===undefined?undefined:integer(before,"feed cursor"),limit:integer(limit,"feed limit",1,100)})};
  }
  commerceSupply({branch="ordinary",place,open}={}){
-  const r=this.#read(branch),w=r.world,c=(this.#data.localActivity??[]).find(c=>c.commerce&&c.places.some(p=>p.id===place&&p.purpose==="retail"));
+  const r=this.#read(branch),w=r.world,c=(this.#data.localActivity??[]).find(c=>c.commerce&&c.places.some(p=>p.id===place&&isDestination(c,p)));
   if(!c||typeof open!=="boolean"||r.status().complete)throw Error("Invalid commerce supply intervention");
   const at=w.time+1n;
   r.scheduler.schedule("commerce.delivery-signal",{key:place,at,priority:-2000,payload:{city:c.city,place,open}});

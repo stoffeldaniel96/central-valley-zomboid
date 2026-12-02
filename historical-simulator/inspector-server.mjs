@@ -7,6 +7,7 @@ import {syntheticGeography} from "./geographic-inputs.mjs";
 import {refineLocalCity} from "./local-pilot.mjs";
 import {refineWeeklyCity} from "./weekly-pilot.mjs";
 import {refineCommerceCity} from "./commerce-pilot.mjs";
+import {refineAcquisitionCity,readAcquisitionTemplate} from "./acquisition-pilot.mjs";
 import {SimulatorInspector} from "./inspector.mjs";
 const stringify=v=>JSON.stringify(v,(_,x)=>typeof x==="bigint"?String(x):x);
 const directory=new URL("./inspector-ui/",import.meta.url);
@@ -43,10 +44,10 @@ function createInspectorServer(inspector){
 }
 function launch(args=process.argv.slice(2)){
  const flags=Object.fromEntries(args.map(a=>{const m=/^--([^=]+)=(.*)$/.exec(a);if(!m)throw Error("Use --key=value");return [m[1],m[2]]}));
- if(Object.keys(flags).some(k=>!["port","horizon","input","ring","population","coarse","daily","weekly"].includes(k))||flags.input&&flags.ring)throw Error("Unknown or conflicting flags");
+ if(Object.keys(flags).some(k=>!["port","horizon","input","ring","population","coarse","daily","weekly","commerce","acquisition"].includes(k))||flags.input&&flags.ring||flags.acquisition&&(flags.input||flags.ring||flags.coarse==="true"||flags.daily==="true"||flags.weekly==="true"||flags.commerce==="true"))throw Error("Unknown or conflicting flags");
  const port=Number(flags.port??8787);if(!Number.isInteger(port)||port<0||port>65535)throw Error("Invalid port");
  let data=flags.ring?syntheticGeography(Number(flags.ring),BigInt(flags.population??1000)):parseGeography(readFileSync(flags.input??new URL("./california-2020.geography.json",import.meta.url),"utf8"));
- if(!flags.input&&!flags.ring&&flags.coarse!=="true")data=flags.daily==="true"?refineLocalCity(data):flags.weekly==="true"?refineWeeklyCity(data):refineCommerceCity(data);
+ if(!flags.input&&!flags.ring&&flags.coarse!=="true")data=flags.daily==="true"?refineLocalCity(data):flags.weekly==="true"?refineWeeklyCity(data):flags.commerce==="true"?refineCommerceCity(data):refineAcquisitionCity(data,"turlock",flags.acquisition?readAcquisitionTemplate(flags.acquisition):undefined);
  const inspector=new SimulatorInspector(data,{horizon:Number(flags.horizon??120)}),server=createInspectorServer(inspector);
  server.listen(port,"127.0.0.1",()=>console.log("Historical simulator inspector: http://127.0.0.1:"+server.address().port));return server;
 }

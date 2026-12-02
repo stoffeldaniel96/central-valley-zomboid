@@ -6,30 +6,31 @@ const fmt=n=>String(n);
 function describe(o,names){
  const e=o.evidence??{},id=o.mechanism.id??"",name=x=>names.get(x)??x??"Unknown location",roleCount=prefix=>o.roles.filter(r=>r.key.startsWith(prefix)).reduce((n,r)=>n+count(r.ranges),0n);
  const actor=roleCount("actor"),site=name(e.place??o.anchors.find(a=>a.relation==="scope")?.region),home=name(e.home),quantity=e.amount;
+ const resource=e.resourceLabel??"Groceries",units=e.resource??"food";
  let headline,summary,category;
  if(id==="commerce.replenishment-intention"){
-  category="commerce";headline="Residential food reserve prompts shopping";
+  category="commerce";headline="Residential "+units+" reserve prompts acquisition";
   summary=fmt(actor)+" adults at "+home+" prepare to visit "+site+". Shared stock: "+fmt(e.stockBefore)+" units; replenishment threshold: "+fmt(e.trigger)+"; target: "+fmt(e.target)+".";
  }else if(id==="commerce.checkout-attempt"){
   category="commerce";headline="Customers attempt checkout";
-  summary=fmt(actor)+" shoppers from "+home+" are present at "+site+". This cohort requested "+fmt(e.requested)+" food units; "+fmt(e.stockAvailable)+" were available above the store reserve, with "+fmt(e.staffCapacity)+" remaining checkout slots.";
+  summary=fmt(actor)+" shoppers from "+home+" are present at "+site+". This cohort requested "+fmt(e.requested)+" "+units+" units; "+fmt(e.stockAvailable)+" were available above the store reserve, with "+fmt(e.staffCapacity)+" remaining checkout slots.";
  }else if(id==="commerce.checkout-completed"){
-  category="commerce";headline="Grocery checkout succeeds";
-  summary=fmt(actor)+" customers at "+site+" complete checkout for "+home+". The batch purchase is "+fmt(quantity)+" food units.";
+  category="commerce";headline=resource+" checkout succeeds";
+  summary=fmt(actor)+" customers at "+site+" complete checkout for "+home+". The batch purchase is "+fmt(quantity)+" "+units+" units.";
  }else if(id==="commerce.checkout-unfulfilled"){
   category="commerce";headline="Shopping demand goes unfulfilled";
   summary=fmt(actor)+" customers at "+site+" return without a completed purchase in this checkout batch. Requested: "+fmt(e.requested)+"; fulfilled across the batch: "+fmt(e.fulfilled)+" units.";
  }else if(id==="commerce.purchase"){
-  category="commerce";headline="Purchased groceries packed for transit";summary=fmt(quantity)+" food units leave "+site+"'s available stock as grocery cargo for "+home+".";
+  category="commerce";headline="Acquired "+resource.toLowerCase()+" packed for transit";summary=fmt(quantity)+" "+units+" units leave "+site+"'s available stock as grocery cargo for "+home+".";
  }else if(id==="commerce.delivery"){
-  category="commerce";headline="Groceries reach residential stock";summary=fmt(quantity)+" of "+fmt(e.purchased)+" purchased food units reach "+home+" following an actual return journey from "+site+".";
+  category="commerce";headline=resource+" reach residential stock";summary=fmt(quantity)+" of "+fmt(e.purchased)+" acquired "+units+" units reach "+home+" following an actual return journey from "+site+".";
  }else if(id==="commerce.restock"){
-  category="commerce";headline="Retail stock replenished";summary=name(e.supplier)+" supplies "+site+" with "+fmt(quantity)+" food units. Transport is abstracted; no particular vehicle is inferred.";
- }else if(o.kind==="condition"&&id==="grocery-deliveries"){
+  category="commerce";headline="Retail stock replenished";summary=name(e.supplier)+" supplies "+site+" with "+fmt(quantity)+" "+units+" units. Transport is abstracted; no particular vehicle is inferred.";
+ }else if(o.kind==="condition"&&(id==="grocery-deliveries"||id===e.deliveryCondition)){
   category="commerce";headline="Grocery supply availability changes";const effect=o.effects.find(e=>e.kind==="condition");summary=name(effect?.region)+" supplier access becomes "+(effect?.after?"available":"unavailable")+". Explicit experimental intervention.";
  }else if(o.kind==="transfer"&&typeof e.purpose==="string"){
-  category=e.purpose==="grocery-replenishment"?"commerce":"movement";const effect=o.effects.find(e=>e.kind==="transfer");
-  if(!effect)return null;headline=category==="commerce"?"Grocery journey":"Purpose-driven movement";summary=fmt(count(effect.ranges))+" people move from "+name(effect.from)+" to "+name(effect.to)+". Purpose: "+e.purpose.replaceAll("-"," ")+".";
+  category=(e.acquisitionTemplate||e.purpose==="grocery-replenishment")?"commerce":"movement";const effect=o.effects.find(e=>e.kind==="transfer");
+  if(!effect)return null;headline=category==="commerce"?resource+" journey":"Purpose-driven movement";summary=fmt(count(effect.ranges))+" people move from "+name(effect.from)+" to "+name(effect.to)+". Purpose: "+e.purpose.replaceAll("-"," ")+".";
  }else if(o.kind==="activity"&&id.endsWith(".attendance")){
   category="daily-life";headline="Assigned staff attend";summary=fmt(actor)+" people participate in a recorded attendance batch at "+site+".";
  }else if(o.kind==="interaction"&&o.observation){

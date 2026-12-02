@@ -1,0 +1,91 @@
+{
+  "version": 2,
+  "id": "residential-food-acquisition",
+  "label": "Groceries",
+  "purpose": "grocery-replenishment",
+  "destinationPurpose": "retail",
+  "supplierPurpose": "food-work",
+  "customerGroup": "geography.adults",
+  "stock": "food",
+  "cargo": "grocery-cargo",
+  "unit": "q",
+  "deliveryCondition": "grocery-deliveries",
+  "supplierReservePerOccupant": 4,
+  "triggerPerResident": 17,
+  "targetPerResident": 28,
+  "carryPerShopper": 128,
+  "deliveryPerTick": 80000,
+  "storeReservePerOccupant": 4,
+  "maxShoppersPerHome": 2400,
+  "siteCost": 0.1,
+  "siteRisk": 0,
+  "motivation": {
+    "version": 1,
+    "id": "household-provisioning",
+    "forces": [
+      {
+        "id": "provision.reserve",
+        "channel": "provision",
+        "metric": "available-reserve",
+        "unit": "q-per-member",
+        "lower": 17,
+        "scale": 17,
+        "weight": 1,
+        "selector": {
+          "all": [
+            "scope:residential-demand"
+          ]
+        }
+      },
+      {
+        "id": "effort.travel",
+        "channel": "effort",
+        "metric": "journey-effort",
+        "unit": "ratio",
+        "upper": 0,
+        "scale": 1,
+        "weight": 1,
+        "selector": {
+          "all": [
+            "can:acquire"
+          ]
+        }
+      },
+      {
+        "id": "safety.exposure",
+        "channel": "safety",
+        "metric": "projected-exposure",
+        "unit": "ratio",
+        "upper": 0,
+        "scale": 1,
+        "weight": 1,
+        "selector": {
+          "all": [
+            "can:acquire"
+          ]
+        }
+      }
+    ],
+    "activation": [
+      {
+        "force": "provision.reserve",
+        "above": 0
+      }
+    ],
+    "tradeoff": {
+      "channelWeights": {
+        "provision": 1,
+        "effort": 0.015,
+        "safety": 0.3
+      },
+      "maxPressure": {
+        "safety.exposure": 0.75
+      }
+    }
+  },
+  "measurements": {
+    "available-reserve": "reservePerMember",
+    "journey-effort": "journeyBurden",
+    "projected-exposure": "riskExposure"
+  }
+}
