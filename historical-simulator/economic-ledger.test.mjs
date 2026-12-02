@@ -40,3 +40,26 @@ test("inspector economic profile binds checkpoint and separate household account
  i.restore(start);assert.equal(cmd(payment).eventId,first.eventId);assert.equal(i.export(),saved);
  i.fork({region:"turlock",count:1});cmd(exchange(actor,other));assert.equal(i.economicState({branch:"knox",account:"cash-b"}).account.balance,0n);assert.equal(i.economicState({account:"cash-b"}).account.balance,250n);
 });
+
+test("inspector tender resolution pins profile, actual actors, causal attempts and fork state",()=>{
+ const raw=parseGeography(readFileSync(new URL("./california-2020.geography.json",import.meta.url),"utf8")),data=refineWeeklyCity(raw),base=new SimulatorInspector(data,{horizon:48}),homes=base.local({city:"turlock"}).homes,home=homes[0].id,[a,b]=base.households({home,limit:2}).households,buyer=a.members.find(m=>m.age==="adult").ordinal,seller=b.members.find(m=>m.age==="adult").ordinal;
+ const config=cfg(buyer,seller);
+ for(const x of config.accounts)if(x.unit==="USD.cent"){x.unit="note.5";x.opening/=250n}
+ config.accounts.push(account("claim-a","individual",String(buyer),"deposit.cent",1000n,[buyer]),account("claim-b","individual",String(seller),"deposit.cent",0n,[seller]),account("claim-source","boundary","opening-claims","deposit.cent",-1000n,[]));
+ config.settlement={version:1,units:[{unit:"note.5",form:"physical",denomination:"USD",issuer:"issuer.us"},{unit:"reference.item",form:"physical",denomination:"item",issuer:"none"},{unit:"deposit.cent",form:"claim",denomination:"USD",issuer:"bank.reference"}],terminals:[{id:"local-terminal",region:home,units:["deposit.cent"],requires:[{region:home,id:"operational",value:true}]},{id:"remote-terminal",region:homes[1].id,units:["deposit.cent"],requires:[{region:homes[1].id,id:"operational",value:true}]}],credentials:[{id:"card",account:"claim-a",holder:buyer}],acceptance:[{actor:buyer,minimum:5000},{actor:seller,minimum:6000}]};
+ const i=new SimulatorInspector(data,{horizon:48,economy:config}),cmd=(request,branch="ordinary",pin=i.economicState({branch}))=>i.resolveTender({branch,generation:pin.generation,revision:pin.revision,request});
+ const request=(electronic=false,value=9000,terminal="local-terminal")=>({buyer,seller,purpose:"explicit reference tender",legs:[electronic?{from:"claim-a",to:"claim-b",amount:250n,terminal,credential:"card"}:{from:"cash-a",to:"cash-b",amount:1n},{from:"goods-b",to:"goods-a",amount:1n}],assessments:[{actor:seller,value,basis:"seller's explicit assessment"},{actor:buyer,value:9000,basis:"buyer's explicit assessment"}]});
+ const initial=i.export(),pin=i.economicState(),first=cmd(request(true));
+ assert.equal(first.outcome,"settled");assert.equal(i.economicState({account:"claim-a"}).account.balance,750n);
+ assert.throws(()=>cmd(request(),"ordinary",pin),/Stale/);
+ assert.ok(i.occurrence({eventId:first.eventId}).occurrence.effects.some(e=>e.kind==="account-posting"));
+ const refused=cmd(request(false,1000));assert.equal(refused.outcome,"refused");assert.equal(i.occurrence({eventId:refused.eventId}).occurrence.effects.length,0);
+ const unavailable=cmd(request(true,9000,"remote-terminal"));assert.equal(unavailable.outcome,"infeasible");assert.equal(i.economicState({account:"claim-a"}).account.balance,750n);
+ const saved=i.export();i.restore(saved);assert.equal(i.economicState().attempts,3);assert.equal(i.export(),saved);
+ assert.throws(()=>base.restore(saved),/profile mismatch/);
+ const nextPin=i.economicState();assert.throws(()=>i.authorizedEconomicAction({generation:nextPin.generation,revision:nextPin.revision,request:exchange(buyer,seller)}),/requires a tender offer/);
+ i.fork({region:"turlock",count:1});
+ assert.equal(cmd(request()).outcome,"settled");assert.equal(i.economicState({account:"cash-b"}).account.balance,1n);assert.equal(i.economicState({branch:"knox",account:"cash-b"}).account.balance,0n);
+ assert.equal(cmd(request(true),"knox").outcome,"settled");assert.equal(i.economicState({branch:"knox",account:"claim-a"}).account.balance,500n);assert.equal(i.economicState({account:"claim-a"}).account.balance,750n);
+ i.restore(initial);assert.equal(cmd(request(true)).eventId,first.eventId);
+});
