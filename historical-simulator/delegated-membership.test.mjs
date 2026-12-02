@@ -1,0 +1,41 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {readFileSync} from "node:fs";
+import {parseGeography,geographyV1} from "./geography.mjs";
+import {refineCompetitionCity,readCoordinationTemplate} from "./competition-pilot.mjs";
+import {SimulatorInspector} from "./inspector.mjs";
+const raw=parseGeography(readFileSync(new URL("./california-2020.geography.json",import.meta.url),"utf8")),city="turlock",policy=readCoordinationTemplate(new URL("./templates/local-governance-forces.json",import.meta.url));
+const advance=(i,target,branch="ordinary")=>{while(Number(i.status().branches.find(b=>b.branch===branch).time)<target||!i.status().branches.find(b=>b.branch===branch).settled){const s=i.status().branches.find(b=>b.branch===branch);i.advance({branch,ticks:Math.min(100,Math.max(1,target-Number(s.time))),budget:4096})}};
+test("individual peer appointments, revocations and resignation change authority with exact causal history",()=>{
+ const data=refineCompetitionCity(raw,city,policy);assert.deepEqual(geographyV1(data),data);
+ const i=new SimulatorInspector(data,{horizon:48}),local=(branch="ordinary")=>i.local({city,branch});
+ const role=(branch="ordinary")=>local(branch).authority.find(a=>a.role==="purchasing-representative"&&a.facility.endsWith("retail-a"));
+ const execute=(request,pin=local())=>i.authorizedRoleChange({city,generation:pin.generation,revision:pin.revision,request});
+ const initial=role(),actor=initial.holders[0].id,facility=initial.facility,organization=initial.organization;
+ const req={actor,subject:initial.holders[1].id,organization,role:initial.role,facility,action:"revoke"};
+ const start=i.export();assert.throws(()=>execute(req),/available delegated authority/);assert.equal(i.export(),start);
+ advance(i,11);assert.ok(role().holders.every(h=>h.available));
+ const rs=i.ranges({region:facility,limit:100}).ranges,existing=new Set(role().holders.map(h=>String(h.id))),candidates=[];
+ for(const r of rs){if(!["susceptible","resistant","incubating"].includes(r.state))continue;for(let n=r.start;n<r.end&&n<r.start+100n&&candidates.length<3;n++)if(!existing.has(String(n))&&i.citizen({id:n}).local.assignments.some(x=>x.place===facility&&x.role==="staff"))candidates.push(n);if(candidates.length===3)break}
+ assert.equal(candidates.length,3);
+ const [subject,other,third]=candidates,appoint={...req,subject,action:"appoint"},pin=local(),cp=i.export();
+ assert.throws(()=>execute({...appoint,actor:subject}),/available delegated authority/);assert.throws(()=>execute({...appoint,facility:"turlock.weekly.retail-b"}),/available delegated authority/);assert.equal(i.export(),cp);
+ const granted=execute(appoint),occ=i.occurrence({eventId:granted.eventId}).occurrence;
+ assert.equal(occ.kind,"group-change");assert.equal(occ.roles.find(r=>r.key==="member").ranges[0].start,subject);assert.equal(occ.roles.find(r=>r.key==="instructor").ranges[0].start,actor);
+ assert.ok(i.citizen({id:subject}).authority.some(a=>a.role===req.role&&a.available));
+ assert.throws(()=>execute({...appoint,subject:other},pin),/Stale/);
+ const now=local(),action=i.authorizedOrganizationAction({city,generation:now.generation,revision:now.revision,request:{actor:subject,organization,role:req.role,kind:"supply",id:"food-to-retail",active:false}});
+ assert.ok(i.occurrence({eventId:action.activityEvent}).occurrence.causes.includes(granted.eventId));
+ execute({...appoint,subject:other});assert.equal(role().holders.length,4);
+ const full=i.export();assert.throws(()=>execute({...appoint,subject:third}),/capacity/);assert.equal(i.export(),full);
+ const beforeRevocation=role().lastMembershipEvent,revoked=execute({...req,subject});assert.equal(role().holders.some(h=>h.id===subject),false);assert.ok(i.occurrence({eventId:revoked.eventId}).occurrence.causes.includes(beforeRevocation));
+ const rejected=i.export(),fresh=local();assert.throws(()=>i.authorizedOrganizationAction({city,generation:fresh.generation,revision:fresh.revision,request:{actor:subject,organization,role:req.role,kind:"supply",id:"food-to-retail",active:true}}),/delegated authority/);assert.equal(i.export(),rejected);
+ execute({...req,subject:actor,action:"resign"});assert.equal(role().holders.some(h=>h.id===actor),false);
+ assert.ok(i.feed({region:city,category:"organizations",limit:100}).rows.some(r=>r.headline==="Delegated role membership changes"));
+ const final=i.export(),holders=role();i.restore(final);assert.deepEqual(role(),holders);
+ i.fork({region:city,count:1});assert.deepEqual(role("knox"),role());assert.equal(i.activity().worldTotal,39538223n);
+ i.restore(cp);assert.equal(execute(appoint).eventId,granted.eventId);
+});
+test("delegation policy rejects an invalid capacity",()=>{
+ const p=structuredClone(policy);p.authority.roles.find(r=>r.delegation).delegation.maxHolders=1;assert.throws(()=>refineCompetitionCity(raw,city,p),/delegation policy/);
+});
