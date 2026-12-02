@@ -557,6 +557,16 @@ Scenario providers may declare versioned `historicalHooks` with a stable ID, res
 
 Run `node --test historical-simulator/*.test.mjs` for consolidated native regression coverage (including filesystem and new stdio tests). H3K baseline: all 173 core tests in 17 suites passed in V8 source evaluation. H4A adds ten history tests plus native stdio coverage. Native Node execution, filesystem/stdio and native benchmark memory remain unverified in this environment.
 
+## H4B — Authored evidence sites, bounded elaboration, causal traces
+
+Historical sites are declared by the scenario provider (`id`, exact baseline `region`, `medium`). A hook may target a site; an entry is generated only for a matched committed fact anchored in that exact region. An authored record is a logical entry in an explicitly authored recording feature, not a new physical object or guarantee of host availability. Sites and entries can be queried independently by site ID, region, category and historical time; no matching event means no entry. Site records are still distinct from physical realization, artifact destruction, loss and relocation, which need future world transactions. No new simulation rule is invoked by reading history.
+
+`elaborate` includes proven role-specific state, transfer, creation, reserve or detail effects; reserve restoration is exact per participant, while aggregate stock debits are not assigned to individuals. `partitionRole` pages disjoint bounded identity ranges, even for enormous cohorts. It does not invent role pairings or new historical occurrences. `causalTrace` follows explicit ledger causes only, returning an unresolved frontier when bounded. Unrecorded causal links remain unknown.
+
+The archive now retains compact residue references and indexes, not a duplicate of the event payloads. Facts are reprojected on retrieval. Scenario checkpoints bind the normalized hook/site contract in addition to the provider version. Legacy H3K checkpoints remain compatible for providers without history declarations; unpublished H4A checkpoints with nonempty hooks but no saved contract must be regenerated or explicitly migrated.
+
+H4B adds eight tests covering authored sites, exact regional provenance, discovery without an occurrence ID, pagination and replay, causal ancestry, enormous cohort partitioning, creation without invented parent-child pairings, historical movement, contract mismatch and branches. Native Node 22 CI is branch-specific and verifies the original H3K baseline as well as current tests and heterogeneous benchmarks. The initial CI run (46811637991) passed 18 baseline suites and 20 H4A suites, including filesystem and host process checks. Sparse/dense/sustained heterogeneous advancement took 96 ms/2.20 s/2.10 s with peak RSS 121/142/133 MiB respectively; these are simulator baseline measurements, not archive benchmarks.
+
 ## Next delivery gates
 
 | Gate | Acceptance |

@@ -20,7 +20,7 @@ function projectOccurrence(e){
   const role=(key,region,ranges)=>{
     if(!Array.isArray(ranges)||!ranges.length)throw Error("Missing historical role ranges");
     for(const r of ranges)if(typeof r.start!=="bigint"||typeof r.end!=="bigint"||r.start<0n||r.end<=r.start)throw Error("Invalid historical range");
-    roles.push({key,region,ranges});
+    roles.push({key,region,ranges:[...ranges].sort((a,b)=>a.start<b.start?-1:a.start>b.start?1:0)});
     anchor(region,"participant");
   };
   let mechanism={kind:"external",id:null};
@@ -94,8 +94,23 @@ function historicalHooks(definitions=[]){
     if(match.kind!==undefined&&!kinds.has(match.kind)||match.mechanism!==undefined&&!mechanisms.has(match.mechanism))throw Error("Unknown historical selector");
     for(const k of ["rule","role","effect","relation"])if(match[k]!==undefined)nonempty(match[k],k);
     if(match.role!==undefined&&h.facet!=="participant"||match.effect!==undefined&&h.facet!=="effect"||match.relation!==undefined&&h.facet!=="occurrence")throw Error("Selector does not apply to facet");
-    return clone({id,kind,facet:h.facet,match});
+    return clone({id,kind,facet:h.facet,match,...(h.site===undefined?{}:{site:nonempty(h.site,"historical site")})});
   });
+}
+
+// Sites are authored recording features in the baseline, not generated
+// objects. A hook can write an entry only where its committed fact occurred.
+function historicalContract({hooks=[],sites=[]}={}){
+  if(!Array.isArray(sites))throw Error("Invalid historical sites");
+  const known=new Set();
+  const normalized=sites.map(s=>{
+    const id=nonempty(s.id,"site id"),region=nonempty(s.region,"site region"),medium=nonempty(s.medium,"site medium");
+    if(known.has(id))throw Error("Duplicate historical site");
+    known.add(id);return {id,region,medium};
+  });
+  const checked=historicalHooks(hooks);
+  for(const h of checked)if(h.site!==undefined&&!known.has(h.site))throw Error("Unknown historical hook site");
+  return {hooks:checked,sites:normalized};
 }
 
 function hookFacts(o,h){
@@ -109,13 +124,21 @@ function hookFacts(o,h){
   }
 }
 
+
 class HistoricalArchive{
-  #world;#branch;#hooks;#settled;#occurrences=[];#residue=[];#regions=new Map();
-  constructor({world,branch="root",hooks=[],isSettled=()=>true}){
+  #world;#branch;#hooks;#byHook=new Map();#sites=new Map();#settled;#cursor=0;
+  #residue=[];#regions=new Map();#siteEntries=new Map();#byId=new Map();
+  constructor({world,branch="root",hooks=[],sites=[],isSettled=()=>true}){
     if(!world||typeof world.events!=="function"||typeof isSettled!=="function")throw Error("Invalid historical world");
-    this.#world=world;this.#branch=nonempty(branch,"branch");this.#hooks=historicalHooks(hooks);this.#settled=isSettled;
+    this.#world=world;this.#branch=nonempty(branch,"branch");this.#settled=isSettled;
+    const contract=historicalContract({hooks,sites});this.#hooks=contract.hooks;
+    for(const h of this.#hooks)this.#byHook.set(h.id,h);
+    for(const s of contract.sites){
+      world.summary(s.region); // Validate the declared baseline region.
+      this.#sites.set(s.id,s);
+    }
   }
-  get cursor(){return this.#occurrences.length}
+  get cursor(){return this.#cursor}
   sync(){
     if(!this.#settled())throw Error("Historical archive requires settled boundary");
     const count=this.#world.eventCount;
@@ -125,69 +148,139 @@ class HistoricalArchive{
         if(event.id!==this.cursor+1)throw Error("Noncontiguous historical ledger");
         const o=projectOccurrence(event),records=[];
         for(const h of this.#hooks){
+          const site=h.site===undefined?null:this.#sites.get(h.site);
           for(const [index,p] of hookFacts(o,h).entries()){
+            if(site&&site.region!==p.region)continue;
             records.push({id:JSON.stringify([event.id,h.id,index]),eventId:event.id,at:event.at,hook:h.id,
-              kind:h.kind,region:p.region,facet:h.facet,representation:"logical",fact:p.fact});
+              kind:h.kind,region:p.region,facet:h.facet,index,
+              representation:site?"authored-record":"logical",...(site?{site:site.id}:{})});
           }
         }
-        // Prepare the complete projection before exposing this event.
-        this.#occurrences.push(o);
+        // Index compact references, not duplicate event payloads. Rebuild the
+        // fact from the immutable ledger on retrieval.
         for(const r of records){
-          r.sequence=this.#residue.length+1;this.#residue.push(r);
+          r.sequence=this.#residue.length+1;this.#residue.push(r);this.#byId.set(r.id,r);
           if(!this.#regions.has(r.region))this.#regions.set(r.region,[]);
           this.#regions.get(r.region).push(r);
+          if(r.site!==undefined){
+            if(!this.#siteEntries.has(r.site))this.#siteEntries.set(r.site,[]);
+            this.#siteEntries.get(r.site).push(r);
+          }
         }
+        this.#cursor++;
       }
     }
-    return {world:this.#world.id,branch:this.#branch,events:this.cursor,residue:this.#residue.length};
+    return {world:this.#world.id,branch:this.#branch,events:this.cursor,residue:this.#residue.length,sites:this.#sites.size};
   }
   #scope(value){return clone({world:this.#world.id,branch:this.#branch,...value})}
-  occurrence(eventId){
-    this.sync();
+  #get(eventId){
     if(!Number.isSafeInteger(eventId)||eventId<1||eventId>this.cursor)throw Error("Unknown historical occurrence");
-    return this.#scope(this.#occurrences[eventId-1]);
+    return projectOccurrence(this.#world.events(eventId-1,1)[0]);
   }
+  #view(r,o){
+    const p=hookFacts(o,this.#byHook.get(r.hook))[r.index];
+    if(!p||p.region!==r.region)throw Error("Historical residue reference mismatch");
+    const {index,...meta}=r;
+    return {...meta,fact:p.fact};
+  }
+  occurrence(eventId){this.sync();return this.#scope(this.#get(eventId))}
   occurrences({after=0,limit=1000}={}){
     page(after,limit);this.sync();if(after>this.cursor)throw Error("Invalid occurrence cursor");
-    const occurrences=this.#occurrences.slice(after,after+limit),next=after+occurrences.length;
+    const occurrences=this.#world.events(after,limit).map(projectOccurrence),next=after+occurrences.length;
     return this.#scope({occurrences,next,complete:next===this.cursor});
+  }
+  #focus(o,p,r,start,end){
+    const range={...r,start,end};
+    // Only role-specific effects can be narrowed. Aggregate stock quantities
+    // and other roles are not divided or assigned by inference.
+    const effects=o.effects.filter(e=>e.role===p.key).map(e=>{
+      if(e.ranges){
+        if(!e.ranges.some(q=>q.start<=start&&end<=q.end))throw Error("Role effect mismatch");
+        return {...e,ranges:[range]};
+      }
+      if(e.kind==="reserve")return {...e,totalRestored:e.perEntity*(end-start)};
+      return e;
+    });
+    return {eventId:o.eventId,at:o.at,kind:o.kind,mechanism:o.mechanism,role:p.key,region:p.region,
+      range,effects,classification:"participant-focus",causes:o.causes};
   }
   // Refine a known occurrence only inside one actual historical range. This
   // does not create an event, imply a pairwise encounter, allocate an identity,
-  // divide stock consumption, or consult a participant's present location.
+  // divide aggregate stock consumption, or consult present location.
   elaborate({eventId,role,ordinal,count=1n}){
-    const o=this.occurrence(eventId),start=integer(ordinal,"ordinal"),n=integer(count,"count");
+    this.sync();const o=this.#get(eventId),start=integer(ordinal,"ordinal"),n=integer(count,"count");
     if(!n)throw Error("Empty historical elaboration");
     const p=o.roles.find(r=>r.key===role),r=p?.ranges.find(r=>r.start<=start&&start+n<=r.end);
     if(!r)throw Error("Elaboration exceeds historical role range");
-    return this.#scope({eventId,at:o.at,kind:o.kind,mechanism:o.mechanism,role,region:p.region,
-      range:{...r,start,end:start+n},classification:"participant-focus",causes:o.causes});
+    return this.#scope(this.#focus(o,p,r,start,start+n));
+  }
+  // Lazily partition even enormous cohorts into bounded, disjoint focuses.
+  // The continuation cursor is the exclusive end of the last emitted range.
+  partitionRole({eventId,role,maximum=1n,from=0n,limit=1000}){
+    page(0,limit);integer(maximum,"maximum");integer(from,"from");
+    if(!maximum)throw Error("Empty elaboration batch");
+    this.sync();const o=this.#get(eventId),p=o.roles.find(r=>r.key===role);
+    if(!p)throw Error("Unknown historical role");
+    const focuses=[];let next=from,complete=true;
+    outer:for(const r of p.ranges){
+      let start=r.start>from?r.start:from;
+      while(start<r.end){
+        if(focuses.length===limit){complete=false;break outer}
+        const end=start+maximum<r.end?start+maximum:r.end;
+        focuses.push(this.#focus(o,p,r,start,end));next=end;start=end;
+      }
+    }
+    return this.#scope({focuses,next,complete,total:p.ranges.reduce((s,r)=>s+r.end-r.start,0n)});
+  }
+  // Only explicitly committed edges are traversed. A truncated graph exposes
+  // the unexplored frontier rather than claiming causal completeness.
+  causalTrace({eventId,limit=1000}){
+    page(0,limit);this.sync();this.#get(eventId);
+    const queue=[eventId],seen=new Set(queue),nodes=[];
+    let i=0;
+    while(i<queue.length&&nodes.length<limit){
+      const o=this.#get(queue[i++]);nodes.push(o);
+      for(const cause of o.causes)if(!seen.has(cause)){seen.add(cause);queue.push(cause)}
+    }
+    return this.#scope({eventId,nodes,frontier:queue.slice(i),complete:i===queue.length});
+  }
+  sites({region}={}){
+    if(region!==undefined)nonempty(region,"site region");
+    this.sync();return this.#scope({sites:[...this.#sites.values()].filter(s=>region===undefined||s.region===region)});
   }
   // Region is an exact historical anchor, not the entity's current region.
-  // Cursor is a global residue sequence, valid across append-only refreshes.
-  discover({region,kind,after=0,limit=1000,through}={}){
-    nonempty(region,"discovery region");page(after,limit);
-    if(kind!==undefined)nonempty(kind,"residue kind");
+  // Site is an explicitly authored recording feature. Cursor is a global
+  // residue sequence, valid across append-only refreshes.
+  discover({region,site,kind,after=0,limit=1000,through}={}){
+    if(region===undefined&&site===undefined)throw Error("Discovery requires region or site");
+    if(region!==undefined)nonempty(region,"discovery region");
+    if(site!==undefined&&!this.#sites.has(site))throw Error("Unknown historical site");
+    page(after,limit);if(kind!==undefined)nonempty(kind,"residue kind");
     if(through!==undefined)integer(through,"discovery tick");
     this.sync();if(after>this.#residue.length)throw Error("Invalid residue cursor");
-    const entries=this.#regions.get(region)??[];
+    const entries=(site===undefined?this.#regions.get(region):this.#siteEntries.get(site))??[];
     let lo=0,hi=entries.length;
-    while(lo<hi){const mid=(lo+hi)>>1;if(entries[mid].sequence<=after)lo=mid+1;else hi=mid}
-    const matches=[];let next=after,complete=true;
+    while(lo<hi){const mid=lo+Math.floor((hi-lo)/2);if(entries[mid].sequence<=after)lo=mid+1;else hi=mid}
+    const matches=[];let next=after,complete=true,lastId=null,o=null;
     for(let i=lo;i<entries.length;i++){
       const r=entries[i];if(through!==undefined&&r.at>through)break;
-      if(kind!==undefined&&r.kind!==kind)continue;
+      if(region!==undefined&&r.region!==region||kind!==undefined&&r.kind!==kind)continue;
       if(matches.length===limit){complete=false;break}
-      matches.push(r);next=r.sequence;
+      if(lastId!==r.eventId){o=this.#get(r.eventId);lastId=r.eventId}
+      matches.push(this.#view(r,o));next=r.sequence;
     }
     return this.#scope({residue:matches,next,complete});
   }
-  trace({region,id}){
-    nonempty(region,"discovery region");nonempty(id,"residue id");this.sync();
-    const r=(this.#regions.get(region)??[]).find(r=>r.id===id);
-    if(!r)throw Error("Unknown historical residue");
-    return this.#scope({residue:r,occurrence:this.#occurrences[r.eventId-1]});
+  trace({region,site,id}){
+    if(region===undefined&&site===undefined)throw Error("Trace requires region or site");
+    if(region!==undefined)nonempty(region,"discovery region");
+    if(site!==undefined&&!this.#sites.has(site))throw Error("Unknown historical site");
+    nonempty(id,"residue id");this.sync();
+    const r=this.#byId.get(id);
+    if(!r||region!==undefined&&r.region!==region||site!==undefined&&r.site!==site)throw Error("Unknown historical residue");
+    const o=this.#get(r.eventId);
+    return this.#scope({residue:this.#view(r,o),occurrence:o});
   }
 }
 
-export { HistoricalArchive, historicalHooks, projectOccurrence };
+export { HistoricalArchive, historicalHooks, historicalContract, projectOccurrence };
