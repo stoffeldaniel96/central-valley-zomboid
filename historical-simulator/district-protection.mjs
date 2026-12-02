@@ -1,3 +1,4 @@
+import { selectedTransfer } from "./selection.mjs";
 import { proportionalTravel } from "./district-mobility.mjs";
 
 // Synthetic protective-response provider. No physical tactics are specified.
@@ -46,14 +47,14 @@ function registerProtectionInteractions(registry,c){
   if(c.defenseCap)registry.register({...common,id:"response.defense",roles:[responder,{id:"threat",selector:{all:["human"],states:["reanimated"]},to:"destroyed"}],costs:[{id:"response",unit:"q",perBatch:1}],priority:1,maxBatches:c.defenseCap});
   if(c.careCap)registry.register({...common,id:"response.care",roles:[responder,{id:"patient",selector:{all:["human"],states:["ill"]},to:"resistant"}],costs:[{id:"care",unit:"q",perBatch:1}],priority:2,maxBatches:c.careCap});
 }
-function installProtection(scheduler,{configuration:c,resume=false,regions=REGIONS,maintainedIsolation=false}){
+function installProtection(scheduler,{configuration:c,resume=false,regions=REGIONS,maintainedIsolation=false,selectRanges=null}){
   const w=scheduler.world;
   const condition=(r,id)=>w.condition(r,id);
   const set=(r,id,value,reason,evidence,causes=[])=>{
     if(condition(r,id).value!==value)return w.setCondition({region:r,id,value,reason,evidence,causes});
     return null;
   };
-  const transfer=(from,to,state,n,reason,evidence,causes=[])=>w.transfer({from,to,template:"human",state,count:n,reason,evidence,causes});
+  const transfer=(from,to,state,n,reason,evidence,causes=[])=>selectedTransfer(w,{from,to,template:"human",state,count:n,reason,evidence,causes},selectRanges);
   scheduler.register({id:"protection.observation",execute:({activation,time,schedule})=>{
     const r=activation.payload,s=shelter(r),iso=isolation(r),alert=condition(r,"alert"),staff=condition(r,"staffed");
     if(alert.value&&staff.value&&c[r+"Shelter"]>0){

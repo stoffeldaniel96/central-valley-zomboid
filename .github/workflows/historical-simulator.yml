@@ -44,3 +44,4 @@ jobs:
           node historical-simulator/district-sensitivity.demo.mjs
           node historical-simulator/district-regional.demo.mjs
           node historical-simulator/district-livelihood.demo.mjs
+          node historical-simulator/district-adaptive.demo.mjs

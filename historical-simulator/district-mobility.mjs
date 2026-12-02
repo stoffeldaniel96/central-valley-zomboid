@@ -1,3 +1,4 @@
+import { selectedTransfer } from "./selection.mjs";
 const STATES=["susceptible","resistant","incubating","ill","dead","infected-corpse","reanimated","destroyed"];
 const LIVING=STATES.slice(0,4),WALKING=STATES.slice(0,3);
 const routes=[
@@ -35,7 +36,7 @@ function proportionalTravel(cohorts,maximum){
 }
 const boundaryRoutes=[{id:"boundary-town-neighbor",from:"town",to:"neighbor",kind:"boundary"},{id:"boundary-neighbor-town",from:"neighbor",to:"town",kind:"boundary"},{id:"horde-town-neighbor",from:"town",to:"neighbor",kind:"horde"},{id:"horde-neighbor-town",from:"neighbor",to:"town",kind:"horde"}].map(r=>({...r,lane:"transit."+r.id}));
 function transitRegions(regional=false){return [...routes,...(regional?boundaryRoutes:[])].map(r=>({id:r.lane,kind:"transit",populations:[]}))}
-function installMobility(scheduler,{configuration:c,resume=false,regional=false}){
+function installMobility(scheduler,{configuration:c,resume=false,regional=false,selectRanges=null}){
   const activeRoutes=[...routes,...(regional?boundaryRoutes:[])];
   const w=scheduler.world,byId=new Map(activeRoutes.map(r=>[r.id,r]));
   const road=r=>[w.condition(r.from,"road-open"),w.condition(r.to,"road-open")];
@@ -73,7 +74,7 @@ function installMobility(scheduler,{configuration:c,resume=false,regional=false}
       if(selected.length){
         const departures=[],due=time+BigInt(c.travelTicks);
         for(const p of selected){
-          const event=w.transfer({from:r.from,to:r.lane,template:"human",state:p.state,count:p.count,reason:"Resolved route departure",causes:conditionLinks(...checks),evidence:{...evidence,route:r.id,origin:r.from,destination:r.to,departedAt:time,earliestArrival:due}});
+          const event=selectedTransfer(w,{from:r.from,to:r.lane,template:"human",state:p.state,count:p.count,reason:"Resolved route departure",causes:conditionLinks(...checks),evidence:{...evidence,route:r.id,origin:r.from,destination:r.to,departedAt:time,earliestArrival:due}},selectRanges);
           departures.push(event.id);
           if(r.kind!=="horde")evidence.reservedBefore+=p.count;
         }

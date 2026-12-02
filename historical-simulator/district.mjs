@@ -1,3 +1,4 @@
+import { groupSelection } from "./selection.mjs";
 import { MacroWorld } from "./macro-world.mjs";
 import { ScenarioRegistry, HistoricalRun } from "./scenario.mjs";
 import { ActivationScheduler, createMaintenanceRule } from "./activation.mjs";
@@ -9,7 +10,7 @@ import { mobilityParameters, transitRegions, installMobility } from "./district-
 import { protectionParameters, protectiveRegions, initializeProtection, addProtectionSupply, registerProtectionInteractions, installProtection } from "./district-protection.mjs";
 import { installDeathPolicy } from "./district-death-policy.mjs";
 import { regionalParameters, regionalCargoRegions, initializeRegional, installRegionalShipments, installIsolationMaintenance } from "./district-regional.mjs";
-import { livelihoodParameters, initializeLivelihood, assignedCount, staffingThreshold, installLivelihood } from "./district-livelihood.mjs";
+import { livelihoodParameters, initializeLivelihood, assignedCount, staffingThreshold, installLivelihood, GROUPS } from "./district-livelihood.mjs";
 
 // H5A reference district. All quantities are fictional fixture parameters,
 // not epidemiological estimates, canon dates, or a map of actual California.
@@ -78,11 +79,11 @@ function regionalConfig(raw=null){
   if(c.townCapacity<c.town)throw Error("Town capacity below initial population");return c;
 }
 function livelihoodConfig(raw=null){if(raw!==null&&(!raw||typeof raw!=="object"||Array.isArray(raw)))throw Error("Invalid district configuration");const {livelihood={},...base}=raw??{};return {...regionalConfig(base),...livelihoodParameters(livelihood)}}
-function initializeDistrict(raw,{mobile=false,protective=false,regional=false,livelihood=false}={}){
+function initializeDistrict(raw,{mobile=false,protective=false,regional=false,livelihood=false,adaptive=false}={}){
   const c=livelihood?livelihoodConfig(raw):regional?regionalConfig(raw):protective?protectiveConfig(raw):mobile?mobileConfig(raw):config(raw),regions=regional?[...REGIONS,"neighbor"]:REGIONS;
   const composition=rs=>HEALTHY.map(state=>({template:"human",state,count:rs.reduce((n,r)=>n+cohort(c,r).find(p=>p.state===state).count,0n)}));
   const populations=composition(regions);
-  const w=new MacroWorld({id:livelihood?"reference-district-livelihood":regional?"reference-district-regional":protective?"reference-district-protective":mobile?"reference-district-mobile":"reference-district",templates:[humanTemplate(c,{protective})],populations});
+  const w=new MacroWorld({id:adaptive?"reference-district-adaptive":livelihood?"reference-district-livelihood":regional?"reference-district-regional":protective?"reference-district-protective":mobile?"reference-district-mobile":"reference-district",templates:[humanTemplate(c,{protective})],populations});
   const leaves=rs=>rs.map(r=>({id:r,kind:"district",populations:cohort(c,r)}));
   if(regional){
     w.partition("world",[{id:"area.local",kind:"area",populations:composition(REGIONS)},{id:"area.adjacent",kind:"area",populations:composition(["neighbor"])},{id:"area.transit",kind:"area",populations:[]}]);
@@ -103,8 +104,9 @@ function initializeDistrict(raw,{mobile=false,protective=false,regional=false,li
   if(livelihood)initializeLivelihood(w,c,regions);
   return w;
 }
-function bindDistrict({world:w,configuration, resume=false,mobile=false,protective=false,regional=false,livelihood=false}){
+function bindDistrict({world:w,configuration, resume=false,mobile=false,protective=false,regional=false,livelihood=false,adaptive=false}){
   const c=livelihood?livelihoodConfig(configuration):regional?regionalConfig(configuration):protective?protectiveConfig(configuration):mobile?mobileConfig(configuration):config(configuration),scheduler=new ActivationScheduler({world:w}),regions=regional?[...REGIONS,"neighbor"]:REGIONS;
+  const selectRanges=adaptive?(runs,n,seed)=>groupSelection(w,Object.values(GROUPS),runs,n,seed):null;
   const condition=(region,id)=>w.condition(region,id);
   const links=(...checks)=>checks.map(x=>x?.lastEvent).filter(x=>x!==null&&x!==undefined);
   const set=(region,id,value,reason,evidence,causes=[])=>{
@@ -131,14 +133,15 @@ function bindDistrict({world:w,configuration, resume=false,mobile=false,protecti
   register("knox.bite.susceptible","reanimated","susceptible",c.biteCap);
   register("knox.bite.resistant","reanimated","resistant",c.biteCap);
   if(protective)registerProtectionInteractions(interactions,c);
-  new InteractionEngine({world:w,registry:interactions}).install(scheduler,{resume});
+  new InteractionEngine({world:w,registry:interactions,selectRanges}).install(scheduler,{resume});
 
   // An explicit scenario input, not a spontaneous event generator.
   // All initial infected subjects are existing living ordinals.
   scheduler.register({id:"knox.introduce",execute:({activation})=>{
     const {region,count:n}=activation.payload??{};
     if(!regions.includes(region)||!Number.isSafeInteger(n)||n<1||q(n)>count(w,region,"susceptible")||condition("world","outbreak").value)throw Error("Invalid or repeated outbreak introduction");
-    const seed=w.transition({region,template:"human",from:"susceptible",to:"incubating",count:n,reason:"Explicit fictional outbreak introduction",evidence:{input:"scenario-signal",region,count:q(n)}});
+    const args={region,template:"human",from:"susceptible",to:"incubating",count:n,reason:"Explicit fictional outbreak introduction",evidence:{input:"scenario-signal",region,count:q(n)}};
+    const seed=adaptive?w.transitionRanges({...args,ranges:selectRanges([...w.ranges(region,"susceptible","human")],q(n),JSON.stringify([String(w.time),region,"introduction"])),expectedRevision:w.revision}):w.transition(args);
     set("world","outbreak",true,"Outbreak introduced",{input:"scenario-signal"},[seed.id]);
   }});
   scheduler.register({id:"district.road",execute:({activation})=>{
@@ -176,8 +179,8 @@ function bindDistrict({world:w,configuration, resume=false,mobile=false,protecti
     for(const r of regions)scheduler.schedule("district.observation",{key:r,at:1n,priority:-1500,payload:r});
     if(!mobile)for(const r of ["town","farm"])scheduler.schedule("district.evacuation",{key:r,at:1n,priority:0,payload:r});
   }
-  if(mobile)installMobility(scheduler,{configuration:c,resume,regional});
-  if(protective)installProtection(scheduler,{configuration:c,resume,regions,maintainedIsolation:regional});
+  if(mobile)installMobility(scheduler,{configuration:c,resume,regional,selectRanges});
+  if(protective)installProtection(scheduler,{configuration:c,resume,regions,maintainedIsolation:regional,selectRanges});
   if(regional){installRegionalShipments(scheduler,c,resume);if(livelihood)installLivelihood(scheduler,c,regions,resume);else installIsolationMaintenance(scheduler,c,regions,resume)}
   if(protective&&c.ordinaryDeathReanimation)installDeathPolicy(scheduler);
   return scheduler;
@@ -201,16 +204,17 @@ function makeDistrictRegistry(registry=new ScenarioRegistry()){
   registry.register({id:"reference-district-protective",version:"1",initialize:raw=>initializeDistrict(raw,{mobile:true,protective:true}),bind:args=>bindDistrict({...args,mobile:true,protective:true}),...districtHistory({protective:true})});
   registry.register({id:"reference-district-regional",version:"1",initialize:raw=>initializeDistrict(raw,{mobile:true,protective:true,regional:true}),bind:args=>bindDistrict({...args,mobile:true,protective:true,regional:true}),...districtHistory({protective:true,regional:true})});
   registry.register({id:"reference-district-livelihood",version:"1",initialize:raw=>initializeDistrict(raw,{mobile:true,protective:true,regional:true,livelihood:true}),bind:args=>bindDistrict({...args,mobile:true,protective:true,regional:true,livelihood:true}),...districtHistory({protective:true,regional:true})});
+  registry.register({id:"reference-district-adaptive",version:"1",initialize:raw=>initializeDistrict(raw,{mobile:true,protective:true,regional:true,livelihood:true,adaptive:true}),bind:args=>bindDistrict({...args,mobile:true,protective:true,regional:true,livelihood:true,adaptive:true}),...districtHistory({protective:true,regional:true})});
   return registry;
 }
-function startDistrict({registry=makeDistrictRegistry(),configuration=null,branch="ordinary",mobile=false,protective=false,regional=false,livelihood=false,stages=[{id:"ordinary-history",at:6n},{id:"playable",at:36n,playable:true}]}={}){
-  return HistoricalRun.start({registry,scenario:livelihood?"reference-district-livelihood":regional?"reference-district-regional":protective?"reference-district-protective":mobile?"reference-district-mobile":"reference-district",configuration,branch,stages});
+function startDistrict({registry=makeDistrictRegistry(),configuration=null,branch="ordinary",mobile=false,protective=false,regional=false,livelihood=false,adaptive=false,stages=[{id:"ordinary-history",at:6n},{id:"playable",at:36n,playable:true}]}={}){
+  return HistoricalRun.start({registry,scenario:adaptive?"reference-district-adaptive":livelihood?"reference-district-livelihood":regional?"reference-district-regional":protective?"reference-district-protective":mobile?"reference-district-mobile":"reference-district",configuration,branch,stages});
 }
 function forkKnox(run,{branch="knox",at=run.world.time+1n,region="town",count=8,playableAt=36n,signals=[]}={}){
   return run.fork({branch,stages:[{id:"outbreak-history",at:playableAt,playable:true}],signals:[{rule:"knox.introduce",key:"initial-exposure",at,priority:-2000,payload:{region,count}},...signals]});
 }
 function districtSnapshot(w,{maxLiving=null}={}){
-  const publicRegions=["reference-district-regional","reference-district-livelihood"].includes(w.id)?[...REGIONS,"neighbor"]:REGIONS;
+  const publicRegions=["reference-district-regional","reference-district-livelihood","reference-district-adaptive"].includes(w.id)?[...REGIONS,"neighbor"]:REGIONS;
   const regions=publicRegions.map(region=>{
     const counts=w.summary(region).byTemplate.human?.counts??{};
     return {region,counts:Object.fromEntries(STATES.map(s=>[s,counts[s]??0n])),living:sum(counts,LIVING),reanimated:counts.reanimated??0n,food:w.resource(region,"food").amount,staffed:w.condition(region,"staffed").value,alert:w.condition(region,"alert").value,supply:w.condition(region,"supply-available").value};
