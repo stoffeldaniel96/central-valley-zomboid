@@ -93,7 +93,7 @@ function installCommerce(scheduler,configs,{regions,move,members,phase,open,assi
    const eligible=w.groupRanges(q.customerGroup,{region:home,template:"human"}).filter(r=>WALK.includes(r.state)),rs=intersect(eligible,w.groupMembers(homeGroup(c,home)));
    if(!rs.length)continue;
    offers.push({id:JSON.stringify(["acquire",p.id,home]),kind:"acquire",place:p,home,ranges:rs,maximum:BigInt(q.maxShoppersPerHome),weight:c.coordination.acquisitionWeight,claims:[{key:siteKey,perEntity:1n},{key:demandKey,perEntity:BigInt(q.carryPerShopper),partial:true}],demandKey,
-    project:({debits})=>projectAcquisitionMotivation(q,{population,stock:current+outstanding,requested:debits.find(d=>d.key===demandKey).amount,place:p.id},models.get(c.city)),
+    project:({debits,balances})=>projectAcquisitionMotivation(q,{population,stock:current+outstanding+deficit-balances.get(demandKey),requested:debits.find(d=>d.key===demandKey).amount,place:p.id},models.get(c.city)),
     details:{home,stockBefore:current,target,outstanding,trigger:null,classification:"residential-pool demand, not individual pantry",departedAt:time,earliestArrival:time+1n}});
   }
   return offers;

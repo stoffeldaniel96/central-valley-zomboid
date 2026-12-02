@@ -25,7 +25,7 @@ function allocateOpportunities({candidates,capacities,seed=""}){
   for(const q of c.claims){const balance=remaining.get(q.key);n=min(n,q.partial?(balance+q.perEntity-1n)/q.perEntity:balance/q.perEntity)}
   if(!n)return {available,n,debits:[],projection:null,score:null,reason:"capacity-or-participants"};
   const debits=c.claims.map(q=>({key:q.key,amount:min(remaining.get(q.key),n*q.perEntity)}));
-  const projection=c.project({count:n,debits});const score=projection?.eligible?projection.score*c.weight:null;
+  const projection=c.project({count:n,debits,balances:new Map(remaining)});const score=projection?.eligible?projection.score*c.weight:null;
   if(score!==null&&(!Number.isFinite(score)||score<=0))throw Error("Invalid projected score");
   return {available,n,debits,projection,score,reason:score===null?"force-policy":null};
  }
@@ -43,4 +43,5 @@ function allocateOpportunities({candidates,capacities,seed=""}){
  }
  return {allocations:used,decisions,remaining};
 }
-export {allocateOpportunities};
+function overlapCount(a,b){return size(intersect(validateRanges(a),validateRanges(b)))}
+export {allocateOpportunities,overlapCount};

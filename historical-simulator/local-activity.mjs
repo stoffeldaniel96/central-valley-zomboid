@@ -1,5 +1,5 @@
 import {normalizeCoordination,compileCoordination} from "./coordination-template.mjs";
-import {allocateOpportunities} from "./opportunity-competition.mjs";
+import {allocateOpportunities,overlapCount} from "./opportunity-competition.mjs";
 import {stratifiedRanges,selectExact} from "./selection.mjs";
 import {installCommerce,initializeCommerce,normalizeCommerce} from "./commerce.mjs";
 import {acquisitionSpec,isDestination,managesFood} from "./acquisition-template.mjs";
@@ -132,8 +132,8 @@ function installLocalActivity(scheduler,configs,{resume=false,regions}){
    const offer=byId.get(row.id);
    // Record only actual overlap with competing eligible cohorts. Other
    // alternatives remain hypotheses; they are not additional occurrences.
-   const alternatives=plan.decisions.filter(x=>x.id!==row.id&&byId.get(x.id).home===offer.home&&x.initialCount>0n).map(x=>({id:x.id,initialScore:x.initialScore,initialCount:x.initialCount,allocated:x.allocated,reason:x.reason}));
-   const competition={policyVersion:c.coordination.version,rankedScore:row.score,eligibleCount:row.eligibleCount,allocated:row.allocated,alternatives};
+   const alternatives=plan.decisions.filter(x=>x.id!==row.id&&byId.get(x.id).home===offer.home&&x.initialCount>0n).map(x=>({id:x.id,overlap:overlapCount(row.ranges,byId.get(x.id).ranges),initialScore:x.initialScore,initialCount:x.initialCount,allocated:x.allocated,reason:x.reason})).filter(x=>x.overlap>0n);
+   const competition={policyVersion:c.coordination.version,rankedScore:row.score,eligibleCount:row.eligibleCount,allocated:row.allocated,alternatives,capacityClaims:row.debits};
    const entry={offer,allocation:{...row,competition}},list=byPlace.get(offer.place.id)??[];list.push(entry);byPlace.set(offer.place.id,list);
   }
   for(const [id,entries] of byPlace){
