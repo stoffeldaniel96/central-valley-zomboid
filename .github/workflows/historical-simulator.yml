@@ -40,3 +40,5 @@ jobs:
         run: |
           node historical-simulator/district.demo.mjs
           node historical-simulator/district.demo.mjs --mobile
+          node historical-simulator/district.demo.mjs --protective
+          node historical-simulator/district-sensitivity.demo.mjs
