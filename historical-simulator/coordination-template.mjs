@@ -1,3 +1,4 @@
+import {normalizeOrganizations} from "./organizations.mjs";
 import {normalizeInstitutions} from "./institutional-capacity.mjs";
 import {normalizeObligations} from "./obligation-cycles.mjs";
 // Declarative projections for local scheduled obligations and discretionary
@@ -9,8 +10,9 @@ const bindings={windowCommitment:"ratio",journeyBurden:"ratio",riskExposure:"rat
 const plain=(x,allowed)=>{if(!x||typeof x!=="object"||Array.isArray(x)||Object.keys(x).some(k=>!allowed.includes(k)))throw Error("Invalid coordination template")};
 const finite=(v,min,max)=>{if(typeof v!=="number"||!Number.isFinite(v)||v<min||v>max)throw Error("Invalid coordination value");return v};
 function normalizeCoordination(raw,{version,places,commerce}){
- plain(raw,["version","acquisitionWeight","policies","temporal","differentiation","obligations","institutions"]);if(raw.version!==1||version!==2||commerce?.version!==2||!Array.isArray(raw.policies)||!raw.policies.length||raw.policies.length>32)throw Error("Invalid coordination version or policies");
+ plain(raw,["version","acquisitionWeight","policies","temporal","differentiation","obligations","institutions","organizations"]);if(raw.version!==1||version!==2||commerce?.version!==2||!Array.isArray(raw.policies)||!raw.policies.length||raw.policies.length>32)throw Error("Invalid coordination version or policies");
  const obligations=raw.obligations===undefined?null:normalizeObligations(raw.obligations,places);
+ const organizations=raw.organizations===undefined?null:normalizeOrganizations(raw.organizations,{places,commerce});
  const institutions=raw.institutions===undefined?null:normalizeInstitutions(raw.institutions,{places,obligations,commerce});
  const temporal=raw.temporal===undefined?null:normalizeTemporal(raw.temporal),fields=new Set(temporal?.fields.map(f=>f.id)??[]);
  // This adapter currently receives committed local attendance and visitor
@@ -38,7 +40,7 @@ function normalizeCoordination(raw,{version,places,commerce}){
   return {purpose:p.purpose,role:p.role,weight:finite(p.weight,.000001,1000000),siteCost:finite(p.siteCost,0,1),siteRisk:finite(p.siteRisk,0,1),motivation,measurements,...(used.size?{temporalProjection:{...projection}}:{})};
  });
  for(const p of places){if(!seen.has(p.purpose+":staff")||p.visitorStart!==null&&p.purpose!==commerce.destinationPurpose&&!seen.has(p.purpose+":visitor"))throw Error("Missing scheduled role coordination policy")}
- return {version:1,...(temporal?{temporal}:{}),...(differentiation?{differentiation}:{}),...(obligations?{obligations}:{}),...(institutions?{institutions}:{}),acquisitionWeight:finite(raw.acquisitionWeight,.000001,1000000),policies:policies.sort((a,b)=>(a.purpose+":"+a.role).localeCompare(b.purpose+":"+b.role))};
+ return {version:1,...(temporal?{temporal}:{}),...(differentiation?{differentiation}:{}),...(obligations?{obligations}:{}),...(institutions?{institutions}:{}),...(organizations?{organizations}:{}),acquisitionWeight:finite(raw.acquisitionWeight,.000001,1000000),policies:policies.sort((a,b)=>(a.purpose+":"+a.role).localeCompare(b.purpose+":"+b.role))};
 }
 function compileCoordination(raw){
  const models=new Map(raw.policies.map(p=>[p.purpose+":"+p.role,{policy:p,model:compileMotivation(p.motivation)}]));

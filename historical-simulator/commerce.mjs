@@ -1,3 +1,4 @@
+import {supplyPermission,operator} from "./organizations.mjs";
 import {serviceCapacity} from "./institutional-capacity.mjs";
 // A host-neutral reference economy. Household demand is resolved at the
 // residential-pool level, not as an invented ledger for each household.
@@ -36,7 +37,7 @@ function installCommerce(scheduler,configs,{regions,move,members,phase,open,assi
  const models=new Map([...cities.values()].filter(c=>c.commerce.version===2).map(c=>[c.city,compileMotivation(c.commerce.motivation)]));
  const stock=(c,id,key=acquisitionSpec(c).stock)=>w.resource(id,key).amount;
  const get=(a)=>{const c=cities.get(a.city),p=c?.places.find(p=>p.id===a.place&&isDestination(c,p));if(!c||!p)throw Error("Unknown commerce destination");return {c,p}};
- const ev=(c,p,extra)=>({city:c.city,source:c.source,purpose:acquisitionSpec(c).purpose,place:p.id,...(c.commerce.version===2?{acquisitionTemplate:c.commerce.id,resource:c.commerce.stock,resourceLabel:c.commerce.label,customerGroup:c.commerce.customerGroup,deliveryCondition:c.commerce.deliveryCondition}:{}),...extra});
+ const ev=(c,p,extra)=>({city:c.city,source:c.source,purpose:acquisitionSpec(c).purpose,place:p.id,...(operator(c,p)?{organization:operator(c,p).id}:{}),...(c.commerce.version===2?{acquisitionTemplate:c.commerce.id,resource:c.commerce.stock,resourceLabel:c.commerce.label,customerGroup:c.commerce.customerGroup,deliveryCondition:c.commerce.deliveryCondition}:{}),...extra});
  const living=(c,home)=>size(w.groupRanges(homeGroup(c,home),{template:"human"}).filter(r=>LIVE.includes(r.state)));
  const select=(rs,n,seed)=>selectExact(rs,stratifiedRanges(rs,n,{seed})).selected;
  const exact=(rs,region,states)=>rs.length?w.identityRanges({ranges:rs,template:"human"}).filter(r=>r.region===region&&states.includes(r.state)):[];
@@ -49,8 +50,9 @@ function installCommerce(scheduler,configs,{regions,move,members,phase,open,assi
    let remaining=BigInt(q.deliveryPerTick),target=q.initial?regions.get(c.city).population*BigInt(q.initial.destinationTargetPerCity):regions.get(p.id).model.foodTarget,need=max(0n,target-stock(c,p.id));
    for(const source of producers){
     if(!open(source))continue;
+    const permission=supplyPermission(w,c,source,p);if(!permission.allowed)continue;
     const floor=w.summary(source.id).total*BigInt(q.supplierReservePerOccupant),available=max(0n,stock(c,source.id)-floor),n=min(remaining,need,available);
-    if(n){convert(c,source.id,q.stock,p.id,q.stock,n,"commerce.restock",q.version===1?"Deliver grocery inventory":"Replenish "+q.label+" inventory",ev(c,p,{supplier:source.id,amount:n,classification:"abstract stock delivery; no vehicle inferred"}));remaining-=n;need-=n}
+    if(n){convert(c,source.id,q.stock,p.id,q.stock,n,"commerce.restock",q.version===1?"Deliver grocery inventory":"Replenish "+q.label+" inventory",ev(c,p,{supplier:source.id,amount:n,classification:"abstract stock delivery; no vehicle inferred",...(permission.relationship?{supplyRelationship:permission.relationship}:{})}),permission.causes);remaining-=n;need-=n}
    }
   }
  }

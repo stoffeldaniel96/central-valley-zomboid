@@ -1,3 +1,4 @@
+import {initializeOrganizations,facilityAccessible,changeOrganizationCondition,operator} from "./organizations.mjs";
 import {initializeInstitutions,serviceCapacity,settleInstitution} from "./institutional-capacity.mjs";
 import {ObligationCycles} from "./obligation-cycles.mjs";
 import {TemporalMeasurements} from "./temporal-measurements.mjs";
@@ -86,6 +87,7 @@ function initializeLocalActivity(w,configs){
   for(const [id,members] of groups)w.defineGroup({id,kind:id.includes(".home.")?"residence":"daily-assignment",members});
   if(c.commerce)initializeCommerce(w,c);
   initializeInstitutions(w,c);
+  initializeOrganizations(w,c);
  }
 }
 function installLocalActivity(scheduler,configs,{resume=false,regions}){
@@ -102,8 +104,10 @@ function installLocalActivity(scheduler,configs,{resume=false,regions}){
   const ids=[];for(const state of WALKING){const ranges=rs.filter(r=>r.state===state);if(ranges.length)ids.push(w.recordParticipation({expectedRevision:w.revision,region,activityId:id,template:"human",state,ranges,reason:"Resolved "+id,evidence}).id)}return ids
  };
  const phase=(time,c)=>Number(time%BigInt(c.dayTicks));
- const open=(p)=>!w.condition(p.id,"alert").value;
+ const open=(p)=>!w.condition(p.id,"alert").value&&facilityAccessible(w,byCity.get(siteCity.get(p.id)),p);
+ const siteCity=new Map(configs.flatMap(c=>c.places.map(p=>[p.id,c.city])));
  const commerce=installCommerce(scheduler,configs,{regions,move,members,phase,open,assignmentGroup,homeGroup});
+ if(configs.some(c=>c.coordination?.organizations))scheduler.register({id:"organization.signal",execute:({activation})=>{const a=activation.payload,c=byCity.get(a.city);if(!c)throw Error("Unknown organization city");changeOrganizationCondition(w,c,a)}});
  const coordinationModels=new Map(configs.filter(c=>c.coordination).map(c=>[c.city,compileCoordination(c.coordination)]));
  const temporal=new Map(configs.filter(c=>c.coordination?.temporal).map(c=>[c.city,new TemporalMeasurements(c.coordination.temporal,{identityLimit:w.summary("world").total})]));
  const obligations=new Map(configs.filter(c=>c.coordination?.obligations).map(c=>[c.city,new ObligationCycles()]));
@@ -173,7 +177,7 @@ function installLocalActivity(scheduler,configs,{resume=false,regions}){
   }
  }
  const observe=(c,p)=>{
-  const staff=members(assignmentGroup(c,p,"staff"),p.id,WALKING),evidence={source:c.source,city:c.city,place:p.id,purpose:p.purpose,phase:phase(w.time,c),classification:"actual co-location and declared schedule; no pairwise inference"};
+  const staff=members(assignmentGroup(c,p,"staff"),p.id,WALKING),evidence={source:c.source,city:c.city,place:p.id,purpose:p.purpose,phase:phase(w.time,c),classification:"actual co-location and declared schedule; no pairwise inference",...(operator(c,p)?{organization:operator(c,p).id}:{})};
   const staffIds=c.version===1||phase(w.time,c)===p.start+1?attendance(p.id,staff,"local."+p.purpose+".attendance",evidence):[];
   feedback(c,staffIds);
   const cycles=obligations.get(c.city);if(cycles)for(const id of staffIds){const e=w.events(id-1,1)[0];cycles.credit({place:p.id,eventId:id,at:e.at,ranges:e.ranges})}
