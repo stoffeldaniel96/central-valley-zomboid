@@ -41,8 +41,11 @@ function assignedCount(w,role,region){return size(assigned(w,role,region))}
 function staffingThreshold(c,r){return (q(c[r+"Staff"])*q(c.serviceThresholdPercent)+99n)/100n}
 const stock=(w,r,id)=>w.resource(r,id).amount;
 const line=(region,id,amount)=>({region,id,unit:"q",amount});
-function installLivelihood(scheduler,c,regions,resume){
+function installLivelihood(scheduler,c,regions,resume,{labor=null}={}){
   const w=scheduler.world;
+  const availableWorkers=(role,region)=>{const rs=assigned(w,role,region);return labor?labor.available(rs):rs};
+  const claim=(e,ranges)=>{if(labor)labor.claim({id:"work:"+e.id,ranges,end:w.time+1n})};
+  const support=(service,region)=>{if(!labor)return [];const remaining=service.map((r,i)=>i===0?{...r,start:r.start+1n}:r).filter(r=>r.start<r.end);return remaining.length?[{region,template:"human",group:GROUPS.service,states:HEALTHY,ranges:remaining}]:[]};
   const consume=(pool,n)=>{const a=take(pool,n);pool.splice(0,pool.length,...a.rest);return a.picked};
   // Split a mixed-state workforce into exact homogeneous ledger participants.
   // One worker is allocated at most once in each institutional service tick.
@@ -51,12 +54,12 @@ function installLivelihood(scheduler,c,regions,resume){
     for(const state of HEALTHY){
       const ranges=picked.filter(r=>r.state===state),count=size(ranges);if(!count)continue;
       const request=make(count);
-      w.commitResourceFlow({expectedRevision:w.revision,kind:"production",...request,workers:{region,template:"human",state,count,ranges,group:GROUPS[role]}});
+      const e=w.commitResourceFlow({expectedRevision:w.revision,kind:"production",...request,workers:{region,template:"human",state,count,ranges,group:GROUPS[role]}});claim(e,ranges);
     }
   }
   scheduler.register({id:"livelihood.food",execute:({activation,time,schedule})=>{
     const region=activation.payload,publicRegion=region.startsWith("shelter.")?region.slice(8):region,isShelter=region!==publicRegion;
-    const pool=assigned(w,"food",region),capacity=q(isShelter?c[publicRegion+"Shelter"]:publicRegion==="town"?c.townCapacity:publicRegion==="neighbor"?c.neighborCapacity:publicRegion==="refuge"?c.refugeCapacity:c.farm)*q(c.localFoodCapacity);
+    const pool=availableWorkers("food",region),capacity=q(isShelter?c[publicRegion+"Shelter"]:publicRegion==="town"?c.townCapacity:publicRegion==="neighbor"?c.neighborCapacity:publicRegion==="refuge"?c.refugeCapacity:c.farm)*q(c.localFoodCapacity);
     let room=capacity>stock(w,region,"food")?capacity-stock(w,region,"food"):0n;
     const available=room?min(size(pool),(room+q(c.foodPerWorker)-1n)/q(c.foodPerWorker)):0n;
     if(available)work(pool,available,"food",region,count=>{
@@ -66,7 +69,7 @@ function installLivelihood(scheduler,c,regions,resume){
     schedule("livelihood.food",{key:region,at:time+1n,priority:-40,payload:region});
   }});
   scheduler.register({id:"livelihood.institution",execute:({activation,time,schedule})=>{
-    const r=activation.payload,iso="isolation."+r,pool=assigned(w,"service",r),healthy=size(pool),threshold=q(c.isolationGuardStaff),cost=q(c.isolationMaintenanceCost),staff=w.condition(r,"staffed"),secured=w.condition(iso,"secured");
+    const r=activation.payload,iso="isolation."+r,pool=availableWorkers("service",r),healthy=size(pool),threshold=q(c.isolationGuardStaff),cost=q(c.isolationMaintenanceCost),staff=w.condition(r,"staffed"),secured=w.condition(iso,"secured");
     const occupied=w.summary(iso).total;
     const materials=()=>stock(w,r,"repair-material"),upkeep=()=>stock(w,iso,"maintenance");
     // Replenish finite support by converting real local material, not by
@@ -82,7 +85,7 @@ function installLivelihood(scheduler,c,regions,resume){
         // actual service worker for the conversion, reserve the rest.
         const service=consume(pool,threshold);
         const actor=service[0],ranges=[{...actor,end:actor.start+1n}];
-        w.commitResourceFlow({expectedRevision:w.revision,flowId:"isolation.service."+r,kind:"production",inputs:[line(iso,"maintenance",cost)],outputs:[line(iso,"spent-maintenance",cost)],requirements:[{region:r,id:"staffed",value:true},{region:iso,id:"secured",value:true}],workers:{region:r,template:"human",state:actor.state,count:1n,ranges,group:GROUPS.service},reason:"Resolved assigned isolation maintenance",evidence:{assignedAvailable:healthy,threshold,occupied,supportingStaff:service.map(({start,end,state})=>({start,end,state}))}});
+        const e=w.commitResourceFlow({expectedRevision:w.revision,flowId:"isolation.service."+r,kind:"production",inputs:[line(iso,"maintenance",cost)],outputs:[line(iso,"spent-maintenance",cost)],requirements:[{region:r,id:"staffed",value:true},{region:iso,id:"secured",value:true}],workers:{region:r,template:"human",state:actor.state,count:1n,ranges,group:GROUPS.service},supportingWorkers:support(service,r),reason:"Resolved assigned isolation maintenance",evidence:{assignedAvailable:healthy,threshold,occupied,supportingStaff:service.map(({start,end,state})=>({start,end,state}))}});claim(e,service);
       }else w.setCondition({region:iso,id:"secured",value:false,reason:"Modeled isolation maintenance failure",causes:[staff.lastEvent,w.resourceLastEvent(iso,"maintenance")].filter(x=>x!==null),evidence:{assignedAvailable:healthy,threshold,stock:upkeep(),cost}});
     }
     const security=w.condition(iso,"secured");
@@ -96,7 +99,7 @@ function installLivelihood(scheduler,c,regions,resume){
       // citizens and adequate assigned staff/materials. No free security reset.
       if(!w.summary(iso).total&&staff.value&&size(pool)>=threshold&&!(w.summary(r).byTemplate.human?.counts.reanimated??0n)&&materials()>=q(c.repairCost)){
         const service=consume(pool,threshold),actor=service[0];
-        const e=w.commitResourceFlow({expectedRevision:w.revision,flowId:"livelihood.repair."+r,kind:"production",inputs:[line(r,"repair-material",q(c.repairCost))],outputs:[line(iso,"spent-maintenance",q(c.repairCost))],requirements:[{region:r,id:"staffed",value:true},{region:iso,id:"secured",value:false}],workers:{region:r,template:"human",state:actor.state,count:1n,ranges:[{...actor,end:actor.start+1n}],group:GROUPS.service},reason:"Resolved assigned institutional repair",evidence:{threshold,supportingStaff:service.map(({start,end,state})=>({start,end,state}))}});
+        const e=w.commitResourceFlow({expectedRevision:w.revision,flowId:"livelihood.repair."+r,kind:"production",inputs:[line(r,"repair-material",q(c.repairCost))],outputs:[line(iso,"spent-maintenance",q(c.repairCost))],requirements:[{region:r,id:"staffed",value:true},{region:iso,id:"secured",value:false}],workers:{region:r,template:"human",state:actor.state,count:1n,ranges:[{...actor,end:actor.start+1n}],group:GROUPS.service},supportingWorkers:support(service,r),reason:"Resolved assigned institutional repair",evidence:{threshold,supportingStaff:service.map(({start,end,state})=>({start,end,state}))}});claim(e,service);
         w.setCondition({region:iso,id:"secured",value:true,reason:"Isolation restored after committed repair",causes:[e.id],evidence:{empty:true,assignedAvailable:healthy}});
       }
     }

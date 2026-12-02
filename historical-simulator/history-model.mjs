@@ -62,6 +62,7 @@ function projectOccurrence(e){
       break;
     case "resource-flow":
       if(e.participants)role("workers",e.participants.region,e.participants.ranges);
+      for(const [i,p] of (e.supportingWorkers??[]).entries())role("support:"+i,p.region,p.ranges);
       break;
     case "condition":
       effects.push({kind:"condition",region:e.region,id:e.condition,before:e.before,after:e.after});

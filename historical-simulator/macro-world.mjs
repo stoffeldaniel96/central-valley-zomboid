@@ -670,7 +670,7 @@ class MacroWorld {
 
   // One atomic stock transaction. A transfer preserves stock identity and quantity.
   // Production is a declared domain conversion or an explicit boundary inflow.
-  commitResourceFlow({expectedRevision,flowId,kind,inputs=[],outputs=[],boundary,requirements=[],workers=null,reason,causes=[],evidence}){
+  commitResourceFlow({expectedRevision,flowId,kind,inputs=[],outputs=[],boundary,requirements=[],workers=null,supportingWorkers=[],reason,causes=[],evidence}){
     if(expectedRevision!==this.#revision)throw new Error("Stale resource flow");
     name(flowId,"flow id");name(reason,"reason");
     if(!["production","transport"].includes(kind)||!Array.isArray(inputs)||!Array.isArray(outputs)||!outputs.length)throw new Error("Invalid flow");
@@ -703,6 +703,14 @@ class MacroWorld {
       }
       participants={region:workers.region,template:workers.template,state:workers.state,count:n,ranges,...(workers.group===undefined?{}:{group:workers.group})};
     }
+    if(!Array.isArray(supportingWorkers))throw Error("Invalid supporting workers");
+    const support=[],occupied=participants?participants.ranges.map(r=>({start:r.start,end:r.end})):[];
+    for(const worker of supportingWorkers){
+      if(!participants||worker.region!==participants.region||!Array.isArray(worker.states)||!worker.states.length)throw Error("Invalid support role");
+      const group=this.groupMembers(worker.group),segments=this.#identitySegments(worker.ranges),ranges=segments.map(p=>p.run);
+      if(segments.some(p=>p.leaf.id!==worker.region||p.run.template!==worker.template||!worker.states.includes(p.run.state))||groupSize(groupIntersection(group,groupUnion(ranges)))!==groupSize(ranges)||groupIntersection(groupUnion(occupied),groupUnion(ranges)).length)throw Error("Invalid supporting worker participants");
+      occupied.push(...ranges);support.push({region:worker.region,template:worker.template,group:worker.group,count:groupSize(ranges),ranges});
+    }
     const combined=new Map();
     for(const [side,entries] of [["debit",inputs],["credit",outputs]])for(const entry of entries){
       const stock=this.resource(entry.region,entry.id),n=quantity(entry.amount);
@@ -716,7 +724,7 @@ class MacroWorld {
       return {region:s.region,id:s.id,unit:s.unit,before:s.amount,after:s.amount-s.debit+s.credit,debit:s.debit,credit:s.credit};
     });
     if(changes.every(s=>s.before===s.after))throw new Error("Empty resource flow");
-    const event=this.#record("resource-flow",reason,{flowId,flowKind:kind,resources:changes,boundary:boundary??null,requirements:checks,participants,causes:[...links].sort((a,b)=>a-b),evidence});
+    const event=this.#record("resource-flow",reason,{flowId,flowKind:kind,resources:changes,boundary:boundary??null,requirements:checks,participants,...(support.length?{supportingWorkers:support}:{}),causes:[...links].sort((a,b)=>a-b),evidence});
     for(const change of changes){const stock=this.#resources.get(change.region).get(change.id);stock.amount=change.after;stock.lastEvent=event.id;}
     return event;
   }
@@ -908,7 +916,7 @@ class MacroWorld {
     const id=quantity(ordinal,"entity ordinal");
     if(id>=this.#total||!Number.isSafeInteger(after)||after<0)throw new RangeError("Invalid history query");
     const has=ranges=>(ranges??[]).some(r=>id>=r.start&&id<r.end);
-    return this.#events.slice(after).filter(e=>has(e.ranges)||has(e.created)||(e.effects??[]).some(p=>has(p.ranges))||(Array.isArray(e.participants)?e.participants.some(p=>has(p.ranges)):has(e.participants?.ranges))||has(e.instructor?.ranges)).map(structuredCopy);
+    return this.#events.slice(after).filter(e=>has(e.ranges)||has(e.created)||(e.effects??[]).some(p=>has(p.ranges))||(Array.isArray(e.participants)?e.participants.some(p=>has(p.ranges)):has(e.participants?.ranges))||has(e.instructor?.ranges)||(e.supportingWorkers??[]).some(p=>has(p.ranges))).map(structuredCopy);
   }
   events(after=0,limit=Number.MAX_SAFE_INTEGER){if(!Number.isSafeInteger(after)||after<0||!Number.isSafeInteger(limit)||limit<0)throw new RangeError("Invalid event page");return this.#events.slice(after,after+limit).map(structuredCopy)}
 }
