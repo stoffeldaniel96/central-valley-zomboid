@@ -721,6 +721,36 @@ The current provider uses a closed, nested synthetic two-area world, not indepen
 
 For H5F, prioritize institutional and livelihood continuity: assigned persistent workers/roles, finite support with replenishment and restoration, alternative supply paths/local production, shelter/isolated occupant disposition and differentiated long-term survival. Build a regional (not just global) living-capacity audit that distinguishes simulation truth from host realization. Then calibrate against geographic/demographic inputs and stress multi-area scheduling; do not force any predetermined survivor count or convert ordinary deaths unless the explicit fictional policy requires it. Earlier H5A–D providers remain independent baseline controls. No Zomboid integration or terrain changes in H5E.
 
+## H5F — Persistent occupations, livelihoods, institutional continuity and regional capacity auditing
+
+Select `startDistrict({livelihood:true,configuration:{livelihood:{...}}})` for the fifth versioned reference provider. H5A–E providers remain unchanged. The new provider uses existing authoritative group membership to assign disjoint food-producer and service-worker occupations to exact initial citizen ranges. Membership persists across movement and all lifecycle states. Only assigned, presently healthy citizens physically in a service region count as available. Food skills are portable across public regions and (optionally) sheltered regions. The staffing condition is based on available assigned service workers rather than an undifferentiated healthy population. Assignments and rates are synthetic configuration, not actual demographics.
+
+The generic macro API exposes `groupMembers(id)` without enumerating individual identities. `commitResourceFlow` accepts optional exact `workers.ranges` and `workers.group`; it validates current region, template, state, count, disjoint intervals and membership before committing. Earlier count-selected worker transactions remain supported. Actual worker ranges appear in the committed resource-flow participant role and individual history. Work is divided into homogeneous state batches. The livelihood provider allocates finite service labor across replenishment and repair; the maintenance/repair conversion records an exact actor, with the supporting available staff recorded in evidence rather than as additional participant roles.
+
+Assigned local food production uses an explicit agricultural boundary, per-worker output and destination stock headroom. The former single-hub food production rule is disabled for this provider. Earlier delayed shipment routes remain supplemental. Local shelter deliveries require actual stock and security/authorization, not continued access to the central farm. The native ordinary control with the farm road closed from tick 6 conserves and sustains all 260 living through tick 120, with no further shipment dispatches and continuing local production in town, refuge and adjacent area.
+
+Isolation replenishment converts finite repair material into maintenance stock with assigned labor, preserving integer stock balance across repair material, maintenance and spent maintenance. A failed empty facility can be restored only when the public region has sufficient assigned available staff, no observed reanimated citizens, and the required material. The security restoration links the actual committed repair transaction. Failed facilities continue bounded egress of actual occupant identities and cease admission until repaired. Recovery/terminal disposition, ongoing material manufacturing, repair beyond isolation, training and role reassignment are not yet implemented.
+
+`regionalCapacityAudit(world,{zones,template,states})` is a read-only generic audit of disjoint geographic zones. It validates state selections and budgets, rejects overlapping zones, reports per-zone excess and uncovered living populations, and never mutates or trims authoritative citizens. Complete geographic coverage is reported separately from eligible-population coverage. It is an analytical limit, not a realization lease allocator.
+
+### Verified H5F results
+
+Native CI [46821733770](https://github.com/stoffeldaniel96/central-valley-zomboid/actions/runs/46821733770) at code commit 6a0cd0e32df56e6de62eb9db0c3859be4e3bfbe8 passed the original H3K 18/18 suites, current 30/30 native suites, nine new H5F cases, all six existing benchmark workloads and every scenario comparison. The first H5F regression assumed the default outbreak would retain enough assigned service workers to replenish supplies. It did not. A separate configured success-path fixture verifies actual replenishment, while default parameters were preserved. Native tests also verify exact worker membership, atomic rejection, group continuity, ordinary control, successful repair, no-material repair rejection, material conservation, overlapping/uncovered capacity zones and deterministic checkpoint/budget continuation.
+
+| Configuration | Tick | Ordinary living | Knox living | Reanimated | Destroyed | Food production events | Replenishment events | Isolation failures | Events | Residue |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Default | 36 | 260 | 0 | 256 | 4 | 140 | 0 | 3 | 717 | 777 |
+| Default sustained | 120 | 260 | 0 | 256 | 4 | 140 | 0 | 3 | 726 | 795 |
+| No repair material | 120 | 260 | 0 | 256 | 4 | 140 | 0 | 3 | 726 | 795 |
+| Extended support | 120 | 260 | 0 | 256 | 4 | 140 | 0 | 3 | 726 | 795 |
+| Retained workforce fixture | 120 | 260 | 0 | 248 | 12 | 367 | 43 | 2 | 1012 | 1115 |
+
+All runs conserve 260 identities. The retained-workforce comparison changes several fixture parameters (townStaff=50, contactCap=1, evacuationCap=1, boundaryCap=0, isolationGuardStaff=1, shelterAdmission=0), so is not a single-variable causal sensitivity experiment. Successful empty-facility repair is exercised by a separate explicit fixture; it does not happen in these outbreak runs. These outcomes are not calibrated or desirable mortality rates. No host capacity limit forces an outcome. The default leaves substantial food in storage yet loses service capacity early. Deterministic contiguous ordinal selection for exposure and movement can correlate strongly with contiguous occupation allocations. This is an important modeling flaw, not proof that actual trained workers would be preferentially lost. The present assigned-group query resolves group ranges for each region; no dedicated occupational locality cache or large-area benchmark yet exists. Local production is a deliberately simplified labor-bounded boundary, without land, crop cycles, inputs or weather.
+
+### H5G continuation
+
+Address occupation-correlated selection first: exact-range transfer and stratified opportunity/interaction selection preserving identity without per-person enumeration; verify compressed deterministic selection does not inadvertently favor a particular occupation absent a domain rule. Add configurable recruitment/training, workforce retention and reassignment with committed role changes, patient/corpse disposition, diversified sustainable supply and meaningful survivor persistence. Avoid hard-coded Knox policy in generic core. Then focus on authored geographic/demographic inputs and measured many-area scheduling. The current reference scenario is not a calibrated statewide simulation or physical Zomboid adapter. H5F is verified; H5 remains in progress.
+
 ## Next delivery gates
 
 | Gate | Acceptance |
@@ -739,7 +769,7 @@ For H5F, prioritize institutional and livelihood continuity: assigned persistent
 | H3J | Implemented: staged historical orchestration and checkpoint-based branching |
 | H3K | Implemented foundation: independent service, settled boundaries, exclusive realization leases, idempotent host commands and local JSON-lines adapter |
 | H4 | Implemented baseline: typed causal occurrences, resource effects, explicit constrained batch elaboration, historical hooks, independent residue discovery and authoritative residue lifecycle; native archive benchmarks |
-| H5 | In progress (H5A–E verified): ordinary/Knox fork, persistent infection/death/reanimation, staffing/resource dependencies, delayed mobility, protective responses, exact identity transitions, nested regional exchange, delayed cargo, isolation maintenance and sensitivity audits; sustainable institutions, differentiated livelihoods and calibration remain |
+| H5 | In progress (H5A–F verified): ordinary/Knox fork, identity-preserving lifecycle, mobility, protective responses, regional continuity, delayed cargo, finite institutional maintenance/repair, persistent occupations, local livelihoods and regional capacity audits; selection fairness, role evolution, sustainable survivor behavior and calibration remain |
 | H6 | Standalone inspector: regional populations, time controls, citizen/event traces and horde flows |
 | H7 | Durable versioned checkpoints, deterministic continuation, event log compaction and integrity tests |
 | H8 | Live scheduling with mandatory deadlines, preemptible optional work and host-safe resource budgets |
