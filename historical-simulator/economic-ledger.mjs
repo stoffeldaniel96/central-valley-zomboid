@@ -4,7 +4,7 @@
 import {normalizeSettlement,planSettlement} from "./settlement.mjs";
 import {AssetCustody} from "./asset-custody.mjs";
 import {DeferredPayments} from "./deferred-payment.mjs";
-const mechanism="economy.exchange.v1",tradeMechanism="economy.settlement.v1",custodyMechanism="economy.custody.v1",clearingMechanism="economy.clearing.v1",eligible=["susceptible","resistant","incubating"];
+const mechanism="economy.exchange.v1",tradeMechanism="economy.settlement.v1",custodyMechanism="economy.custody.v1",clearingMechanism="economy.clearing.v1",repaymentMechanism="economy.repayment.v1",eligible=["susceptible","resistant","incubating"];
 const kinds=["individual","household","organization","public","boundary"];
 const validId=x=>typeof x==="string"&&x.trim()===x&&x.length>0&&x.length<=200;
 const plain=(x,keys)=>{if(!x||typeof x!=="object"||Array.isArray(x)||Object.keys(x).some(k=>!keys.includes(k)))throw Error("Invalid economic contract")};
@@ -116,7 +116,30 @@ class EconomicLedger{
   for(const x of postings){const a=this.#lookup(x.account);a.balance=x.after;a.lastEvent=e.id}
   this.#deferred.applyPresentation(plan,e.id);if(plan.outcome==="cleared")this.#transactions++;
  }
- #sync(){const r=this.#world.mechanismEvents(this.#cursor,[mechanism,tradeMechanism,custodyMechanism,clearingMechanism]);for(const e of r.events){if(e.interactionId===tradeMechanism)this.#applyTrade(e);else if((e.activityId??e.interactionId)===custodyMechanism)this.#applyCustody(e);else if(e.activityId===clearingMechanism)this.#applyClearing(e);else {if(this.#config.settlement)throw Error("Abstract exchange cannot bypass settlement");this.#apply(e)}this.#cursor=e.id}this.#cursor=r.next}
+ #repaymentPlan(request,region,tick,readCondition,subjectFor){
+  plain(request,["id","reduction","offer","debtorAssent"]);
+  if(!this.#deferred||request.debtorAssent!==true)throw Error("Repayment requires explicit debtor assent and obligation");
+  const plan=planSettlement(this.#config.settlement,request.offer,id=>this.#lookup(id),region,readCondition,subjectFor,tick,x=>this.#custody.check(x,id=>this.#lookup(id)),undefined,"repayment");
+  const change=this.#deferred.repayment(request.id,request.reduction,plan);
+  const postings=change.applied?this.#plan(plan.postings,plan.actors).postings:[];
+  const offer={buyer:plan.buyer,seller:plan.seller,purpose:plan.purpose,legs:plan.legs,assessments:plan.assessments,...(plan.bundleAssessments.length?{bundleAssessments:plan.bundleAssessments}:{})};
+  const evidence={version:1,source:this.#config.source,actors:plan.actors,request:{id:change.id,reduction:change.requested,offer,debtorAssent:true},change,outcome:plan.outcome,issues:plan.issues,checks:plan.checks,decisions:plan.decisions,methodEvidence:plan.methodEvidence,custodyEvidence:plan.custodyEvidence,postings};
+  const causes=unique([...this.#tradeCauses(plan),change.prior].filter(Number.isSafeInteger)).sort((a,b)=>a-b);
+  const custodyChanges=change.applied?this.#custody.trade(plan.legs,id=>this.#lookup(id)):[];
+  return {evidence,causes,custodyChanges};
+ }
+ #applyRepayment(e){
+  const p=e.evidence;if(!this.#deferred||p?.version!==1||p.source!==this.#config.source||e.kind!=="interaction"||!e.observation||!Array.isArray(p.actors))throw Error("Invalid repayment journal");
+  this.#participants(e,p.actors);
+  const result=this.#repaymentPlan(p.request,e.region,e.at,(r,id)=>this.#world.conditionBefore(r,id,e.id),actor=>{const role=e.participants.find(r=>r.ranges[0].start===actor);return this.#subject(role.template,role.state)});
+  const equal=(a,b)=>JSON.stringify(a,(_,v)=>typeof v==="bigint"?String(v)+"n":v)===JSON.stringify(b,(_,v)=>typeof v==="bigint"?String(v)+"n":v);
+  if(!equal(p,result.evidence)||result.causes.some(c=>!e.causes.includes(c)))throw Error("Repayment replay mismatch");
+  for(const x of p.postings){const a=this.#lookup(x.account);a.balance=x.after;a.lastEvent=e.id}
+  this.#custody.applyTrade(result.custodyChanges,e.id);
+  this.#deferred.applyRepayment(p.change,e.id);
+  if(p.change.applied)this.#transactions++;
+ }
+ #sync(){const r=this.#world.mechanismEvents(this.#cursor,[mechanism,tradeMechanism,custodyMechanism,clearingMechanism,repaymentMechanism]);for(const e of r.events){if(e.interactionId===tradeMechanism)this.#applyTrade(e);else if((e.activityId??e.interactionId)===custodyMechanism)this.#applyCustody(e);else if(e.activityId===clearingMechanism)this.#applyClearing(e);else if(e.interactionId===repaymentMechanism)this.#applyRepayment(e);else {if(this.#config.settlement)throw Error("Abstract exchange cannot bypass settlement");this.#apply(e)}this.#cursor=e.id}this.#cursor=r.next}
  obligation(id){this.#sync();if(!this.#deferred)throw Error("Deferred payment profile not enabled");return this.#deferred.state(id)}
  custodyState(asset){this.#sync();if(!this.#custody)throw Error("Custody profile not enabled");return this.#custody.state(asset,id=>this.#lookup(id))}
  account(id){this.#sync();const a=this.#accounts.get(id);if(!a)throw Error("Unknown economic account");return structuredClone(a)}
@@ -163,6 +186,17 @@ class EconomicLedger{
   const evidence={version:1,source:this.#config.source,actors:[actor],request:plan.request,plan,postings};
   const e=w.recordParticipation({expectedRevision,region,activityId:clearingMechanism,template:"human",state:person.state,ranges:[{start:actor,end:actor+1n}],reason:plan.outcome==="cleared"?"Individual presents and clears signed payment":"Individual presents payment that remains unpaid",causes:plan.causes,evidence});
   this.#sync();return {eventId:e.id,outcome:plan.outcome,issues:structuredClone(plan.issues),postings:structuredClone(postings),obligation:this.obligation(o.id)};
+ }
+ // Explicit alternative tender reduces a named obligation, without
+ // asserting an automatic conversion between its unit and tender units.
+ repay(request,{expectedRevision}={}){
+  const w=this.#world;if(expectedRevision!==w.revision)throw Error("Stale obligation repayment");
+  if(!this.#deferred)throw Error("Deferred payment profile not enabled");
+  this.#sync();const o=this.#deferred.state(request?.id),actors=[o.debtor,o.creditor].sort(cmp),people=actors.map(id=>w.locate(id)),region=people[0].region;
+  if(people.some(e=>e.template!=="human"||!eligible.includes(e.state)||e.region!==region))throw Error("Repayment actors must be eligible and co-located");
+  const result=this.#repaymentPlan(request,region,w.time,(r,id)=>w.condition(r,id),actor=>{const e=people[actors.indexOf(actor)];return this.#subject(e.template,e.state)});
+  const event=w.commitInteraction({expectedRevision,region,interactionId:repaymentMechanism,batches:1n,observation:true,roles:people.map((e,i)=>({id:"party."+i,template:"human",state:e.state,count:1n,ranges:[{start:actors[i],end:actors[i]+1n}]})),reason:result.evidence.change.applied?"Individuals agree alternative tender reduces debt":"Proposed repayment does not settle",causes:result.causes,evidence:result.evidence});
+  this.#sync();return {eventId:event.id,outcome:result.evidence.outcome,issues:structuredClone(result.evidence.issues),change:structuredClone(result.evidence.change),postings:structuredClone(result.evidence.postings),obligation:this.obligation(o.id)};
  }
  // Resolve an actual bilateral proposal. Neither rejection nor physical
  // infeasibility changes balances. Attempts are exact observed encounters.

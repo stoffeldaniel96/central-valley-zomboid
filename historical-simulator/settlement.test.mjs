@@ -229,3 +229,36 @@ test("insufficient funds, lost paper and expired presentation leave the payable 
  assert.equal(l.account("deposit.cent.a").balance,2000n);assert.equal(l.account("food.lot.a").balance,2n);
  assert.deepEqual(l.stats().obligations.units,[{unit:"deposit.cent",payable:3100n,receivable:3100n}]);assert.equal(l.stats().obligations.outstanding,2);
 });
+
+function repayment(id,reduction,unit="note.5",amount=1n,value=9000){
+ return {id,reduction,debtorAssent:true,offer:{buyer:0n,seller:1n,purpose:"agreed alternative repayment",legs:[{from:unit+".a",to:unit+".b",amount,method:unit==="note.5"?"cash":"goods"}],assessments:[{actor:1n,value,basis:"creditor assesses the offered tender and exact debt reduction"}]}};
+}
+test("partial alternate repayment preserves debt and supersedes original face-value mandate",()=>{
+ const {w,config}=deferredFixture(),l=new EconomicLedger(w,config),cmd=q=>l.settle(q,{expectedRevision:w.revision}),pay=q=>l.repay(q,{expectedRevision:w.revision});
+ const issue=cmd(paperOffer(1000n)),id=issue.eventId;
+ assert.equal(l.obligation(id).remaining,1000n);
+ const refused=pay(repayment(id,500n,"note.5",1n,0));assert.equal(refused.outcome,"refused");assert.equal(l.obligation(id).remaining,1000n);assert.equal(l.account("note.5.a").balance,4n);
+ const unavailable=pay(repayment(id,500n,"note.5",10n));assert.equal(unavailable.outcome,"infeasible");assert.equal(l.obligation(id).remaining,1000n);
+ assert.throws(()=>pay(repayment(id,1001n)),/Invalid obligation reduction/);
+ assert.throws(()=>pay({...repayment(id,500n),debtorAssent:false}),/explicit debtor assent/);
+ const partial=pay(repayment(id,500n));assert.equal(partial.change.after,500n);assert.equal(l.account("note.5.a").balance,3n);assert.equal(l.account("deposit.cent.a").balance,2000n);assert.equal(l.obligation(id).mandateSuperseded,true);
+ assert.deepEqual(l.stats().obligations.units,[{unit:"deposit.cent",payable:500n,receivable:500n}]);
+ w.advanceLifecycle(1n);assert.throws(()=>l.presentPayment({id,actor:1n,terminal:"clearing-desk"},{expectedRevision:w.revision}),/mandate superseded/);
+ const child=new EconomicLedger(MacroWorld.fromCheckpoint(w.checkpoint()),config);
+ const final=pay(repayment(id,500n,"fuel.lot",1n));assert.equal(final.obligation.remaining,0n);assert.equal(final.obligation.status,"cleared");assert.equal(l.account("fuel.lot.a").balance,3n);assert.equal(l.account("food.lot.a").balance,1n);
+ assert.equal(child.obligation(id).remaining,500n);assert.equal(l.stats().obligations.outstanding,0);
+ assert.throws(()=>pay(repayment(id,1n)),/Invalid obligation reduction/);
+ assert.ok(w.events(final.eventId-1,1)[0].causes.includes(partial.eventId));
+ assert.ok(projectOccurrence(w.events(final.eventId-1,1)[0]).effects.some(e=>e.kind==="payment-obligation"&&e.action==="repayment"));
+ assert.deepEqual(new EconomicLedger(MacroWorld.fromCheckpoint(w.checkpoint()),config).stats(),l.stats());
+ const corrupt=w.checkpoint();corrupt.events[final.eventId-1].evidence.change.after=1n;assert.throws(()=>new EconomicLedger(MacroWorld.fromCheckpoint(corrupt),config).stats(),/Repayment replay mismatch/);
+});
+test("expired or lost paper debt remains repayable independently of the original document",()=>{
+ const {w,config}=deferredFixture(),l=new EconomicLedger(w,config);
+ const issue=l.settle(paperOffer(500n),{expectedRevision:w.revision}),id=issue.eventId;
+ l.moveCustody({action:"store",asset:{kind:"credential",id:"check-1"},actor:1n,amount:1n,site:"desk"},{expectedRevision:w.revision});
+ w.advanceLifecycle(6n);
+ const paid=l.repay(repayment(id,500n),{expectedRevision:w.revision});assert.equal(paid.obligation.status,"cleared");
+ assert.equal(l.account("deposit.cent.a").balance,2000n);assert.equal(l.account("note.5.b").balance,1n);
+ assert.ok(l.stats().units.every(x=>x.held+x.boundary===0n));
+});

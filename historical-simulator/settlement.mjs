@@ -62,10 +62,10 @@ function normalizeMeasurements(raw,motivation){
   return [metric,{value:m.value,unit:m.unit,...(m.evidence===undefined?{}:{evidence:m.evidence})}];
  }));
 }
-function planSettlement(profile,request,account,region,readCondition,subjectFor,tick,checkCustody,documentEvent){
+function planSettlement(profile,request,account,region,readCondition,subjectFor,tick,checkCustody,documentEvent,mode="exchange"){
  plain(request,["buyer","seller","legs","assessments","bundleAssessments","purpose"]);
  const buyer=integer(request.buyer),seller=integer(request.seller);
- if(buyer===seller||!valid(request.purpose)||!Array.isArray(request.legs)||request.legs.length<2||request.legs.length>16||!Array.isArray(request.assessments)||request.assessments.length!==request.legs.length)throw Error("Invalid bilateral offer");
+ if(buyer===seller||!valid(request.purpose)||!Array.isArray(request.legs)||request.legs.length<(mode==="repayment"?1:2)||request.legs.length>16||!Array.isArray(request.assessments)||request.assessments.length!==request.legs.length)throw Error("Invalid bilateral offer");
  const actors=[buyer,seller].sort(cmp),used=new Set(),directions=new Set(),legs=[],postings=[],checks=[],decisions=[],issues=[],assessments=[],bundleAssessments=[],methodEvidence=[],custodyEvidence=[];let deferredLeg=null;const deferredCauses=[];
  const bundled=new Map();
  if(request.bundleAssessments!==undefined&&!Array.isArray(request.bundleAssessments))throw Error("Invalid bundle assessments");
@@ -80,6 +80,7 @@ function planSettlement(profile,request,account,region,readCondition,subjectFor,
   if(amount<=0n||a.owner.kind!=="individual"||b.owner.kind!=="individual"||sender===recipient||!actors.includes(sender)||!actors.includes(recipient)||a.unit!==b.unit||!unit||used.has(a.id)||used.has(b.id))throw Error("Invalid exact tender leg");
   used.add(a.id);used.add(b.id);directions.add(sender);
   const deferred=profile.deferred?.rules.some(r=>r.method===x.method)??false;
+  if(mode==="repayment"&&(sender!==buyer||recipient!==seller||deferred))throw Error("Repayment requires immediate debtor-to-creditor tender");
   if(!deferred&&a.balance<amount)issues.push({leg:i,reason:"insufficient-tender"});
   const leg={from:a.id,to:b.id,amount};
   if(profile.era){const evaluation=assessMethod(profile.era,{method:x.method,unit,sender,recipient,region,tick,allowDeferred:deferred});leg.method=x.method;methodEvidence.push({leg:i,...evaluation});for(const reason of evaluation.issues)issues.push({leg:i,reason})}else if(x.method!==undefined)throw Error("Tender method requires transaction era");
@@ -123,7 +124,7 @@ function planSettlement(profile,request,account,region,readCondition,subjectFor,
   }
   legs.push(leg);if(!deferred)postings.push({account:a.id,delta:-amount,signer:sender},{account:b.id,delta:amount,signer:recipient});
  }
- if(directions.size!==2)throw Error("Exchange requires reciprocal tender");
+ if(mode==="exchange"&&directions.size!==2)throw Error("Exchange requires reciprocal tender");
  if(deferredLeg&&legs.some(l=>l!==deferredLeg&&profile.units.find(u=>u.unit===account(l.from).unit).form!=="physical"))throw Error("Reference deferred offer requires physical consideration");
  // A configured force policy assesses the complete exchange once, not each
  // incoming leg separately. Candidate measurements include any outgoing cost.

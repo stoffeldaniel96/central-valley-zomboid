@@ -20,7 +20,7 @@ function normalizeDeferred(raw,{era,custody,terminals,credentials}){
  return {version:1,rules};
 }
 class DeferredPayments{
- #rules;#records=new Map();#documents=new Map();#terminals;#counts={issued:0,cleared:0,failedPresentations:0};
+ #rules;#records=new Map();#documents=new Map();#terminals;#counts={issued:0,cleared:0,failedPresentations:0,repayments:0};
  constructor(profile){this.#rules=new Map(profile.deferred.rules.map(x=>[x.method,x]));this.#terminals=new Map(profile.terminals.map(x=>[x.id,x]))}
  rule(method){return this.#rules.get(method)}
  documentEvent(id){return this.#documents.get(id)??null}
@@ -30,13 +30,14 @@ class DeferredPayments{
   return {id,method:leg.method,document:leg.credential,debtor:BigInt(a.owner.id),creditor:BigInt(b.owner.id),from:a.id,to:b.id,unit:a.unit,amount:leg.amount,issuedAt:at,earliestAt:at+rule.minimumDelay,expiresAt:at+rule.presentationWindow,status:"outstanding",lastEvent:id,presentations:0};
  }
  applyIssue(record){this.#records.set(record.id,record);this.#documents.set(record.document,record.id);this.#counts.issued++}
- state(id){if(!Number.isSafeInteger(id)||id<1||!this.#records.has(id))throw Error("Unknown payment obligation");return structuredClone(this.#records.get(id))}
+ state(id){if(!Number.isSafeInteger(id)||id<1||!this.#records.has(id))throw Error("Unknown payment obligation");const o=this.#records.get(id);return structuredClone({...o,remaining:o.remaining??(o.status==="cleared"?0n:o.amount),mandateSuperseded:o.mandateSuperseded??false})}
  // The original signature authorizes exactly this amount and payee; no new
  // debtor attendance is invented. The creditor must physically present it.
  plan(request,{region,at,account,readCondition,custody}){
   plain(request,["id","actor","terminal"]);
   const o=this.state(request.id),actor=integer(request.actor),terminal=this.#terminals.get(request.terminal);
   if(o.status!=="outstanding"||actor!==o.creditor||!terminal?.methods?.includes(o.method)||!terminal.units.includes(o.unit))throw Error("Invalid obligation presentation authority");
+  if(o.mandateSuperseded)throw Error("Original mandate superseded by repayment");
   if(at<o.earliestAt)throw Error("Presentation before clearing delay");
   const issues=[],checks=[];
   if(at>o.expiresAt)issues.push("presentation-expired");
@@ -56,6 +57,18 @@ class DeferredPayments{
   return {request:{id:o.id,actor,terminal:terminal.id},outcome,issues,checks,documentEvent:document.lastEvent,postings,causes};
  }
  applyPresentation(plan,event){const o=this.#records.get(plan.request.id);o.lastEvent=event;o.presentations++;if(plan.outcome==="cleared"){o.status="cleared";this.#counts.cleared++}else this.#counts.failedPresentations++}
- stats(){const units=new Map();for(const o of this.#records.values())if(o.status==="outstanding")units.set(o.unit,(units.get(o.unit)??0n)+o.amount);return {...this.#counts,outstanding:this.#counts.issued-this.#counts.cleared,units:[...units].sort(([a],[b])=>cmp(a,b)).map(([unit,amount])=>({unit,payable:amount,receivable:amount}))}}
+ repayment(id,reduction,plan){
+  const o=this.state(id),n=integer(reduction);
+  if(o.status!=="outstanding"||!n||n>o.remaining||plan.buyer!==o.debtor||plan.seller!==o.creditor)throw Error("Invalid obligation reduction or parties");
+  const applied=plan.outcome==="settled"?n:0n;
+  return {id,unit:o.unit,requested:n,applied,before:o.remaining,after:o.remaining-applied,prior:o.lastEvent,mandateSuperseded:o.mandateSuperseded||applied>0n};
+ }
+ applyRepayment(change,event){
+  const o=this.#records.get(change.id);
+  if(!change.applied)return;
+  o.remaining=change.after;o.mandateSuperseded=change.mandateSuperseded;o.lastEvent=event;this.#counts.repayments++;
+  if(!o.remaining){o.status="cleared";this.#counts.cleared++}
+ }
+ stats(){const units=new Map();for(const o of this.#records.values())if(o.status==="outstanding")units.set(o.unit,(units.get(o.unit)??0n)+(o.remaining??o.amount));return {...this.#counts,outstanding:this.#counts.issued-this.#counts.cleared,units:[...units].sort(([a],[b])=>cmp(a,b)).map(([unit,amount])=>({unit,payable:amount,receivable:amount}))}}
 }
 export {normalizeDeferred,DeferredPayments};
