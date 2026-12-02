@@ -1,3 +1,4 @@
+import {associationSnapshot,commitAssociationAction} from "./associations.mjs";
 import {assessReport} from "./epistemic-context.mjs";
 import {SocialLedger} from "./social-ledger.mjs";
 import {authoritySnapshot,commitAuthorizedAction,commitRoleChange} from "./organizational-authority.mjs";
@@ -94,7 +95,8 @@ class SimulatorInspector{
    const report=socialLedger.report(h.id,p.requiresReport.topic);
    return {policy:p.id,actor:h.id,facility:a.facility,available:h.available,assessment:assessReport(p.requiresReport,report,{time:w.time,sourceTime:report?w.events(report.sourceEvent-1,1)[0].at:undefined})};
   }))):null;
-  return {...this.#token(r),city,version:c.version,temporal,obligationCycles,institutions,organizations,authority,social,epistemic,commerce:c.commerce??null,coordination:c.coordination??null,acquisition:acquisition?{id:acquisition.id,label:acquisition.label,stock:acquisition.stock,unit:acquisition.unit,destinationPurpose:acquisition.destinationPurpose}:null,weekday:Number(w.time/BigInt(c.dayTicks)%7n),day:Number(w.time/BigInt(c.dayTicks))+1,phase:Number(w.time%BigInt(c.dayTicks)),dayTicks:c.dayTicks,source:c.source,citySummary:w.summary(city),homes,places,lanes:c.places.map(p=>rows.get(p.lane)),window:a.window,from:a.from,through:a.through};
+  const associations=associationSnapshot(w,c);
+  return {...this.#token(r),city,version:c.version,temporal,obligationCycles,institutions,organizations,authority,social,epistemic,associations,commerce:c.commerce??null,coordination:c.coordination??null,acquisition:acquisition?{id:acquisition.id,label:acquisition.label,stock:acquisition.stock,unit:acquisition.unit,destinationPurpose:acquisition.destinationPurpose}:null,weekday:Number(w.time/BigInt(c.dayTicks)%7n),day:Number(w.time/BigInt(c.dayTicks))+1,phase:Number(w.time%BigInt(c.dayTicks)),dayTicks:c.dayTicks,source:c.source,citySummary:w.summary(city),homes,places,lanes:c.places.map(p=>rows.get(p.lane)),window:a.window,from:a.from,through:a.through};
  }
  feed({branch="ordinary",region="world",category="all",before,limit=30,...q}={}){
   const r=this.#read(branch);this.#pin(r,q);
@@ -116,6 +118,13 @@ class SimulatorInspector{
   if(!c?.coordination?.authority||generation===undefined||revision===undefined||!settled(r)||r.status().complete)throw Error("Role change requires a pinned settled snapshot");
   this.#pin(r,{generation,revision});
   const result=commitRoleChange(r.world,c,{...request,actor:ordinal(request?.actor),subject:ordinal(request?.subject),...(request?.approvers===undefined?{}:{approvers:request.approvers.map(ordinal)})},assignmentGroup,{expectedRevision:r.world.revision});
+  return {...this.#token(r),...result};
+ }
+ authorizedAssociationAction({branch="ordinary",city,generation,revision,request}={}){
+  const r=this.#read(branch),c=(this.#data.localActivity??[]).find(c=>c.city===city);
+  if(!c?.coordination?.associations||generation===undefined||revision===undefined||!settled(r)||r.status().complete)throw Error("Association action requires a pinned settled snapshot");
+  this.#pin(r,{generation,revision});
+  const result=commitAssociationAction(r.world,c,{...request,actor:ordinal(request?.actor),participants:request?.participants?.map(ordinal)},{expectedRevision:r.world.revision});
   return {...this.#token(r),...result};
  }
  organizationSignal({branch="ordinary",city,kind,id,active}={}){
@@ -200,7 +209,8 @@ class SimulatorInspector{
   const affiliations=config?.coordination?.organizations?config.places.filter(p=>r.world.groupMembers(assignmentGroup(config,p,"staff")).some(x=>contains(x,n))).map(p=>({facility:p.id,organization:operator(config,p)?.id??null})).filter(x=>x.organization):null;
   const authority=authoritySnapshot(r.world,config,assignmentGroup)?.flatMap(x=>x.holders.filter(h=>h.id===n).map(h=>({organization:x.organization,role:x.role,facility:x.facility,permissions:x.permissions,available:h.available})))??null;
   const social=(this.#data.localActivity??[]).filter(c=>c.coordination?.social).map(c=>({city:c.city,...this.#social(r,c).person(n)})).filter(x=>x.contacts.length||x.reports.length);
-  return {...this.#token(r),entity,groups,local,temporal,affiliations,authority,social,household:this.#households(r.world).locate(n),events,next,complete:next===r.world.eventCount,recent,recentSearchComplete:!!recent||floor===0,transit:transit?{id:transit.id,from:transit.from,to:transit.to}:null};
+  const associations=(this.#data.localActivity??[]).flatMap(c=>associationSnapshot(r.world,c)??[]).filter(g=>g.members.some(x=>contains(x,n))).map(({id,name,purpose,status,foundingEvent,lastEvent})=>({id,name,purpose,status,foundingEvent,lastEvent}));
+  return {...this.#token(r),entity,groups,local,temporal,affiliations,authority,social,associations,household:this.#households(r.world).locate(n),events,next,complete:next===r.world.eventCount,recent,recentSearchComplete:!!recent||floor===0,transit:transit?{id:transit.id,from:transit.from,to:transit.to}:null};
  }
  residue({branch="ordinary",region,site,kind,mode="available",...q}={}){
   const r=this.#read(branch);this.#pin(r,q);const {after,limit}=this.#page(q);if(!["available","historical"].includes(mode)||after>0&&q.revision===undefined)throw Error("Invalid or unpinned residue page");

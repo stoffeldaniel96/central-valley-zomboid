@@ -198,7 +198,7 @@ class MacroWorld {
       w.#groups.set(g.id,g);
     }
     // Reconstruct mutable groups from initial membership and ledger deltas.
-    const replayGroups=new Map([...w.#groups].map(([id,g])=>{
+    const replayGroups=new Map([...w.#groups].filter(([,g])=>g.foundingEvent===undefined).map(([id,g])=>{
       const initial=g.initialRanges??g.ranges;
       if(!Array.isArray(initial)||!detailEqual(groupUnion(initial),initial)||initial.some(r=>r.end>total))throw Error("Invalid initial group membership");
       return [id,{id,kind:g.kind,ranges:structuredCopy(initial),lastEvent:null}];
@@ -206,15 +206,22 @@ class MacroWorld {
     for(const e of s.events)if(e.kind==="group-change"){
       w.#node(e.region);
       if(!Array.isArray(e.ranges)||!e.ranges.length||e.ranges.some(r=>typeof r.start!=="bigint"||typeof r.end!=="bigint"||r.start<0n||r.end<=r.start||r.end>total||r.template!==e.template)||groupSize(e.ranges)!==e.count)throw Error("Invalid group ledger ranges");
+      if(e.foundedGroup!==undefined){
+        const g=w.#groups.get(e.toGroup);
+        if(e.foundedGroup!==true||e.fromGroup!==null||!g||g.foundingEvent!==e.id||g.kind!==e.groupKind||replayGroups.has(g.id)||!Array.isArray(g.initialRanges)||g.initialRanges.length||[...replayGroups.values()].some(x=>x.kind===g.kind))throw Error("Invalid group foundation ledger");
+        replayGroups.set(g.id,{id:g.id,kind:g.kind,ranges:[],lastEvent:null});
+      }
       if(e.instructor){
         const g=replayGroups.get(e.instructor.group),rs=groupUnion(e.instructor.ranges);
         if(g?.kind!==e.groupKind||groupSize(rs)!==e.instructor.count||groupSize(groupIntersection(g.ranges,rs))!==e.instructor.count||groupIntersection(groupUnion(e.ranges),rs).length)throw Error("Invalid group ledger instructor");
       }
+      const destination=replayGroups.get(e.toGroup);if(e.foundedGroup!==true&&w.#groups.get(e.toGroup)?.foundingEvent!==undefined&&!destination?.ranges.length)throw Error("Dissolved group ledger cannot be reopened");
       const plan=groupPlan(replayGroups,{kind:e.groupKind,fromGroup:e.fromGroup,toGroup:e.toGroup,ranges:e.ranges});
       for(const [g,next] of [[plan.from,plan.removed],[plan.to,plan.added]])if(g){g.ranges=next;g.lastEvent=e.id}
     }
     for(const [id,g] of w.#groups){
       const replay=replayGroups.get(id);
+      if(!replay)throw Error("Missing group foundation event");
       if(!detailEqual(g.ranges,replay.ranges)||replay.lastEvent!==null&&(g.initialRanges===undefined||g.lastEvent!==replay.lastEvent)||replay.lastEvent===null&&(g.initialRanges!==undefined||g.lastEvent!==undefined))throw Error("Group ledger mismatch");
     }
     for(const [template,profile] of s.profiles){if(w.#detailProfiles.has(template))throw Error("Duplicate profile");w.bindDetailProfile(template,profile)}
@@ -903,6 +910,21 @@ class MacroWorld {
     this.#groups.set(id,{id,kind,ranges});this.#revision++;this.#note([],{global:true});
     return this.group(id);
   }
+  // Runtime creation of a new independent membership family. Founders
+  // are exact currently co-located identities; definition and first
+  // membership are one committed historical occurrence.
+  commitGroupFoundation({expectedRevision,id,kind,region,template,states,ranges,reason,causes=[],evidence}){
+    if(expectedRevision!==this.#revision)throw Error("Stale group foundation");
+    name(id,"group id");name(kind,"group family");name(reason,"reason");name(template,"template");
+    if(this.#groups.has(id)||[...this.#groups.values()].some(g=>g.kind===kind))throw Error("Group foundation requires a new independent family");
+    if(!Array.isArray(states)||!states.length||new Set(states).size!==states.length||states.some(s=>typeof s!=="string"))throw Error("Invalid group founder states");
+    const node=this.#node(region),segments=this.#identitySegments(ranges),selected=segments.map(p=>p.run);
+    if(node.children.length||segments.some(p=>p.leaf!==node||p.run.template!==template||!states.includes(p.run.state)))throw Error("Group founder state or location mismatch");
+    const links=this.#validateCauses(causes),proof=evidence===undefined?undefined:detailData(evidence),members=groupUnion(selected);
+    const event=this.#record("group-change",reason,{region,template,groupKind:kind,fromGroup:null,toGroup:id,count:groupSize(selected),ranges:selected,instructor:null,resources:[],causes:links,foundedGroup:true,...(proof===undefined?{}:{evidence:proof})});
+    this.#groups.set(id,{id,kind,ranges:members,initialRanges:[],foundingEvent:event.id,lastEvent:event.id});
+    return event;
+  }
   // Exact membership change within a declared exclusive group family.
   // All stock and participant checks precede the committed occurrence.
   commitGroupChange({expectedRevision,region,template,states,ranges,kind,fromGroup=null,toGroup=null,reason,causes=[],evidence,costs=[],instructor=null}){
@@ -912,6 +934,7 @@ class MacroWorld {
     const node=this.#node(region);if(node.children.length)throw Error("Group change requires a leaf");
     const segments=this.#identitySegments(ranges),selected=segments.map(p=>p.run);
     if(segments.some(p=>p.leaf!==node||p.run.template!==template||!states.includes(p.run.state)))throw Error("Group participant state or location mismatch");
+    const destination=this.#groups.get(toGroup);if(destination?.foundingEvent!==undefined&&!destination.ranges.length)throw Error("Dissolved group cannot be reopened");
     const plan=groupPlan(this.#groups,{kind,fromGroup,toGroup,ranges:selected});
     const links=new Set(this.#validateCauses(causes)),proof=evidence===undefined?undefined:detailData(evidence);
     let teacher=null;
@@ -945,6 +968,7 @@ class MacroWorld {
     const g=this.#groups.get(id);if(!g)throw Error("Unknown group");
     return intersectMembers(this.ranges(region,state,template),g.ranges);
   }
+  foundedGroups(prefix=""){if(typeof prefix!=="string")throw Error("Invalid group prefix");return [...this.#groups.values()].filter(g=>g.foundingEvent!==undefined&&g.id.startsWith(prefix)).map(g=>structuredCopy({id:g.id,kind:g.kind,members:g.ranges,foundingEvent:g.foundingEvent,lastEvent:g.lastEvent}))}
   groupLastEvent(id){const g=this.#groups.get(id);if(!g)throw Error("Unknown group");return g.lastEvent??null}
   groupMembers(id){const g=this.#groups.get(id);if(!g)throw Error("Unknown group");return g.ranges.map(r=>({...r}))}
   group(id){

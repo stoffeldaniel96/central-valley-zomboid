@@ -81,7 +81,7 @@ function projectOccurrence(e){
     case "group-change":
       role("member",e.region,e.ranges);
       if(e.instructor)role("instructor",e.region,e.instructor.ranges);
-      effects.push({kind:"membership",region:e.region,role:"member",family:e.groupKind,from:e.fromGroup,to:e.toGroup,ranges:e.ranges});
+      effects.push({kind:"membership",region:e.region,role:"member",family:e.groupKind,from:e.fromGroup,to:e.toGroup,ranges:e.ranges,...(e.foundedGroup?{foundation:true}:{})});
       break;
     case "detail":
       role("subject",e.region,e.ranges);
