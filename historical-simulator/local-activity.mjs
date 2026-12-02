@@ -6,35 +6,39 @@ const min=(a,b)=>a<b?a:b;
 const homeGroup=(c,home)=>"local."+c.city+".home."+home;
 const roleGroup=(c,purpose,role)=>"local."+c.city+"."+purpose+"."+role;
 const byPurpose=(c,purpose)=>c.places.find(p=>p.purpose===purpose);
-const localGroups=c=>[...c.homes.map(h=>homeGroup(c,h)),...c.places.flatMap(p=>[roleGroup(c,p.purpose,"staff"),...(p.purpose==="school"||p.purpose==="retail"||p.purpose==="recreation"?[roleGroup(c,p.purpose,"visitor")]:[])])];
+const assignmentKey=(c,p)=>c.version===2?p.id:p.purpose;
+const assignmentGroup=(c,p,role)=>roleGroup(c,assignmentKey(c,p),role);
+const localGroups=c=>[...c.homes.map(h=>homeGroup(c,h)),...c.places.flatMap(p=>[assignmentGroup(c,p,"staff"),...(p.purpose==="school"||p.purpose==="retail"||p.purpose==="recreation"?[assignmentGroup(c,p,"visitor")]:[])])];
 function localActivityV1(raw,regions,sources){
  if(!Array.isArray(raw))throw Error("Local activity must be an array");
  const occupied=new Set(),cities=new Set();
  const result=raw.map(c=>{
   const bad=()=>{throw Error("Invalid local activity contract for "+c?.city)};
-  if(!c||typeof c!=="object"||Object.keys(c).some(k=>!["version","city","source","dayTicks","homes","places","studentPercent","shoppingPercent","leisurePercent"].includes(k))||c.version!==1||cities.has(c.city)||!sources.has(c.source)||regions.get(c.city)?.model||!regions.has(c.city))bad();
+  if(!c||typeof c!=="object"||Object.keys(c).some(k=>!["version","city","source","dayTicks","homes","places","studentPercent","shoppingPercent","leisurePercent"].includes(k))||![1,2].includes(c.version)||cities.has(c.city)||!sources.has(c.source)||regions.get(c.city)?.model||!regions.has(c.city))bad();
   cities.add(c.city);
   const int=(v,min,max)=>{if(!Number.isSafeInteger(v)||v<min||v>max)bad();return v};
   const dayTicks=int(c.dayTicks,24,168);
   const take=id=>{if(typeof id!=="string"||occupied.has(id)||!regions.get(id)?.model||regions.get(id).parent!==c.city)bad();occupied.add(id);return id};
-  if(!Array.isArray(c.homes)||!c.homes.length||!Array.isArray(c.places)||c.places.length!==PURPOSES.length)bad();
+  if(!Array.isArray(c.homes)||!c.homes.length||!Array.isArray(c.places)||(c.version===1?c.places.length!==PURPOSES.length:c.places.length<PURPOSES.length||c.places.length>64))bad();
   const homes=c.homes.map(take).sort();if(homes.some(h=>!regions.get(h).demographics||!regions.get(h).population))bad();
   const ps=new Set(),places=c.places.map(p=>{
-   if(!p||Object.keys(p).some(k=>!["id","lane","purpose","start","end","visitorStart","staffWeight","visitorsPerStaff"].includes(k))||!PURPOSES.includes(p.purpose)||ps.has(p.purpose))bad();ps.add(p.purpose);
+   if(!p||Object.keys(p).some(k=>!["id","lane","purpose","start","end","visitorStart","staffWeight","visitorsPerStaff",...(c.version===2?["days","visitorDays","reference"]:[])].includes(k))||!PURPOSES.includes(p.purpose)||c.version===1&&ps.has(p.purpose))bad();ps.add(p.purpose);
    const id=take(p.id),lane=take(p.lane);if(regions.get(id).population||regions.get(lane).population||regions.get(lane).kind!=="local-transit")bad();
    const start=int(p.start,1,dayTicks-4),end=int(p.end,start+2,dayTicks-2),staffWeight=int(p.staffWeight,0,100),visitorsPerStaff=int(p.visitorsPerStaff,1,100);
    const visitorStart=p.visitorStart===null?null:int(p.visitorStart,start,end-2);
-   if((["school","retail","recreation"].includes(p.purpose))!==(visitorStart!==null)||p.purpose==="food-work"&&staffWeight!==0||p.purpose!=="food-work"&&!staffWeight)bad();
-   return {id,lane,purpose:p.purpose,start,end,visitorStart,staffWeight,visitorsPerStaff};
-  }).sort((a,b)=>a.purpose.localeCompare(b.purpose));
-  if(places.reduce((n,p)=>n+p.staffWeight,0)!==100)bad();
+   if((["school","retail","recreation"].includes(p.purpose))!==(visitorStart!==null)||p.purpose==="food-work"&&c.version===1&&staffWeight!==0||p.purpose!=="food-work"&&!staffWeight)bad();
+   const daySet=v=>{if(!Array.isArray(v)||!v.length||v.some(x=>!Number.isSafeInteger(x)||x<0||x>6)||new Set(v).size!==v.length)bad();return [...v].sort((a,b)=>a-b)};
+   let extra={};if(c.version===2){const days=daySet(p.days),visitorDays=visitorStart===null?[]:daySet(p.visitorDays);if(visitorDays.some(x=>!days.includes(x)))bad();extra={days,visitorDays};if(p.reference!==undefined){const ref=p.reference;if(!ref||Object.keys(ref).some(k=>!["source","lon","lat","name"].includes(k))||!sources.has(ref.source)||typeof ref.name!=="string"||!Number.isFinite(ref.lon)||Math.abs(ref.lon)>180||!Number.isFinite(ref.lat)||Math.abs(ref.lat)>90)bad();extra.reference={...ref}}}
+   return {id,lane,purpose:p.purpose,start,end,visitorStart,staffWeight,visitorsPerStaff,...extra};
+  }).sort((a,b)=>a.purpose.localeCompare(b.purpose)||a.id.localeCompare(b.id));
+  if(PURPOSES.some(p=>!ps.has(p))||places.filter(p=>p.purpose!=="food-work").reduce((n,p)=>n+p.staffWeight,0)!==100||c.version===2&&!places.filter(p=>p.purpose==="food-work").every(p=>p.staffWeight>0))bad();
   if(places.some(p=>p.purpose==="school"&&p.visitorStart!==p.start))bad();
-  if(places.some(p=>p.purpose!=="retail"&&p.purpose!=="recreation"&&p.end+1>byPurpose({places},"retail").visitorStart))bad();
-  if(byPurpose({places},"retail").end+1>byPurpose({places},"recreation").visitorStart)bad();
+  if(c.version===1&&places.some(p=>p.purpose!=="retail"&&p.purpose!=="recreation"&&p.end+1>byPurpose({places},"retail").visitorStart))bad();
+  if(c.version===1&&byPurpose({places},"retail").end+1>byPurpose({places},"recreation").visitorStart)bad();
   // Local site leaves are mutually exclusive; there are no unclassified
   // children or extra baseline people within a detailed city.
   if([...regions.values()].filter(r=>r.parent===c.city).some(r=>!occupied.has(r.id)))bad();
-  return {version:1,city:c.city,source:c.source,dayTicks,homes,places,studentPercent:int(c.studentPercent,0,100),shoppingPercent:int(c.shoppingPercent,0,100),leisurePercent:int(c.leisurePercent,0,100)};
+  return {version:c.version,city:c.city,source:c.source,dayTicks,homes,places,studentPercent:int(c.studentPercent,0,100),shoppingPercent:int(c.shoppingPercent,0,100),leisurePercent:int(c.leisurePercent,0,100)};
  });
  return result.sort((a,b)=>a.city.localeCompare(b.city));
 }
@@ -45,20 +49,27 @@ function initializeLocalActivity(w,configs){
   for(const home of c.homes){
    const all=[...w.ranges(home)],adults=w.groupRanges("geography.adults",{region:home}),minors=w.groupRanges("geography.minors",{region:home});
    append(homeGroup(c,home),all);
-   append(roleGroup(c,"food-work","staff"),w.groupRanges("geography.food-workers",{region:home}));
+   const distribute=(rs,places,role,seed)=>{
+    const total=size(rs),weight=places.reduce((n,p)=>n+BigInt(role==="staff"?p.staffWeight:1),0n);let remaining=total;
+    for(const [i,p] of places.entries()){const n=i===places.length-1?remaining:total*BigInt(role==="staff"?p.staffWeight:1)/weight,part=selectExact(rs,stratifiedRanges(rs,n,{seed:seed+":"+p.id}));append(assignmentGroup(c,p,role),part.selected);rs=part.rest;remaining-=n}
+   };
+   const food=w.groupRanges("geography.food-workers",{region:home});
+   if(c.version===1)append(roleGroup(c,"food-work","staff"),food);else distribute(food,c.places.filter(p=>p.purpose==="food-work"),"staff",home+":food");
    let service=w.groupRanges("geography.service-workers",{region:home}),total=size(service),remaining=total;
    const servicePlaces=c.places.filter(p=>p.purpose!=="food-work");
    for(const [i,p] of servicePlaces.entries()){
     const n=i===servicePlaces.length-1?remaining:total*BigInt(p.staffWeight)/100n,chosen=stratifiedRanges(service,n,{seed:home+":"+p.purpose+":staff"}),parts=selectExact(service,chosen);
-    append(roleGroup(c,p.purpose,"staff"),parts.selected);service=parts.rest;remaining-=n;
+    append(assignmentGroup(c,p,"staff"),parts.selected);service=parts.rest;remaining-=n;
    }
-   append(roleGroup(c,"school","visitor"),stratifiedRanges(minors,size(minors)*BigInt(c.studentPercent)/100n,{seed:home+":pupils"}));
+   const pupils=selectExact(minors,stratifiedRanges(minors,size(minors)*BigInt(c.studentPercent)/100n,{seed:home+":pupils"})).selected;
+   if(c.version===1)append(roleGroup(c,"school","visitor"),pupils);else distribute(pupils,c.places.filter(p=>p.purpose==="school"),"visitor",home+":pupils");
    for(const [purpose,percent,eligible] of [["retail",c.shoppingPercent,adults],["recreation",c.leisurePercent,all]]){
     // A site's own staff are not also its visitors. Visitors may have
     // different primary occupations and may fail to travel if still away.
-    const staff=groups.get(roleGroup(c,purpose,"staff")).filter(r=>all.some(x=>x.start<=r.start&&r.end<=x.end));
+    const dests=c.places.filter(p=>p.purpose===purpose),staff=dests.flatMap(p=>groups.get(assignmentGroup(c,p,"staff"))).filter(r=>all.some(x=>x.start<=r.start&&r.end<=x.end));
     const base=selectExact(eligible,staff).rest;
-    append(roleGroup(c,purpose,"visitor"),stratifiedRanges(base,size(base)*BigInt(percent)/100n,{seed:home+":"+purpose+":visitors"}));
+    const visitors=selectExact(base,stratifiedRanges(base,size(base)*BigInt(percent)/100n,{seed:home+":"+purpose+":visitors"})).selected;
+    if(c.version===1)append(roleGroup(c,purpose,"visitor"),visitors);else distribute(visitors,dests,"visitor",home+":"+purpose+":visitors");
    }
   }
   for(const [id,members] of groups)w.defineGroup({id,kind:id.includes(".home.")?"residence":"daily-assignment",members});
@@ -80,19 +91,19 @@ function installLocalActivity(scheduler,configs,{resume=false,regions}){
  const phase=(time,c)=>Number(time%BigInt(c.dayTicks));
  const open=(p)=>!w.condition(p.id,"alert").value;
  const observe=(c,p)=>{
-  const staff=members(roleGroup(c,p.purpose,"staff"),p.id,WALKING),evidence={source:c.source,city:c.city,place:p.id,purpose:p.purpose,phase:phase(w.time,c),classification:"actual co-location and declared schedule; no pairwise inference"};
-  const staffIds=attendance(p.id,staff,"local."+p.purpose+".attendance",evidence);
-  if(!["school","retail","recreation"].includes(p.purpose)||!staff.length||!open(p))return;
-  const eligible=members(roleGroup(c,p.purpose,"visitor"),p.id,WALKING),cap=min(size(eligible),size(staff)*BigInt(p.visitorsPerStaff));
+  const staff=members(assignmentGroup(c,p,"staff"),p.id,WALKING),evidence={source:c.source,city:c.city,place:p.id,purpose:p.purpose,phase:phase(w.time,c),classification:"actual co-location and declared schedule; no pairwise inference"};
+  const staffIds=c.version===1||phase(w.time,c)===p.start+1?attendance(p.id,staff,"local."+p.purpose+".attendance",evidence):[];
+  if(!["school","retail","recreation"].includes(p.purpose)||!staff.length||!open(p)||c.version===2&&phase(w.time,c)!==p.visitorStart+1)return;
+  const eligible=members(assignmentGroup(c,p,"visitor"),p.id,WALKING),cap=min(size(eligible),size(staff)*BigInt(p.visitorsPerStaff));
   if(!cap)return;
-  const visitor=selectExact(eligible,stratifiedRanges(eligible,cap,{seed:c.city+":"+p.purpose+":"+w.time+":service"})).selected;
+  const visitor=selectExact(eligible,stratifiedRanges(eligible,cap,{seed:c.city+":"+p.id+":"+w.time+":service"})).selected;
   // Resolved group service/learning/recreation interaction. There is no
   // claim of specific pairwise contacts or material effects.
   const roles=[];for(const [key,rs] of [["staff",staff],["visitor",visitor]])for(const state of WALKING){const ranges=rs.filter(r=>r.state===state);if(ranges.length)roles.push({id:key+"."+state,template:"human",state,count:size(ranges),ranges})}
   w.commitInteraction({expectedRevision:w.revision,region:p.id,interactionId:"local."+p.purpose+".encounter",batches:1n,roles,observation:true,reason:"Resolved "+p.purpose+" group encounter",causes:staffIds,evidence:{...evidence,visitorCapacity:cap,visitorsPerStaff:p.visitorsPerStaff}});
  };
  scheduler.register({id:"local.arrive",execute:({activation,time})=>{
-  const a=activation.payload,c=byCity.get(a.city),p=byPurpose(c,a.purpose);
+  const a=activation.payload,c=byCity.get(a.city),p=c?.places.find(p=>a.place?p.id===a.place:p.purpose===a.purpose);
   if(!c||!p||a.at+1n!==time||!a.causes.length)throw Error("Invalid local arrival");
   const evidence={source:c.source,city:c.city,purpose:p.purpose,direction:a.direction,departedAt:a.at,arrivedAt:time,place:p.id};
   if(a.direction==="outbound")move(p.lane,p.id,[...w.ranges(p.lane)],"Arrive for "+p.purpose,evidence,a.causes);
@@ -101,22 +112,23 @@ function installLocalActivity(scheduler,configs,{resume=false,regions}){
   if(w.summary(p.lane).total)throw Error("Unresolved local transit identities");
  }});
  scheduler.register({id:"local.day",execute:({activation,time,schedule})=>{
-  const c=byCity.get(activation.payload),t=phase(time,c),producer=byPurpose(c,"food-work").id;
+  const c=byCity.get(activation.payload),t=phase(time,c),weekday=Number(time/BigInt(c.dayTicks)%7n),producers=c.places.filter(p=>p.purpose==="food-work").map(p=>p.id);
   // Finite local stock redistribution. A distribution transaction is not
   // represented as a citizen journey or fabricated logistics vehicle.
-  for(const dest of allPlaces(c))if(dest!==producer){const target=regions.get(dest).model.foodTarget,need=target>food(dest)?target-food(dest):0n,reserve=w.summary(producer).total*4n,available=food(producer)>reserve?food(producer)-reserve:0n,n=min(need,available);
+  for(const producer of producers)for(const dest of allPlaces(c))if(!producers.includes(dest)){const target=regions.get(dest).model.foodTarget,need=target>food(dest)?target-food(dest):0n,reserve=w.summary(producer).total*4n,available=food(producer)>reserve?food(producer)-reserve:0n,n=min(need,available);
    if(n)w.commitResourceFlow({expectedRevision:w.revision,flowId:"local.food."+dest,kind:"transport",inputs:[line(producer,n)],outputs:[line(dest,n)],reason:"Distribute local food stock",evidence:{source:c.source,city:c.city}});
   }
   for(const p of c.places){
-   const manifest=(direction,ids)=>{if(ids.length)schedule("local.arrive",{key:p.lane,at:time+1n,priority:-1400,payload:{city:c.city,purpose:p.purpose,direction,at:time,causes:ids}})};
-   if(t===p.start||t===p.visitorStart){
+   const staffDay=c.version===1||p.days.includes(weekday),visitorDay=c.version===1||p.visitorDays.includes(weekday);
+   const manifest=(direction,ids)=>{if(ids.length)schedule("local.arrive",{key:p.lane,at:time+1n,priority:-1400,payload:{city:c.city,purpose:p.purpose,...(c.version===2?{place:p.id}:{}),direction,at:time,causes:ids}})};
+   if(t===p.start&&staffDay||t===p.visitorStart&&visitorDay){
     const ids=[];
     if(open(p)){
      if(w.summary(p.lane).total)throw Error("Local lane busy");
      for(const home of c.homes){
       if(w.condition(home,"alert").value)continue;
-      for(const role of [...(t===p.start?["staff"]:[]),...(t===p.visitorStart?["visitor"]:[])]){
-       const rs=members(roleGroup(c,p.purpose,role),home,WALKING),cap=regions.get(p.id).model.livingCapacity,occupied=w.summary(p.id).total+w.summary(p.lane).total,room=cap>occupied?cap-occupied:0n;
+      for(const role of [...(t===p.start&&staffDay?["staff"]:[]),...(t===p.visitorStart&&visitorDay?["visitor"]:[])]){
+       const rs=members(assignmentGroup(c,p,role),home,WALKING),cap=regions.get(p.id).model.livingCapacity,occupied=w.summary(p.id).total+w.summary(p.lane).total,room=cap>occupied?cap-occupied:0n;
        const selected=selectExact(rs,stratifiedRanges(rs,min(size(rs),room),{seed:home+":"+p.purpose+":"+role+":"+time})).selected;
        ids.push(...move(home,p.lane,selected,"Depart for "+p.purpose,{source:c.source,city:c.city,purpose:p.purpose,role,direction:"outbound",home,destination:p.id,departedAt:time,earliestArrival:time+1n}));
       }
@@ -131,10 +143,10 @@ function installLocalActivity(scheduler,configs,{resume=false,regions}){
    }
    // One explicit attendance/encounter session per purpose per day at
    // the first full tick after visitors (or staff) arrive.
-   if(t===(p.visitorStart??p.start)+1)observe(c,p);
+   if(c.version===1?t===(p.visitorStart??p.start)+1:(staffDay&&t===p.start+1)||(visitorDay&&p.visitorStart!==null&&p.visitorStart!==p.start&&t===p.visitorStart+1))observe(c,p);
   }
   schedule("local.day",{key:c.city,at:time+1n,priority:-200,payload:c.city});
  }});
  if(!resume)for(const c of configs)scheduler.schedule("local.day",{key:c.city,at:1n,priority:-200,payload:c.city});
 }
-export {localActivityV1,initializeLocalActivity,installLocalActivity,localGroups,homeGroup,roleGroup};
+export {localActivityV1,initializeLocalActivity,installLocalActivity,localGroups,homeGroup,roleGroup,assignmentGroup};
