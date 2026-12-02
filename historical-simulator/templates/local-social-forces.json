@@ -755,13 +755,15 @@
         "id": "workplace-contact",
         "purpose": "retail",
         "contactsPerTick": 2,
-        "shareReports": true
+        "shareReports": true,
+        "repeatEvery": 2
       },
       {
         "id": "recreation-staff-contact",
         "purpose": "recreation",
         "contactsPerTick": 1,
-        "shareReports": false
+        "shareReports": false,
+        "repeatEvery": 2
       }
     ]
   }

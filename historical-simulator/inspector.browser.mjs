@@ -145,4 +145,15 @@ try{
   await page.getByRole("button",{name:"Inspect organizational changes"}).click();await idle();assert.equal(await page.getByRole("combobox",{name:"Activity feed category"}).inputValue(),"organizations");assert.ok(await page.locator(".feed-entry").count()>=2);
   assert.deepEqual(errors,[]);await page.close();console.log("H6H-I organization browser acceptance passed");
  }finally{await new Promise(resolve=>orgServer.close(resolve))}
+ const socialPolicy=readCoordinationTemplate(new URL("./templates/local-social-forces.json",import.meta.url)),social=new SimulatorInspector(refineCompetitionCity(data,"turlock",socialPolicy),{horizon:24}),socialServer=createInspectorServer(social);
+ await new Promise(resolve=>socialServer.listen(0,"127.0.0.1",resolve));
+ try{
+  const page=await browser.newPage({viewport:{width:1440,height:1000}});page.on("pageerror",e=>errors.push(e.message));
+  const idle=()=>page.waitForFunction(()=>document.body.dataset.busy==="false");
+  await page.goto("http://127.0.0.1:"+socialServer.address().port);await page.getByRole("heading",{name:"Interpersonal contacts and reports",exact:true}).waitFor();await idle();
+  await page.locator("#budget").fill("100000");await page.locator("#ticks").fill("11");await page.locator("#step").click();await page.waitForFunction(()=>document.querySelector("#status").textContent.includes("tick 11 /"));await idle();
+  await page.getByRole("button",{name:"Inspect interpersonal contacts"}).click();await idle();
+  assert.equal(await page.getByRole("combobox",{name:"Activity feed category"}).inputValue(),"social");assert.match(await page.locator("#view").innerText(),/Information passes between individuals/);
+  assert.deepEqual(errors,[]);await page.close();console.log("H6H-L interpersonal contact browser acceptance passed");
+ }finally{await new Promise(resolve=>socialServer.close(resolve))}
 }finally{await browser.close();await new Promise(resolve=>server.close(resolve))}

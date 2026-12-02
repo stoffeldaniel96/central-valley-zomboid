@@ -12,9 +12,9 @@ function normalizeSocial(raw,{places,representatives}){
  plain(raw,["version","policies","maxReportsPerPerson"]);if(raw.version!==1||!Array.isArray(raw.policies)||!raw.policies.length||raw.policies.length>32)throw Error("Invalid social policy");
  const ids=new Set();
  const policies=raw.policies.map(p=>{
-  plain(p,["id","purpose","contactsPerTick","shareReports"]);
+  plain(p,["id","purpose","contactsPerTick","shareReports","repeatEvery"]);
   if(!token(p.id)||ids.has(p.id)||!places.some(s=>s.purpose===p.purpose)||typeof p.shareReports!=="boolean"||p.shareReports&&!representatives)throw Error("Invalid social contact binding");ids.add(p.id);
-  return {id:p.id,purpose:p.purpose,contactsPerTick:int(p.contactsPerTick,1,16),shareReports:p.shareReports};
+  return {id:p.id,purpose:p.purpose,contactsPerTick:int(p.contactsPerTick,1,16),shareReports:p.shareReports,...(p.repeatEvery===undefined?{}:{repeatEvery:int(p.repeatEvery,2,1000)})};
  }).sort((a,b)=>a.id.localeCompare(b.id));
  return {version:1,maxReportsPerPerson:int(raw.maxReportsPerPerson,1,64),policies};
 }
@@ -51,14 +51,15 @@ class SocialLedger{
   for(let k=0;k<policy.contactsPerTick&&size(rest)>=2n;k++){
    const known=policy.shareReports?[...this.#reports.keys()].filter(id=>has(rest,id)).sort((a,b)=>a<b?-1:a>b?1:0):[];
    const seed=JSON.stringify([c.city,p.id,String(w.time),policy.id,k]);
-   const first=known.length?known[0]:stratifiedRanges(rest,1n,{seed:seed+":a"})[0].start;
+   const repeat=policy.repeatEvery&&w.time%BigInt(policy.repeatEvery)===0n?[...this.#ties.values()].find(t=>has(rest,t.a)&&has(rest,t.b)):null;
+   const first=repeat?repeat.a:known.length?known[0]:stratifiedRanges(rest,1n,{seed:seed+":a"})[0].start;
    const available=selectExact(rest,[{start:first,end:first+1n}]).rest;
-   const second=stratifiedRanges(available,1n,{seed:seed+":b"})[0].start;
+   const second=repeat?repeat.b:stratifiedRanges(available,1n,{seed:seed+":b"})[0].start;
    const a=w.locate(first),b=w.locate(second),key=pair(first,second),old=this.#ties.get(key),offer=policy.shareReports?this.#offers(first,second)[0]:null;
    const message=offer?{from:offer.from,to:offer.to,topic:offer.report.topic,organization:offer.report.organization,value:offer.report.value,sourceEvent:offer.report.sourceEvent,priorHeardEvent:offer.report.heardEvent,hops:offer.report.hops+1}:null;
    const roles=[a,b].map((e,i)=>({id:i?"peer-b":"peer-a",template:"human",state:e.state,count:1n,ranges:[{start:e.ordinal,end:e.ordinal+1n}]}));
    const causes=[...new Set([...(old?[old.lastEvent]:[]),...(message?[message.sourceEvent,message.priorHeardEvent]:[])])];
-   const event=w.commitInteraction({expectedRevision:w.revision,region:p.id,interactionId:"social.contact",batches:1n,roles,observation:true,reason:"Resolved interpersonal contact",causes,evidence:{city:c.city,place:p.id,policy:policy.id,classification:"resolved pair contact; no inferred friendship or conversation wording",...(message?{report:message}:{})}});
+   const event=w.commitInteraction({expectedRevision:w.revision,region:p.id,interactionId:"social.contact",batches:1n,roles,observation:true,reason:"Resolved interpersonal contact",causes,evidence:{city:c.city,place:p.id,policy:policy.id,selection:repeat?"prior-contact":"available-cohort",classification:"resolved pair contact; no inferred friendship or conversation wording",...(message?{report:message}:{})}});
    this.#ties.set(key,{a:first<second?first:second,b:first<second?second:first,firstEvent:old?.firstEvent??event.id,lastEvent:event.id,contacts:(old?.contacts??0)+1});
    if(message)this.#put(message.to,{topic:message.topic,organization:message.organization,value:message.value,sourceEvent:message.sourceEvent,heardEvent:event.id,at:event.at,from:message.from,hops:message.hops});
    committed.push(event.id);rest=selectExact(available,[{start:second,end:second+1n}]).rest;
