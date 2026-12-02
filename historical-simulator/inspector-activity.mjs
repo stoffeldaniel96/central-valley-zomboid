@@ -2,7 +2,7 @@ import {projectOccurrence} from "./history-model.mjs";
 const count=rs=>rs.reduce((n,r)=>n+r.end-r.start,0n);
 const living=["susceptible","resistant","incubating","ill"];
 const total=(c,keys)=>keys.reduce((n,k)=>n+(c[k]??0n),0n);
-const empty=()=>({events:0,meals:0n,work:0n,attendance:0n,school:0n,shopping:0n,shoppingIntentions:0n,checkoutAttempts:0n,checkoutUnfulfilled:0n,groceryPurchased:0n,groceryDelivered:0n,groceryRestocked:0n,leisure:0n,ordinaryEncounters:0n,interactions:0n,departures:0n,arrivals:0n,transitions:0n,stockEvents:0,conditions:0});
+const empty=()=>({events:0,meals:0n,work:0n,attendance:0n,school:0n,shopping:0n,shoppingIntentions:0n,checkoutAttempts:0n,checkoutUnfulfilled:0n,acquisitionPurchased:0n,acquisitionDelivered:0n,acquisitionRestocked:0n,groceryPurchased:0n,groceryDelivered:0n,groceryRestocked:0n,leisure:0n,ordinaryEncounters:0n,interactions:0n,departures:0n,arrivals:0n,transitions:0n,stockEvents:0,conditions:0});
 const merge=(a,b)=>{for(const k of Object.keys(a))a[k]+=b[k];return a};
 const measure=(o,region)=>{
  const a=empty();a.events=1;
@@ -18,10 +18,11 @@ const measure=(o,region)=>{
  }
  if(o.kind==="resource-flow"){
   const id=o.mechanism.id;
-  if(id==="commerce.purchase")a.groceryPurchased=o.effects.filter(e=>e.kind==="resource"&&e.region===region&&e.id===(o.evidence?.resource??"food")).reduce((n,e)=>n+e.debit,0n);
-  if(id==="commerce.delivery")a.groceryDelivered=o.effects.filter(e=>e.kind==="resource"&&e.region===region&&e.id===(o.evidence?.resource??"food")).reduce((n,e)=>n+e.credit,0n);
-  if(id==="commerce.restock")a.groceryRestocked=o.effects.filter(e=>e.kind==="resource"&&e.region===region&&e.id===(o.evidence?.resource??"food")).reduce((n,e)=>n+e.credit,0n);
+  if(id==="commerce.purchase")a.acquisitionPurchased=o.effects.filter(e=>e.kind==="resource"&&e.region===region&&e.id===(o.evidence?.resource??"food")).reduce((n,e)=>n+e.debit,0n);
+  if(id==="commerce.delivery")a.acquisitionDelivered=o.effects.filter(e=>e.kind==="resource"&&e.region===region&&e.id===(o.evidence?.resource??"food")).reduce((n,e)=>n+e.credit,0n);
+  if(id==="commerce.restock")a.acquisitionRestocked=o.effects.filter(e=>e.kind==="resource"&&e.region===region&&e.id===(o.evidence?.resource??"food")).reduce((n,e)=>n+e.credit,0n);
  }
+ if((o.evidence?.resource??"food")==="food"){a.groceryPurchased=a.acquisitionPurchased;a.groceryDelivered=a.acquisitionDelivered;a.groceryRestocked=a.acquisitionRestocked}
  if(o.kind==="interaction"){a.interactions=o.roles.filter(r=>r.region===region).reduce((n,r)=>n+count(r.ranges),0n);if(o.observation){a.ordinaryEncounters=a.interactions;const visitors=o.roles.filter(r=>r.region===region&&r.key.startsWith("participant:visitor.")).reduce((n,r)=>n+count(r.ranges),0n);if(o.mechanism.id==="local.school.encounter")a.school=visitors;if(o.mechanism.id==="local.retail.encounter")a.shopping=visitors;if(o.mechanism.id==="local.recreation.encounter")a.leisure=visitors}}
  if(o.kind==="transfer")for(const e of o.effects.filter(e=>e.kind==="transfer")){if(e.from===region)a.departures+=count(e.ranges);if(e.to===region)a.arrivals+=count(e.ranges)}
  if(o.kind==="transition"||o.kind==="interaction")for(const e of o.effects.filter(e=>e.kind==="state"&&e.region===region))a.transitions+=count(e.ranges);

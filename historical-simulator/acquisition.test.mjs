@@ -26,7 +26,6 @@ const sum=(rs,f)=>rs.reduce((n,r)=>n+f(r),0n);
 test("declarative food policy produces actual trips and retains force projection as evidence",()=>{
  const data=refineAcquisitionCity(raw),i=new SimulatorInspector(data,{horizon:24});assert.deepEqual(geographyV1(data),data);
  advance(i,23);const a=i.activity({window:24});assert.ok(a.summary.shoppingIntentions>0n&&a.summary.groceryDelivered>0n);
- const rows=i.occurrences({region:city,kind:"activity",limit:100}); // bounded generic query, inspect feed separately
  let cursor;let found=null;
  for(let page=0;page<12;page++){const f=i.feed({region:city,category:"commerce",limit:100,...(cursor===undefined?{}:{before:cursor,generation:i.status().generation,revision:i.local({city}).revision})});const row=f.rows.find(x=>x.mechanism.id==="commerce.replenishment-intention");if(row){found=i.occurrence({eventId:row.eventId}).occurrence;break}if(f.complete)break;cursor=f.nextBefore}
  assert.ok(found?.evidence.motivation.eligible);assert.equal(found.evidence.acquisitionTemplate,food.id);assert.equal(a.present+a.transit,39538223n);
@@ -37,8 +36,8 @@ test("same acquisition executor transfers a different finite resource with no do
  // Local inspector stocks and committed resource deltas reconcile without
  // assuming a physical store, named products, or a new population.
  advance(i,23);const d=i.local({city}),a=i.activity({window:24}),stores=d.places.filter(p=>p.purpose===materials.destinationPurpose);
- assert.ok(a.summary.groceryDelivered>0n);assert.equal(sum(d.homes,h=>h.food)-sum(before.homes,h=>h.food),a.summary.groceryDelivered);
- assert.equal(a.summary.groceryPurchased,a.summary.groceryDelivered+sum(stores,p=>p.cargo));
+ assert.ok(a.summary.acquisitionDelivered>0n);assert.equal(sum(d.homes,h=>h.stock)-sum(before.homes,h=>h.stock),a.summary.acquisitionDelivered);
+ assert.equal(a.summary.acquisitionPurchased,a.summary.acquisitionDelivered+sum(stores,p=>p.cargo));assert.equal(a.summary.groceryDelivered,0n);
  assert.ok(i.feed({region:city,category:"commerce",limit:100}).rows.some(r=>r.summary.includes("maintenance-supplies")));
  assert.equal(a.present+a.transit,39538223n);assert.ok(supplierIds.length>0);
 });
