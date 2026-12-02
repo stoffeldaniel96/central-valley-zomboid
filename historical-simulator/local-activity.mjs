@@ -1,3 +1,4 @@
+import {initializeInstitutions,serviceCapacity,settleInstitution} from "./institutional-capacity.mjs";
 import {ObligationCycles} from "./obligation-cycles.mjs";
 import {TemporalMeasurements} from "./temporal-measurements.mjs";
 import {projectOccurrence} from "./history-model.mjs";
@@ -84,6 +85,7 @@ function initializeLocalActivity(w,configs){
   }
   for(const [id,members] of groups)w.defineGroup({id,kind:id.includes(".home.")?"residence":"daily-assignment",members});
   if(c.commerce)initializeCommerce(w,c);
+  initializeInstitutions(w,c);
  }
 }
 function installLocalActivity(scheduler,configs,{resume=false,regions}){
@@ -176,13 +178,13 @@ function installLocalActivity(scheduler,configs,{resume=false,regions}){
   feedback(c,staffIds);
   const cycles=obligations.get(c.city);if(cycles)for(const id of staffIds){const e=w.events(id-1,1)[0];cycles.credit({place:p.id,eventId:id,at:e.at,ranges:e.ranges})}
   if(isDestination(c,p)||!["school","retail","recreation"].includes(p.purpose)||!staff.length||!open(p)||c.version===2&&phase(w.time,c)!==p.visitorStart+1)return;
-  const eligible=members(assignmentGroup(c,p,"visitor"),p.id,WALKING),cap=min(size(eligible),size(staff)*BigInt(p.visitorsPerStaff));
+  const eligible=members(assignmentGroup(c,p,"visitor"),p.id,WALKING),service=serviceCapacity(w,c,p,"encounter",size(staff)*BigInt(p.visitorsPerStaff)),cap=min(size(eligible),service.capacity);
   if(!cap)return;
   const visitor=selectExact(eligible,stratifiedRanges(eligible,cap,{seed:c.city+":"+(c.version===1?p.purpose:p.id)+":"+w.time+":service"})).selected;
   // Resolved group service/learning/recreation interaction. There is no
   // claim of specific pairwise contacts or material effects.
   const roles=[];for(const [key,rs] of [["staff",staff],["visitor",visitor]])for(const state of WALKING){const ranges=rs.filter(r=>r.state===state);if(ranges.length)roles.push({id:key+"."+state,template:"human",state,count:size(ranges),ranges})}
-  const encounter=w.commitInteraction({expectedRevision:w.revision,region:p.id,interactionId:"local."+p.purpose+".encounter",batches:1n,roles,observation:true,reason:"Resolved "+p.purpose+" group encounter",causes:staffIds,evidence:{...evidence,visitorCapacity:cap,visitorsPerStaff:p.visitorsPerStaff}});
+  const encounter=w.commitInteraction({expectedRevision:w.revision,region:p.id,interactionId:"local."+p.purpose+".encounter",batches:1n,roles,observation:true,reason:"Resolved "+p.purpose+" group encounter",causes:[...staffIds,...(service.causes??[])],evidence:{...evidence,visitorCapacity:cap,visitorsPerStaff:p.visitorsPerStaff,...(service.institution?{institution:service.institution}:{})}});
   feedback(c,[encounter.id]);
  };
  scheduler.register({id:"local.arrive",execute:({activation,time})=>{
@@ -237,14 +239,16 @@ function installLocalActivity(scheduler,configs,{resume=false,regions}){
    if(c.version===1?t===(p.visitorStart??p.start)+1:(staffDay&&t===p.start+1)||(visitorDay&&p.visitorStart!==null&&p.visitorStart!==p.start&&t===p.visitorStart+1))observe(c,p);
   }
   if(cycles)for(const cycle of cycles.settle(time,{living:rs=>w.identityRanges({ranges:rs,template:"human"}).filter(r=>LIVING.includes(r.state))})){
+   const assessmentIds=[];
    for(const status of ["fulfilled","missed","cancelled"]){
     const rs=cycle[status];if(!rs.length)continue;
     const groups=new Map();for(const r of w.identityRanges({ranges:rs,template:"human"})){const key=JSON.stringify([r.region,r.state]),g=groups.get(key)??[];g.push(r);groups.set(key,g)}
     for(const ranges of groups.values()){
      const {region,state}=ranges[0],event=w.recordAssessment({expectedRevision:w.revision,region,activityId:"obligation."+cycle.id+"."+status,template:"human",state,ranges,reason:"Deadline assessment: "+status,causes:status==="fulfilled"?cycle.causes:[],evidence:{source:c.source,city:c.city,obligation:cycle.id,place:cycle.place,openedAt:cycle.at,deadline:cycle.due,status,roster:size(cycle.roster),classification:"administrative outcome; not inferred intent or cause of absence"}});
-     feedback(c,[event.id]);
+     feedback(c,[event.id]);assessmentIds.push(event.id);
     }
    }
+   if(c.coordination.institutions)settleInstitution(w,c,cycle,assessmentIds);
   }
   schedule("local.day",{key:c.city,at:time+1n,priority:-200,payload:c.city});
  }});

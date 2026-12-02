@@ -1,3 +1,4 @@
+import {serviceCapacity} from "./institutional-capacity.mjs";
 // A host-neutral reference economy. Household demand is resolved at the
 // residential-pool level, not as an invented ledger for each household.
 // Every actual trip, service attempt, cargo debit and arrival is committed.
@@ -122,11 +123,12 @@ function installCommerce(scheduler,configs,{regions,move,members,phase,open,assi
   scheduler.register({id:"commerce.checkout",execute:({activation,time,schedule})=>{
    const a=activation.payload,{c,p}=get(a);if(a.arrivedAt+1n!==time||w.summary(p.lane).total)throw Error("Invalid shopping checkout boundary");
    const q=acquisitionSpec(c),staff=members(assignmentGroup(c,p,"staff"),p.id,WALK);
-   let slots=open(p)?size(staff)*BigInt(p.visitorsPerStaff):0n;
+   const service=serviceCapacity(w,c,p,"checkout",open(p)?size(staff)*BigInt(p.visitorsPerStaff):0n);
+   let slots=service.capacity;
    let available=max(0n,stock(c,p.id)-w.summary(p.id).total*BigInt(q.storeReservePerOccupant));
    const returns=[],departures=[];
    for(const m of a.manifest){
-    const shoppers=exact(m.ranges,p.id,WALK),attempts=record(p.id,shoppers,"commerce.checkout-attempt",ev(c,p,{home:m.home,requested:m.requested,stockAvailable:available,staffCapacity:slots}),a.arrivals);
+    const shoppers=exact(m.ranges,p.id,WALK),attempts=record(p.id,shoppers,"commerce.checkout-attempt",ev(c,p,{home:m.home,requested:m.requested,stockAvailable:available,staffCapacity:slots,...(service.institution?{institution:service.institution}:{})}),[...a.arrivals,...(service.causes??[])]);
     const n=min(size(shoppers),slots,ceil(min(available,m.requested),BigInt(q.carryPerShopper)));
     const buyers=select(shoppers,n,m.home+":"+p.id+":"+time+":checkout"),amount=min(available,m.requested,n*BigInt(q.carryPerShopper));
     let purchase=null;
