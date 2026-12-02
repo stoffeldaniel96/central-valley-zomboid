@@ -837,6 +837,40 @@ Limitations: service workers remain assigned to the public service region rather
 
 Shift toward sustainable survivor communities: actual resource and labor continuity over longer horizons, explicit protected community access and rehabilitation of failed institutions, rather than assuming safety or guaranteed survivor quotas. Prefer one generalizable mechanism plus tests and a larger multi-area workload over another sprawling closed-district fixture. Then move toward geographic/demographic ingestion, scalable local membership/labor queries and measured many-area scheduling. H5G.1–4 are verified; H5 remains incomplete. No terrain/native adapter changes.
 
+## H5G.5 — Sustainable material continuity and local workforce queries
+
+Select `startDistrict({community:true,configuration:{community:{...}}})` for the tenth versioned provider, `reference-district-community`. The reusable `CommunitySupply` provider accepts explicitly declared local raw-stock capacity, renewable boundary yield, recipe input/output ratios, product stock targets, per-period batch caps, and assigned worker groups. Manufacturing consumes actual raw material and exclusive available labor. It does not reset spent stocks. The district adapter replenishes repair, training, disposition and discharge materials; recovery and fictional containment materials are deliberately excluded. Renewal is a simplified declared boundary source, not an agricultural/extraction/industrial model. Shelter rehabilitation consumes repair material and reserves validated supporting workers before changing the security condition, only when staffed and without observed active threats in public district and shelter. A focused test demonstrates restoration and subsequent replenishment of the spent material, with all 260 ordinary citizens remaining alive.
+
+Generic `groupRanges(id,{region,template,state})` intersects the requested local runs with the sorted group membership intervals via binary search. It avoids resolving the entire group's ownership just to find a local workforce. The livelihood provider uses this query; earlier native regressions pass. Exact local membership after transfer and membership change is tested with a compressed 10^24 population. Other consumers (workforce recruitment, protection, worker transaction validation and the labor calendar) retain some global scans; the new query is not a comprehensive locality optimization.
+
+### Verified H5G.5 results
+
+Native CI [46827155953](https://github.com/stoffeldaniel96/central-valley-zomboid/actions/runs/46827155953) at code commit 8180baf9e6b85a553053d94dd577a1b2827195fc: original H3K 18/18, consolidated native 35/35 suites, six new community tests, six earlier benchmark workloads, four community comparisons and two larger supply workloads passed.
+
+| Configuration | Tick | Ordinary living | Knox living | Reanimated | Destroyed | Raw renewal | Manufactured units | Events | Residue |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Default | 120 | 260 | 36 | 208 | 16 | 129 | 33 | 1302 | 1508 |
+| No renewal | 120 | 260 | 36 | 209 | 15 | 0 | 32 | 1265 | 1465 |
+| No conversion | 120 | 260 | 36 | 209 | 15 | 96 | 0 | 1260 | 1438 |
+| Default sustained | 360 | 260 | 36 | 208 | 16 | 129 | 33 | 1542 | 1748 |
+
+All conserve 260 identities. No shelter rehabilitation occurs in these default outbreak comparisons; repair is exercised in the explicit ordinary failure fixture. The default sustained comparison exhibits survivor persistence, not proof of a fully self-sustaining social economy: aggregate renewal and manufacture do not increase between ticks 120 and 360. Separate controlled supply fixtures demonstrate ongoing demand of 240 units over 120 ticks with finite initial stock of two units and declared renewal, versus only two units without renewal and zero finished goods without workers. No fictional recovery is enabled and no population quota is enforced.
+
+### Larger supply workload
+
+`node historical-simulator/community-supply.bench.mjs <sites> <ticks>` exercises one generic manufacturing site and ongoing material demand per independent district, with 1,000 persistent identities and 100 assigned workers per district. Shared macro world, scheduler, membership lookup and labor calendar. Node 22 Linux CI:
+
+| Districts | Population | Ticks | Activations | Events | Consumed goods | Initialization ms | Simulation ms | Peak RSS MiB |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 128 | 128000 | 60 | 15360 | 23040 | 30720 | 13.34 | 996.66 | 128.03 |
+| 512 | 512000 | 30 | 30720 | 46080 | 61440 | 41.78 | 2462.16 | 179.89 |
+
+These workloads verify exact population and expected material throughput, not geographic realism or the performance of the complete outbreak provider. There is no interdistrict movement, lifecycle pressure, history archive projection or checkpoint replay in this particular benchmark; previous separate benchmarks and district regressions cover those mechanisms. Labor claims currently scan active claims; worker membership validation can still copy global intervals. Timing is a single CI measurement, not a hardware or frame-rate guarantee.
+
+### H5H continuation — geographic ingestion and many-area integration
+
+H5G.1–5 are verified. Stop expanding the closed district as the primary development target. Next introduce a versioned declarative geography/demographic input contract, nested administrative/geographic regions and explicit directed connections, population conservation and provenance validation, and a generic multi-area provider consuming authored data rather than hard-coded farm/town/refuge names. Start with synthetic fixtures and repository geographic data where appropriate; do not claim actual Turlock/California population calibration without sourced inputs and validation. Combine mobility, resources, exposure and historical archive in measured multi-area workloads. Profile remaining global membership/claim scans and improve locality on evidence. Preserve independent historical/live engine and adapter separation, no main/terrain changes. H5 is not complete until input/scale/calibration gates are addressed.
+
 ## Next delivery gates
 
 | Gate | Acceptance |
@@ -855,7 +889,7 @@ Shift toward sustainable survivor communities: actual resource and labor continu
 | H3J | Implemented: staged historical orchestration and checkpoint-based branching |
 | H3K | Implemented foundation: independent service, settled boundaries, exclusive realization leases, idempotent host commands and local JSON-lines adapter |
 | H4 | Implemented baseline: typed causal occurrences, resource effects, explicit constrained batch elaboration, historical hooks, independent residue discovery and authoritative residue lifecycle; native archive benchmarks |
-| H5 | In progress (H5A–G.4 verified): ordinary/Knox fork, identity-preserving lifecycle, mobility, protective responses, regional continuity, delayed cargo, finite institutional maintenance/repair, persistent occupations, local livelihoods and regional capacity audits; sustainable survivor behavior, large-area scheduling and calibration remain |
+| H5 | In progress (H5A–G.5 verified): ordinary/Knox fork, identity-preserving lifecycle, mobility, protective responses, regional continuity, delayed cargo, finite institutional maintenance/repair, persistent occupations, local livelihoods and regional capacity audits; geographic ingestion, integrated many-area scheduling and calibration remain |
 | H6 | Standalone inspector: regional populations, time controls, citizen/event traces and horde flows |
 | H7 | Durable versioned checkpoints, deterministic continuation, event log compaction and integrity tests |
 | H8 | Live scheduling with mandatory deadlines, preemptible optional work and host-safe resource budgets |
