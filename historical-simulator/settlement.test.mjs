@@ -62,3 +62,28 @@ test("terminal location and both counterparties matter; no implicit note convers
  const invalid=offer("note.5",1n);invalid.legs[0].to="deposit.cent.b";const count=w.eventCount;
  assert.throws(()=>cmd(invalid),/exact tender leg/);assert.equal(w.eventCount,count);
 });
+
+test("whole-offer personal force projection can reject feasible currency and accept barter",()=>{
+ const {w,config}=fixture();
+ config.settlement.acceptance[1]={actor:1n,motivation:{version:1,id:"reference.tender.acceptance",forces:[
+  {id:"exchange.utility",channel:"utility",metric:"expectedUse",unit:"ratio",lower:1,scale:1},
+  {id:"exchange.risk",channel:"risk",metric:"settlementRisk",unit:"ratio",upper:0,scale:1}
+ ],activation:[{force:"exchange.utility",above:0.1}],tradeoff:{channelWeights:{utility:1,risk:2},maxPressure:{"exchange.risk":0.5}}}};
+ const l=new EconomicLedger(w,config),cmd=q=>l.settle(q,{expectedRevision:w.revision}),m=value=>({value,unit:"ratio"});
+ const assess=(q,use,risk)=>{
+  q.assessments[0]=null;
+  q.bundleAssessments=[{actor:1n,basis:"trusted recipient projection including outgoing goods and expected reuse of tender",current:{expectedUse:m(0.2),settlementRisk:m(0)},after:{expectedUse:m(use),settlementRisk:m(risk)}}];
+  return q;
+ };
+ const rejected=cmd(assess(offer("note.5",1n),0.3,0.9));
+ assert.equal(rejected.outcome,"refused");assert.equal(rejected.feasible,true);
+ assert.equal(rejected.decisions.find(d=>d.scope==="bundle").projection.eligible,false);assert.equal(l.account("note.5.a").balance,4n);
+ const barter=cmd(assess(offer("fuel.lot",1n),0.8,0.1));assert.equal(barter.outcome,"settled");
+ const basket=assess(offer("note.5",1n),0.9,0.1);
+ basket.legs.splice(1,0,{from:"fuel.lot.a",to:"fuel.lot.b",amount:1n});basket.assessments.splice(1,0,null);
+ const multi=cmd(basket);assert.equal(multi.outcome,"settled");assert.equal(multi.decisions.filter(d=>d.actor===1n).length,1);
+ const invalid=assess(offer("note.5",1n),0.8,0.1);delete invalid.bundleAssessments[0].after.expectedUse;
+ const events=w.eventCount;assert.throws(()=>cmd(invalid),/Unresolved personal acceptance force measurement/);assert.equal(w.eventCount,events);
+ const restored=new EconomicLedger(MacroWorld.fromCheckpoint(w.checkpoint()),config);assert.deepEqual(restored.stats(),l.stats());
+ assert.equal(l.account("note.5.a").balance,3n);assert.equal(l.account("fuel.lot.a").balance,2n);assert.equal(l.account("food.lot.a").balance,2n);
+});

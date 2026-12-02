@@ -3,6 +3,7 @@
 // Digital units are claims; credentials and terminals are distinct fixtures.
 // No automatic conversion, universal currency, issuer omniscience or agency
 // for account-holding structures.
+import {normalizeMotivation,compileMotivation} from "./motivation-template.mjs";
 const valid=x=>typeof x==="string"&&x.length>0&&x.length<=200&&x.trim()===x;
 const plain=(x,keys)=>{if(!x||typeof x!=="object"||Array.isArray(x)||Object.keys(x).some(k=>!keys.includes(k)))throw Error("Invalid settlement contract")};
 const cmp=(a,b)=>a<b?-1:a>b?1:0;
@@ -34,20 +35,39 @@ function normalizeSettlement(raw,accounts){
   credentialIds.add(x.id);return {id:x.id,account:x.account,holder};
  }).sort((a,b)=>cmp(a.id,b.id));
  const actors=new Set(),acceptance=raw.acceptance.map(x=>{
-  plain(x,["actor","minimum"]);const actor=integer(x.actor);
+  plain(x,["actor","minimum","motivation"]);const actor=integer(x.actor);
   if(actor<0n||actors.has(actor))throw Error("Duplicate acceptance policy");actors.add(actor);
-  return {actor,minimum:rating(x.minimum)};
+  if((x.minimum===undefined)===(x.motivation===undefined))throw Error("Acceptance requires exactly one threshold or motivation policy");
+  return x.motivation===undefined?{actor,minimum:rating(x.minimum)}:{actor,motivation:normalizeMotivation(x.motivation)};
  }).sort((a,b)=>cmp(a.actor,b.actor));
  return {version:1,units,terminals,credentials,acceptance};
 }
 // An assessment is explicitly attributed to the recipient, not derived
 // from actual issuer status. It represents a trusted personal projection
 // of the desirability of this particular offered leg, not money or belief.
-function planSettlement(profile,request,account,region,readCondition){
- plain(request,["buyer","seller","legs","assessments","purpose"]);
+function normalizeMeasurements(raw,motivation){
+ if(!raw||typeof raw!=="object"||Array.isArray(raw))throw Error("Invalid personal force measurements");
+ const metrics=new Map(motivation.forces.map(f=>[f.metric,f.unit]));
+ return Object.fromEntries(Object.entries(raw).sort(([a],[b])=>cmp(a,b)).map(([metric,m])=>{
+  if(!metrics.has(metric))throw Error("Unconfigured acceptance metric");
+  if(m===null)return [metric,null];
+  plain(m,["value","unit","evidence"]);
+  if(typeof m.value!=="number"||!Number.isFinite(m.value)||m.unit!==metrics.get(metric)||m.evidence!==undefined&&!valid(m.evidence))throw Error("Invalid personal force measurement");
+  return [metric,{value:m.value,unit:m.unit,...(m.evidence===undefined?{}:{evidence:m.evidence})}];
+ }));
+}
+function planSettlement(profile,request,account,region,readCondition,subjectFor){
+ plain(request,["buyer","seller","legs","assessments","bundleAssessments","purpose"]);
  const buyer=integer(request.buyer),seller=integer(request.seller);
  if(buyer===seller||!valid(request.purpose)||!Array.isArray(request.legs)||request.legs.length<2||request.legs.length>16||!Array.isArray(request.assessments)||request.assessments.length!==request.legs.length)throw Error("Invalid bilateral offer");
- const actors=[buyer,seller].sort(cmp),used=new Set(),directions=new Set(),legs=[],postings=[],checks=[],decisions=[],issues=[];
+ const actors=[buyer,seller].sort(cmp),used=new Set(),directions=new Set(),legs=[],postings=[],checks=[],decisions=[],issues=[],assessments=[],bundleAssessments=[];
+ const bundled=new Map();
+ if(request.bundleAssessments!==undefined&&!Array.isArray(request.bundleAssessments))throw Error("Invalid bundle assessments");
+ for(const q of request.bundleAssessments??[]){
+  plain(q,["actor","current","after","basis"]);const actor=integer(q.actor);
+  if(!actors.includes(actor)||bundled.has(actor)||!valid(q.basis))throw Error("Invalid independent bundle assessment");
+  bundled.set(actor,q);
+ }
  for(let i=0;i<request.legs.length;i++){
   const x=request.legs[i];plain(x,["from","to","amount","terminal","credential"]);
   const a=account(x.from),b=account(x.to),amount=integer(x.amount),sender=integer(a.owner.id),recipient=integer(b.owner.id),unit=profile.units.find(u=>u.unit===a.unit);
@@ -69,14 +89,36 @@ function planSettlement(profile,request,account,region,readCondition){
     if(state.value!==requirement.value)issues.push({leg:i,reason:"infrastructure-unavailable"});
    }
   }
-  const assessment=request.assessments[i];plain(assessment,["actor","value","basis"]);
-  const value=rating(assessment.value),policy=profile.acceptance.find(p=>p.actor===recipient);
-  if(integer(assessment.actor)!==recipient||!policy||!valid(assessment.basis))throw Error("Missing recipient-specific acceptance assessment");
-  const accepted=value>=policy.minimum;decisions.push({leg:i,actor:recipient,value,minimum:policy.minimum,basis:assessment.basis,accepted});
+  const assessment=request.assessments[i],policy=profile.acceptance.find(p=>p.actor===recipient);
+  if(!policy)throw Error("Missing recipient-specific acceptance policy");
+  if(policy.motivation){
+   if(assessment!==null||!bundled.has(recipient))throw Error("Force policy requires whole-offer assessment, not per-leg rating");
+   assessments.push(null);
+  }else{
+   plain(assessment,["actor","value","basis"]);
+   const value=rating(assessment.value);
+   if(integer(assessment.actor)!==recipient||!valid(assessment.basis)||bundled.has(recipient))throw Error("Missing recipient-specific acceptance assessment");
+   assessments.push({actor:recipient,value,basis:assessment.basis});
+   const accepted=value>=policy.minimum;decisions.push({leg:i,actor:recipient,value,minimum:policy.minimum,basis:assessment.basis,accepted});
+  }
   legs.push(leg);postings.push({account:a.id,delta:-amount,signer:sender},{account:b.id,delta:amount,signer:recipient});
  }
  if(directions.size!==2)throw Error("Exchange requires reciprocal tender");
+ // A configured force policy assesses the complete exchange once, not each
+ // incoming leg separately. Candidate measurements include any outgoing cost.
+ for(const actor of actors){
+  const policy=profile.acceptance.find(p=>p.actor===actor);
+  if(!policy?.motivation)continue;
+  const q=bundled.get(actor),subject=typeof subjectFor==="function"?subjectFor(actor):null;
+  if(!q||!subject)throw Error("Missing individual force context");
+  const current=normalizeMeasurements(q.current,policy.motivation),after=normalizeMeasurements(q.after,policy.motivation);
+  const projection=compileMotivation(policy.motivation).evaluate({subject,current,after});
+  if(!projection.comparison.complete||!projection.comparison.forces.length)throw Error("Unresolved personal acceptance force measurement");
+  bundleAssessments.push({actor,current,after,basis:q.basis});
+  decisions.push({scope:"bundle",actor,basis:q.basis,accepted:projection.eligible,projection});
+ }
+ if(bundled.size!==bundleAssessments.length)throw Error("Unexpected bundle assessment");
  const feasible=issues.length===0,accepted=decisions.every(x=>x.accepted);
- return {buyer,seller,actors,legs,decisions,checks,issues,feasible,accepted,outcome:!feasible?"infeasible":!accepted?"refused":"settled",purpose:request.purpose,postings};
+ return {buyer,seller,actors,legs,decisions,checks,issues,feasible,accepted,outcome:!feasible?"infeasible":!accepted?"refused":"settled",purpose:request.purpose,postings,assessments,bundleAssessments};
 }
 export {normalizeSettlement,planSettlement};
