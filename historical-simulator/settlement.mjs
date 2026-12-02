@@ -6,13 +6,14 @@
 import {normalizeMotivation,compileMotivation} from "./motivation-template.mjs";
 import {normalizeEra,assessMethod} from "./transaction-era.mjs";
 import {normalizeCustody} from "./asset-custody.mjs";
+import {normalizeDeferred} from "./deferred-payment.mjs";
 const valid=x=>typeof x==="string"&&x.length>0&&x.length<=200&&x.trim()===x;
 const plain=(x,keys)=>{if(!x||typeof x!=="object"||Array.isArray(x)||Object.keys(x).some(k=>!keys.includes(k)))throw Error("Invalid settlement contract")};
 const cmp=(a,b)=>a<b?-1:a>b?1:0;
 const integer=x=>{if(typeof x==="bigint")return x;if(typeof x==="string"&&/^(0|[1-9]\d*)$/.test(x)||Number.isSafeInteger(x)&&x>=0)return BigInt(x);throw Error("Invalid tender integer")};
 const rating=x=>{if(!Number.isSafeInteger(x)||x<0||x>10000)throw Error("Invalid personal acceptance assessment");return x};
 function normalizeSettlement(raw,accounts){
- plain(raw,["version","units","terminals","credentials","acceptance","era","custody"]);
+ plain(raw,["version","units","terminals","credentials","acceptance","era","custody","deferred"]);
  if(raw.version!==1||!Array.isArray(raw.units)||!raw.units.length||raw.units.length>256||!Array.isArray(raw.terminals)||raw.terminals.length>1024||!Array.isArray(raw.credentials)||raw.credentials.length>100000||!Array.isArray(raw.acceptance)||raw.acceptance.length>100000)throw Error("Invalid settlement profile");
  const ids=new Set(),units=raw.units.map(x=>{
   plain(x,["unit","form","denomination","issuer"]);
@@ -44,7 +45,8 @@ function normalizeSettlement(raw,accounts){
   if((x.minimum===undefined)===(x.motivation===undefined))throw Error("Acceptance requires exactly one threshold or motivation policy");
   return x.motivation===undefined?{actor,minimum:rating(x.minimum)}:{actor,motivation:normalizeMotivation(x.motivation)};
  }).sort((a,b)=>cmp(a.actor,b.actor));
- return {version:1,units,terminals,credentials,acceptance,...(era?{era}:{}),...(raw.custody===undefined?{}:{custody:normalizeCustody(raw.custody,accounts,units,credentials)})};
+ const custody=raw.custody===undefined?null:normalizeCustody(raw.custody,accounts,units,credentials);
+ return {version:1,units,terminals,credentials,acceptance,...(era?{era}:{}),...(custody?{custody}:{}),...(raw.deferred===undefined?{}:{deferred:normalizeDeferred(raw.deferred,{era,custody,terminals,credentials})})};
 }
 // An assessment is explicitly attributed to the recipient, not derived
 // from actual issuer status. It represents a trusted personal projection
@@ -60,11 +62,11 @@ function normalizeMeasurements(raw,motivation){
   return [metric,{value:m.value,unit:m.unit,...(m.evidence===undefined?{}:{evidence:m.evidence})}];
  }));
 }
-function planSettlement(profile,request,account,region,readCondition,subjectFor,tick,checkCustody){
+function planSettlement(profile,request,account,region,readCondition,subjectFor,tick,checkCustody,documentEvent){
  plain(request,["buyer","seller","legs","assessments","bundleAssessments","purpose"]);
  const buyer=integer(request.buyer),seller=integer(request.seller);
  if(buyer===seller||!valid(request.purpose)||!Array.isArray(request.legs)||request.legs.length<2||request.legs.length>16||!Array.isArray(request.assessments)||request.assessments.length!==request.legs.length)throw Error("Invalid bilateral offer");
- const actors=[buyer,seller].sort(cmp),used=new Set(),directions=new Set(),legs=[],postings=[],checks=[],decisions=[],issues=[],assessments=[],bundleAssessments=[],methodEvidence=[],custodyEvidence=[];
+ const actors=[buyer,seller].sort(cmp),used=new Set(),directions=new Set(),legs=[],postings=[],checks=[],decisions=[],issues=[],assessments=[],bundleAssessments=[],methodEvidence=[],custodyEvidence=[];let deferredLeg=null;const deferredCauses=[];
  const bundled=new Map();
  if(request.bundleAssessments!==undefined&&!Array.isArray(request.bundleAssessments))throw Error("Invalid bundle assessments");
  for(const q of request.bundleAssessments??[]){
@@ -77,11 +79,17 @@ function planSettlement(profile,request,account,region,readCondition,subjectFor,
   const a=account(x.from),b=account(x.to),amount=integer(x.amount),sender=integer(a.owner.id),recipient=integer(b.owner.id),unit=profile.units.find(u=>u.unit===a.unit);
   if(amount<=0n||a.owner.kind!=="individual"||b.owner.kind!=="individual"||sender===recipient||!actors.includes(sender)||!actors.includes(recipient)||a.unit!==b.unit||!unit||used.has(a.id)||used.has(b.id))throw Error("Invalid exact tender leg");
   used.add(a.id);used.add(b.id);directions.add(sender);
-  if(a.balance<amount)issues.push({leg:i,reason:"insufficient-tender"});
+  const deferred=profile.deferred?.rules.some(r=>r.method===x.method)??false;
+  if(!deferred&&a.balance<amount)issues.push({leg:i,reason:"insufficient-tender"});
   const leg={from:a.id,to:b.id,amount};
-  if(profile.era){const evaluation=assessMethod(profile.era,{method:x.method,unit,sender,recipient,region,tick});leg.method=x.method;methodEvidence.push({leg:i,...evaluation});for(const reason of evaluation.issues)issues.push({leg:i,reason})}else if(x.method!==undefined)throw Error("Tender method requires transaction era");
+  if(profile.era){const evaluation=assessMethod(profile.era,{method:x.method,unit,sender,recipient,region,tick,allowDeferred:deferred});leg.method=x.method;methodEvidence.push({leg:i,...evaluation});for(const reason of evaluation.issues)issues.push({leg:i,reason})}else if(x.method!==undefined)throw Error("Tender method requires transaction era");
   if(unit.form==="physical"){
    if(x.terminal!==undefined||x.credential!==undefined)throw Error("Portable physical lot cannot use a claim rail");
+  }else if(deferred){
+   const credential=profile.credentials.find(c=>c.id===x.credential);
+   if(deferredLeg||sender!==buyer||recipient!==seller||x.terminal!==undefined||!credential||credential.account!==a.id||credential.holder!==sender||!credential.methods.includes(x.method)||typeof documentEvent!=="function")throw Error("Invalid deferred document offer");
+   leg.credential=credential.id;deferredLeg=leg;
+   const prior=documentEvent(credential.id);if(prior!==null){issues.push({leg:i,reason:"document-already-issued"});deferredCauses.push(prior)}
   }else{
    const terminal=profile.terminals.find(t=>t.id===x.terminal),credential=profile.credentials.find(c=>c.id===x.credential);
    if(!terminal||!credential||!terminal.units.includes(a.unit)||credential.account!==a.id||credential.holder!==sender)throw Error("Invalid payment instrument binding");
@@ -113,9 +121,10 @@ function planSettlement(profile,request,account,region,readCondition,subjectFor,
    assessments.push({actor:recipient,value,basis:assessment.basis});
    const accepted=value>=policy.minimum;decisions.push({leg:i,actor:recipient,value,minimum:policy.minimum,basis:assessment.basis,accepted});
   }
-  legs.push(leg);postings.push({account:a.id,delta:-amount,signer:sender},{account:b.id,delta:amount,signer:recipient});
+  legs.push(leg);if(!deferred)postings.push({account:a.id,delta:-amount,signer:sender},{account:b.id,delta:amount,signer:recipient});
  }
  if(directions.size!==2)throw Error("Exchange requires reciprocal tender");
+ if(deferredLeg&&legs.some(l=>l!==deferredLeg&&profile.units.find(u=>u.unit===account(l.from).unit).form!=="physical"))throw Error("Reference deferred offer requires physical consideration");
  // A configured force policy assesses the complete exchange once, not each
  // incoming leg separately. Candidate measurements include any outgoing cost.
  for(const actor of actors){
@@ -131,6 +140,6 @@ function planSettlement(profile,request,account,region,readCondition,subjectFor,
  }
  if(bundled.size!==bundleAssessments.length)throw Error("Unexpected bundle assessment");
  const feasible=issues.length===0,accepted=decisions.every(x=>x.accepted);
- return {buyer,seller,actors,legs,decisions,checks,issues,feasible,accepted,outcome:!feasible?"infeasible":!accepted?"refused":"settled",purpose:request.purpose,postings,assessments,bundleAssessments,methodEvidence,custodyEvidence};
+ return {buyer,seller,actors,legs,decisions,checks,issues,feasible,accepted,outcome:!feasible?"infeasible":!accepted?"refused":deferredLeg?"issued":"settled",purpose:request.purpose,postings,assessments,bundleAssessments,methodEvidence,custodyEvidence,deferredLeg,deferredCauses};
 }
 export {normalizeSettlement,planSettlement};

@@ -186,3 +186,46 @@ test("explicit baseline custody and unauthorized physical holding do not convey 
  const corrupted=w.checkpoint();corrupted.events.at(-1).evidence.plan.titleOwner=1n;
  assert.throws(()=>new EconomicLedger(MacroWorld.fromCheckpoint(corrupted),config).stats(),/Custody replay mismatch/);
 });
+
+function deferredFixture(){
+ const {w,config}=eraFixture("1933-01-01"),s=config.settlement;
+ s.custody={version:1,sites:[{id:"desk",region:"world",access:"open",actors:[]}],initial:[]};
+ s.terminals.push({id:"clearing-desk",region:"world",units:["deposit.cent"],requires:[{region:"world",id:"network",value:true}],methods:["paper-check"]});
+ for(const id of ["check-1","check-2","check-3"])s.credentials.push({id,account:"deposit.cent.a",holder:0n,methods:["paper-check"]});
+ s.deferred={version:1,rules:[{method:"paper-check",minimumDelay:1n,presentationWindow:5n}]};
+ return {w,config};
+}
+function paperOffer(amount,document="check-1",value=9000){
+ const q=eraOffer("deposit.cent",amount,value,"paper-check");delete q.legs[0].terminal;q.legs[0].credential=document;return q;
+}
+test("physical deferred document issues goods without minting money, later clears under original mandate",()=>{
+ const {w,config}=deferredFixture(),l=new EconomicLedger(w,config),cmd=q=>l.settle(q,{expectedRevision:w.revision}),present=(id,actor=1n)=>l.presentPayment({id,actor,terminal:"clearing-desk"},{expectedRevision:w.revision});
+ w.setCondition({region:"world",id:"network",value:false,reason:"clearing service interrupted"});
+ const issued=cmd(paperOffer(500n));assert.equal(issued.outcome,"issued");assert.equal(l.account("deposit.cent.a").balance,2000n);assert.equal(l.account("deposit.cent.b").balance,0n);assert.equal(l.account("food.lot.a").balance,1n);
+ assert.equal(issued.obligation.status,"outstanding");assert.equal(l.custodyState({kind:"credential",id:"check-1"}).lots[0].holder.id,1n);
+ assert.deepEqual(l.stats().obligations.units,[{unit:"deposit.cent",payable:500n,receivable:500n}]);
+ assert.throws(()=>present(issued.eventId),/before clearing delay/);
+ assert.equal(cmd(paperOffer(500n)).outcome,"infeasible");assert.equal(l.account("food.lot.a").balance,1n);
+ w.advanceLifecycle(1n);assert.throws(()=>present(issued.eventId,0n),/presentation authority/);
+ const failed=present(issued.eventId);assert.equal(failed.outcome,"unpaid");assert.ok(failed.issues.includes("clearing-infrastructure-unavailable"));assert.equal(l.obligation(issued.eventId).status,"outstanding");
+ const recovery=w.setCondition({region:"world",id:"network",value:true,reason:"clearing service restored"});
+ const cp=w.checkpoint(),branch=new EconomicLedger(MacroWorld.fromCheckpoint(cp),config);
+ const paid=present(issued.eventId);assert.equal(paid.outcome,"cleared");assert.equal(l.account("deposit.cent.a").balance,1500n);assert.equal(l.account("deposit.cent.b").balance,500n);assert.equal(l.account("food.lot.a").balance,1n);
+ const e=w.events(paid.eventId-1,1)[0];assert.equal(e.kind,"activity");assert.equal(e.ranges[0].start,1n);assert.ok(e.causes.includes(issued.eventId));assert.ok(e.causes.includes(recovery.id));assert.ok(e.causes.includes(failed.eventId));
+ assert.throws(()=>present(issued.eventId),/presentation authority/);assert.equal(branch.obligation(issued.eventId).status,"outstanding");
+ assert.equal(l.stats().obligations.outstanding,0);assert.ok(l.stats().units.every(x=>x.held+x.boundary===0n));
+ const restored=new EconomicLedger(MacroWorld.fromCheckpoint(w.checkpoint()),config);assert.deepEqual(restored.stats(),l.stats());assert.deepEqual(restored.obligation(issued.eventId),l.obligation(issued.eventId));
+ const corrupted=w.checkpoint();corrupted.events[paid.eventId-1].evidence.postings[0].after=999n;assert.throws(()=>new EconomicLedger(MacroWorld.fromCheckpoint(corrupted),config).stats(),/Clearing posting mismatch/);
+});
+test("insufficient funds, lost paper and expired presentation leave the payable outstanding",()=>{
+ const {w,config}=deferredFixture(),l=new EconomicLedger(w,config),cmd=q=>l.settle(q,{expectedRevision:w.revision}),present=id=>l.presentPayment({id,actor:1n,terminal:"clearing-desk"},{expectedRevision:w.revision});
+ const refused=cmd(paperOffer(100n,"check-3",0));assert.equal(refused.outcome,"refused");assert.equal(l.custodyState({kind:"credential",id:"check-3"}).lots[0].holder.id,0n);
+ const a=cmd(paperOffer(3000n,"check-1")),b=cmd(paperOffer(100n,"check-2"));assert.equal(a.outcome,"issued");assert.equal(b.outcome,"issued");
+ w.advanceLifecycle(1n);assert.ok(present(a.eventId).issues.includes("insufficient-funds"));
+ l.moveCustody({action:"store",asset:{kind:"credential",id:"check-2"},actor:1n,amount:1n,site:"desk"},{expectedRevision:w.revision});
+ assert.ok(present(b.eventId).issues.includes("document-not-held"));
+ w.advanceLifecycle(6n);l.moveCustody({action:"retrieve",asset:{kind:"credential",id:"check-2"},actor:1n,amount:1n,site:"desk"},{expectedRevision:w.revision});
+ assert.ok(present(b.eventId).issues.includes("presentation-expired"));
+ assert.equal(l.account("deposit.cent.a").balance,2000n);assert.equal(l.account("food.lot.a").balance,2n);
+ assert.deepEqual(l.stats().obligations.units,[{unit:"deposit.cent",payable:3100n,receivable:3100n}]);assert.equal(l.stats().obligations.outstanding,2);
+});

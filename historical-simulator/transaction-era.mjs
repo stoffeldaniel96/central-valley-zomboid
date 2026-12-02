@@ -56,12 +56,12 @@ function scenarioDate(calendar,tick){
  if(ms>BigInt(Date.parse("9999-12-31T23:59:59Z")))throw Error("Scenario calendar exceeds supported dates");
  return new Date(Number(ms)).toISOString().slice(0,10);
 }
-function assessMethod(era,{method,unit,sender,recipient,region,tick}){
+function assessMethod(era,{method,unit,sender,recipient,region,tick,allowDeferred=false}){
  const m=era.methods.find(x=>x.id===method),at=scenarioDate(era.calendar,tick);
  if(!m||!m.units.includes(unit.unit)||m.form!==unit.form)throw Error("Invalid tender method binding");
  // No occurrence can claim a use of a technology not yet introduced.
  if(at<m.introduced)throw Error("Transaction method not yet introduced");
- if(m.workflow!=="immediate")throw Error("Deferred workflow requires a clearing contract");
+ if(m.workflow!=="immediate"&&!allowDeferred)throw Error("Deferred workflow requires a clearing contract");
  const deployed=m.deployment==="portable"||era.deployments.some(x=>x.method===m.id&&x.region===region&&active(x,at));
  const enrolled=(id,role)=>m[role+"Access"]==="open"||era.enrollments.some(x=>x.method===m.id&&x.actor===id&&x.role===role&&active(x,at));
  const senderEnrolled=enrolled(sender,"sender"),recipientEnrolled=enrolled(recipient,"recipient"),available=m.withdrawn===undefined||at<m.withdrawn,issues=[];

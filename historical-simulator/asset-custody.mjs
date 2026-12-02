@@ -105,6 +105,7 @@ class AssetCustody{
    changes.push({asset:from.asset,lots:this.#shift(from.lots,person(from.titleOwner),-leg.amount)},{asset:to.asset,lots:this.#shift(to.lots,person(to.titleOwner),leg.amount)});
   }return changes;
  }
+ documentHandoff(id,from,to,account){const state=this.#lots({kind:"credential",id},account);return {asset:state.asset,lots:this.#shift(this.#shift(state.lots,person(from),-1n),person(to),1n)}}
  applyTrade(changes,event){for(const c of changes)this.#changed.set(assetKey(c.asset),{lots:c.lots,event})}
  get touched(){return this.#changed.size}
 }

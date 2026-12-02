@@ -1,0 +1,61 @@
+// An accepted deferred tender is a paired receivable/payable, not money.
+// A finite single-use physical document evidences the mandate. No institution
+// acts autonomously; the creditor explicitly presents the signed document.
+const plain=(x,keys)=>{if(!x||typeof x!=="object"||Array.isArray(x)||Object.keys(x).some(k=>!keys.includes(k)))throw Error("Invalid deferred payment contract")};
+const cmp=(a,b)=>a<b?-1:a>b?1:0;
+const integer=x=>{if(typeof x==="bigint"&&x>=0n)return x;if(typeof x==="string"&&/^(0|[1-9]\d*)$/.test(x)||Number.isSafeInteger(x)&&x>=0)return BigInt(x);throw Error("Invalid deferred payment integer")};
+function normalizeDeferred(raw,{era,custody,terminals,credentials}){
+ plain(raw,["version","rules"]);
+ if(raw.version!==1||!era||!custody||!Array.isArray(raw.rules)||!raw.rules.length||raw.rules.length>256)throw Error("Deferred payment requires calendar and physical custody");
+ const seen=new Set(),methods=new Map(era.methods.map(m=>[m.id,m]));
+ const rules=raw.rules.map(x=>{
+  plain(x,["method","minimumDelay","presentationWindow"]);
+  if(seen.has(x.method)||methods.get(x.method)?.workflow!=="deferred"||methods.get(x.method)?.form!=="claim")throw Error("Invalid deferred payment method");
+  const minimumDelay=integer(x.minimumDelay),presentationWindow=integer(x.presentationWindow);
+  if(!minimumDelay||presentationWindow<minimumDelay||!terminals.some(t=>t.methods?.includes(x.method))||!credentials.some(c=>c.methods?.includes(x.method)))throw Error("Invalid clearing policy or document binding");
+  seen.add(x.method);return {method:x.method,minimumDelay,presentationWindow};
+ }).sort((a,b)=>cmp(a.method,b.method));
+ // A single-use document must not also act as a reusable immediate credential.
+ for(const c of credentials)if(c.methods?.some(m=>seen.has(m))&&(c.methods.length!==1||!seen.has(c.methods[0])))throw Error("Deferred document must bind one exclusive method");
+ return {version:1,rules};
+}
+class DeferredPayments{
+ #rules;#records=new Map();#documents=new Map();#terminals;#counts={issued:0,cleared:0,failedPresentations:0};
+ constructor(profile){this.#rules=new Map(profile.deferred.rules.map(x=>[x.method,x]));this.#terminals=new Map(profile.terminals.map(x=>[x.id,x]))}
+ rule(method){return this.#rules.get(method)}
+ documentEvent(id){return this.#documents.get(id)??null}
+ issue(leg,{id,at,account}){
+  const a=account(leg.from),b=account(leg.to),rule=this.rule(leg.method);
+  if(!rule||this.#documents.has(leg.credential))throw Error("Deferred document already issued or unsupported");
+  return {id,method:leg.method,document:leg.credential,debtor:BigInt(a.owner.id),creditor:BigInt(b.owner.id),from:a.id,to:b.id,unit:a.unit,amount:leg.amount,issuedAt:at,earliestAt:at+rule.minimumDelay,expiresAt:at+rule.presentationWindow,status:"outstanding",lastEvent:id,presentations:0};
+ }
+ applyIssue(record){this.#records.set(record.id,record);this.#documents.set(record.document,record.id);this.#counts.issued++}
+ state(id){if(!Number.isSafeInteger(id)||id<1||!this.#records.has(id))throw Error("Unknown payment obligation");return structuredClone(this.#records.get(id))}
+ // The original signature authorizes exactly this amount and payee; no new
+ // debtor attendance is invented. The creditor must physically present it.
+ plan(request,{region,at,account,readCondition,custody}){
+  plain(request,["id","actor","terminal"]);
+  const o=this.state(request.id),actor=integer(request.actor),terminal=this.#terminals.get(request.terminal);
+  if(o.status!=="outstanding"||actor!==o.creditor||!terminal?.methods?.includes(o.method)||!terminal.units.includes(o.unit))throw Error("Invalid obligation presentation authority");
+  if(at<o.earliestAt)throw Error("Presentation before clearing delay");
+  const issues=[],checks=[];
+  if(at>o.expiresAt)issues.push("presentation-expired");
+  if(terminal.region!==region)issues.push("clearing-site-not-present");
+  const document=custody({kind:"credential",id:o.document}),held=document.lots.some(l=>l.holder.kind==="person"&&l.holder.id===actor&&l.amount===1n);
+  if(!held)issues.push("document-not-held");
+  for(const requirement of terminal.requires){
+   const c=readCondition(requirement.region,requirement.id);
+   if(!c||typeof c.value!=="boolean")throw Error("Missing authoritative clearing condition");
+   checks.push({region:requirement.region,id:requirement.id,required:requirement.value,value:c.value,lastEvent:c.lastEvent});
+   if(c.value!==requirement.value)issues.push("clearing-infrastructure-unavailable");
+  }
+  const from=account(o.from),to=account(o.to);
+  if(from.balance<o.amount)issues.push("insufficient-funds");
+  const outcome=issues.length?"unpaid":"cleared",postings=outcome==="cleared"?[{account:o.from,delta:-o.amount,signer:o.debtor},{account:o.to,delta:o.amount,signer:o.creditor}]:[];
+  const causes=[...new Set([o.id,o.lastEvent,document.lastEvent,from.lastEvent,to.lastEvent,...checks.map(c=>c.lastEvent)].filter(Number.isSafeInteger))].sort((a,b)=>a-b);
+  return {request:{id:o.id,actor,terminal:terminal.id},outcome,issues,checks,documentEvent:document.lastEvent,postings,causes};
+ }
+ applyPresentation(plan,event){const o=this.#records.get(plan.request.id);o.lastEvent=event;o.presentations++;if(plan.outcome==="cleared"){o.status="cleared";this.#counts.cleared++}else this.#counts.failedPresentations++}
+ stats(){const units=new Map();for(const o of this.#records.values())if(o.status==="outstanding")units.set(o.unit,(units.get(o.unit)??0n)+o.amount);return {...this.#counts,outstanding:this.#counts.issued-this.#counts.cleared,units:[...units].sort(([a],[b])=>cmp(a,b)).map(([unit,amount])=>({unit,payable:amount,receivable:amount}))}}
+}
+export {normalizeDeferred,DeferredPayments};
