@@ -404,6 +404,15 @@
             "upper": 0,
             "scale": 1,
             "weight": 1
+          },
+          {
+            "id": "activity.strain",
+            "channel": "recovery",
+            "metric": "accumulated-strain",
+            "unit": "ratio",
+            "upper": 0,
+            "scale": 1,
+            "weight": 1
           }
         ],
         "activation": [
@@ -416,20 +425,24 @@
           "channelWeights": {
             "affiliation": 1,
             "effort": 0.015,
-            "safety": 0.3
+            "safety": 0.3,
+            "recovery": 0.25
           },
           "maxPressure": {
-            "safety.exposure": 0.75
+            "safety.exposure": 0.75,
+            "activity.strain": 0.9
           }
         }
       },
       "measurements": {
         "attendance-commitment": "temporal:affiliation-satisfaction",
         "journey-effort": "journeyBurden",
-        "exposure": "riskExposure"
+        "exposure": "riskExposure",
+        "accumulated-strain": "temporal:activity-strain"
       },
       "temporalProjection": {
-        "affiliation-satisfaction": 850000
+        "affiliation-satisfaction": 850000,
+        "activity-strain": 150000
       }
     }
   ],
@@ -446,6 +459,49 @@
             "mechanism": "local.recreation.encounter",
             "rolePrefix": "participant:visitor.",
             "delta": 850000
+          }
+        ]
+      },
+      {
+        "id": "activity-strain",
+        "initial": 0,
+        "driftPerTick": -15000,
+        "feedback": [
+          {
+            "kind": "activity",
+            "mechanism": "local.food-work.attendance",
+            "rolePrefix": "actor",
+            "delta": 250000
+          },
+          {
+            "kind": "activity",
+            "mechanism": "local.service-work.attendance",
+            "rolePrefix": "actor",
+            "delta": 250000
+          },
+          {
+            "kind": "activity",
+            "mechanism": "local.school.attendance",
+            "rolePrefix": "actor",
+            "delta": 250000
+          },
+          {
+            "kind": "activity",
+            "mechanism": "local.retail.attendance",
+            "rolePrefix": "actor",
+            "delta": 250000
+          },
+          {
+            "kind": "activity",
+            "mechanism": "local.recreation.attendance",
+            "rolePrefix": "actor",
+            "delta": 250000
+          },
+          {
+            "kind": "interaction",
+            "mechanism": "local.recreation.encounter",
+            "rolePrefix": "participant:visitor.",
+            "delta": 150000
           }
         ]
       }

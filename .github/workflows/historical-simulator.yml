@@ -68,6 +68,8 @@ jobs:
         run: node historical-simulator/commerce.bench.mjs
       - name: Competing opportunity multi-day policy comparison
         run: node historical-simulator/competition.bench.mjs
+      - name: Sparse temporal force dynamics and multi-day participation
+        run: node historical-simulator/temporal-measurements.bench.mjs
   inspector-browser:
     runs-on: ubuntu-24.04
     timeout-minutes: 10

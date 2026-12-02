@@ -5,7 +5,7 @@ import {parseGeography} from "./geography.mjs";
 import {refineLocalCity} from "./local-pilot.mjs";
 import {refineWeeklyCity} from "./weekly-pilot.mjs";
 import {refineCommerceCity} from "./commerce-pilot.mjs";
-import {refineCompetitionCity} from "./competition-pilot.mjs";
+import {refineCompetitionCity,readCoordinationTemplate} from "./competition-pilot.mjs";
 import {SimulatorInspector} from "./inspector.mjs";
 import {createInspectorServer} from "./inspector-server.mjs";
 const {chromium}=await import(pathToFileURL(process.env.INSPECTOR_PLAYWRIGHT).href);
@@ -106,4 +106,16 @@ try{
   assert.match(await page.locator("#detail pre").innerText(),/rankedScore/);
   assert.deepEqual(errors,[]);await page.close();console.log("H6H-D competing opportunity browser acceptance passed: configured policy, feed and committed evidence");
  }finally{await new Promise(resolve=>competitionServer.close(resolve))}
+ const temporalPolicy=readCoordinationTemplate(new URL("./templates/local-temporal-forces.json",import.meta.url)),temporal=new SimulatorInspector(refineCompetitionCity(data,"turlock",temporalPolicy),{horizon:24}),temporalServer=createInspectorServer(temporal);
+ await new Promise(resolve=>temporalServer.listen(0,"127.0.0.1",resolve));
+ try{
+  const page=await browser.newPage({viewport:{width:1440,height:1000}});page.on("pageerror",e=>errors.push(e.message));
+  const idle=()=>page.waitForFunction(()=>document.body.dataset.busy==="false");
+  await page.goto("http://127.0.0.1:"+temporalServer.address().port);await page.getByRole("heading",{name:"Temporal force measurements",exact:true}).waitFor();await idle();
+  await page.locator("#budget").fill("100000");await page.locator("#ticks").fill("19");await page.locator("#step").click();await page.waitForFunction(()=>document.querySelector("#status").textContent.includes("tick 19 /"));await idle();
+  assert.match(await page.locator("#localPanel").innerText(),/activity-strain/);assert.match(await page.locator("#localPanel").innerText(),/affiliation-satisfaction/);
+  await page.getByRole("button",{name:"Inspect competing intentions"}).click();await idle();
+  assert.match(await page.locator("#view").innerText(),/affiliation-satisfaction/);
+  assert.deepEqual(errors,[]);await page.close();console.log("H6H-E temporal force browser acceptance passed");
+ }finally{await new Promise(resolve=>temporalServer.close(resolve))}
 }finally{await browser.close();await new Promise(resolve=>server.close(resolve))}
