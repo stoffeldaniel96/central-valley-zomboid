@@ -18,14 +18,20 @@ function geographyV1(raw){
  const sources=arr(raw.sources,"sources").map(s=>{obj(s,["id","kind","reference","description"],"source");if(!["observed","derived","assumption","synthetic"].includes(s.kind))fail("source kind");return {id:id(s.id,"source id"),kind:s.kind,reference:str(s.reference,"source reference"),description:str(s.description,"source description")}}).sort(byId);
  const sourceMap=unique(sources,"source"),source=v=>{if(!sourceMap.has(v))fail("unknown source "+v);return v};
  const regions=arr(raw.regions,"regions").map(r=>{
-  obj(r,["id","parent","kind","name","population","populationSource","model"],"region");
+  obj(r,["id","parent","kind","name","population","populationSource","model","demographics"],"region");
   const out={id:id(r.id,"region id"),parent:r.parent===null?null:id(r.parent,"parent"),kind:id(r.kind,"region kind"),name:str(r.name,"region name"),population:amount(r.population,"population"),populationSource:source(r.populationSource)};
   if(out.id!=="world"&&(/^(travel|cargo|record)\./.test(out.id)||out.id==="transit"))fail("reserved region id");
+  if(r.demographics!==undefined){
+   const a=obj(r.demographics,["source","adults","occupiedHousing","housingUnits","groupQuarters"],"demographics");
+   out.demographics={source:source(a.source)};
+   for(const k of ["adults","occupiedHousing","housingUnits","groupQuarters"])out.demographics[k]=amount(a[k],k);
+   if(out.demographics.adults>out.population||out.demographics.groupQuarters>out.population||out.demographics.occupiedHousing>out.demographics.housingUnits)fail("inconsistent demographics "+out.id);
+  }
   if(r.model!==undefined){
    const m=obj(r.model,["source","resistant","foodWorkers","serviceWorkers","livingCapacity","initialFood","foodTarget","foodPerWorker","staffThreshold","serviceStock","serviceTarget","serviceRenewal","alertThreshold"],"leaf model");
    out.model={source:source(m.source)};
    for(const k of ["resistant","foodWorkers","serviceWorkers","livingCapacity","initialFood","foodTarget","foodPerWorker","staffThreshold","serviceStock","serviceTarget","serviceRenewal","alertThreshold"])out.model[k]=amount(m[k],k,k==="alertThreshold"?1n:0n);
-   if(out.model.resistant>out.population||out.model.foodWorkers+out.model.serviceWorkers>out.population||out.model.livingCapacity<out.population||out.model.initialFood>out.model.foodTarget||out.model.serviceStock>out.model.serviceTarget||out.model.staffThreshold>out.model.serviceWorkers)fail("inconsistent model "+out.id);
+   if(out.model.resistant>out.population||out.model.foodWorkers+out.model.serviceWorkers>(out.demographics?.adults??out.population)||out.model.livingCapacity<out.population||out.model.initialFood>out.model.foodTarget||out.model.serviceStock>out.model.serviceTarget||out.model.staffThreshold>out.model.serviceWorkers)fail("inconsistent model "+out.id);
   }return out;
  }).sort(byId);
  const map=unique(regions,"region"),root=map.get("world"),children=new Map(regions.map(r=>[r.id,[]]));
@@ -33,7 +39,7 @@ function geographyV1(raw){
  for(const r of regions)if(r.id!=="world"){if(!map.has(r.parent)||r.parent===r.id)fail("invalid parent "+r.id);children.get(r.parent).push(r)}
  const visited=new Set(),leaves=[];
  function visit(r){if(visited.has(r.id))fail("cycle "+r.id);visited.add(r.id);const cs=children.get(r.id);
-  if(cs.length){if(r.model||cs.reduce((n,c)=>n+c.population,0n)!==r.population)fail("administrative population mismatch "+r.id);for(const c of cs)visit(c)}
+  if(cs.length){if(r.model||cs.reduce((n,c)=>n+c.population,0n)!==r.population)fail("administrative population mismatch "+r.id);for(const c of cs)visit(c);if(r.demographics&&cs.every(c=>c.demographics))for(const k of ["adults","occupiedHousing","housingUnits","groupQuarters"])if(cs.reduce((n,c)=>n+c.demographics[k],0n)!==r.demographics[k])fail("demographic aggregate mismatch "+r.id)}
   else{if(!r.model||r.id==="world")fail("leaf model required "+r.id);leaves.push(r)}
  }
  visit(root);if(visited.size!==regions.length)fail("disconnected/cyclic regions");
@@ -53,6 +59,8 @@ function geographyV1(raw){
  return {format:raw.format,version:1,id:dataset,referenceDate,sources,regions,connections,policy};
 }
 function geographyAudit(raw){const d=geographyV1(raw),parents=new Set(d.regions.map(r=>r.parent)),leaves=d.regions.filter(r=>!parents.has(r.id)),sources=new Map(d.sources.map(s=>[s.id,s]));
- return {dataset:d.id,referenceDate:d.referenceDate,population:d.regions.find(r=>r.id==="world").population,regions:d.regions.length,leaves:leaves.length,connections:d.connections.length,populationBySource:Object.fromEntries(d.sources.map(s=>[s.id,leaves.filter(r=>r.populationSource===s.id).reduce((n,r)=>n+r.population,0n)])),assumedConnections:d.connections.filter(r=>["assumption","synthetic"].includes(sources.get(r.source).kind)).length,assumedModels:leaves.filter(r=>["assumption","synthetic"].includes(sources.get(r.model.source).kind)).length,policySource:d.policy.source};
+ return {dataset:d.id,referenceDate:d.referenceDate,population:d.regions.find(r=>r.id==="world").population,regions:d.regions.length,leaves:leaves.length,connections:d.connections.length,populationBySource:Object.fromEntries(d.sources.map(s=>[s.id,leaves.filter(r=>r.populationSource===s.id).reduce((n,r)=>n+r.population,0n)])),assumedConnections:d.connections.filter(r=>["assumption","synthetic"].includes(sources.get(r.source).kind)).length,assumedModels:leaves.filter(r=>["assumption","synthetic"].includes(sources.get(r.model.source).kind)).length,demographicPopulation:leaves.filter(r=>r.demographics).reduce((n,r)=>n+r.population,0n),policySource:d.policy.source};
 }
-export {geographyV1,geographyAudit};
+function stringifyGeography(raw){return JSON.stringify(geographyV1(raw),(_,v)=>typeof v==="bigint"?String(v):v,2)}
+function parseGeography(text){return geographyV1(JSON.parse(text))}
+export {geographyV1,geographyAudit,stringifyGeography,parseGeography};

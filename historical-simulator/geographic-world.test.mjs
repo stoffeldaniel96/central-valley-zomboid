@@ -1,6 +1,7 @@
 import test from "node:test";
+import {readFileSync} from "node:fs";
 import assert from "node:assert/strict";
-import { geographyV1, geographyAudit } from "./geography.mjs";
+import { geographyV1, geographyAudit, stringifyGeography, parseGeography } from "./geography.mjs";
 import { syntheticGeography,californiaPopulation2020 } from "./geographic-inputs.mjs";
 import { makeGeographicRegistry,startGeographic,forkGeographicKnox,geographicSnapshot } from "./geographic-world.mjs";
 import { HistoricalRun } from "./scenario.mjs";
@@ -58,4 +59,15 @@ test("directed route closure delays existing travelers and cargo without duplica
  {rule:"geo.road",key:"open",at:7n,priority:-2000,payload:{route:"ring.0",open:true}}]});
  child.advance();assert.ok(child.world.summary("travel.people.ring.0").total>0n);assert.ok(!child.world.events().some(e=>e.reason==="Resolved geographic arrival"&&e.evidence.route==="ring.0"));
  finish(child);assert.ok(child.world.events().some(e=>e.reason==="Resolved geographic arrival"&&e.evidence.route==="ring.0"&&e.at===7n));assert.equal(child.world.total,400n);
+});
+
+test("authored statewide JSON reconciles all counties and persistent Turlock age cohorts",()=>{
+ const d=parseGeography(readFileSync(new URL("./california-2020.geography.json",import.meta.url),"utf8")),audit=geographyAudit(d);
+ assert.deepEqual(parseGeography(stringifyGeography(d)),d);
+ assert.equal(d.regions.filter(r=>r.kind==="county").length,58);assert.equal(audit.leaves,60);assert.equal(audit.population,39538223n);assert.equal(audit.demographicPopulation,72740n);
+ const r=startGeographic(d),w=r.world,size=rs=>rs.reduce((n,x)=>n+x.end-x.start,0n);
+ assert.equal(w.total,39538223n);assert.equal(w.summary("us-ca-06099").total,552878n);assert.equal(w.summary("turlock").total,72740n);
+ assert.equal(size(w.groupRanges("geography.adults",{region:"turlock"})),54702n);assert.equal(size(w.groupRanges("geography.minors",{region:"turlock"})),18038n);
+ const minors=w.groupRanges("geography.minors",{region:"turlock"});for(const role of ["geography.food-workers","geography.service-workers"])for(const a of w.groupRanges(role,{region:"turlock"}))assert.ok(minors.every(b=>a.end<=b.start||a.start>=b.end));
+ const invalid=structuredClone(d);invalid.regions.find(r=>r.id==="turlock").demographics.adults=1n;assert.throws(()=>geographyV1(invalid),/inconsistent model/);
 });

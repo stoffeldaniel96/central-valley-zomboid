@@ -36,7 +36,7 @@ function template(p){
  ...HEALTHY.map(from=>({from,to:"dead",via:"exhaustion"})),
  ...HEALTHY.map(from=>({from,to:"incubating",via:"external"})),
  ...HEALTHY.map(from=>({from,to:"incubating",via:"interaction"})),
- {from:"incubating",to:"ill",via:"exhaustion"},{from:"ill",to:"infected-corpse",via:"exhaustion"},{from:"infected-corpse",to:"reanimated",via:"exhaustion"}
+ {from:"incubating",to:"ill",via:"exhaustion"},{from:"ill",to:"infected-corpse",via:"exhaustion"},{from:"infected-corpse",to:"reanimated",via:"exhaustion"},{from:"reanimated",to:"destroyed",via:"external"},{from:"infected-corpse",to:"destroyed",via:"external"}
  ],requirements:[{id:"nutrition",forceId:"viability.energy",metric:"energyBalance",states:HEALTHY,capacity:p.nutritionReserve,drain:1,onExhaustion:"dead",resource:{id:"food",unit:"q",perReserve:1}},timer("incubation","incubating","ill",p.incubation),timer("illness","ill","infected-corpse",p.illness),timer("reanimation","infected-corpse","reanimated",p.reanimation)]}};
 }
 function initialize(d){
@@ -53,14 +53,18 @@ function initialize(d){
  }
  partition(regions.get("world"));
  w.defineCondition({region:"world",id:"outbreak",value:false});
- const memberships={food:[],service:[]};
+ const memberships={food:[],service:[],adults:[],minors:[]};
  for(const r of leaves){
-  const m=r.model,rs=[...w.ranges(r.id)],food=stratifiedRanges(rs,m.foodWorkers,{seed:r.id+":food"}),rest=selectExact(rs,food).rest,service=stratifiedRanges(rest,m.serviceWorkers,{seed:r.id+":service"});
+  const m=r.model,all=[...w.ranges(r.id)];
+  let rs=all;
+  if(r.demographics){const adults=stratifiedRanges(all,r.demographics.adults,{seed:r.id+":age"}),split=selectExact(all,adults);rs=split.selected;memberships.adults.push(...adults);memberships.minors.push(...split.rest)}
+  const food=stratifiedRanges(rs,m.foodWorkers,{seed:r.id+":food"}),rest=selectExact(rs,food).rest,service=stratifiedRanges(rest,m.serviceWorkers,{seed:r.id+":service"});
   memberships.food.push(...food);memberships.service.push(...service);
   for(const [id,amount] of [["food",m.initialFood],["service-material",m.serviceStock],["spent-service",0]])w.defineResource({region:r.id,id,unit:"q",amount});
   for(const [id,value] of [["staffed",true],["alert",false],["operational",true]])w.defineCondition({region:r.id,id,value});
  }
  w.defineGroup({id:FOOD,kind:"occupation",members:memberships.food});w.defineGroup({id:SERVICE,kind:"occupation",members:memberships.service});
+ if(leaves.some(r=>r.demographics)){w.defineGroup({id:"geography.adults",kind:"demographic",members:memberships.adults});w.defineGroup({id:"geography.minors",kind:"demographic",members:memberships.minors})}
  for(const r of d.connections)w.defineCondition({region:r.from,id:road(r),value:r.open});
  for(const r of cargos)w.defineResource({region:cargo(r),id:"food",unit:"q",amount:0});
  for(const r of travel)w.defineResource({region:r.lane,id:"food",unit:"q",amount:0});
