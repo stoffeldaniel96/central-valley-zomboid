@@ -810,6 +810,33 @@ All conserve 260 citizens. Counts of training participants are cumulative occurr
 
 Prioritize patient/recovered/deceased occupant disposition, bounded institutional care and disposal services with exact identities and shared labor/material constraints. Avoid making recovery or deaths contingent on host population limits. Then introduce sustainable survivor livelihoods and generalized geographic/demographic ingestion, and benchmark many-area scheduling and locality of membership/labor queries rather than expanding closed-district examples indefinitely. H5G.1–3 are verified; remaining H5 acceptance is not complete. No native Zomboid or terrain work is modified.
 
+## H5G.4 — Patient services and persistent disposition
+
+Select `startDistrict({patients:true,configuration:{patients:{...}}})` for the ninth versioned provider, `reference-district-patients`. The provider extends H5G.3 with real mortuary leaves in each public area's hierarchy, bounded patient services, isolation food supplies and discoverable patient/disposition records.
+
+The generic `commitResourceFlow` API accepts an optional exact subject effect when a production transaction has workers and finite inputs. It validates subject ownership, template/state, distinctness from workers, leaf destinations, allowed interaction lifecycle edges, resource stocks and conditions before committing. A successful occurrence can change a subject's state, transfer their exact identities or do both while committing the stock changes. Source/destination changes invalidate relevant regional planners; lifecycle reserves and the ownership index remain authoritative. Historical projection exposes subject roles, state effects and transfer effects. Existing resource-flow requests retain their old event shape.
+
+Services are bounded by per-tick limits, currently available assigned service workers and finite local material stocks, with one worker per serviced subject. Workers reserve their tick in the shared labor calendar. Recovery is explicitly fictional and **disabled by default** (recoveryCap=0, recoveryMaterial=0); enabling it allows a configured ill-to-resistant transition only in secured isolation without modeled active infected remains. Containment is an abstract configurable fictional terminal-state service (default cap 1, material 12), distinct from recovery or ordinary-death conversion. No physical tactics are modeled. Discharge admits healthy subjects to the public district or a secured shelter with room, sufficient observed food and no modeled illness/reanimated/infected-corpse threats at the destination. Isolation food has a finite local supply route. Mortuary disposition transfers only dead/destroyed identities into an authored mortuary leaf with finite occupancy; active infected states are not eligible. Material conversion is accounted for in spent stocks. Same-tick services affecting overlapping subject intervals explicitly reference the earlier service occurrence.
+
+### Verified H5G.4 results
+
+Native CI [46825952871](https://github.com/stoffeldaniel96/central-valley-zomboid/actions/runs/46825952871), code commit 3cd4c51ccec3927f0cd78d538b991fe6d393834b: original H3K 18/18 suites, consolidated 34/34 native suites, eight new patient service tests, all six existing benchmark workloads and all scenario comparisons passed. The initial test incorrectly expected the infected-corpse state at tick 15 even though mandatory reanimation occurs at that tick; the test was corrected to check corpse state at tick 14 and reanimation at tick 15. Tests also verify atomic rejection, recovery/discharge causality, containment/mortuary causality, ordinary dead identities staying dead in the ordinary world, finite mortuary capacity, zero material behavior, isolation nutrition, deterministic checkpoint restoration and no duplicate same-tick economic/service workers.
+
+| Configuration | Tick | Ordinary living | Knox living | Reanimated | Destroyed | Ordinary dead | Recovery | Discharge | Containment | Mortuary occupants | Events | Residue |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Default | 36 | 260 | 56 | 164 | 15 | 0 | 0 | 0 | 7 | 5 | 1112 | 1243 |
+| Default sustained | 120 | 260 | 36 | 209 | 15 | 0 | 0 | 0 | 7 | 5 | 1259 | 1438 |
+| No containment | 120 | 260 | 36 | 211 | 13 | 0 | 0 | 0 | 0 | 5 | 1291 | 1467 |
+| Optional recovery | 120 | 260 | 114 | 112 | 30 | 4 | 22 | 18 | 11 | 14 | 1508 | 1797 |
+
+All runs conserve 260 identities; the tick-36 default also contains 25 infected corpses. Service counts are cumulative subject occurrences, not necessarily unique identities. Recovery sensitivity is a fictional alternative policy, not Knox canon, a real treatment claim or a calibrated survival forecast. Ordinary control remains 260 living in every comparison.
+
+Limitations: service workers remain assigned to the public service region rather than physically entering an isolation room; service transactions are instantaneous within one tick and represent abstract local access, not physical movement/exposure, shifts, qualifications, clinical care or burial logistics. Mortuary occupancy is persistent but not physical grave generation. Service materials are finite initial stocks, without manufacturing/resupply. Discharge uses observed food availability rather than reserving a meal per admission, and shelter capacity is enforced but public discharge is not a public living-capacity reservation. Isolation food replenishes even when empty. Same-tick explicit patient-service causal links are present; cross-tick subject history remains discoverable by exact identity, rather than a dedicated indexed latest-subject-cause query. The optional ordinary-death policy still operates on its earlier transition-event contract; the new provider does not generate ordinary deaths via the resource-flow subject mechanism. Labor reservations do not yet govern every defensive encounter or movement. Prior provider contracts remain compatible; no host quota forces an outcome.
+
+### H5G.5 continuation
+
+Shift toward sustainable survivor communities: actual resource and labor continuity over longer horizons, explicit protected community access and rehabilitation of failed institutions, rather than assuming safety or guaranteed survivor quotas. Prefer one generalizable mechanism plus tests and a larger multi-area workload over another sprawling closed-district fixture. Then move toward geographic/demographic ingestion, scalable local membership/labor queries and measured many-area scheduling. H5G.1–4 are verified; H5 remains incomplete. No terrain/native adapter changes.
+
 ## Next delivery gates
 
 | Gate | Acceptance |
@@ -828,7 +855,7 @@ Prioritize patient/recovered/deceased occupant disposition, bounded institutiona
 | H3J | Implemented: staged historical orchestration and checkpoint-based branching |
 | H3K | Implemented foundation: independent service, settled boundaries, exclusive realization leases, idempotent host commands and local JSON-lines adapter |
 | H4 | Implemented baseline: typed causal occurrences, resource effects, explicit constrained batch elaboration, historical hooks, independent residue discovery and authoritative residue lifecycle; native archive benchmarks |
-| H5 | In progress (H5A–G.3 verified): ordinary/Knox fork, identity-preserving lifecycle, mobility, protective responses, regional continuity, delayed cargo, finite institutional maintenance/repair, persistent occupations, local livelihoods and regional capacity audits; selection fairness, role evolution, sustainable survivor behavior and calibration remain |
+| H5 | In progress (H5A–G.4 verified): ordinary/Knox fork, identity-preserving lifecycle, mobility, protective responses, regional continuity, delayed cargo, finite institutional maintenance/repair, persistent occupations, local livelihoods and regional capacity audits; sustainable survivor behavior, large-area scheduling and calibration remain |
 | H6 | Standalone inspector: regional populations, time controls, citizen/event traces and horde flows |
 | H7 | Durable versioned checkpoints, deterministic continuation, event log compaction and integrity tests |
 | H8 | Live scheduling with mandatory deadlines, preemptible optional work and host-safe resource budgets |
