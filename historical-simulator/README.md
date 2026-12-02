@@ -599,6 +599,22 @@ node --expose-gc historical-simulator/history.bench.mjs --regions=1000 --pairs=4
 ```
 All three are included in the branch-specific native workflow. The new hook-index test checks locality, global/site ordering, historical identity and replay. H4D passed the original H3K baseline and all current native suites in run 46813904869.
 
+Native archive benchmark measurements from Node 22 CI run 46814289846 (Linux x64, one run per configuration):
+
+| Workload | Occurrences | Residue records | Hook candidates | Archive sync | Macro checkpoint | World restore + archive replay |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 10,000 regions, 4 pairs, 12 ticks | 216 | 412 | 694 | 14.8 ms | 9.49 MiB | 585 ms |
+| 1,000 regions, 128 pairs, 12 ticks | 7,294 | 14,196 | 23,416 | 252 ms | 10.54 MiB | 610 ms |
+| 1,000 regions, 4 pairs, 120 ticks | 4,971 | 9,814 | 15,391 | 166 ms | 7.92 MiB | 431 ms |
+
+The sparse case considered 694 candidates rather than 216 × 20,001 = 4,320,216 exhaustive hook/event combinations. The benchmark also committed 41/41/100 record relocations respectively and verified provenance and current-site replay. Indexed-process RSS was approximately 131/143/131 MiB; peak RSS including checkpoint serialization and simultaneous original/restored worlds was 303/263/266 MiB. Checkpoint sizes include world state, event ledger and authored history contract, not a full scheduler/host checkpoint. Results are synthetic and hardware-specific, not calibrated production capacity.
+
+Native verification at code commit 9996623963c1da2ffc9fa9699784d2af8ef75709 passed 24/24 suites and all six heterogeneous/archive benchmark workloads. The initial H4E CI exposed a missing method-closing brace; the correction passed the full suite.
+
+### H4 handoff to H5
+
+The H4 baseline now covers typed occurrences, deterministic opt-in constrained elaboration, causal tracing, resource effects, independently discoverable historical residue, authoritative individual residue lifecycle, and locality-indexed archive generation/replay. H5 should begin with a generic domain calibration and explicit ordinary-world versus Knox scenario comparison, rather than add arbitrary apocalypse-specific scenes. Keep scenario/provider rules separate from core identity and history semantics. Remaining H4 extensions include general constraint-solving, bulk recording-site destruction, environmental deterioration, physical carrier/inventory coupling, more scalable present-site paging and durable archive indexing for very long histories. None should be simulated as ungrounded random meta-events.
+
 ## Next delivery gates
 
 | Gate | Acceptance |
@@ -616,7 +632,7 @@ All three are included in the branch-specific native workflow. The new hook-inde
 | H3I | Implemented: versioned macro/scheduler checkpoints and native file adapter |
 | H3J | Implemented: staged historical orchestration and checkpoint-based branching |
 | H3K | Implemented foundation: independent service, settled boundaries, exclusive realization leases, idempotent host commands and local JSON-lines adapter |
-| H4 | Typed event rules and effects, force/opportunity resolution with causal evidence, resource accounting, hooks, constrained historical elaboration, independently discoverable residue |
+| H4 | Implemented baseline: typed causal occurrences, resource effects, explicit constrained batch elaboration, historical hooks, independent residue discovery and authoritative residue lifecycle; native archive benchmarks |
 | H5 | Configurable Knox scenario and non-apocalyptic control; infection, mortality, reanimation, evacuation and convergence constraints |
 | H6 | Standalone inspector: regional populations, time controls, citizen/event traces and horde flows |
 | H7 | Durable versioned checkpoints, deterministic continuation, event log compaction and integrity tests |
