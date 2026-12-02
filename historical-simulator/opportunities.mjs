@@ -21,6 +21,24 @@ function oppPolicy(policy={}){
   return {weights:weights===null?null:{...weights},limits:{...limits}};
 }
 
+// Shared by immediate opportunities and projected multi-stage intentions.
+// A projection can justify an intention; it cannot authorize world effects.
+function scoreForceComparison(comparison,p){
+ const reasons=[];
+  if(!comparison.complete)reasons.push("unknown force comparison");
+  for(const [id,limit] of Object.entries(p.limits)){
+    const f=comparison.forces.find(f=>f.forceId===id);
+    if(!f||f.after.status!=="known"||f.after.pressure>limit)reasons.push("pressure constraint: "+id);
+  }
+  let score=0;
+  for(const [channel,delta] of Object.entries(comparison.channelScores)){
+    if(p.weights===null){if(delta< -1e-12)reasons.push("unapproved tradeoff: "+channel);score+=delta}
+    else if(Math.abs(delta)>1e-12){if(!Object.hasOwn(p.weights,channel))reasons.push("missing channel weight: "+channel);else score+=delta*p.weights[channel]}
+  }
+  if(!Number.isFinite(score)||score<=1e-12)reasons.push("no demonstrated improvement");
+
+ return {score,reasons};
+}
 class OpportunityRegistry {
   #defs=new Map();
   register(def){
@@ -95,17 +113,8 @@ class OpportunityResolver {
           if(value!==true)block((value===false?"failed fact: ":"unknown fact: ")+fact);
         }
         const comparison=this.#forces.compare(subject,{...(context.current??{}),...batch.current},{...(context.after??{}),...batch.after});
-        if(!comparison.complete)block("unknown force comparison");
-        for(const [id,limit] of Object.entries(p.limits)){
-          const f=comparison.forces.find(f=>f.forceId===id);
-          if(!f||f.after.status!=="known"||f.after.pressure>limit)block("pressure constraint: "+id);
-        }
-        let score=0;
-        for(const [channel,delta] of Object.entries(comparison.channelScores)){
-          if(p.weights===null){if(delta< -1e-12)block("unapproved tradeoff: "+channel);score+=delta}
-          else if(Math.abs(delta)>1e-12){if(!Object.hasOwn(p.weights,channel))block("missing channel weight: "+channel);else score+=delta*p.weights[channel]}
-        }
-        if(!Number.isFinite(score)||score<=1e-12)block("no demonstrated improvement");
+        const {score,reasons}=scoreForceComparison(comparison,p);
+        for(const reason of reasons)block(reason);
         candidate.reserveSignature=oppCopy(batch.reserves);candidate.score=score;candidate.evidence={facts,comparison,policy:oppCopy(p),reference:typeof context.evidence==="string"?context.evidence:null};
         candidate.causes=oppCopy(context.causes??[]);
       }
@@ -130,4 +139,4 @@ function registerReferenceOpportunities(registry=new OpportunityRegistry()){
   return registry;
 }
 
-export { OpportunityRegistry, OpportunityResolver, registerReferenceOpportunities };
+export { OpportunityRegistry, OpportunityResolver, registerReferenceOpportunities, oppPolicy as normalizeForceTradeoff, scoreForceComparison };
