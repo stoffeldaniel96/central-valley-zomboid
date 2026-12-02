@@ -100,11 +100,10 @@ class ActivationScheduler {
 function createMaintenanceRule({id="maintenance",region,resolver,registry,context,priority=0,minimumPressure=0}){
   if(typeof context!=="function"||typeof minimumPressure!=="number"||!Number.isFinite(minimumPressure)||minimumPressure<0||minimumPressure>1)throw new Error("Invalid maintenance context");
   const specs=registry.definitions().filter(d=>d.effect.kind==="activity"&&d.effect.restore);
-  return {
-    id,
-    plan({world,time}){
-      const templates=new Map(world.templates().map(t=>[t.id,t])),tasks=new Map();
-      for(const r of world.ranges(region)){
+  let cursor=null,leaves=new Set();const cached=new Map();
+  function planLeaf(world,time,leaf,templates){
+      const tasks=new Map();
+      for(const r of world.ranges(leaf)){
         const t=templates.get(r.template);
         for(const d of specs){
           const req=t.lifecycle?.requirements.find(q=>q.id===d.effect.restore.requirement&&q.states.includes(r.state));
@@ -128,6 +127,31 @@ function createMaintenanceRule({id="maintenance",region,resolver,registry,contex
         }
       }
       return [...tasks.values()];
+  }
+  return {
+    id,
+    plan({world,time}){
+      const changes=world.changesSince(cursor??0),initial=cursor===null,dirty=new Set();
+      if(initial||changes.topology){
+        const nextLeaves=new Set(world.leafIds(region));
+        for(const leaf of cached.keys())if(!nextLeaves.has(leaf))cached.delete(leaf);
+        for(const leaf of nextLeaves)if(!leaves.has(leaf))dirty.add(leaf);
+        leaves=nextLeaves;
+      }
+      if(changes.global)for(const leaf of leaves)dirty.add(leaf);
+      else for(const leaf of changes.regions)if(leaves.has(leaf))dirty.add(leaf);
+      // Cached future deadlines are absolute; constant reserve drain does not
+      // change them. A due-but-blocked task needs a fresh signature after time moves.
+      for(const [leaf,tasks] of cached)if(tasks.some(t=>t.at<time))dirty.add(leaf);
+      if(dirty.size){
+        const templates=new Map(world.templates().map(t=>[t.id,t]));
+        for(const leaf of dirty){
+          const tasks=planLeaf(world,time,leaf,templates);
+          if(tasks.length)cached.set(leaf,tasks);else cached.delete(leaf);
+        }
+      }
+      cursor=changes.cursor;
+      return [...cached.values()].flat();
     },
     execute({world,time,activation}){
       const p=activation.payload,s=world.summary(p.region),max=s.byTemplate[p.template]?.counts[p.state]??0n;
