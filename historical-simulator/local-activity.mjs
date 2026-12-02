@@ -1,3 +1,4 @@
+import {SocialLedger} from "./social-ledger.mjs";
 import {compileRepresentativePolicies,resolveRepresentativeOpportunities} from "./representative-opportunities.mjs";
 import {initializeAuthority} from "./organizational-authority.mjs";
 import {initializeOrganizations,facilityAccessible,changeOrganizationCondition,operator} from "./organizations.mjs";
@@ -115,12 +116,14 @@ function installLocalActivity(scheduler,configs,{resume=false,regions}){
  const coordinationModels=new Map(configs.filter(c=>c.coordination).map(c=>[c.city,compileCoordination(c.coordination)]));
  const temporal=new Map(configs.filter(c=>c.coordination?.temporal).map(c=>[c.city,new TemporalMeasurements(c.coordination.temporal,{identityLimit:w.summary("world").total})]));
  const obligations=new Map(configs.filter(c=>c.coordination?.obligations).map(c=>[c.city,new ObligationCycles()]));
- const temporalHooks=temporal.size||obligations.size?{saveState:()=>({version:1,cities:[...temporal].map(([city,ledger])=>({city,state:ledger.checkpoint()})),...(obligations.size?{obligations:[...obligations].map(([city,cycles])=>({city,cycles:cycles.checkpoint()}))}:{})}),loadState:s=>{
+ const social=new Map(configs.filter(c=>c.coordination?.social).map(c=>[c.city,new SocialLedger(c.coordination.social)]));
+ const temporalHooks=temporal.size||obligations.size||social.size?{saveState:()=>({version:1,cities:[...temporal].map(([city,ledger])=>({city,state:ledger.checkpoint()})),...(obligations.size?{obligations:[...obligations].map(([city,cycles])=>({city,cycles:cycles.checkpoint()}))}:{}),...(social.size?{social:[...social].map(([city,ledger])=>({city,state:ledger.checkpoint()}))}:{})}),loadState:s=>{
   if(s?.version!==1||!Array.isArray(s.cities)||s.cities.length!==temporal.size||new Set(s.cities.map(x=>x.city)).size!==temporal.size)throw Error("Invalid local temporal checkpoint");
   for(const {city,state} of s.cities){const ledger=temporal.get(city);if(!ledger)throw Error("Unknown temporal city");ledger.restore(state,{time:w.time,eventCount:w.eventCount})}
   if(obligations.size){if(!Array.isArray(s.obligations)||s.obligations.length!==obligations.size||new Set(s.obligations.map(x=>x.city)).size!==obligations.size)throw Error("Invalid local obligation state");
    for(const row of s.obligations){const cycles=obligations.get(row.city),c=byCity.get(row.city);if(!cycles)throw Error("Unknown obligation city");cycles.restore(row.cycles,{time:w.time,eventCount:w.eventCount,policies:c.coordination.obligations.policies,places:c.places,identityLimit:w.summary("world").total})}
   }
+  if(social.size){if(!Array.isArray(s.social)||s.social.length!==social.size||new Set(s.social.map(x=>x.city)).size!==social.size)throw Error("Invalid local social state");for(const row of s.social){const ledger=social.get(row.city);if(!ledger)throw Error("Unknown social city");ledger.restore(row.state,{world:w})}}
  }}:{};
  const LIVING=[...WALKING,"ill"];
  const feedback=(c,ids)=>{const ledger=temporal.get(c.city);if(ledger)for(const id of ids)ledger.consume(projectOccurrence(w.events(id-1,1)[0]))};
@@ -211,7 +214,7 @@ function installLocalActivity(scheduler,configs,{resume=false,regions}){
   for(const producer of producers)for(const dest of allPlaces(c))if(!producers.includes(dest)&&!(managesFood(c)&&(c.homes.includes(dest)||c.places.some(p=>isDestination(c,p)&&p.id===dest)))){const target=regions.get(dest).model.foodTarget,need=target>food(dest)?target-food(dest):0n,reserve=w.summary(producer).total*4n,available=food(producer)>reserve?food(producer)-reserve:0n,n=min(need,available);
    if(n)w.commitResourceFlow({expectedRevision:w.revision,flowId:"local.food."+dest,kind:"transport",inputs:[line(producer,n)],outputs:[line(dest,n)],reason:"Distribute local food stock",evidence:{source:c.source,city:c.city}});
   }
-  if(representativeModels.has(c.city))resolveRepresentativeOpportunities(w,c,representativeModels.get(c.city),{assignmentGroup,regions,ledger:temporal.get(c.city)});
+  if(representativeModels.has(c.city)){const results=resolveRepresentativeOpportunities(w,c,representativeModels.get(c.city),{assignmentGroup,regions,ledger:temporal.get(c.city)});if(social.has(c.city))for(const result of results)social.get(c.city).observeOwnAction(w,result)}
   if(c.commerce)commerce.replenish(c,time);
   const cycles=obligations.get(c.city);
   if(cycles)for(const policy of c.coordination.obligations.policies)for(const p of c.places.filter(p=>p.purpose===policy.purpose&&p.start===t&&p.days.includes(weekday))){
@@ -238,6 +241,7 @@ function installLocalActivity(scheduler,configs,{resume=false,regions}){
     }
     manifest("outbound",ids);
    }
+   if(social.has(c.city)&&open(p)&&staffDay&&t>p.start&&t<p.end){const eligible=members(assignmentGroup(c,p,"staff"),p.id,WALKING);for(const policy of c.coordination.social.policies.filter(x=>x.purpose===p.purpose))social.get(c.city).resolve(w,c,p,policy,eligible)}
    if(t===p.end){
     if(w.summary(p.lane).total)throw Error("Local return lane busy");
     const ids=[];for(const home of c.homes)ids.push(...move(p.id,p.lane,members(homeGroup(c,home),p.id,WALKING),"Depart for assigned residence",{source:c.source,city:c.city,purpose:p.purpose,direction:"homeward",home,origin:p.id,departedAt:time,earliestArrival:time+1n}));

@@ -23,6 +23,6 @@ test("available individuals evaluate a role-bound opportunity and approve withou
 });
 test("external interruption prevents a new approval; no holder or force policy means no autonomous decision",()=>{
  const blocked=new SimulatorInspector(refineCompetitionCity(raw,city,policy),{horizon:24});blocked.organizationSignal({city,kind:"supply",id:"food-to-retail",active:false});advance(blocked,11);assert.equal(supply(blocked).accepted,false);assert.equal(supply(blocked).active,false);
- const absent=new SimulatorInspector(refineCompetitionCity(raw,city,policy),{horizon:24});for(const facility of policy.authority.roles.find(r=>r.role==="purchasing-representative").facilities)absent.organizationSignal({city,kind:"facility",id:facility,active:false});advance(absent,11);assert.equal(supply(absent).accepted,false);
+ const absent=new SimulatorInspector(refineCompetitionCity(raw,city,policy),{horizon:24});for(const facility of policy.authority.roles.find(r=>r.id==="purchasing-representative").facilities)absent.organizationSignal({city,kind:"facility",id:facility,active:false});advance(absent,11);assert.equal(supply(absent).accepted,false);
  const high=structuredClone(policy);high.representatives.policies[0].motivation.activation[0].above=1;const refused=new SimulatorInspector(refineCompetitionCity(raw,city,high),{horizon:24});advance(refused,11);assert.equal(supply(refused).accepted,false);
 });
