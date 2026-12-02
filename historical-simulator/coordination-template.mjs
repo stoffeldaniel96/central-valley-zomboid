@@ -9,6 +9,13 @@ const finite=(v,min,max)=>{if(typeof v!=="number"||!Number.isFinite(v)||v<min||v
 function normalizeCoordination(raw,{version,places,commerce}){
  plain(raw,["version","acquisitionWeight","policies","temporal"]);if(raw.version!==1||version!==2||commerce?.version!==2||!Array.isArray(raw.policies)||!raw.policies.length||raw.policies.length>32)throw Error("Invalid coordination version or policies");
  const temporal=raw.temporal===undefined?null:normalizeTemporal(raw.temporal),fields=new Set(temporal?.fields.map(f=>f.id)??[]);
+ // This adapter currently receives committed local attendance and visitor
+ // encounter events. Reject other bindings rather than silently ignore them.
+ if(temporal)for(const f of temporal.fields)for(const b of f.feedback){
+  const attendance=b.kind==="activity"&&places.some(p=>b.mechanism==="local."+p.purpose+".attendance")&&b.rolePrefix==="actor";
+  const encounter=b.kind==="interaction"&&places.some(p=>p.visitorStart!==null&&p.purpose!==commerce.destinationPurpose&&b.mechanism==="local."+p.purpose+".encounter")&&["participant:visitor.","participant:staff."].includes(b.rolePrefix);
+  if(!attendance&&!encounter)throw Error("Unsupported local temporal feedback binding");
+ }
  const seen=new Set(),policies=raw.policies.map(p=>{
   plain(p,["purpose","role","weight","siteCost","siteRisk","motivation","measurements","temporalProjection"]);
   const key=p.purpose+":"+p.role;

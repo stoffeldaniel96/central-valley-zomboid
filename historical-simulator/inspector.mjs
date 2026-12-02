@@ -1,3 +1,4 @@
+import {TemporalMeasurements} from "./temporal-measurements.mjs";
 import {acquisitionSpec,isDestination} from "./acquisition-template.mjs";
 import {historicalFeed} from "./historical-feed.mjs";
 import {buildRealization,retainContinuity} from "./realization.mjs";
@@ -36,6 +37,12 @@ class SimulatorInspector{
  #pin(r,q){if(q.generation!==undefined&&integer(q.generation,"generation")!==this.#generation||q.revision!==undefined&&integer(q.revision,"revision")!==r.world.revision)throw Error("Stale inspector observation; reload the page")}
  #page(q){return {after:integer(q.after??0,"cursor"),limit:integer(q.limit??30,"limit",1,100)}}
  #households(w){let h=this.#household.get(w);if(!h){h=new HouseholdIndex(w,this.#data);this.#household.set(w,h)}return h}
+ #temporal(r,c){
+  if(!c?.coordination?.temporal)return null;
+  const state=r.scheduler.ruleState("local.day")?.cities.find(x=>x.city===c.city)?.state;
+  if(!state)throw Error("Missing local temporal state");
+  return new TemporalMeasurements(c.coordination.temporal,{identityLimit:r.world.summary("world").total}).restore(state,{time:r.world.time,eventCount:r.world.eventCount});
+ }
  #groups(){return ["geography.food-workers","geography.service-workers",...(this.#audit.demographicPopulation?["geography.adults","geography.minors"]:[]),...(this.#data.localActivity??[]).flatMap(localGroups)]}
  metadata(){return {dataset:this.#data.id,referenceDate:this.#data.referenceDate,audit:this.#audit,regions:structuredClone(this.#data.regions),connections:structuredClone(this.#data.connections),sources:structuredClone(this.#data.sources),policy:structuredClone(this.#data.policy),localActivity:structuredClone(this.#data.localActivity??[]),horizon:this.#horizon,generation:this.#generation}}
  status(){
@@ -64,7 +71,8 @@ class SimulatorInspector{
   const at=(group,region)=>size(w.groupRanges(group,{region}));
   const acquisition=acquisitionSpec(c),households=this.#households(w),homes=c.homes.map(id=>({...rows.get(id),assigned:assigned(homeGroup(c,id)),atHome:at(homeGroup(c,id),id),households:households.controls(id),...(acquisition?{stock:w.resource(id,acquisition.stock).amount,stockTarget:acquisition.version===2?this.#regions.get(id).population*BigInt(acquisition.targetPerResident):this.#regions.get(id).model.foodTarget,...(acquisition.stock==="food"?{food:w.resource(id,"food").amount,foodTarget:acquisition.version===2?this.#regions.get(id).population*BigInt(acquisition.targetPerResident):this.#regions.get(id).model.foodTarget}:{})}:{} )}));
   const places=c.places.map(p=>({...p,...rows.get(p.id),lane:p.lane,staffAssigned:assigned(assignmentGroup(c,p,"staff")),staffPresent:at(assignmentGroup(c,p,"staff"),p.id),visitorAssigned:p.visitorStart===null?0n:assigned(assignmentGroup(c,p,"visitor")),visitorPresent:isDestination(c,p)?rows.get(p.id).present-at(assignmentGroup(c,p,"staff"),p.id):p.visitorStart===null?0n:at(assignmentGroup(c,p,"visitor"),p.id),capacity:this.#regions.get(p.id).model.livingCapacity,alert:w.condition(p.id,"alert").value,lanePresent:rows.get(p.lane).present,laneActivity:rows.get(p.lane).activity,...(isDestination(c,p)?{stock:w.resource(p.id,acquisition.stock).amount,stockTarget:acquisition.initial?this.#regions.get(c.city).population*BigInt(acquisition.initial.destinationTargetPerCity):this.#regions.get(p.id).model.foodTarget,...(acquisition.stock==="food"?{food:w.resource(p.id,"food").amount,foodTarget:this.#regions.get(p.id).model.foodTarget}:{}),deliveryOpen:w.condition(p.id,acquisition.deliveryCondition).value,cargo:w.resource(p.lane,acquisition.cargo).amount}:{} )}));
-  return {...this.#token(r),city,version:c.version,commerce:c.commerce??null,coordination:c.coordination??null,acquisition:acquisition?{id:acquisition.id,label:acquisition.label,stock:acquisition.stock,unit:acquisition.unit,destinationPurpose:acquisition.destinationPurpose}:null,weekday:Number(w.time/BigInt(c.dayTicks)%7n),day:Number(w.time/BigInt(c.dayTicks))+1,phase:Number(w.time%BigInt(c.dayTicks)),dayTicks:c.dayTicks,source:c.source,citySummary:w.summary(city),homes,places,lanes:c.places.map(p=>rows.get(p.lane)),window:a.window,from:a.from,through:a.through};
+  const ledger=this.#temporal(r,c),temporal=ledger?{...ledger.stats(),groups:c.coordination.policies.flatMap(policy=>Object.keys(policy.temporalProjection??{}).flatMap(field=>c.places.filter(p=>p.purpose===policy.purpose).map(p=>({field,place:p.id,role:policy.role,...ledger.measure(field,w.groupMembers(assignmentGroup(c,p,policy.role)),w.time)}))))}:null;
+  return {...this.#token(r),city,version:c.version,temporal,commerce:c.commerce??null,coordination:c.coordination??null,acquisition:acquisition?{id:acquisition.id,label:acquisition.label,stock:acquisition.stock,unit:acquisition.unit,destinationPurpose:acquisition.destinationPurpose}:null,weekday:Number(w.time/BigInt(c.dayTicks)%7n),day:Number(w.time/BigInt(c.dayTicks))+1,phase:Number(w.time%BigInt(c.dayTicks)),dayTicks:c.dayTicks,source:c.source,citySummary:w.summary(city),homes,places,lanes:c.places.map(p=>rows.get(p.lane)),window:a.window,from:a.from,through:a.through};
  }
  feed({branch="ordinary",region="world",category="all",before,limit=30,...q}={}){
   const r=this.#read(branch);this.#pin(r,q);
@@ -143,7 +151,8 @@ class SimulatorInspector{
   }
   const local=(this.#data.localActivity??[]).map(c=>({city:c.city,home:c.homes.find(h=>groups.includes(homeGroup(c,h)))??null,assignments:c.places.flatMap(p=>["staff","visitor"].filter(role=>groups.includes(assignmentGroup(c,p,role))).map(role=>({place:p.id,purpose:p.purpose,role}))),place:c.places.find(p=>p.id===entity.region||p.lane===entity.region)??null})).find(x=>x.home||x.assignments.length||x.place)??null;
   const transit=this.#data.connections.find(x=>["travel.people."+x.id,"travel.horde."+x.id].includes(entity.region));
-  return {...this.#token(r),entity,groups,local,household:this.#households(r.world).locate(n),events,next,complete:next===r.world.eventCount,recent,recentSearchComplete:!!recent||floor===0,transit:transit?{id:transit.id,from:transit.from,to:transit.to}:null};
+  const config=(this.#data.localActivity??[]).find(c=>c.city===local?.city),ledger=this.#temporal(r,config),temporal=ledger?config.coordination.temporal.fields.map(f=>({id:f.id,...ledger.measure(f.id,[{start:n,end:n+1n}],r.world.time)})):null;
+  return {...this.#token(r),entity,groups,local,temporal,household:this.#households(r.world).locate(n),events,next,complete:next===r.world.eventCount,recent,recentSearchComplete:!!recent||floor===0,transit:transit?{id:transit.id,from:transit.from,to:transit.to}:null};
  }
  residue({branch="ordinary",region,site,kind,mode="available",...q}={}){
   const r=this.#read(branch);this.#pin(r,q);const {after,limit}=this.#page(q);if(!["available","historical"].includes(mode)||after>0&&q.revision===undefined)throw Error("Invalid or unpinned residue page");
