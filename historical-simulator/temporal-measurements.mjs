@@ -47,6 +47,30 @@ class TemporalMeasurements{
   }
   return out;
  }
+ // Exact joint measurement cohorts; preserve world range metadata.
+ partition(fields,rs,time,{maxGroups=128}={}){
+  if(!Array.isArray(fields)||!fields.length||new Set(fields).size!==fields.length||fields.length>32)throw Error("Invalid temporal partition fields");
+  integer(maxGroups,1,4096);const defs=[...fields].sort().map(id=>this.#def(id));
+  const checked=ranges(rs),source=[...rs].sort(order),streams=defs.map(f=>this.#pieces(f,checked,time)),positions=defs.map(()=>0),groups=new Map();
+  for(const r of source){
+   let start=r.start;
+   while(start<r.end){
+    let end=r.end;const values=[];
+    for(let i=0;i<streams.length;i++){
+     const stream=streams[i];while(positions[i]<stream.length&&stream[positions[i]].end<=start)positions[i]++;
+     const p=stream[positions[i]];if(!p||p.start>start||p.end<=start)throw Error("Uncovered temporal partition");
+     end=min(end,p.end);values.push(Number(p.value));
+    }
+    const key=JSON.stringify(values);let group=groups.get(key);
+    if(!group){
+     if(groups.size>=maxGroups)throw Error("Temporal decision cohort limit exceeded");
+     group={key,values:Object.fromEntries(defs.map((f,i)=>[f.id,values[i]/Number(UNIT)])),count:0n,ranges:[]};groups.set(key,group);
+    }
+    group.ranges.push({...r,start,end});group.count+=end-start;start=end;
+   }
+  }
+  return [...groups.values()].sort((a,b)=>a.key.localeCompare(b.key));
+ }
  measure(field,rs,time){
   const f=this.#def(field),pieces=this.#pieces(f,rs,time),count=size(pieces);
   if(!count)return {count:0n,value:null,min:null,max:null};

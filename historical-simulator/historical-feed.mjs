@@ -42,6 +42,7 @@ function describe(o,names){
  }else return null;
  const competition=e.competition&&(id==="local.intention"||id==="commerce.replenishment-intention")?e.competition:null;
  if(e.motivation?.temporal&&(id==="local.intention"||id==="commerce.replenishment-intention"))for(const [field,v] of Object.entries(e.motivation.temporal))summary+=" "+field+": available cohort mean "+v.current.toFixed(3)+"; projected relief to "+v.after.toFixed(3)+". Actual feedback depends on participation.";
+ if(competition?.differentiation)summary+=" Exact temporal cohort: "+competition.differentiation.groups+" distinct value groups in the parent offer; this group shares "+Object.entries(competition.differentiation.values).map(([k,v])=>k+"="+v.toFixed(3)).join(", ")+".";
  if(competition)summary+=" Ranked score "+competition.rankedScore.toFixed(4)+". "+competition.alternatives.length+" other eligible cohort offers overlapped this allocation (not necessarily the same individuals in each offer).";
  return {eventId:o.eventId,at:o.at,category,headline,summary,...(competition?{competition:{rankedScore:competition.rankedScore,allocated:competition.allocated,alternatives:competition.alternatives}}:{}),classification:"committed-batch-projection",mechanism:o.mechanism,causes:o.causes,anchors:o.anchors};
 }

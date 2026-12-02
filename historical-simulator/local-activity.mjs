@@ -131,8 +131,12 @@ function installLocalActivity(scheduler,configs,{resume=false,regions}){
     if(w.condition(home,"alert").value)continue;
     const ranges=members(assignmentGroup(c,p,role),home,WALKING);
     if(!ranges.length)continue;
-    const m=model(p,role,{ledger:temporal.get(c.city),time});
-    candidates.push({id:JSON.stringify(["attendance",p.id,role,home]),kind:"attendance",place:p,home,role,ranges,maximum:size(ranges),weight:m.weight,claims:[{key,perEntity:1n}],project:m.project});
+    const ledger=temporal.get(c.city),m=model(p,role,{ledger,time}),parentId=JSON.stringify(["attendance",p.id,role,home]);
+    const groups=c.coordination.differentiation&&m.fields.length?ledger.partition(m.fields,ranges,time,{maxGroups:c.coordination.differentiation.maxGroupsPerOffer}):null;
+    const common={kind:"attendance",place:p,home,role,weight:m.weight,claims:[{key,perEntity:1n}],project:m.project};
+    if(groups){
+     for(const g of groups)candidates.push({...common,id:JSON.stringify([parentId,g.key]),ranges:g.ranges,maximum:g.count,differentiation:{version:1,parentId,groups:groups.length,parentPopulation:size(ranges),values:g.values}});
+    }else candidates.push({...common,id:parentId,ranges,maximum:size(ranges)});
    }
   }
   if(!candidates.length)return;
@@ -142,7 +146,7 @@ function installLocalActivity(scheduler,configs,{resume=false,regions}){
    // Record only actual overlap with competing eligible cohorts. Other
    // alternatives remain hypotheses; they are not additional occurrences.
    const alternatives=plan.decisions.filter(x=>x.id!==row.id&&byId.get(x.id).home===offer.home&&x.initialCount>0n).map(x=>({id:x.id,overlap:overlapCount(row.ranges,byId.get(x.id).ranges),initialScore:x.initialScore,initialCount:x.initialCount,allocated:x.allocated,reason:x.reason})).filter(x=>x.overlap>0n);
-   const competition={policyVersion:c.coordination.version,rankedScore:row.score,eligibleCount:row.eligibleCount,allocated:row.allocated,alternatives,capacityClaims:row.debits};
+   const competition={policyVersion:c.coordination.version,rankedScore:row.score,eligibleCount:row.eligibleCount,allocated:row.allocated,alternatives,capacityClaims:row.debits,...(offer.differentiation?{differentiation:offer.differentiation}:{})};
    const entry={offer,allocation:{...row,competition}},list=byPlace.get(offer.place.id)??[];list.push(entry);byPlace.set(offer.place.id,list);
   }
   for(const [id,entries] of byPlace){
