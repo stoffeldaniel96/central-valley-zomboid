@@ -336,3 +336,45 @@ test("organizational wage debt derives from actual production, and another autho
  assert.deepEqual(restored.stats(),l.stats());assert.deepEqual(restored.obligation(earned.eventId),l.obligation(earned.eventId));
  assert.ok(l.stats().units.every(u=>u.held+u.boundary===0n));assert.equal(w.resource("world","product").amount,2n);
 });
+
+function clauseServiceFixture(){
+ const {w,config}=serviceFixture();
+ const clauses=[
+  {type:"service.occurrence.v1",parameters:{kind:"resource-flow",mechanism:"reference.production"}},
+  {type:"service.compensation.v1",parameters:{unit:"deposit.cent",rate:400n}},
+  {type:"service.term.v1",parameters:{maxTicks:5n}},
+  {type:"service.output-minimum.v1",parameters:{resource:"product",unit:"lot",minimum:2n}},
+  {type:"service.credit-limit.v1",parameters:{maximum:2n}}
+ ];
+ config.settlement.deferred.services=[{id:"production-contract",clauses}];
+ w.defineResource({region:"world",id:"product",unit:"lot",amount:0n});
+ return {w,config,clauses};
+}
+test("registered service clauses are explicit immutable contract terms and constrain earned compensation",()=>{
+ const {w,config,clauses}=clauseServiceFixture(),l=new EconomicLedger(w,config);
+ const c=l.agreeService({policy:"production-contract",debtor:0n,worker:1n,duration:4n,debtorAssent:true,workerAssent:true},{expectedRevision:w.revision});
+ assert.equal(c.contract.terms.version,1);assert.equal(c.contract.terms.clauses.length,5);
+ const flow=(amount)=>w.commitResourceFlow({expectedRevision:w.revision,flowId:"reference.production",kind:"production",boundary:"reference input",outputs:[{region:"world",id:"product",unit:"lot",amount}],workers:{region:"world",template:"human",state:"susceptible",count:1n,ranges:[{start:1n,end:2n}]},reason:"Actual committed production"});
+ const earn=e=>l.recognizeService({contract:c.eventId,worker:1n,serviceEvent:e.id},{expectedRevision:w.revision});
+ assert.throws(()=>earn(flow(1n)),/violates clause service.output-minimum/);
+ // Modifying caller-owned configuration or returned contract cannot alter the
+ // accepted terms or compensation of an already created ledger.
+ clauses.find(x=>x.type==="service.compensation.v1").parameters.rate=999n;
+ c.contract.terms.clauses.find(x=>x.type==="service.compensation.v1").parameters.rate=888n;
+ assert.equal(earn(flow(2n)).obligation.amount,400n);
+ assert.equal(earn(flow(3n)).obligation.amount,400n);
+ assert.throws(()=>earn(flow(2n)),/violates clause service.credit-limit/);
+ assert.equal(l.serviceContract(c.eventId).credited,2);assert.equal(l.stats().obligations.units[0].payable,800n);
+ const canonical=l.configuration;
+ const restored=new EconomicLedger(MacroWorld.fromCheckpoint(w.checkpoint()),canonical);
+ assert.deepEqual(restored.serviceContract(c.eventId),l.serviceContract(c.eventId));assert.deepEqual(restored.stats(),l.stats());
+ const corrupt=w.checkpoint();corrupt.events[c.eventId-1].evidence.contract.terms.clauses.find(x=>x.type==="service.compensation.v1").parameters.rate=123n;
+ assert.throws(()=>new EconomicLedger(MacroWorld.fromCheckpoint(corrupt),canonical).stats(),/Service agreement replay mismatch/);
+});
+test("service clause registry rejects unknown types, duplicate clauses and incomplete templates",()=>{
+ const {w,config,clauses}=clauseServiceFixture();
+ const invalid=structuredClone(config),list=invalid.settlement.deferred.services[0].clauses;
+ list[0].type="service.unknown.v1";assert.throws(()=>new EconomicLedger(w,invalid),/Unknown or duplicate service clause/);
+ list[0]=structuredClone(list[1]);assert.throws(()=>new EconomicLedger(w,invalid),/Unknown or duplicate service clause/);
+ invalid.settlement.deferred.services[0].clauses=structuredClone(clauses.slice(1));assert.throws(()=>new EconomicLedger(w,invalid),/Missing required service clause/);
+});
