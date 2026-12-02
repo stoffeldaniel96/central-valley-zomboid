@@ -32,6 +32,38 @@ function detailEqual(a,b){
   const keys=Object.keys(a);return keys.length===Object.keys(b).length&&keys.every(k=>Object.hasOwn(b,k)&&detailEqual(a[k],b[k]));
 }
 
+function groupUnion(ranges){
+  const out=[];
+  for(const r of [...ranges].sort((a,b)=>a.start<b.start?-1:a.start>b.start?1:0)){
+    if(typeof r.start!=="bigint"||typeof r.end!=="bigint"||r.start<0n||r.end<=r.start)throw Error("Invalid group range");
+    const last=out.at(-1);
+    if(last&&last.end>r.start)throw Error("Overlapping group membership");
+    if(last&&last.end===r.start)last.end=r.end;else out.push({start:r.start,end:r.end});
+  }
+  return out;
+}
+function groupIntersection(a,b){
+  const out=[];let i=0,j=0;
+  while(i<a.length&&j<b.length){
+    const x=a[i],y=b[j],start=x.start>y.start?x.start:y.start,end=x.end<y.end?x.end:y.end;
+    if(start<end)out.push({start,end});
+    if(x.end<=y.end)i++;else j++;
+  }
+  return out;
+}
+function groupSize(ranges){return ranges.reduce((n,r)=>n+r.end-r.start,0n)}
+function groupPlan(groups,{kind,fromGroup,toGroup,ranges}){
+  if(fromGroup===toGroup||fromGroup===null&&toGroup===null||!ranges.length)throw Error("Invalid group change");
+  const from=fromGroup===null?null:groups.get(fromGroup),to=toGroup===null?null:groups.get(toGroup);
+  if((fromGroup!==null&&from?.kind!==kind)||(toGroup!==null&&to?.kind!==kind))throw Error("Invalid group family");
+  const selected=groupUnion(ranges),count=groupSize(selected);
+  for(const g of groups.values())if(g.kind===kind){
+    const n=groupSize(groupIntersection(g.ranges,selected));
+    if(g===from?n!==count:n!==0n)throw Error("Group change membership mismatch");
+  }
+  return {from,to,removed:from?selectExact(from.ranges,selected).rest:null,added:to?groupUnion([...to.ranges,...selected]):null};
+}
+
 class MacroWorld {
   #id; #root; #nodes=new Map(); #owners=new OwnershipIndex(); #deadlines=new DeadlineIndex(); #lifecycleStats={leafReindexes:0,leafMaterializations:0,deadlineLeaves:0}; #changes=[]; #events=[]; #total=0n;
   #templates=new Map(); #groups=new Map(); #details=new Map(); #detailProfiles=new Map(); #resources=new Map(); #conditions=new Map(); #revision=0; #effectRevision=0; #time=0n; #historyContract=null; #residueStates=new Map();
@@ -163,6 +195,26 @@ class MacroWorld {
       name(g.id,"group");name(g.kind,"group kind");if(w.#groups.has(g.id)||!Array.isArray(g.ranges))throw Error("Invalid checkpoint group");
       let end=0n;for(const r of g.ranges){if(bigint(r.start,"member start")<end||bigint(r.end,"member end")<=r.start||r.end>total)throw Error("Invalid group membership");end=r.end}
       w.#groups.set(g.id,g);
+    }
+    // Reconstruct mutable groups from initial membership and ledger deltas.
+    const replayGroups=new Map([...w.#groups].map(([id,g])=>{
+      const initial=g.initialRanges??g.ranges;
+      if(!Array.isArray(initial)||!detailEqual(groupUnion(initial),initial)||initial.some(r=>r.end>total))throw Error("Invalid initial group membership");
+      return [id,{id,kind:g.kind,ranges:structuredCopy(initial),lastEvent:null}];
+    }));
+    for(const e of s.events)if(e.kind==="group-change"){
+      w.#node(e.region);
+      if(!Array.isArray(e.ranges)||!e.ranges.length||e.ranges.some(r=>typeof r.start!=="bigint"||typeof r.end!=="bigint"||r.start<0n||r.end<=r.start||r.end>total||r.template!==e.template)||groupSize(e.ranges)!==e.count)throw Error("Invalid group ledger ranges");
+      if(e.instructor){
+        const g=replayGroups.get(e.instructor.group),rs=groupUnion(e.instructor.ranges);
+        if(g?.kind!==e.groupKind||groupSize(rs)!==e.instructor.count||groupSize(groupIntersection(g.ranges,rs))!==e.instructor.count||groupIntersection(groupUnion(e.ranges),rs).length)throw Error("Invalid group ledger instructor");
+      }
+      const plan=groupPlan(replayGroups,{kind:e.groupKind,fromGroup:e.fromGroup,toGroup:e.toGroup,ranges:e.ranges});
+      for(const [g,next] of [[plan.from,plan.removed],[plan.to,plan.added]])if(g){g.ranges=next;g.lastEvent=e.id}
+    }
+    for(const [id,g] of w.#groups){
+      const replay=replayGroups.get(id);
+      if(!detailEqual(g.ranges,replay.ranges)||replay.lastEvent!==null&&(g.initialRanges===undefined||g.lastEvent!==replay.lastEvent)||replay.lastEvent===null&&(g.initialRanges!==undefined||g.lastEvent!==undefined))throw Error("Group ledger mismatch");
     }
     for(const [template,profile] of s.profiles){if(w.#detailProfiles.has(template))throw Error("Duplicate profile");w.bindDetailProfile(template,profile)}
     for(const [id,profiles] of s.details){
@@ -800,6 +852,44 @@ class MacroWorld {
     this.#groups.set(id,{id,kind,ranges});this.#revision++;this.#note([],{global:true});
     return this.group(id);
   }
+  // Exact membership change within a declared exclusive group family.
+  // All stock and participant checks precede the committed occurrence.
+  commitGroupChange({expectedRevision,region,template,states,ranges,kind,fromGroup=null,toGroup=null,reason,causes=[],evidence,costs=[],instructor=null}){
+    if(expectedRevision!==this.#revision)throw Error("Stale group change");
+    name(reason,"reason");name(kind,"group family");name(template,"template");
+    if(!Array.isArray(states)||!states.length||new Set(states).size!==states.length||states.some(s=>typeof s!=="string"))throw Error("Invalid group participant states");
+    const node=this.#node(region);if(node.children.length)throw Error("Group change requires a leaf");
+    const segments=this.#identitySegments(ranges),selected=segments.map(p=>p.run);
+    if(segments.some(p=>p.leaf!==node||p.run.template!==template||!states.includes(p.run.state)))throw Error("Group participant state or location mismatch");
+    const plan=groupPlan(this.#groups,{kind,fromGroup,toGroup,ranges:selected});
+    const links=new Set(this.#validateCauses(causes)),proof=evidence===undefined?undefined:detailData(evidence);
+    let teacher=null;
+    if(instructor!==null){
+      if(!Array.isArray(instructor.states)||!instructor.states.length)throw Error("Invalid instructor states");
+      const g=this.#groups.get(instructor.group);
+      if(!g||g.kind!==kind)throw Error("Invalid instructor group");
+      const people=this.#identitySegments(instructor.ranges),rs=people.map(p=>p.run);
+      if(people.some(p=>p.leaf!==node||p.run.template!==template||!instructor.states.includes(p.run.state))||groupSize(groupIntersection(g.ranges,rs))!==groupSize(rs)||groupIntersection(groupUnion(selected),groupUnion(rs)).length)throw Error("Invalid instructor participants");
+      teacher={region,group:g.id,ranges:rs,count:groupSize(rs)};
+    }
+    if(!Array.isArray(costs))throw Error("Invalid group costs");
+    const debits=new Map();
+    for(const c of costs){
+      const stock=this.resource(region,c.id),amount=quantity(c.amount);
+      if(c.region!==region||!stock||stock.unit!==c.unit||!amount)throw Error("Invalid group cost");
+      if(!debits.has(c.id))debits.set(c.id,{...stock,debit:0n});
+      debits.get(c.id).debit+=amount;
+      const last=this.resourceLastEvent(region,c.id);if(last!==null)links.add(last);
+    }
+    const resources=[...debits.values()].map(s=>{if(s.debit>s.amount)throw Error("Insufficient group resources");return {region,id:s.id,unit:s.unit,before:s.amount,after:s.amount-s.debit,debit:s.debit}});
+    const event=this.#record("group-change",reason,{region,template,groupKind:kind,fromGroup,toGroup,count:groupSize(selected),ranges:selected,instructor:teacher,resources,causes:[...links].sort((a,b)=>a-b),...(proof===undefined?{}:{evidence:proof})});
+    for(const [g,next] of [[plan.from,plan.removed],[plan.to,plan.added]])if(g){
+      if(g.initialRanges===undefined)g.initialRanges=g.ranges.map(r=>({...r}));
+      g.ranges=next;g.lastEvent=event.id;
+    }
+    for(const s of resources){const stock=this.#resources.get(region).get(s.id);stock.amount=s.after;stock.lastEvent=event.id}
+    return event;
+  }
   groupMembers(id){const g=this.#groups.get(id);if(!g)throw Error("Unknown group");return g.ranges.map(r=>({...r}))}
   group(id){
     const g=this.#groups.get(id);if(!g)throw new Error("Unknown group");
@@ -818,7 +908,7 @@ class MacroWorld {
     const id=quantity(ordinal,"entity ordinal");
     if(id>=this.#total||!Number.isSafeInteger(after)||after<0)throw new RangeError("Invalid history query");
     const has=ranges=>(ranges??[]).some(r=>id>=r.start&&id<r.end);
-    return this.#events.slice(after).filter(e=>has(e.ranges)||has(e.created)||(e.effects??[]).some(p=>has(p.ranges))||(Array.isArray(e.participants)?e.participants.some(p=>has(p.ranges)):has(e.participants?.ranges))).map(structuredCopy);
+    return this.#events.slice(after).filter(e=>has(e.ranges)||has(e.created)||(e.effects??[]).some(p=>has(p.ranges))||(Array.isArray(e.participants)?e.participants.some(p=>has(p.ranges)):has(e.participants?.ranges))||has(e.instructor?.ranges)).map(structuredCopy);
   }
   events(after=0,limit=Number.MAX_SAFE_INTEGER){if(!Number.isSafeInteger(after)||after<0||!Number.isSafeInteger(limit)||limit<0)throw new RangeError("Invalid event page");return this.#events.slice(after,after+limit).map(structuredCopy)}
 }

@@ -7,8 +7,8 @@ const clone=(v,depth=0)=>{
   return Object.fromEntries(Object.entries(v).map(([k,x])=>[k,clone(x,depth+1)]));
 };
 const nonempty=(v,label)=>{if(typeof v!=="string"||!v.trim())throw Error("Invalid "+label);return v};
-const kinds=new Set(["transition","transfer","activity","interaction","resource-flow","condition","detail","residue-change"]);
-const mechanisms=new Set(["opportunity","interaction","resource-flow","lifecycle","condition","detail","residue","external"]);
+const kinds=new Set(["transition","transfer","activity","interaction","resource-flow","condition","detail","residue-change","group-change"]);
+const mechanisms=new Set(["opportunity","interaction","resource-flow","lifecycle","condition","detail","residue","group","external"]);
 const facets=new Set(["occurrence","participant","resource","effect","batch-plan"]);
 
 // This is a projection of committed history, not another simulation or a
@@ -33,6 +33,7 @@ function projectOccurrence(e){
   else if(e.kind==="resource-flow")mechanism={kind:"resource-flow",id:e.flowId};
   else if(e.kind==="condition")mechanism={kind:"condition",id:e.condition};
   else if(e.kind==="detail")mechanism={kind:"detail",id:e.profile};
+  else if(e.kind==="group-change")mechanism={kind:"group",id:e.groupKind};
   else if(e.kind==="residue-change")mechanism={kind:"residue",id:e.action};
   if(e.region)anchor(e.region,"scope");
   switch(e.kind){
@@ -69,6 +70,11 @@ function projectOccurrence(e){
       if(e.fromRegion!==null)anchor(e.fromRegion,"source");
       if(e.toRegion!==null)anchor(e.toRegion,"destination");
       effects.push({kind:"residue",region:e.toRegion??e.fromRegion,recordId:e.recordId,sourceEvent:e.sourceEvent,action:e.action,before:e.before,after:e.after});
+      break;
+    case "group-change":
+      role("member",e.region,e.ranges);
+      if(e.instructor)role("instructor",e.region,e.instructor.ranges);
+      effects.push({kind:"membership",region:e.region,role:"member",family:e.groupKind,from:e.fromGroup,to:e.toGroup,ranges:e.ranges});
       break;
     case "detail":
       role("subject",e.region,e.ranges);
