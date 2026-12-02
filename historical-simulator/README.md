@@ -1,4 +1,4 @@
-# Historical / Live Simulator — H3C
+# Historical / Live Simulator — H3D
 
 An independent, headless simulation engine. Central Valley and Project Zomboid are its first consumers, not its dependencies. This workstream is independent of the terrain/elevation branch of development.
 
@@ -373,6 +373,29 @@ A separate creation fixture uses five eligible adults, two distinct adults per b
 
 Contact discovery currently scans leaves and summaries, not geometric collision or spatial proximity indexes. Shared-region eligibility can overstate encounters without appropriate spatial/demographic constraints. Rates are fixed batch caps, not probability distributions, age/sex/fertility models or heterogeneous contact networks. No force-driven pair negotiation, gestation, maturation timer, ecological carrying capacity, predation reserve replenishment, host realization or independently simulated dense local identities yet. Scheduler cadence state is in memory. Historical event references include stock/condition ancestry and optional explicit causes; entity histories preserve participant identity but do not automatically establish every causal edge. The original H1 scheduler and human dense synthesis remain separate reference components. Continue toward reversible refinement, incremental activation, geography and host ownership before claiming planetary production readiness.
 
+## H3D — Reversible individual detail and global identity mapping
+
+`refinement.mjs` adds a bounded, template-neutral individual detail layer. The macro world retains sole authority over identity, template, state, reserves and location. An active refinement is a materialized profile, not a second population entity, a live agent or a host lease. Inspecting, refining or releasing an identity does not add a historical event, change its simulation state, split a macro range or change the world's revision. The same aggregate rules continue to operate on refined and unrefined identities.
+
+- A template profile declares an ID, version, generator and mutable extension field names. The generator receives only immutable world ID, global ordinal, template and a deterministic random stream keyed by the world/profile/seed/identity. Generation order, current region and activation history are not seed inputs. A profile may implement its own deterministic baseline mapping. Generation must be pure, versioned and consistent with scenario commitments; deterministic synthesis alone is not evidence that an independent historical event occurred.
+- `RefinementStore.inspect` reads an individual without activating it; `refine` and `refineBatch` materialize bounded active profiles. Batches filter by region/template/state and page by exclusive global ordinal cursor, with bounded individual allocation. Capacity overflow rejects the batch before activation. The world can contain huge ranges with no per-identity object allocation. The cache stores only the immutable baseline; every snapshot reads authoritative current macro state and sparse committed facts.
+- `update` commits explicitly declared mutable extension fields against the observed world revision and detail version. Immutable generated baseline fields are distinct from committed extension facts. The macro ledger records exact identity, before/after detail values, reason and causal references. Sparse records stay in the world after release and are visible after later refinement. Releasing an active profile drops its cache, not its history or established facts. Values must be plain deterministic data. The world binds one profile key per template (including seed/version); conflicting bindings require a future migration rather than silently changing a profile. This is an in-memory configuration guard; providers with identical IDs/versions must still implement the same generation rules.
+- `MacroWorld.transitionEntity` and `transferEntity` select an exact global ordinal and perform authoritative external-channel transitions/movement with revision and causal validation. Only affected ranges split, and equivalent adjacent ranges merge again. The old aggregate methods continue to operate normally. The detailed layer cannot bypass lifecycle constraints or update macro state through profile fields. Extension facts are not yet consumed by opportunity/interaction planners, so detailed profile activation does not itself change behavioral fidelity.
+- `createDensePopulationProfile` connects the existing local human household/work/school synthesis to an initial snapshot of global identity ranges. The world is still generic. Explicit region bindings validate template counts, non-overlapping world spans and full local dataset coverage. A compact interval map translates global ordinals to the existing dense one-based IDs. Household and establishment IDs are namespaced by dataset; age, home region, role and routines are labeled baseline facts, not current conditions. Transfers and births cannot remap a prior citizen; unmapped identities use an explicit fallback. Binding is only permitted at tick zero before committed history. Mapping descriptors and profile code must be retained with future checkpoints.
+
+### Run
+
+```sh
+node historical-simulator/refinement.test.mjs
+node historical-simulator/refinement.demo.mjs
+```
+
+The demo represents eight billion identities in two regions, synthesizes a dense local dataset of 1,000 people, refines three profiles, commits one occupation fact, moves that exact individual, releases all active profiles and then refines it again. Its original demographic profile and committed occupation survive; the current region and two actual historical occurrences remain inspectable. The test suite also pages three identities from the end of a 10^24-identity range without allocating the intervening population. These tests demonstrate identity and allocation semantics, not statewide behavioral throughput.
+
+### Remaining work
+
+H3D is reversible **detail materialization**, not reversible geographic partitioning or agent control handoff. No independent micro-level executive scheduler, sparse behavioral trait integration, physical host ownership, region consolidation with dependency preservation, durable profile registry, provider migration, indexed ordinal/history lookup or parallel execution yet. Macro lookup and batch range discovery still scan ranges; local dense synthesis is optional and bounded by its original fixed-width IDs. Active caches are separately limited per store, not a distributed memory budget. The low-level macro mutation APIs are trusted single-writer operations, not a security boundary. A generator must not mutate the world; revision checks detect but cannot roll back such writes. Treat unmodeled historical facts as unknown rather than using generated profiles to contradict established evidence.
+
 ## Next delivery gates
 
 | Gate | Acceptance |
@@ -382,7 +405,8 @@ Contact discovery currently scans leaves and summaries, not geometric collision 
 | H3A | Implemented: authoritative macro clock, explicit and planned activations, automatic maintenance, deterministic bounded work and end-to-end autonomous history fixture |
 | H3B | Implemented: directed region and condition dependencies, bounded resource production and transport, worker capacity, causal stock references, connected-world normal/outage/recovery fixtures |
 | H3C | Implemented: generic co-location interactions, disjoint multi-role selection, atomic transitions and creation, resource costs and identity history queries |
-| H3D+ | Unified template-neutral macro/local identity and state ownership, reversible refinement, container/group lifecycles, indexed spatial partitions and activation dependencies, geographic adapters and host realization |
+| H3D | Implemented: bounded individual detail materialization, authoritative exact-identity transactions, sparse committed facts, stable dense-local/global mapping and reaggregation of equivalent macro ranges |
+| H3E+ | Indexed spatial partitions and activation dependencies, reversible geographic refinement, behavioral detail integration, container/group lifecycles, geographic adapters and host realization |
 | H4 | Typed event rules and effects, force/opportunity resolution with causal evidence, resource accounting, hooks, constrained historical elaboration, independently discoverable residue |
 | H5 | Configurable Knox scenario and non-apocalyptic control; infection, mortality, reanimation, evacuation and convergence constraints |
 | H6 | Standalone inspector: regional populations, time controls, citizen/event traces and horde flows |
