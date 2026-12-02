@@ -34,15 +34,15 @@ class ActivationHeap {
 }
 
 class ActivationScheduler {
-  #world; #rules=new Map(); #explicit=new Map(); #queue=new ActivationHeap(); #queueStats={refreshes:0,upserts:0,removals:0}; #blocked=new Map(); #cacheRevision=null; #effectRevision=null; #dirty=true; #running=false;
+  #world; #rules=new Map(); #explicit=new Map(); #queue=new ActivationHeap(); #queueStats={refreshes:0,upserts:0,removals:0,legacyTasks:0,deltaTasks:0,deltaRemovals:0,deltaCalls:0}; #blocked=new Map(); #revisit=new Map(); #cacheRevision=null; #effectRevision=null; #dirty=true; #running=false;
   constructor({world}){if(!world||typeof world.nextLifecycleDeadline!=="function")throw new Error("Macro world required");this.#world=world}
   get time(){return this.#world.time}
   get world(){return this.#world}
   queueStats(){return {...this.#queueStats,pending:this.#queue.size}}
-  register({id,plan,execute}){
+  register({id,plan,planDelta,execute}){
     if(this.#running)throw new Error("Cannot register during advance");
-    simId(id);if(this.#rules.has(id)||typeof execute!=="function"||(plan!==undefined&&typeof plan!=="function"))throw new Error("Invalid activation rule");
-    this.#rules.set(id,{id,plan,execute});this.#dirty=true;
+    simId(id);if(this.#rules.has(id)||typeof execute!=="function"||(plan!==undefined&&typeof plan!=="function")||(planDelta!==undefined&&typeof planDelta!=="function")||(plan&&planDelta))throw new Error("Invalid activation rule");
+    this.#rules.set(id,{id,plan,planDelta,execute,planned:new Map()});this.#dirty=true;
   }
   #task(rule,raw,source){
     const key=simId(raw.key),at=simTick(raw.at),priority=raw.priority??0;
@@ -50,37 +50,63 @@ class ActivationScheduler {
     return {rule,key,at,priority,payload:simCopy(raw.payload??null),source};
   }
   #key(t){return JSON.stringify([t.rule,t.key])}
+  #put(k,t){if(this.#queue.set(k,t))this.#queueStats.upserts++}
+  #drop(k){if(this.#queue.remove(k))this.#queueStats.removals++}
+  #mark(t){
+    if(!this.#rules.get(t.rule)?.planDelta)return;
+    if(!this.#revisit.has(t.rule))this.#revisit.set(t.rule,new Map());
+    this.#revisit.get(t.rule).set(t.key,t);
+  }
   schedule(rule,raw){
-    if(!this.#rules.has(rule))throw new Error("Unknown activation rule");
+    const d=this.#rules.get(rule);if(!d)throw new Error("Unknown activation rule");
     const t=this.#task(rule,raw,"explicit"),k=this.#key(t);
     if(this.#explicit.has(k))throw new Error("Duplicate explicit activation");
-    this.#explicit.set(k,t);this.#dirty=true;return simCopy(t);
+    if(d.planned.has(t.key))throw new Error("Duplicate activation key");
+    this.#explicit.set(k,t);this.#put(k,t);this.#dirty=true;return simCopy(t);
   }
-  cancel(rule,key){const removed=this.#explicit.delete(JSON.stringify([rule,key]));if(removed)this.#dirty=true;return removed}
-  wake(rule,key){if(!this.#rules.has(rule))throw new Error("Unknown activation rule");const removed=this.#blocked.delete(JSON.stringify([rule,key]));this.#dirty=true;return removed}
+  cancel(rule,key){const k=JSON.stringify([rule,key]),removed=this.#explicit.delete(k);if(removed){this.#drop(k);this.#dirty=true}return removed}
+  wake(rule,key){if(!this.#rules.has(rule))throw new Error("Unknown activation rule");const k=JSON.stringify([rule,key]),t=this.#blocked.get(k);if(t){this.#blocked.delete(k);this.#mark(t)}this.#dirty=true;return !!t}
   #refresh(){
     const rev=this.#world.revision;
     if(!this.#dirty&&this.#cacheRevision===rev)return;
     const effectRev=this.#world.effectRevision;
-    if(this.#effectRevision!==effectRev)this.#blocked.clear();
-    const desired=new Map(),seen=new Set();
-    for(const [k,t] of this.#explicit){if(t.at<this.time)throw new Error("Explicit activation was bypassed by external clock advancement");desired.set(k,t);seen.add(k)}
+    if(this.#effectRevision!==effectRev){for(const t of this.#blocked.values())this.#mark(t);this.#blocked.clear()}
+    // Planners are trusted pure callbacks. Stage all validated deltas before
+    // changing the queue, as with legacy snapshot reconciliation.
+    const staged=[];
     for(const rule of this.#rules.values()){
-      if(!rule.plan)continue;
-      const tasks=rule.plan({world:this.#world,time:this.time})??[];
-      if(!Array.isArray(tasks))throw new Error("Planner must return activation array");
-      for(const raw of tasks){
-        const t=this.#task(rule.id,raw,"planned"),k=this.#key(t);
-        if(seen.has(k))throw new Error("Duplicate activation key");
-        seen.add(k);
-        if(this.#blocked.get(k)===effectRev)continue;
-        desired.set(k,t);
+      if(!rule.plan&&!rule.planDelta)continue;
+      let rawTasks,remove,revisit=this.#revisit.get(rule.id)??new Map();
+      if(rule.planDelta){
+        const delta=rule.planDelta({world:this.#world,time:this.time,revisit:[...revisit.values()].map(simCopy)})??{};
+        rawTasks=delta.upsert??[];remove=delta.remove??[];
+        if(!Array.isArray(rawTasks)||!Array.isArray(remove))throw Error("Invalid activation delta");
+        this.#queueStats.deltaCalls++;this.#queueStats.deltaTasks+=rawTasks.length;this.#queueStats.deltaRemovals+=remove.length;
+      }else{
+        rawTasks=rule.plan({world:this.#world,time:this.time})??[];
+        if(!Array.isArray(rawTasks))throw Error("Planner must return activation array");
+        this.#queueStats.legacyTasks+=rawTasks.length;
+        remove=null;
       }
+      const tasks=new Map();
+      for(const raw of rawTasks){
+        const t=this.#task(rule.id,raw,"planned"),k=this.#key(t);
+        if(tasks.has(t.key)||this.#explicit.has(k))throw Error("Duplicate activation key");
+        tasks.set(t.key,t);
+      }
+      const removals=new Set(remove??[...rule.planned.keys()].filter(k=>!tasks.has(k)));
+      for(const k of removals)simId(k);
+      if(rule.planDelta)for(const k of revisit.keys())if(!tasks.has(k)&&!removals.has(k))throw Error("Delta planner did not resolve revisited key: "+k);
+      staged.push({rule,tasks,removals});
     }
     if(this.#world.revision!==rev)throw new Error("Planner mutated world");
     this.#queueStats.refreshes++;
-    for(const k of [...this.#queue.keys()])if(!desired.has(k)){this.#queue.remove(k);this.#queueStats.removals++}
-    for(const [k,t] of desired)if(this.#queue.set(k,t))this.#queueStats.upserts++;
+    for(const {rule,tasks,removals} of staged){
+      for(const key of removals){if(tasks.has(key))continue;rule.planned.delete(key);this.#drop(JSON.stringify([rule.id,key]))}
+      for(const [key,t] of tasks){rule.planned.set(key,t);const k=this.#key(t);if(this.#blocked.has(k))this.#drop(k);else this.#put(k,t)}
+      this.#revisit.delete(rule.id);
+    }
+    if(this.#queue.peek()?.at<this.time)throw Error("Activation was bypassed by external clock advancement");
     this.#cacheRevision=rev;this.#effectRevision=effectRev;this.#dirty=false;
   }
   next(){
@@ -107,10 +133,10 @@ class ActivationScheduler {
         if(next.kind==="lifecycle")throw new Error("Unresolved lifecycle deadline");
         const t=this.#queue.pop(),key=this.#key(t),rule=this.#rules.get(t.rule),rev=this.#world.revision;
         const before=this.#world.eventCount;
-        if(t.source==="explicit")this.#explicit.delete(key);
+        if(t.source==="explicit")this.#explicit.delete(key);else this.#mark(t);
         try{rule.execute({world:this.#world,time:this.time,activation:simCopy(t),schedule:(id,raw)=>this.schedule(id,raw),wake:(id,key)=>this.wake(id,key)});}
         catch(e){this.#dirty=true;throw e}
-        if(this.#world.revision===rev&&t.source==="planned")this.#blocked.set(key,this.#world.effectRevision);
+        if(this.#world.revision===rev&&t.source==="planned")this.#blocked.set(key,t);
         commits+=this.#world.eventCount-before;activations++;units++;this.#dirty=true;
       }
     }finally{this.#running=false}
@@ -151,28 +177,28 @@ function createMaintenanceRule({id="maintenance",region,resolver,registry,contex
   }
   return {
     id,
-    plan({world,time}){
-      const changes=world.changesSince(cursor??0),initial=cursor===null,dirty=new Set();
+    planDelta({world,time,revisit}){
+      const changes=world.changesSince(cursor??0),initial=cursor===null,dirty=new Set(),remove=new Set(),upsert=[];
       if(initial||changes.topology){
         const nextLeaves=new Set(world.leafIds(region));
-        for(const leaf of cached.keys())if(!nextLeaves.has(leaf))cached.delete(leaf);
+        for(const leaf of cached.keys())if(!nextLeaves.has(leaf)){for(const t of cached.get(leaf))remove.add(t.key);cached.delete(leaf)}
         for(const leaf of nextLeaves)if(!leaves.has(leaf))dirty.add(leaf);
         leaves=nextLeaves;
       }
       if(changes.global)for(const leaf of leaves)dirty.add(leaf);
       else for(const leaf of changes.regions)if(leaves.has(leaf))dirty.add(leaf);
-      // Cached future deadlines are absolute; constant reserve drain does not
-      // change them. A due-but-blocked task needs a fresh signature after time moves.
-      for(const [leaf,tasks] of cached)if(tasks.some(t=>t.at<time))dirty.add(leaf);
+      for(const t of revisit){remove.add(t.key);if(leaves.has(t.payload.region))dirty.add(t.payload.region)}
       if(dirty.size){
         const templates=new Map(world.templates().map(t=>[t.id,t]));
         for(const leaf of dirty){
+          for(const t of cached.get(leaf)??[])remove.add(t.key);
           const tasks=planLeaf(world,time,leaf,templates);
           if(tasks.length)cached.set(leaf,tasks);else cached.delete(leaf);
+          for(const t of tasks){remove.delete(t.key);upsert.push(t)}
         }
       }
       cursor=changes.cursor;
-      return [...cached.values()].flat();
+      return {upsert,remove:[...remove]};
     },
     execute({world,time,activation}){
       const p=activation.payload,s=world.summary(p.region),max=s.byTemplate[p.template]?.counts[p.state]??0n;
