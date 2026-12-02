@@ -90,7 +90,7 @@ class SimulatorInspector{
  // It supplies the acting individual; it never chooses an actor for an institution.
  authorizedOrganizationAction({branch="ordinary",city,generation,revision,request}={}){
   const r=this.#read(branch),c=(this.#data.localActivity??[]).find(c=>c.city===city);
-  if(!c?.coordination?.authority||generation===undefined||revision===undefined||!r.status().settled)throw Error("Authorized action requires a pinned settled snapshot");
+  if(!c?.coordination?.authority||generation===undefined||revision===undefined||!settled(r)||r.status().complete)throw Error("Authorized action requires a pinned settled snapshot");
   this.#pin(r,{generation,revision});
   const result=commitAuthorizedAction(r.world,c,{...request,actor:ordinal(request?.actor)},assignmentGroup,{expectedRevision:r.world.revision});
   return {...this.#token(r),...result};

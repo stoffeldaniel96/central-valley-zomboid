@@ -1,0 +1,37 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {readFileSync} from "node:fs";
+import {parseGeography,geographyV1} from "./geography.mjs";
+import {refineCompetitionCity,readCoordinationTemplate} from "./competition-pilot.mjs";
+import {SimulatorInspector} from "./inspector.mjs";
+const raw=parseGeography(readFileSync(new URL("./california-2020.geography.json",import.meta.url),"utf8")),city="turlock",policy=readCoordinationTemplate(new URL("./templates/local-authority-forces.json",import.meta.url));
+const advance=(i,target,branch="ordinary")=>{while(Number(i.status().branches.find(b=>b.branch===branch).time)<target||!i.status().branches.find(b=>b.branch===branch).settled){const s=i.status().branches.find(b=>b.branch===branch);i.advance({branch,ticks:Math.min(100,Math.max(1,target-Number(s.time))),budget:4096})}};
+test("only a currently available authorized individual can commit a scoped organizational action",()=>{
+ const data=refineCompetitionCity(raw,city,policy);assert.deepEqual(geographyV1(data),data);
+ const i=new SimulatorInspector(data,{horizon:48}),local=()=>i.local({city}),initial=local();
+ const role=initial.authority.find(a=>a.role==="purchasing-representative"&&a.facility.endsWith("retail-a")),id=role.holders[0].id;
+ const request={actor:id,organization:role.organization,role:role.role,kind:"supply",id:"food-to-retail",active:false};
+ const execute=(request,pin=local())=>i.authorizedOrganizationAction({city,generation:pin.generation,revision:pin.revision,request});
+ assert.equal(role.holders[0].available,false);
+ const before=i.export();assert.throws(()=>execute(request),/delegated authority/);assert.equal(i.export(),before);
+ advance(i,11);const s=local(),current=s.authority.find(a=>a.role===role.role&&a.facility===role.facility),holder=current.holders.find(h=>h.available);assert.ok(holder);
+ request.actor=holder.id;
+ const invalid=i.export();
+ assert.throws(()=>execute({...request,actor:39538222n}),/delegated authority/);
+ assert.throws(()=>execute({...request,kind:"facility",id:role.facility}),/scope/);
+ assert.throws(()=>execute(request,initial),/Stale/);assert.equal(i.export(),invalid);
+ assert.ok(i.citizen({id:holder.id}).authority.some(a=>a.role===role.role&&a.available));
+ const result=execute(request),action=i.occurrence({eventId:result.activityEvent}).occurrence,change=i.occurrence({eventId:result.conditionEvent}).occurrence;
+ assert.equal(action.mechanism.id,"organization.authorized-action");assert.equal(action.roles[0].ranges[0].start,holder.id);assert.equal(action.roles[0].ranges[0].end,holder.id+1n);
+ assert.equal(change.evidence.authority.actor,holder.id);assert.equal(change.evidence.source,"delegated-individual");assert.ok(change.causes.includes(result.activityEvent));
+ assert.equal(local().organizations.supplies[0].active,false);
+ assert.ok(i.feed({region:city,category:"organizations",limit:100}).rows.some(r=>r.headline.includes("delegated authority")));
+ const committed=i.export();assert.throws(()=>execute(request),/would not change/);assert.equal(i.export(),committed);
+ i.restore(invalid);const replay=execute(request);assert.equal(replay.activityEvent,result.activityEvent);assert.equal(i.export(),committed);
+ i.fork({region:city,count:1});assert.deepEqual(i.local({city,branch:"knox"}).authority,local().authority);
+ assert.equal(i.activity().worldTotal,39538223n);
+});
+test("authority bindings cannot exceed an organization's facility or supply scope",()=>{
+ const b=structuredClone(policy);b.authority.roles[0].facilities.push("turlock.weekly.recreation-a");assert.throws(()=>refineCompetitionCity(raw,city,b),/delegated role binding/);
+ const c=structuredClone(policy);c.authority.roles.find(r=>r.organization==="recreation-provider").permissions.push("supply-acceptance:customer");assert.throws(()=>refineCompetitionCity(raw,city,c),/No customer supply relationship/);
+});
