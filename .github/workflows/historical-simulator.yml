@@ -47,3 +47,4 @@ jobs:
           node historical-simulator/district-adaptive.demo.mjs
           node historical-simulator/district-workforce.demo.mjs
           node historical-simulator/district-labor.demo.mjs
+          node historical-simulator/district-patients.demo.mjs
