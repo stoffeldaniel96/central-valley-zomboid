@@ -6,7 +6,8 @@ import {encodeCheckpoint,decodeCheckpoint} from "./checkpoint.mjs";
 import {regionalCapacityAudit} from "./capacity-audit.mjs";
 import {projectOccurrence} from "./history-model.mjs";
 import {ActivityIndex} from "./inspector-activity.mjs";
-import {localGroups,homeGroup,roleGroup} from "./local-activity.mjs";
+import {localGroups,homeGroup,assignmentGroup} from "./local-activity.mjs";
+import {HouseholdIndex} from "./households.mjs";
 
 const LIVING=["susceptible","resistant","incubating","ill"];
 const size=rs=>rs.reduce((n,r)=>n+r.end-r.start,0n);
@@ -20,7 +21,7 @@ const brief=e=>({eventId:e.eventId,at:e.at,kind:e.kind,reason:e.reason,mechanism
 const kinds=new Set(["transition","transfer","activity","interaction","resource-flow","condition","detail","residue-change","group-change"]);
 const contains=(r,id)=>r.start<=id&&id<r.end;
 class SimulatorInspector{
- #data;#registry;#audit;#regions;#runs=new Map();#metrics=new Map();#marks=new Map();#horizon;#generation=0;#capacity;#activity=new Map();
+ #data;#registry;#audit;#regions;#runs=new Map();#metrics=new Map();#marks=new Map();#horizon;#generation=0;#capacity;#activity=new Map();#household=new WeakMap();
  constructor(raw,{horizon=120}={}){
   this.#data=geographyV1(raw);this.#audit=geographyAudit(this.#data);this.#registry=makeGeographicRegistry(this.#data);this.#regions=new Map(this.#data.regions.map(r=>[r.id,r]));this.#horizon=integer(horizon,"horizon",1,10000);
   this.#capacity=this.#data.regions.filter(r=>r.model).map(r=>({region:r.id,capacity:r.model.livingCapacity}));
@@ -31,6 +32,7 @@ class SimulatorInspector{
  #token(r){return {generation:this.#generation,branch:r.branch,time:r.world.time,revision:r.world.revision}}
  #pin(r,q){if(q.generation!==undefined&&integer(q.generation,"generation")!==this.#generation||q.revision!==undefined&&integer(q.revision,"revision")!==r.world.revision)throw Error("Stale inspector observation; reload the page")}
  #page(q){return {after:integer(q.after??0,"cursor"),limit:integer(q.limit??30,"limit",1,100)}}
+ #households(w){let h=this.#household.get(w);if(!h){h=new HouseholdIndex(w,this.#data);this.#household.set(w,h)}return h}
  #groups(){return ["geography.food-workers","geography.service-workers",...(this.#audit.demographicPopulation?["geography.adults","geography.minors"]:[]),...(this.#data.localActivity??[]).flatMap(localGroups)]}
  metadata(){return {dataset:this.#data.id,referenceDate:this.#data.referenceDate,audit:this.#audit,regions:structuredClone(this.#data.regions),connections:structuredClone(this.#data.connections),sources:structuredClone(this.#data.sources),policy:structuredClone(this.#data.policy),localActivity:structuredClone(this.#data.localActivity??[]),horizon:this.#horizon,generation:this.#generation}}
  status(){
@@ -57,9 +59,12 @@ class SimulatorInspector{
   const r=this.#read(branch);this.#pin(r,q);const w=r.world,c=(this.#data.localActivity??[]).find(c=>c.city===city);if(!c)throw Error("Unknown detailed city");
   const a=this.activity({branch,window,...q}),rows=new Map(a.rows.map(x=>[x.id,x])),assigned=id=>size(w.groupMembers(id));
   const at=(group,region)=>size(w.groupRanges(group,{region}));
-  const homes=c.homes.map(id=>({...rows.get(id),assigned:assigned(homeGroup(c,id)),atHome:at(homeGroup(c,id),id)}));
-  const places=c.places.map(p=>({...p,...rows.get(p.id),lane:p.lane,staffAssigned:assigned(roleGroup(c,p.purpose,"staff")),staffPresent:at(roleGroup(c,p.purpose,"staff"),p.id),visitorAssigned:p.visitorStart===null?0n:assigned(roleGroup(c,p.purpose,"visitor")),visitorPresent:p.visitorStart===null?0n:at(roleGroup(c,p.purpose,"visitor"),p.id),capacity:this.#regions.get(p.id).model.livingCapacity,alert:w.condition(p.id,"alert").value,lanePresent:rows.get(p.lane).present,laneActivity:rows.get(p.lane).activity}));
-  return {...this.#token(r),city,day:Number(w.time/BigInt(c.dayTicks))+1,phase:Number(w.time%BigInt(c.dayTicks)),dayTicks:c.dayTicks,source:c.source,citySummary:w.summary(city),homes,places,lanes:c.places.map(p=>rows.get(p.lane)),window:a.window,from:a.from,through:a.through};
+  const households=this.#households(w),homes=c.homes.map(id=>({...rows.get(id),assigned:assigned(homeGroup(c,id)),atHome:at(homeGroup(c,id),id),households:households.controls(id)}));
+  const places=c.places.map(p=>({...p,...rows.get(p.id),lane:p.lane,staffAssigned:assigned(assignmentGroup(c,p,"staff")),staffPresent:at(assignmentGroup(c,p,"staff"),p.id),visitorAssigned:p.visitorStart===null?0n:assigned(assignmentGroup(c,p,"visitor")),visitorPresent:p.visitorStart===null?0n:at(assignmentGroup(c,p,"visitor"),p.id),capacity:this.#regions.get(p.id).model.livingCapacity,alert:w.condition(p.id,"alert").value,lanePresent:rows.get(p.lane).present,laneActivity:rows.get(p.lane).activity}));
+  return {...this.#token(r),city,version:c.version,weekday:Number(w.time/BigInt(c.dayTicks)%7n),day:Number(w.time/BigInt(c.dayTicks))+1,phase:Number(w.time%BigInt(c.dayTicks)),dayTicks:c.dayTicks,source:c.source,citySummary:w.summary(city),homes,places,lanes:c.places.map(p=>rows.get(p.lane)),window:a.window,from:a.from,through:a.through};
+ }
+ households({branch="ordinary",home,after=0,limit=20,...q}={}){
+  const r=this.#read(branch);this.#pin(r,q);return {...this.#token(r),...this.#households(r.world).page(home,ordinal(after),integer(limit,"limit",1,100))};
  }
  advance({branch="ordinary",ticks=1,budget=2048}={}){
   const r=this.#run(branch),n=integer(ticks,"ticks",1,100),cap=integer(budget,"budget",1,100000),m=this.#metrics.get(branch);
@@ -110,9 +115,9 @@ class SimulatorInspector{
   for(let end=r.world.eventCount;end>floor&&!recent;){const start=Math.max(floor,end-128),batch=r.world.events(start,end-start);end=start;
    for(let i=batch.length-1;i>=0;i--){const o=projectOccurrence(batch[i]),roles=o.roles.filter(role=>role.ranges.some(x=>contains(x,n)));if(roles.length){recent={...brief(o),roles:roles.map(x=>({key:x.key,region:x.region}))};break}}
   }
-  const local=(this.#data.localActivity??[]).map(c=>({city:c.city,home:c.homes.find(h=>groups.includes(homeGroup(c,h)))??null,assignments:c.places.flatMap(p=>["staff","visitor"].filter(role=>groups.includes(roleGroup(c,p.purpose,role))).map(role=>({place:p.id,purpose:p.purpose,role}))),place:c.places.find(p=>p.id===entity.region||p.lane===entity.region)??null})).find(x=>x.home||x.assignments.length||x.place)??null;
+  const local=(this.#data.localActivity??[]).map(c=>({city:c.city,home:c.homes.find(h=>groups.includes(homeGroup(c,h)))??null,assignments:c.places.flatMap(p=>["staff","visitor"].filter(role=>groups.includes(assignmentGroup(c,p,role))).map(role=>({place:p.id,purpose:p.purpose,role}))),place:c.places.find(p=>p.id===entity.region||p.lane===entity.region)??null})).find(x=>x.home||x.assignments.length||x.place)??null;
   const transit=this.#data.connections.find(x=>["travel.people."+x.id,"travel.horde."+x.id].includes(entity.region));
-  return {...this.#token(r),entity,groups,local,events,next,complete:next===r.world.eventCount,recent,recentSearchComplete:!!recent||floor===0,transit:transit?{id:transit.id,from:transit.from,to:transit.to}:null};
+  return {...this.#token(r),entity,groups,local,household:this.#households(r.world).locate(n),events,next,complete:next===r.world.eventCount,recent,recentSearchComplete:!!recent||floor===0,transit:transit?{id:transit.id,from:transit.from,to:transit.to}:null};
  }
  residue({branch="ordinary",region,site,kind,mode="available",...q}={}){
   const r=this.#read(branch);this.#pin(r,q);const {after,limit}=this.#page(q);if(!["available","historical"].includes(mode)||after>0&&q.revision===undefined)throw Error("Invalid or unpinned residue page");
