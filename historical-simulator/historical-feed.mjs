@@ -8,7 +8,9 @@ function describe(o,names){
  const actor=roleCount("actor"),site=name(e.place??o.anchors.find(a=>a.relation==="scope")?.region),home=name(e.home),quantity=e.amount;
  const resource=e.resourceLabel??"Groceries",units=e.resource??"food";
  let headline,summary,category;
- if(id==="commerce.replenishment-intention"){
+ if(id==="local.intention"&&e.competition){
+  category="daily-life";headline="Scheduled opportunity selected";summary=fmt(actor)+" assigned participants at "+home+" commit to "+e.role+" activity at "+name(e.destination)+". Projected force policy: "+e.motivation.template+".";
+ }else if(id==="commerce.replenishment-intention"){
   category="commerce";headline="Residential "+units+" reserve prompts acquisition";
   summary=fmt(actor)+(e.customerGroup&&e.customerGroup!=="geography.adults"?" eligible residents at ":" adults at ")+home+" prepare to visit "+site+". Shared stock: "+fmt(e.stockBefore)+" units; target: "+fmt(e.target)+"."+(e.motivation?" Active force policy: "+e.motivation.template+"; projected improvement "+e.motivation.score.toFixed(4)+".":" Replenishment threshold: "+fmt(e.trigger)+".");
  }else if(id==="commerce.checkout-attempt"){
@@ -38,15 +40,17 @@ function describe(o,names){
  }else if(o.kind==="condition"){
   category="conditions";const effect=o.effects.find(e=>e.kind==="condition");headline="Local condition changes";summary=name(effect?.region)+": "+id+" changes to "+String(effect?.after)+".";
  }else return null;
- return {eventId:o.eventId,at:o.at,category,headline,summary,classification:"committed-batch-projection",mechanism:o.mechanism,causes:o.causes,anchors:o.anchors};
+ const competition=e.competition&&(id==="local.intention"||id==="commerce.replenishment-intention")?e.competition:null;
+ if(competition)summary+=" Ranked score "+competition.rankedScore.toFixed(4)+". "+competition.alternatives.length+" other eligible cohort offers overlapped this allocation (not necessarily the same individuals in each offer).";
+ return {eventId:o.eventId,at:o.at,category,headline,summary,...(competition?{competition:{rankedScore:competition.rankedScore,allocated:competition.allocated,alternatives:competition.alternatives}}:{}),classification:"committed-batch-projection",mechanism:o.mechanism,causes:o.causes,anchors:o.anchors};
 }
 function historicalFeed(world,data,{region="world",category="all",before=world.eventCount,limit=30,scanLimit=2048}={}){
- if(!["all","commerce","movement","daily-life","conditions"].includes(category)||!Number.isSafeInteger(before)||before<0||before>world.eventCount||!Number.isSafeInteger(limit)||limit<1||limit>100||!Number.isSafeInteger(scanLimit)||scanLimit<1||scanLimit>8192)throw Error("Invalid historical feed bounds");
+ if(!["all","commerce","movement","daily-life","conditions","competition"].includes(category)||!Number.isSafeInteger(before)||before<0||before>world.eventCount||!Number.isSafeInteger(limit)||limit<1||limit>100||!Number.isSafeInteger(scanLimit)||scanLimit<1||scanLimit>8192)throw Error("Invalid historical feed bounds");
  const scope=new Set(world.leafIds(region));scope.add(region);
  const names=new Map(data.regions.map(r=>[r.id,r.name])),rows=[];let cursor=before,scanned=0;
  while(cursor&&rows.length<limit&&scanned<scanLimit){
   const start=Math.max(0,cursor-Math.min(128,scanLimit-scanned)),events=world.events(start,cursor-start);
-  for(let i=events.length-1;i>=0&&rows.length<limit;i--){cursor--;scanned++;const o=projectOccurrence(events[i]);if(!o.anchors.some(a=>scope.has(a.region)))continue;const row=describe(o,names);if(row&&(category==="all"||row.category===category))rows.push(row)}
+  for(let i=events.length-1;i>=0&&rows.length<limit;i--){cursor--;scanned++;const o=projectOccurrence(events[i]);if(!o.anchors.some(a=>scope.has(a.region)))continue;const row=describe(o,names);if(row&&(category==="all"||row.category===category||category==="competition"&&row.competition))rows.push(row)}
  }
  return {rows,before,nextBefore:cursor,complete:cursor===0,scanned,order:"newest-first",category,region};
 }

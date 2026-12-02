@@ -30,7 +30,12 @@ test("configured competition changes the allocation of actual overlapping recrea
  const lo=new SimulatorInspector(lowData,{horizon:24}),hi=new SimulatorInspector(highData,{horizon:24});
  for(const i of [lo,hi])advance(i,18);
  const l=lo.local({city,window:1}),h=hi.local({city,window:1}),recreation=d=>sum(d.places.filter(p=>p.purpose==="recreation"),p=>p.lanePresent),acquisition=d=>sum(d.places.filter(p=>p.purpose==="retail"),p=>p.lanePresent);
- assert.ok(acquisition(l)>0n&&recreation(h)>0n);assert.ok(recreation(h)>recreation(l));assert.ok(acquisition(h)<acquisition(l));
+ assert.ok(acquisition(l)>0n&&recreation(h)>0n);assert.ok(recreation(h)>recreation(l));
+ // Spare capacity can allow a different adult to shop instead. Verify
+ // identity substitution rather than requiring aggregate demand to fall.
+ function laneRanges(i,d,purpose){const out=[];for(const p of d.places.filter(p=>p.purpose===purpose)){let after=0;while(true){const r=i.ranges({region:p.lane,after,limit:100});out.push(...r.ranges);if(r.complete)break;after=r.next}}return out}
+ const la=laneRanges(lo,l,"retail"),hr=laneRanges(hi,h,"recreation"),ha=laneRanges(hi,h,"retail");
+ assert.ok(overlapCount(la,hr)>0n);assert.equal(overlapCount(ha,hr),0n);
  const cp=lo.export();advance(lo,23);const end=lo.export();lo.restore(cp);advance(lo,23);assert.equal(lo.export(),end);
  for(const i of [lo,hi]){advance(i,23);const a=i.activity({window:24});assert.equal(a.present+a.transit,39538223n);assert.ok(a.summary.acquisitionDelivered>0n)}
 });
