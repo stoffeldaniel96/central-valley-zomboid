@@ -635,6 +635,24 @@ Evacuation admits asymptomatic incubating citizens as well as healthy ones using
 
 `districtSnapshot` includes transit counts in conservation and living-convergence audit. `node historical-simulator/district.demo.mjs --mobile` compares ordinary history and the mobile Knox fork. Both demo variants are included in native CI. Seven new mobility tests exercise large compressed proportional selection, ordinary controls, delayed movement, hidden exposure, cross-region contact, reservations, closure/reopening, transit lifecycle, checkpoint continuation and budget determinism.
 
+### Verified H5A/B reference results
+
+Native CI at code commit 59e9d314bebfd3a01c55750558c30f5e7511b71b (run 46815552404): original H3K 18/18 suites, current 26/26 suites, six heterogeneous/archive benchmarks and both scenario demos passed. The first H5B run failed an overly early test assumption: the first trip departs before secondary exposure, so the corrected test inspects the second trip and proves illness progression during travel. Per-transfer reservation evidence also now accumulates the preceding allocations in a departure.
+
+Default configuration, at playable tick 36, from the same 200 identities and common history through tick 6:
+
+| Scenario | Living | Reanimated | Ledger events | Residue records | Living <= 20 audit |
+| --- | ---: | ---: | ---: | ---: | --- |
+| Ordinary (both providers) | 200 | 0 | 117 | 151 | Not met (ordinary control, not a constraint) |
+| Localized Knox (H5A) | 125 | 75 | 136 | 165 | Not met |
+| Mobile Knox (H5B) | 0 | 200 | 289 | 299 | Met |
+
+In H5A, 40 remain living at the farm, 85 at refuge, 75 reanimated at town. In H5B, 53 reanimated finish at farm and 147 at refuge; all institutions and supply dependencies are down. These are deterministic synthetic reference outcomes, not desired population quotas or canon estimates. The mobile outcome is an intentionally aggressive stress fixture with no effective defense, recovery or containment. A host's capacity audit is independent of historical simulation and must not be used to delete survivors.
+
+### H5 continuation
+
+H5 is not yet complete. Prioritize generic, configurable protective responses and survivor persistence; add alternative fictional disease/reanimation policy (including ordinary death during an enabled outbreak if appropriate to the scenario), explicit mortality/defense and disruption effects, and scenario parameter sensitivity. Model external movement/boundary continuity, supply transit and longer histories before claiming calibrated geographic convergence. Keep the ordinary control intact. Support actual survivors when the host can realize them; when it cannot, report the unmet convergence constraint and choose a coherent scenario policy rather than silently deleting identities. The present transit lanes are bounded cohort carriers, not individual vehicles or physical terrain routes. Do not hard-code the synthetic district rules or Knox semantics into core identity, history or terrain systems.
+
 ## Next delivery gates
 
 | Gate | Acceptance |
@@ -653,7 +671,7 @@ Evacuation admits asymptomatic incubating citizens as well as healthy ones using
 | H3J | Implemented: staged historical orchestration and checkpoint-based branching |
 | H3K | Implemented foundation: independent service, settled boundaries, exclusive realization leases, idempotent host commands and local JSON-lines adapter |
 | H4 | Implemented baseline: typed causal occurrences, resource effects, explicit constrained batch elaboration, historical hooks, independent residue discovery and authoritative residue lifecycle; native archive benchmarks |
-| H5 | Configurable Knox scenario and non-apocalyptic control; infection, mortality, reanimation, evacuation and convergence constraints |
+| H5 | In progress (H5A/B verified): ordinary/Knox fork, persistent infection/death/reanimation, staffing and resource dependencies, delayed mobility, refuge reservations, horde movement and convergence audit; protective responses and calibration remain |
 | H6 | Standalone inspector: regional populations, time controls, citizen/event traces and horde flows |
 | H7 | Durable versioned checkpoints, deterministic continuation, event log compaction and integrity tests |
 | H8 | Live scheduling with mandatory deadlines, preemptible optional work and host-safe resource budgets |
