@@ -39,7 +39,7 @@ class ResourceNetwork {
   #leaf(region){netText(region,"region");if(this.#world.summary(region).children.length)throw new Error("Stock flows require leaf containers");return region}
   #stock(r){const region=this.#leaf(r.region),id=netText(r.id,"stock id"),unit=netText(r.unit,"unit"),s=this.#world.resource(region,id);if(!s||s.unit!==unit)throw new Error("Unknown or incompatible stock");return {region,id,unit}}
   #conditions(values=[]){if(!Array.isArray(values))throw new Error("Invalid condition requirements");return values.map(r=>{if(typeof r.value!=="boolean"||!this.#world.condition(r.region,r.id))throw new Error("Unknown condition or invalid expected value");return {region:r.region,id:r.id,value:r.value}})}
-  #schedule(def){const period=netInt(def.period,"period",1n),first=netInt(def.first??this.#world.time+period,"first tick");if(first<this.#world.time)throw new Error("Flow starts in past");const priority=def.priority??0;if(!Number.isSafeInteger(priority))throw new Error("Invalid priority");return {period,first,priority}}
+  #schedule(def){const period=netInt(def.period,"period",1n),first=netInt(def.first??this.#world.time+period,"first tick");const priority=def.priority??0;if(!Number.isSafeInteger(priority))throw new Error("Invalid priority");return {period,first,priority}}
   #recipe(values){if(!Array.isArray(values))throw new Error("Invalid recipe");const seen=new Set();return values.map(v=>{const s=this.#stock(v),k=netKey(s.region,s.id);if(seen.has(k))throw new Error("Duplicate recipe stock");seen.add(k);return {...s,perBatch:netInt(v.perBatch,"batch quantity",1n),...(v.target!==undefined?{target:netInt(v.target,"target stock")}:{})}})}
   addProduction(def){
     this.#open();const id=netText(def.id,"flow id");if(this.#flows.has(id))throw new Error("Duplicate flow");
@@ -98,9 +98,10 @@ class ResourceNetwork {
     const event=this.#world.commitResourceFlow({expectedRevision:p.revision,flowId:id,kind:f.kind,inputs:p.inputs,outputs:p.outputs,boundary:f.boundary,requirements:f.requirements,workers:p.workers,reason:"Resolved resource flow: "+id,evidence:{batches:p.batches,policy:"bounded recipe/route"}});
     return {preview:p,event};
   }
-  install(scheduler,{id="resource-network",conditionPriority=-1000}={}){
+  install(scheduler,{id="resource-network",conditionPriority=-1000,resume=false}={}){
     this.#open();netText(id,"rule id");if(!Number.isSafeInteger(conditionPriority))throw new Error("Invalid condition priority");
     if(scheduler.world!==this.#world)throw new Error("Scheduler world mismatch");
+    if(!resume&&[...this.#flows.values()].some(f=>f.first<this.#world.time))throw Error("Flow starts in past");
     if([...this.#flows.values()].some(f=>f.priority<=conditionPriority+this.#derived.size))throw new Error("Flow priority must follow derived condition propagation");
     const depths=new Map();
     const depth=d=>{if(depths.has(d.id))return depths.get(d.id);const parents=[...this.#derived.values()].filter(p=>d.sources.some(s=>netKey(s.region,s.id)===netKey(p.target.region,p.target.id)));const n=parents.length?1+Math.max(...parents.map(depth)):0;depths.set(d.id,n);return n;};
@@ -115,7 +116,7 @@ class ResourceNetwork {
     for(const d of this.#derived.values())for(const region of new Set([d.target.region,...d.sources.map(s=>s.region)])){
       if(!byRegion.has(region))byRegion.set(region,new Set());byRegion.get(region).add(d.id);
     }
-    scheduler.register({id:conditionRule,planDelta:({time,revisit})=>{
+    scheduler.register({id:conditionRule,saveState:()=>({cursor:conditionCursor}),loadState:s=>{conditionCursor=s.cursor},planDelta:({time,revisit})=>{
       const changes=this.#world.changesSince(conditionCursor??0),dirty=new Set(revisit.map(t=>t.key)),upsert=[],remove=[];
       if(conditionCursor===null||changes.global)for(const id of this.#derived.keys())dirty.add(id);
       else for(const region of changes.regions)for(const id of byRegion.get(region)??[])dirty.add(id);
@@ -127,7 +128,7 @@ class ResourceNetwork {
       conditionCursor=changes.cursor;return {upsert,remove};
     },execute:({activation})=>{const d=this.#derived.get(activation.payload),e=evaluate(d);if(this.#world.condition(d.target.region,d.target.id).value!==e.value)this.#world.setCondition({...d.target,value:e.value,causes:e.causes,reason:"Derived dependency: "+d.id})}});
     scheduler.register({id,execute:({activation,time,schedule})=>{const f=this.#flows.get(activation.payload);this.execute(f.id);schedule(id,{key:f.id,at:time+f.period,priority:f.priority,payload:f.id})}});
-    for(const f of this.#flows.values())scheduler.schedule(id,{key:f.id,at:f.first,priority:f.priority,payload:f.id});
+    if(!resume)for(const f of this.#flows.values())scheduler.schedule(id,{key:f.id,at:f.first,priority:f.priority,payload:f.id});
     this.#installed=true;
   }
 }
