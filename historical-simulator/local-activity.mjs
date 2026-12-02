@@ -104,7 +104,7 @@ function installLocalActivity(scheduler,configs,{resume=false,regions}){
   const c=byCity.get(activation.payload),t=phase(time,c),producer=byPurpose(c,"food-work").id;
   // Finite local stock redistribution. A distribution transaction is not
   // represented as a citizen journey or fabricated logistics vehicle.
-  for(const dest of allPlaces(c))if(dest!==producer){const target=regions.get(dest).model.foodTarget,need=target>food(dest)?target-food(dest):0n,available=food(producer)>BigInt(regions.get(producer).population)?food(producer):0n,n=min(need,available);
+  for(const dest of allPlaces(c))if(dest!==producer){const target=regions.get(dest).model.foodTarget,need=target>food(dest)?target-food(dest):0n,reserve=w.summary(producer).total*4n,available=food(producer)>reserve?food(producer)-reserve:0n,n=min(need,available);
    if(n)w.commitResourceFlow({expectedRevision:w.revision,flowId:"local.food."+dest,kind:"transport",inputs:[line(producer,n)],outputs:[line(dest,n)],reason:"Distribute local food stock",evidence:{source:c.source,city:c.city}});
   }
   for(const p of c.places){
@@ -116,8 +116,9 @@ function installLocalActivity(scheduler,configs,{resume=false,regions}){
      for(const home of c.homes){
       if(w.condition(home,"alert").value)continue;
       for(const role of [...(t===p.start?["staff"]:[]),...(t===p.visitorStart?["visitor"]:[])]){
-       const rs=members(roleGroup(c,p.purpose,role),home,WALKING);
-       ids.push(...move(home,p.lane,rs,"Depart for "+p.purpose,{source:c.source,city:c.city,purpose:p.purpose,role,direction:"outbound",home,destination:p.id,departedAt:time,earliestArrival:time+1n}));
+       const rs=members(roleGroup(c,p.purpose,role),home,WALKING),cap=regions.get(p.id).model.livingCapacity,occupied=w.summary(p.id).total+w.summary(p.lane).total,room=cap>occupied?cap-occupied:0n;
+       const selected=selectExact(rs,stratifiedRanges(rs,min(size(rs),room),{seed:home+":"+p.purpose+":"+role+":"+time})).selected;
+       ids.push(...move(home,p.lane,selected,"Depart for "+p.purpose,{source:c.source,city:c.city,purpose:p.purpose,role,direction:"outbound",home,destination:p.id,departedAt:time,earliestArrival:time+1n}));
       }
      }
     }
