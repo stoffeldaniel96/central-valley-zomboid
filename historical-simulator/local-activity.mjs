@@ -1,5 +1,6 @@
 import {stratifiedRanges,selectExact} from "./selection.mjs";
 import {installCommerce,initializeCommerce,normalizeCommerce} from "./commerce.mjs";
+import {acquisitionSpec,isDestination,managesFood} from "./acquisition-template.mjs";
 const HEALTHY=["susceptible","resistant"],WALKING=[...HEALTHY,"incubating"],STATES=[...WALKING,"ill","dead","infected-corpse","reanimated","destroyed"];
 const PURPOSES=["food-work","service-work","school","retail","recreation"];
 const size=rs=>rs.reduce((n,r)=>n+r.end-r.start,0n);
@@ -66,7 +67,7 @@ function initializeLocalActivity(w,configs){
    const pupils=selectExact(minors,stratifiedRanges(minors,size(minors)*BigInt(c.studentPercent)/100n,{seed:home+":pupils"})).selected;
    if(c.version===1)append(roleGroup(c,"school","visitor"),pupils);else distribute(pupils,c.places.filter(p=>p.purpose==="school"),"visitor",home+":pupils");
    for(const [purpose,percent,eligible] of [["retail",c.shoppingPercent,adults],["recreation",c.leisurePercent,all]]){
-    if(c.commerce&&purpose==="retail")continue;
+    if(c.commerce&&purpose===acquisitionSpec(c).destinationPurpose)continue;
     // A site's own staff are not also its visitors. Visitors may have
     // different primary occupations and may fail to travel if still away.
     const dests=c.places.filter(p=>p.purpose===purpose),staff=dests.flatMap(p=>groups.get(assignmentGroup(c,p,"staff"))).filter(r=>all.some(x=>x.start<=r.start&&r.end<=x.end));
@@ -98,7 +99,7 @@ function installLocalActivity(scheduler,configs,{resume=false,regions}){
  const observe=(c,p)=>{
   const staff=members(assignmentGroup(c,p,"staff"),p.id,WALKING),evidence={source:c.source,city:c.city,place:p.id,purpose:p.purpose,phase:phase(w.time,c),classification:"actual co-location and declared schedule; no pairwise inference"};
   const staffIds=c.version===1||phase(w.time,c)===p.start+1?attendance(p.id,staff,"local."+p.purpose+".attendance",evidence):[];
-  if(c.commerce&&p.purpose==="retail"||!["school","retail","recreation"].includes(p.purpose)||!staff.length||!open(p)||c.version===2&&phase(w.time,c)!==p.visitorStart+1)return;
+  if(isDestination(c,p)||!["school","retail","recreation"].includes(p.purpose)||!staff.length||!open(p)||c.version===2&&phase(w.time,c)!==p.visitorStart+1)return;
   const eligible=members(assignmentGroup(c,p,"visitor"),p.id,WALKING),cap=min(size(eligible),size(staff)*BigInt(p.visitorsPerStaff));
   if(!cap)return;
   const visitor=selectExact(eligible,stratifiedRanges(eligible,cap,{seed:c.city+":"+(c.version===1?p.purpose:p.id)+":"+w.time+":service"})).selected;
@@ -120,13 +121,13 @@ function installLocalActivity(scheduler,configs,{resume=false,regions}){
   const c=byCity.get(activation.payload),t=phase(time,c),weekday=Number(time/BigInt(c.dayTicks)%7n),producers=c.places.filter(p=>p.purpose==="food-work").map(p=>p.id);
   // Finite local stock redistribution. A distribution transaction is not
   // represented as a citizen journey or fabricated logistics vehicle.
-  for(const producer of producers)for(const dest of allPlaces(c))if(!producers.includes(dest)&&!(c.commerce&&(c.homes.includes(dest)||c.places.some(p=>p.purpose==="retail"&&p.id===dest)))){const target=regions.get(dest).model.foodTarget,need=target>food(dest)?target-food(dest):0n,reserve=w.summary(producer).total*4n,available=food(producer)>reserve?food(producer)-reserve:0n,n=min(need,available);
+  for(const producer of producers)for(const dest of allPlaces(c))if(!producers.includes(dest)&&!(managesFood(c)&&(c.homes.includes(dest)||c.places.some(p=>isDestination(c,p)&&p.id===dest)))){const target=regions.get(dest).model.foodTarget,need=target>food(dest)?target-food(dest):0n,reserve=w.summary(producer).total*4n,available=food(producer)>reserve?food(producer)-reserve:0n,n=min(need,available);
    if(n)w.commitResourceFlow({expectedRevision:w.revision,flowId:"local.food."+dest,kind:"transport",inputs:[line(producer,n)],outputs:[line(dest,n)],reason:"Distribute local food stock",evidence:{source:c.source,city:c.city}});
   }
   if(c.commerce)commerce.replenish(c,time);
   for(const p of c.places){
-   const staffDay=c.version===1||p.days.includes(weekday),visitorDay=!(c.commerce&&p.purpose==="retail")&&(c.version===1||p.visitorDays.includes(weekday));
-   if(c.commerce&&p.purpose==="retail"&&staffDay&&t===p.visitorStart)commerce.depart(c,p,time,schedule);
+   const staffDay=c.version===1||p.days.includes(weekday),visitorDay=!(isDestination(c,p))&&(c.version===1||p.visitorDays.includes(weekday));
+   if(isDestination(c,p)&&staffDay&&t===p.visitorStart)commerce.depart(c,p,time,schedule);
    const manifest=(direction,ids)=>{if(ids.length)schedule("local.arrive",{key:p.lane,at:time+1n,priority:-1400,payload:{city:c.city,purpose:p.purpose,...(c.version===2?{place:p.id}:{}),direction,at:time,causes:ids}})};
    if(t===p.start&&staffDay||t===p.visitorStart&&visitorDay){
     const ids=[];
