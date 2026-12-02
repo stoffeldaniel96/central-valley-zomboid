@@ -62,6 +62,8 @@ jobs:
         run: node historical-simulator/inspector-activity.bench.mjs
       - name: Detailed Turlock multi-day activity diagnostic
         run: node historical-simulator/local-activity.bench.mjs
+      - name: Weekly Turlock household and destination diagnostic
+        run: node historical-simulator/weekly-pilot.bench.mjs
   inspector-browser:
     runs-on: ubuntu-24.04
     timeout-minutes: 10

@@ -3,6 +3,7 @@ import {readFileSync} from "node:fs";
 import {pathToFileURL} from "node:url";
 import {parseGeography} from "./geography.mjs";
 import {refineLocalCity} from "./local-pilot.mjs";
+import {refineWeeklyCity} from "./weekly-pilot.mjs";
 import {SimulatorInspector} from "./inspector.mjs";
 import {createInspectorServer} from "./inspector-server.mjs";
 const {chromium}=await import(pathToFileURL(process.env.INSPECTOR_PLAYWRIGHT).href);
@@ -52,4 +53,21 @@ try{
   assert.match(await detail.locator("#status").innerText(),/knox · tick 8/);
   assert.deepEqual(errors,[]);await detail.close();console.log("H6F detailed city browser acceptance passed: local occupancy, day cycle, exact citizen and city outbreak fork");
  }finally{await new Promise(resolve=>localServer.close(resolve))}
+ const weekly=new SimulatorInspector(refineWeeklyCity(data),{horizon:24}),weeklyServer=createInspectorServer(weekly);
+ await new Promise(resolve=>weeklyServer.listen(0,"127.0.0.1",resolve));
+ try{
+  const page=await browser.newPage({viewport:{width:1440,height:1000}});page.on("pageerror",e=>errors.push(e.message));
+  const idle=()=>page.waitForFunction(()=>document.body.dataset.busy==="false");
+  await page.goto("http://127.0.0.1:"+weeklyServer.address().port);await page.getByRole("heading",{name:"Turlock · daily life"}).waitFor();await idle();
+  assert.equal(await page.locator("#localPanel .place-card").count(),28);assert.equal(await page.locator(".school-map-point").count(),12);
+  assert.equal(await page.locator(".week-ruler .now").innerText(),"Mon");
+  await page.locator(".school-map-point").first().focus();await page.keyboard.press("Enter");await idle();assert.notEqual(await page.locator("#regionTitle").innerText(),"Turlock");
+  await page.locator("#parent").click();await idle();
+  await page.getByRole("button",{name:/Browse .* households/}).first().click();await page.getByRole("heading",{name:"Persistent household membership"}).waitFor();await idle();
+  await page.locator("#view").getByRole("button",{name:"View",exact:true}).first().click();await page.locator("#detail h2").waitFor();await idle();
+  await page.locator("#detail table button").first().click();await page.getByRole("heading",{name:"Household / group quarters"}).waitFor();await idle();
+  await page.locator("#budget").fill("100000");await page.locator("#ticks").fill("9");await page.locator("#step").click();await page.waitForFunction(()=>document.querySelector("#status").textContent.includes("tick 9 /"));await idle();
+  assert.ok((await page.locator(".school-map-point circle").all()).length===12);assert.ok((await page.locator(".school-map-point").first().getAttribute("aria-label")).includes("present"));
+  assert.deepEqual(errors,[]);await page.close();console.log("H6G weekly browser acceptance passed: sourced points, weekly schedule, household pagination and citizen navigation");
+ }finally{await new Promise(resolve=>weeklyServer.close(resolve))}
 }finally{await browser.close();await new Promise(resolve=>server.close(resolve))}
