@@ -1,3 +1,4 @@
+import {SocialLedger} from "./social-ledger.mjs";
 import {authoritySnapshot,commitAuthorizedAction} from "./organizational-authority.mjs";
 import {organizationSnapshot,operator} from "./organizations.mjs";
 import {readInstitution,sitePolicies} from "./institutional-capacity.mjs";
@@ -40,6 +41,12 @@ class SimulatorInspector{
  #pin(r,q){if(q.generation!==undefined&&integer(q.generation,"generation")!==this.#generation||q.revision!==undefined&&integer(q.revision,"revision")!==r.world.revision)throw Error("Stale inspector observation; reload the page")}
  #page(q){return {after:integer(q.after??0,"cursor"),limit:integer(q.limit??30,"limit",1,100)}}
  #households(w){let h=this.#household.get(w);if(!h){h=new HouseholdIndex(w,this.#data);this.#household.set(w,h)}return h}
+ #social(r,c){
+  if(!c?.coordination?.social)return null;
+  const state=r.scheduler.ruleState("local.day")?.social?.find(x=>x.city===c.city)?.state;
+  if(!state)throw Error("Missing local social state");
+  return new SocialLedger(c.coordination.social).restore(state,{world:r.world});
+ }
  #temporal(r,c){
   if(!c?.coordination?.temporal)return null;
   const state=r.scheduler.ruleState("local.day")?.cities.find(x=>x.city===c.city)?.state;
@@ -79,7 +86,8 @@ class SimulatorInspector{
   const institutions=c.coordination?.institutions?c.places.flatMap(p=>sitePolicies(c,p).map(policy=>readInstitution(w,p,policy))):null;
   const organizations=organizationSnapshot(w,c,assignmentGroup);
   const authority=authoritySnapshot(w,c,assignmentGroup);
-  return {...this.#token(r),city,version:c.version,temporal,obligationCycles,institutions,organizations,authority,commerce:c.commerce??null,coordination:c.coordination??null,acquisition:acquisition?{id:acquisition.id,label:acquisition.label,stock:acquisition.stock,unit:acquisition.unit,destinationPurpose:acquisition.destinationPurpose}:null,weekday:Number(w.time/BigInt(c.dayTicks)%7n),day:Number(w.time/BigInt(c.dayTicks))+1,phase:Number(w.time%BigInt(c.dayTicks)),dayTicks:c.dayTicks,source:c.source,citySummary:w.summary(city),homes,places,lanes:c.places.map(p=>rows.get(p.lane)),window:a.window,from:a.from,through:a.through};
+  const social=this.#social(r,c)?.stats()??null;
+  return {...this.#token(r),city,version:c.version,temporal,obligationCycles,institutions,organizations,authority,social,commerce:c.commerce??null,coordination:c.coordination??null,acquisition:acquisition?{id:acquisition.id,label:acquisition.label,stock:acquisition.stock,unit:acquisition.unit,destinationPurpose:acquisition.destinationPurpose}:null,weekday:Number(w.time/BigInt(c.dayTicks)%7n),day:Number(w.time/BigInt(c.dayTicks))+1,phase:Number(w.time%BigInt(c.dayTicks)),dayTicks:c.dayTicks,source:c.source,citySummary:w.summary(city),homes,places,lanes:c.places.map(p=>rows.get(p.lane)),window:a.window,from:a.from,through:a.through};
  }
  feed({branch="ordinary",region="world",category="all",before,limit=30,...q}={}){
   const r=this.#read(branch);this.#pin(r,q);
@@ -176,7 +184,8 @@ class SimulatorInspector{
   const config=(this.#data.localActivity??[]).find(c=>c.city===local?.city),ledger=this.#temporal(r,config),temporal=ledger?config.coordination.temporal.fields.map(f=>({id:f.id,...ledger.measure(f.id,[{start:n,end:n+1n}],r.world.time)})):null;
   const affiliations=config?.coordination?.organizations?config.places.filter(p=>r.world.groupMembers(assignmentGroup(config,p,"staff")).some(x=>contains(x,n))).map(p=>({facility:p.id,organization:operator(config,p)?.id??null})).filter(x=>x.organization):null;
   const authority=authoritySnapshot(r.world,config,assignmentGroup)?.flatMap(x=>x.holders.filter(h=>h.id===n).map(h=>({organization:x.organization,role:x.role,facility:x.facility,permissions:x.permissions,available:h.available})))??null;
-  return {...this.#token(r),entity,groups,local,temporal,affiliations,authority,household:this.#households(r.world).locate(n),events,next,complete:next===r.world.eventCount,recent,recentSearchComplete:!!recent||floor===0,transit:transit?{id:transit.id,from:transit.from,to:transit.to}:null};
+  const social=(this.#data.localActivity??[]).filter(c=>c.coordination?.social).map(c=>({city:c.city,...this.#social(r,c).person(n)})).filter(x=>x.contacts.length||x.reports.length);
+  return {...this.#token(r),entity,groups,local,temporal,affiliations,authority,social,household:this.#households(r.world).locate(n),events,next,complete:next===r.world.eventCount,recent,recentSearchComplete:!!recent||floor===0,transit:transit?{id:transit.id,from:transit.from,to:transit.to}:null};
  }
  residue({branch="ordinary",region,site,kind,mode="available",...q}={}){
   const r=this.#read(branch);this.#pin(r,q);const {after,limit}=this.#page(q);if(!["available","historical"].includes(mode)||after>0&&q.revision===undefined)throw Error("Invalid or unpinned residue page");

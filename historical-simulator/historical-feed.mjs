@@ -8,7 +8,12 @@ function describe(o,names){
  const actor=roleCount("actor"),site=name(e.place??o.anchors.find(a=>a.relation==="scope")?.region),home=name(e.home),quantity=e.amount;
  const resource=e.resourceLabel??"Groceries",units=e.resource??"food";
  let headline,summary,category;
- if(id==="organization.authorized-action"){
+ if(id==="social.contact"){
+  category="social";headline=e.report?"Information passes between individuals":"Interpersonal contact";
+  const ids=o.roles.map(r=>String(r.ranges[0].start));
+  summary="Citizens #"+ids[0]+" and #"+ids[1]+" have a resolved contact at "+site+".";
+  if(e.report)summary+=" Citizen #"+e.report.from+" conveys a report to #"+e.report.to+" that "+e.report.topic+" was "+(e.report.value?"accepted":"not accepted")+" (source occurrence #"+e.report.sourceEvent+", transmission "+e.report.hops+"). This is a received report, not proof of current conditions or personal belief.";
+ }else if(id==="organization.authorized-action"){
   category="organizations";headline="Individual exercises delegated authority";
   summary="Citizen #"+e.actor+" acts on behalf of "+e.organization+" as "+e.role+" at "+name(e.facility)+". "+e.permission+" · "+e.id+" → "+(e.active?"available":"unavailable")+"."+(e.decision?" Selected under policy "+e.decision.policy+"; projected score "+e.decision.rankedScore.toFixed(4)+". Permission does not guarantee fulfillment.":"");
  }else if(o.kind==="condition"&&e.organizationCondition){
@@ -61,7 +66,7 @@ function describe(o,names){
  return {eventId:o.eventId,at:o.at,category,headline,summary,...(competition?{competition:{rankedScore:competition.rankedScore,allocated:competition.allocated,alternatives:competition.alternatives}}:{}),classification:"committed-batch-projection",mechanism:o.mechanism,causes:o.causes,anchors:o.anchors};
 }
 function historicalFeed(world,data,{region="world",category="all",before=world.eventCount,limit=30,scanLimit=2048}={}){
- if(!["all","commerce","movement","daily-life","conditions","competition","obligations","institutions","organizations"].includes(category)||!Number.isSafeInteger(before)||before<0||before>world.eventCount||!Number.isSafeInteger(limit)||limit<1||limit>100||!Number.isSafeInteger(scanLimit)||scanLimit<1||scanLimit>8192)throw Error("Invalid historical feed bounds");
+ if(!["all","commerce","movement","daily-life","conditions","competition","obligations","institutions","organizations","social"].includes(category)||!Number.isSafeInteger(before)||before<0||before>world.eventCount||!Number.isSafeInteger(limit)||limit<1||limit>100||!Number.isSafeInteger(scanLimit)||scanLimit<1||scanLimit>8192)throw Error("Invalid historical feed bounds");
  const scope=new Set(world.leafIds(region));scope.add(region);
  const names=new Map(data.regions.map(r=>[r.id,r.name])),rows=[];let cursor=before,scanned=0;
  while(cursor&&rows.length<limit&&scanned<scanLimit){
