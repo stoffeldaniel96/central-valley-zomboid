@@ -751,6 +751,42 @@ All runs conserve 260 identities. The retained-workforce comparison changes seve
 
 Address occupation-correlated selection first: exact-range transfer and stratified opportunity/interaction selection preserving identity without per-person enumeration; verify compressed deterministic selection does not inadvertently favor a particular occupation absent a domain rule. Add configurable recruitment/training, workforce retention and reassignment with committed role changes, patient/corpse disposition, diversified sustainable supply and meaningful survivor persistence. Avoid hard-coded Knox policy in generic core. Then focus on authored geographic/demographic inputs and measured many-area scheduling. The current reference scenario is not a calibrated statewide simulation or physical Zomboid adapter. H5F is verified; H5 remains in progress.
 
+## H5G.1 — Exact range selection and stratified exposure
+
+Verified code f776f76a1b3922dce6d2f8b0f75035118b0072a4, native CI [46822693427](https://github.com/stoffeldaniel96/central-valley-zomboid/actions/runs/46822693427): 31/31 native suites, original H3K 18/18, six benchmark workloads and all comparisons passed. The generic exact transfer and interaction participant APIs accept disjoint identity ranges, validate state/location/count, preserve ownership and lifecycle reserves, and retain earlier count-based APIs. The versioned adaptive provider uses proportional quota allocation across declared disjoint occupation strata and their complement, with hashed tie breaks and circular compressed interval selection. It does not enumerate citizens or promise independent sampling or fairness for undeclared characteristics.
+
+| Selection | Initial service/food/other exposure | Living tick 36 | Living tick 120 |
+| --- | --- | ---: | ---: |
+| Ordinal-first | 8 / 0 / 0 | 0 | 0 |
+| Stratified | 2 / 2 / 4 | 46 | 36 |
+
+Both begin with the same 260 identities and eight exposures. The ordinary control retains all 260. These are deterministic synthetic outcomes, not calibrated survival estimates.
+
+## H5G.2 — Occupational evolution
+
+Select `startDistrict({workforce:true,configuration:{workforce:{...}}})` for the seventh versioned reference provider. It retains the adaptive provider's selection and local institutions, adds exclusive occupational training groups, and records membership evolution with the generic `commitGroupChange()` transaction. Exact current leaf/template/state and disjoint membership are checked; optional instructor ranges must belong to the declared group and be distinct from trainees, and finite resource costs commit atomically. The event has a typed membership effect and member/instructor historical roles, and is discoverable through authored occupation-record hooks. Mutable groups retain initial ranges and last event references; checkpoint restore replays membership deltas and validates final membership and instructor membership. Earlier provider contracts are not changed.
+
+Recruitment observes deficits in assigned public-region workforces; first considers unassigned healthy citizens, then a surplus from the other occupation if no unassigned candidates remain. Enrollment consumes finite local training material and has bounded cohort size/instructor capacity. One outstanding course per public region is persisted in scheduler state. Completion after the configured delay rechecks location, health, current training membership and available qualified instructors. Qualified identities enter the occupation; interrupted identities return to their previous group or unassigned status at their actual current location. All completion/interruption events causally reference enrollment. No identities are created or discarded.
+
+### Verified H5G.2 results
+
+Native CI [46823592378](https://github.com/stoffeldaniel96/central-valley-zomboid/actions/runs/46823592378) at code commit 1367c1e1910fedc06cb6b55b9030cfb2a0370a20: original H3K 18/18, current native 32/32 suites, six new occupational tests, six benchmark workloads and all scenario comparisons passed. The initial timing test failed because an unrelated boundary arrival changed staffing; the focused test now disables periodic boundary exchange, while outbreak comparisons retain it.
+
+| Configuration | Tick | Ordinary living | Knox living | Enrollments (participants) | Qualified | Interrupted | Events | Residue |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Default | 36 | 260 | 52 | 16 | 9 | 7 | 1093 | 1210 |
+| Default sustained | 120 | 260 | 36 | 16 | 9 | 7 | 1261 | 1429 |
+| Training disabled | 120 | 260 | 36 | 0 | 0 | 0 | 1208 | 1364 |
+| Larger courses | 120 | 260 | 36 | 27 | 12 | 15 | 1246 | 1412 |
+
+The enrollment counts are cumulative participant occurrences, not necessarily distinct people. Training does not guarantee increased survival. Larger courses alter both cap and material supply. No host population quotas force these outcomes.
+
+Limitations: occupations are mutually exclusive for this provider; training is a synthetic short-course policy, not a detailed skill taxonomy. Instructors must be present at enrollment and completion but are not reserved throughout the course, and may perform ordinary work in the same tick. The group ledger validates membership deltas rather than reconstructing the complete historical physical world. Reassignment from a surplus occupation is implemented but lacks a dedicated regression exercising that branch. Training is not yet a general persistent household/job schedule, and no additional retention policy, patient disposition or regional demographic calibration is introduced here. The reference fixture remains small and synthetic.
+
+### H5G continuation
+
+Prioritize dedicated surplus-reassignment and instructor-loss fixtures, explicit labor/time opportunity constraints and sustainable survivor behavior, including patient recovery/disposition and institutional service restoration with actual supporting participants. Then move toward geographic/demographic ingestion and measured many-area workloads rather than multiplying closed-district variants indefinitely. Preserve prior versioned scenarios, independent simulation contracts and the native/terrain branch separation.
+
 ## Next delivery gates
 
 | Gate | Acceptance |
@@ -769,7 +805,7 @@ Address occupation-correlated selection first: exact-range transfer and stratifi
 | H3J | Implemented: staged historical orchestration and checkpoint-based branching |
 | H3K | Implemented foundation: independent service, settled boundaries, exclusive realization leases, idempotent host commands and local JSON-lines adapter |
 | H4 | Implemented baseline: typed causal occurrences, resource effects, explicit constrained batch elaboration, historical hooks, independent residue discovery and authoritative residue lifecycle; native archive benchmarks |
-| H5 | In progress (H5A–F verified): ordinary/Knox fork, identity-preserving lifecycle, mobility, protective responses, regional continuity, delayed cargo, finite institutional maintenance/repair, persistent occupations, local livelihoods and regional capacity audits; selection fairness, role evolution, sustainable survivor behavior and calibration remain |
+| H5 | In progress (H5A–G.2 verified): ordinary/Knox fork, identity-preserving lifecycle, mobility, protective responses, regional continuity, delayed cargo, finite institutional maintenance/repair, persistent occupations, local livelihoods and regional capacity audits; selection fairness, role evolution, sustainable survivor behavior and calibration remain |
 | H6 | Standalone inspector: regional populations, time controls, citizen/event traces and horde flows |
 | H7 | Durable versioned checkpoints, deterministic continuation, event log compaction and integrity tests |
 | H8 | Live scheduling with mandatory deadlines, preemptible optional work and host-safe resource budgets |
