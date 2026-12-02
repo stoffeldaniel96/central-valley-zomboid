@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Historical simulator · Inspector</title><link rel="stylesheet" href="/style.css"><script type="module" src="/app.js"></script></head>
+<body><header><div><p class="eyebrow">INDEPENDENT HISTORICAL / LIVE SIMULATOR</p><h1>Simulation laboratory</h1><p id="dataset">Connecting…</p></div><div class="status" id="status">Initializing</div></header>
+<main><section class="toolbar panel" aria-label="Simulation controls">
+<label>Branch<select id="branch"><option value="ordinary">Ordinary</option></select></label>
+<label>Ticks per advance<input id="ticks" type="number" min="1" max="100" value="1"></label>
+<label>Work budget<input id="budget" type="number" min="1" max="100000" value="2048"></label>
+<label>Playback interval<select id="speed"><option value="1000">1 second</option><option value="300">300 ms</option><option value="50">50 ms</option></select></label>
+<button id="step">Advance</button><button id="play">Play</button><button id="pause" disabled>Pause</button>
+<label>Exposure count<input id="seed" type="text" inputmode="numeric" value="8"></label><button id="fork">Fork Knox here</button>
+<div class="toolbar-row"><input id="markName" placeholder="Bookmark name" aria-label="Bookmark name"><button id="mark">Bookmark</button><select id="marks" aria-label="Saved bookmarks"><option value="">Timeline bookmarks</option></select><button id="rewind">Restore bookmark</button><button id="export">Export checkpoint</button><label class="file-button">Import checkpoint<input type="file" id="import" accept=".json,application/json"></label></div>
+<p id="message" role="status" aria-live="polite"></p></section>
+<div class="layout"><aside class="panel"><h2>Geographic hierarchy</h2><p class="muted">Authored areas and real transit containers</p><div id="tree"></div></aside>
+<section class="workspace"><div class="panel"><div class="heading"><div><p class="eyebrow">SELECTED REGION</p><h2 id="regionTitle">World</h2></div><button id="parent">Parent region</button></div><div id="metrics" class="metrics"></div><div id="distribution"></div><div id="children"></div></div>
+<nav class="tabs" aria-label="Inspector views"><button data-tab="population" aria-selected="true">Population</button><button data-tab="routes">Flows</button><button data-tab="institutions">Institutions</button><button data-tab="history">Occurrences</button><button data-tab="residue">Residue</button><button data-tab="citizen">Citizen</button><button data-tab="compare">Compare</button><button data-tab="provenance">Provenance</button><button data-tab="performance">Performance</button></nav>
+<div class="panel" id="view" aria-live="polite"></div><div class="panel" id="detail" hidden></div></section></div></main>
+<footer>Read-only inspection at settled boundaries. Controls advance authoritative history; bookmarks restore a recorded checkpoint. No host or Zomboid dependency.</footer></body></html>
