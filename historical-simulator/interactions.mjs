@@ -93,16 +93,16 @@ class InteractionEngine {
     const event=this.#world.commitInteraction({expectedRevision:p.revision,region,interactionId:id,batches:p.batches,roles:p.roles,creation:p.creation,costs:p.costs,requirements:p.requirements,evidence:p.evidence,reason:"Resolved interaction: "+id,causes});
     return {preview:p,event};
   }
-  install(scheduler,{id="interactions",region}={}){
+  install(scheduler,{id="interactions",region,resume=false}={}){
     if(this.#installed||scheduler.world!==this.#world)throw Error("Invalid interaction installation");
     const world=this.#world,defs=this.#registry.definitions().map(d=>({...d,first:d.first??world.time+d.period}));
-    if(defs.some(d=>d.first<world.time))throw Error("Interaction starts in past");
+    if(!resume&&defs.some(d=>d.first<world.time))throw Error("Interaction starts in past");
     const byId=new Map(defs.map(d=>[d.id,d])),attempted=new Map();
     const remote=new Map();let leaves=new Set(),cursor=null;
     for(const d of defs)for(const req of d.requirements)if(req.region!==null){
       if(!remote.has(req.region))remote.set(req.region,new Set());remote.get(req.region).add(d.id);
     }
-    scheduler.register({id,planDelta:({time,revisit})=>{
+    scheduler.register({id,saveState:()=>({cursor,leaves:[...leaves],attempted:[...attempted],first:defs.map(d=>[d.id,d.first])}),loadState:s=>{cursor=s.cursor;leaves=new Set(s.leaves);attempted.clear();for(const [k,v] of s.attempted)attempted.set(k,v);for(const [id,first] of s.first){const d=byId.get(id);if(!d)throw Error("Unknown restored interaction");d.first=first}},planDelta:({time,revisit})=>{
       const changes=world.changesSince(cursor??0),initial=cursor===null,dirty=new Map(),remove=new Set(),upsert=[];
       const mark=(leaf,d)=>{const key=JSON.stringify([d.id,leaf]);dirty.set(key,{leaf,d})};
       if(initial||changes.topology){
