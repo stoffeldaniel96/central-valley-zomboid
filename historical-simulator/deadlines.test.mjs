@@ -1,5 +1,6 @@
 import { DeadlineIndex } from "./deadlines.mjs";
 import { MacroWorld } from "./macro-world.mjs";
+import { ActivationScheduler } from "./activation.mjs";
 
 function runDeadlineTests(){
   let passed=0;const eq=(x,y)=>{if(x!==y)throw Error(`Expected ${y}, got ${x}`)},a=x=>{if(!x)throw Error("Assertion failed")},throws=f=>{let ok=false;try{f()}catch{ok=true}a(ok)},test=f=>{f();passed++};
@@ -16,6 +17,9 @@ function runDeadlineTests(){
   test(()=>{const x=fixture(),y=fixture();x.advanceLifecycle(25);for(let i=1;i<=25;i++)y.advanceLifecycle(i);eq(json(x.events()),json(y.events()));eq(json([...x.ranges()]),json([...y.ranges()]));eq(json(x.summary()),json(y.summary()))});
   test(()=>{const w=new MacroWorld({id:"large",count:10n**24n});const before=w.lifecycleStats();w.advanceLifecycle(10n**30n);eq(w.time,10n**30n);eq(w.eventCount,0);eq(w.nextLifecycleDeadline(),null);eq(w.lifecycleStats().leafMaterializations,before.leafMaterializations);eq(w.lifecycleStats().leafReindexes,before.leafReindexes);eq(w.locate(10n**24n-1n).state,"living")});
   test(()=>{const w=fixture();w.advanceLifecycle(4);const r=w.revision,stats=w.lifecycleStats();throws(()=>w.transferEntity({ordinal:0,expectedRevision:r,to:"fast",reason:"invalid"}));eq(w.revision,r);eq(w.nextLifecycleDeadline(),5n);eq(w.locate(0).reserves.energy,1n);eq(w.lifecycleStats().leafReindexes,stats.leafReindexes);w.advanceLifecycle(5);eq(w.summary("fast").counts.dead,2n)});
+
+  test(()=>{const w=new MacroWorld({id:"queue",count:1}),s=new ActivationScheduler({world:w}),seen=[];s.register({id:"task",execute:({activation})=>seen.push(activation.key)});for(let i=0;i<100;i++)s.schedule("task",{key:"t"+i,at:100+i});eq(s.next().at,100n);eq(s.queueStats().upserts,100);s.advance(99);eq(s.queueStats().upserts,100);eq(s.queueStats().removals,0);s.cancel("task","t0");eq(s.next().at,101n);eq(s.queueStats().removals,1);eq(s.queueStats().upserts,100);s.schedule("task",{key:"t0",at:99});s.advance(101);eq(seen.join(","),"t0,t1");eq(s.queueStats().upserts,101);eq(s.queueStats().pending,98)});
+  test(()=>{const w=new MacroWorld({id:"planned",count:1}),s=new ActivationScheduler({world:w}),seen=[];w.defineCondition({region:"world",id:"gate",value:false});s.register({id:"plan",plan:()=>[{key:"k",at:w.condition("world","gate").value?2:10,payload:{v:w.condition("world","gate").value}}],execute:({activation})=>seen.push(activation.payload.v)});eq(s.next().at,10n);w.setCondition({region:"world",id:"gate",value:true,reason:"fixture"});eq(s.next().at,2n);eq(s.queueStats().upserts,2);s.advance(2);eq(seen.join(","),"true");eq(s.queueStats().pending,0)});
   return passed;
 }
 
