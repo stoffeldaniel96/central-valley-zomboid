@@ -56,3 +56,25 @@ test("local HTTP API, authorization, static assets and checkpoint round trip",as
   assert.equal((await post("restore",{encoded:"invalid"})).status,400);
  }finally{await new Promise((resolve,reject)=>s.close(e=>e?reject(e):resolve()))}
 });
+
+test("extend a completed branch, preserve history and restore different horizons",()=>{
+ const d=syntheticGeography(4,1000n),i=new SimulatorInspector(d,{horizon:6}),leaf=i.metadata().regions.find(r=>r.model).id;
+ advance(i,"ordinary",3);i.fork({region:leaf,count:8});advance(i,"ordinary",3);advance(i,"knox",3);
+ const before=i.status();assert.ok(before.branches.every(b=>b.complete));const checkpoint=i.export();i.mark("six");
+ i.extend({ticks:6});assert.equal(i.status().horizon,12);assert.ok(i.status().branches.every(b=>!b.complete&&b.time===6n));
+ assert.equal(i.status().branches[1].events,before.branches[1].events);
+ advance(i,"ordinary",6);advance(i,"knox",6);const continued=i.export();i.restore(checkpoint);assert.equal(i.status().horizon,6);i.extend({ticks:6});advance(i,"ordinary",6);advance(i,"knox",6);assert.equal(i.export(),continued);
+ i.rewind("six");assert.equal(i.status().horizon,6);
+ const old=i.regions();i.reset({horizon:24});assert.equal(i.status().branches.length,1);assert.equal(i.status().branches[0].time,0n);assert.equal(i.status().marks.length,0);assert.throws(()=>i.ranges({generation:old.generation}),/Stale/);
+});
+test("activity reflects committed participants, conservation, windows and restore",()=>{
+ const i=make();let a=i.activity();assert.equal(a.present+a.transit,a.worldTotal);assert.equal(a.summary.events,0);assert.equal(a.summary.meals,0n);
+ advance(i,"ordinary",12);a=i.activity({window:12});assert.equal(a.present+a.transit,4000n);assert.ok(a.summary.meals>0n);assert.ok(a.summary.work>0n);assert.ok(a.summary.departures>0n);assert.ok(a.summary.arrivals>0n);
+ const recent=i.activity({window:1});assert.ok(recent.summary.events<=a.summary.events);assert.equal(recent.from,recent.through);assert.equal(recent.coverage.connectedAreas,4);
+ const checkpoint=i.export();advance(i,"ordinary",5);i.activity();i.restore(checkpoint);const restored=i.activity({window:12});assert.deepEqual(restored.rows,a.rows);assert.deepEqual(restored.routes,a.routes);
+ const leaves=i.metadata().regions.filter(r=>r.model);i.fork({region:leaves[0].id,count:8});advance(i,"knox",12);const k=i.activity({branch:"knox",window:12});assert.ok(k.rows.some(r=>r.affected>0n));assert.ok(k.summary.interactions>0n);assert.equal(k.present+k.transit,k.worldTotal);
+});
+test("bundled map covers all 58 authored counties with no fictional subdivisions",()=>{
+ const d=parseGeography(readFileSync(new URL("./california-2020.geography.json",import.meta.url),"utf8")),map=JSON.parse(readFileSync(new URL("./inspector-ui/california-map.json",import.meta.url),"utf8"));
+ assert.equal(map.dataset,d.id);assert.deepEqual(map.features.map(f=>f.id).sort(),d.regions.filter(r=>r.kind==="county").map(r=>r.id).sort());assert.deepEqual(map.points.map(p=>p.id).sort(),["modesto","turlock"]);assert.ok(map.features.every(f=>f.polygons.length>0));
+});
