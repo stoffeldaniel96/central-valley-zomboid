@@ -10,7 +10,7 @@ function describe(o,names){
  let headline,summary,category;
  if(o.kind==="group-change"&&id.startsWith("delegated-authority:")&&e.action){
   category="organizations";headline="Delegated role membership changes";
-  summary="Citizen #"+e.actor+" "+(e.action==="appoint"?"appoints citizen #"+e.subject:e.action==="revoke"?"revokes the delegated authority of citizen #"+e.subject:"resigns from their role")+" as "+e.role+" for "+e.organization+" at "+name(e.facility)+". Administrative membership change; private motivations and consent are not inferred.";
+  summary="Citizen #"+e.actor+" "+(e.action==="appoint"?"appoints citizen #"+e.subject:e.action==="revoke"?"revokes the delegated authority of citizen #"+e.subject:"resigns from their role")+" as "+e.role+" for "+e.organization+" at "+name(e.facility)+". Administrative membership change; private motivations and consent are not inferred."+(e.approvers?.length?" "+e.approvers.length+" individual approvers (required "+e.quorum+").":"")+(e.decision?" Independently evaluated affirmative role opportunities under "+e.decision.policy+".":"");
  }else if(id==="social.contact"){
   category="social";headline=e.report?"Information passes between individuals":"Interpersonal contact";
   const ids=o.roles.map(r=>String(r.ranges[0].start));

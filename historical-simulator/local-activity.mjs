@@ -1,3 +1,4 @@
+import {compileMembershipPolicies,resolveMembershipOpportunities} from "./membership-opportunities.mjs";
 import {SocialLedger} from "./social-ledger.mjs";
 import {compileRepresentativePolicies,resolveRepresentativeOpportunities} from "./representative-opportunities.mjs";
 import {initializeAuthority,authoritySnapshot} from "./organizational-authority.mjs";
@@ -112,6 +113,7 @@ function installLocalActivity(scheduler,configs,{resume=false,regions}){
  const siteCity=new Map(configs.flatMap(c=>c.places.map(p=>[p.id,c.city])));
  const commerce=installCommerce(scheduler,configs,{regions,move,members,phase,open,assignmentGroup,homeGroup});
  if(configs.some(c=>c.coordination?.organizations))scheduler.register({id:"organization.signal",execute:({activation})=>{const a=activation.payload,c=byCity.get(a.city);if(!c)throw Error("Unknown organization city");changeOrganizationCondition(w,c,a)}});
+ const membershipModels=new Map(configs.filter(c=>c.coordination?.membership).map(c=>[c.city,compileMembershipPolicies(c)]));
  const representativeModels=new Map(configs.filter(c=>c.coordination?.representatives).map(c=>[c.city,compileRepresentativePolicies(c)]));
  const coordinationModels=new Map(configs.filter(c=>c.coordination).map(c=>[c.city,compileCoordination(c.coordination)]));
  const temporal=new Map(configs.filter(c=>c.coordination?.temporal).map(c=>[c.city,new TemporalMeasurements(c.coordination.temporal,{identityLimit:w.summary("world").total})]));
@@ -214,6 +216,7 @@ function installLocalActivity(scheduler,configs,{resume=false,regions}){
   for(const producer of producers)for(const dest of allPlaces(c))if(!producers.includes(dest)&&!(managesFood(c)&&(c.homes.includes(dest)||c.places.some(p=>isDestination(c,p)&&p.id===dest)))){const target=regions.get(dest).model.foodTarget,need=target>food(dest)?target-food(dest):0n,reserve=w.summary(producer).total*4n,available=food(producer)>reserve?food(producer)-reserve:0n,n=min(need,available);
    if(n)w.commitResourceFlow({expectedRevision:w.revision,flowId:"local.food."+dest,kind:"transport",inputs:[line(producer,n)],outputs:[line(dest,n)],reason:"Distribute local food stock",evidence:{source:c.source,city:c.city}});
   }
+  if(membershipModels.has(c.city))resolveMembershipOpportunities(w,c,membershipModels.get(c.city),{assignmentGroup,ledger:temporal.get(c.city)});
   if(representativeModels.has(c.city)){const results=resolveRepresentativeOpportunities(w,c,representativeModels.get(c.city),{assignmentGroup,regions,ledger:temporal.get(c.city),social:social.get(c.city)});if(social.has(c.city))for(const result of results)social.get(c.city).observeOwnAction(w,result)}
   if(c.commerce)commerce.replenish(c,time);
   const cycles=obligations.get(c.city);

@@ -115,7 +115,7 @@ class SimulatorInspector{
   const r=this.#read(branch),c=(this.#data.localActivity??[]).find(c=>c.city===city);
   if(!c?.coordination?.authority||generation===undefined||revision===undefined||!settled(r)||r.status().complete)throw Error("Role change requires a pinned settled snapshot");
   this.#pin(r,{generation,revision});
-  const result=commitRoleChange(r.world,c,{...request,actor:ordinal(request?.actor),subject:ordinal(request?.subject)},assignmentGroup,{expectedRevision:r.world.revision});
+  const result=commitRoleChange(r.world,c,{...request,actor:ordinal(request?.actor),subject:ordinal(request?.subject),...(request?.approvers===undefined?{}:{approvers:request.approvers.map(ordinal)})},assignmentGroup,{expectedRevision:r.world.revision});
   return {...this.#token(r),...result};
  }
  organizationSignal({branch="ordinary",city,kind,id,active}={}){

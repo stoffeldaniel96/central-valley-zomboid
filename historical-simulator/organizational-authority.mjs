@@ -22,9 +22,10 @@ function normalizeAuthority(raw,{organizations,places}){
   if(r.permissions.includes("supply-acceptance:customer")&&!organizations.supplies.some(x=>x.customer===o.id))throw Error("No customer supply relationship in authority scope");
   let delegation;
   if(r.delegation!==undefined){
-   const d=r.delegation;plain(d,["maxHolders","appoint","revoke","resign"]);
+   const d=r.delegation;plain(d,["maxHolders","appoint","revoke","resign","minApprovers"]);
    if(!Number.isSafeInteger(d.maxHolders)||d.maxHolders<r.holdersPerFacility||d.maxHolders>16||[d.appoint,d.revoke,d.resign].some(x=>typeof x!=="boolean")||!d.appoint&&!d.revoke&&!d.resign)throw Error("Invalid role delegation policy");
-   delegation={maxHolders:d.maxHolders,appoint:d.appoint,revoke:d.revoke,resign:d.resign};
+   if(d.minApprovers!==undefined&&(!Number.isSafeInteger(d.minApprovers)||d.minApprovers<1||d.minApprovers>d.maxHolders))throw Error("Invalid role approval quorum");
+   delegation={maxHolders:d.maxHolders,appoint:d.appoint,revoke:d.revoke,resign:d.resign,...(d.minApprovers===undefined?{}:{minApprovers:d.minApprovers})};
   }
   seen.add(key);return {id:r.id,organization:r.organization,...(delegation?{delegation}:{}),facilities:[...r.facilities].sort(),holdersPerFacility:r.holdersPerFacility,permissions:[...r.permissions].sort()};
  });
@@ -80,9 +81,9 @@ function commitAuthorizedAction(w,c,request,assignmentGroup,{expectedRevision,de
 // Explicit role membership change requested by an actual person. A peer
 // holder may appoint or revoke only within the same role/site grant, if
 // configured. Resignation is a self-directed action, not a peer decision.
-function commitRoleChange(w,c,request,assignmentGroup,{expectedRevision}={}){
+function commitRoleChange(w,c,request,assignmentGroup,{expectedRevision,decision}={}){
  if(expectedRevision!==w.revision)throw Error("Stale role change");
- plain(request,["actor","subject","organization","role","facility","action"]);
+ plain(request,["actor","subject","organization","role","facility","action","approvers"]);
  const {actor,subject,organization,role,facility,action}=request;
  if(typeof actor!=="bigint"||typeof subject!=="bigint"||actor<0n||subject<0n||!["appoint","revoke","resign"].includes(action))throw Error("Invalid role change request");
  const grant=c.coordination?.authority?.roles.find(r=>r.organization===organization&&r.id===role),p=c.places.find(p=>p.id===facility);
@@ -94,8 +95,10 @@ function commitRoleChange(w,c,request,assignmentGroup,{expectedRevision}={}){
  if(!available(subject))throw Error("Subject lacks current role eligibility");
  const enrolled=has(members,subject);
  if(action==="appoint"?enrolled||size(members)>=BigInt(grant.delegation.maxHolders):!enrolled)throw Error("Role membership or capacity constraint");
+ const approvers=request.approvers??(action==="resign"?[]:[actor]),quorum=grant.delegation.minApprovers??1;
+ if(!Array.isArray(approvers)||new Set(approvers).size!==approvers.length||approvers.length>16||approvers.some(id=>typeof id!=="bigint"||id===subject||!has(members,id)||!available(id))|| (action==="resign"?approvers.length!==0:approvers.length<quorum||!approvers.includes(actor)))throw Error("Insufficient distinct available role approvers");
  const ranges=[{start:subject,end:subject+1n}],previous=w.groupLastEvent(group);
- const event=w.commitGroupChange({expectedRevision:w.revision,region:facility,template:"human",states:[...activeStates],ranges,kind,fromGroup:action==="appoint"?null:group,toGroup:action==="appoint"?group:null,reason:"Individual "+action+" delegated role membership",causes:previous===null?[]:[previous],instructor:action==="resign"?null:{group,states:[...activeStates],ranges:[{start:actor,end:actor+1n}]},evidence:{actor,subject,organization,role,facility,action,group,classification:"individual-authorized administrative membership change; no inferred consent, skill or private motivation"}});
+ const event=w.commitGroupChange({expectedRevision:w.revision,region:facility,template:"human",states:[...activeStates],ranges,kind,fromGroup:action==="appoint"?null:group,toGroup:action==="appoint"?group:null,reason:"Individual "+action+" delegated role membership",causes:previous===null?[]:[previous],instructor:action==="resign"?null:{group,states:[...activeStates],ranges:approvers.map(id=>({start:id,end:id+1n}))},evidence:{actor,subject,organization,role,facility,action,group,approvers,quorum:action==="resign"?0:quorum,...(decision?{decision}:{}),classification:"individual-authorized administrative membership change; no inferred consent, skill or private motivation"}});
  return {eventId:event.id,actor,subject,organization,role,facility,action,group};
 }
 export {normalizeAuthority,initializeAuthority,authoritySnapshot,authorizeAction,commitAuthorizedAction,commitRoleChange};
