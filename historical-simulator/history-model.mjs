@@ -91,6 +91,7 @@ function projectOccurrence(e){
   if((e.activityId??e.interactionId)==="household.membership.v1"&&e.evidence?.version===1){
     const p=e.evidence;effects.push({kind:"membership",region:e.region,role:e.kind==="interaction"?"participant:member":"actor",family:"household",from:p.from,to:p.to,...(p.action==="found"?{foundation:true}:{}),ranges:[{start:p.actor,end:p.actor+1n}]});
   }
+  if((e.activityId??e.interactionId)==="economy.custody.v1"&&e.evidence?.version===1){const p=e.evidence.plan;effects.push({kind:"custody",region:e.region,asset:p.request.asset,from:p.from,to:p.to,amount:p.amount,titleOwner:p.titleOwner});}
   if(["economy.exchange.v1","economy.settlement.v1"].includes(e.activityId??e.interactionId)&&e.evidence?.version===1){
     for(const p of e.evidence.postings)effects.push({kind:"account-posting",region:e.region,...p});
   }

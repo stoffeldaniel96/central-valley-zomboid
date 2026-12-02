@@ -142,3 +142,47 @@ test("an available later method still requires a compatible physical instrument 
  const compatible=new EconomicLedger(w,config);assert.equal(compatible.settle(q,{expectedRevision:w.revision}).outcome,"settled");
  assert.equal(compatible.account("deposit.cent.a").balance,1900n);
 });
+
+function custodyFixture(){
+ const {w,config}=fixture();
+ config.settlement.custody={version:1,sites:[{id:"locker",region:"world",access:"restricted",actors:[0n]},{id:"ground",region:"world",access:"open",actors:[]}],initial:[]};
+ return {w,config};
+}
+test("title, possession, site access and payment credentials are independent, with conserved partial lots",()=>{
+ const {w,config}=custodyFixture(),l=new EconomicLedger(w,config),cmd=q=>l.settle(q,{expectedRevision:w.revision}),move=q=>l.moveCustody(q,{expectedRevision:w.revision});
+ const cash={kind:"account",id:"note.5.a"},card={kind:"credential",id:"card"};
+ const store=move({action:"store",asset:cash,actor:0n,amount:3n,site:"locker"});
+ assert.equal(l.account(cash.id).balance,4n);assert.equal(store.asset.titleOwner,0n);assert.equal(store.asset.lots.length,2);
+ assert.throws(()=>move({action:"retrieve",asset:cash,actor:1n,amount:1n,site:"locker"}),/lacks storage access/);
+ const noCash=cmd(offer("note.5",2n));assert.equal(noCash.outcome,"infeasible");assert.ok(noCash.issues.some(x=>x.reason==="physical-tender-not-held"));assert.ok(w.events(noCash.eventId-1,1)[0].causes.includes(store.eventId));
+ assert.equal(l.account(cash.id).balance,4n);
+ const one=cmd(offer("note.5",1n));assert.equal(one.outcome,"settled");assert.equal(l.account(cash.id).balance,3n);assert.equal(l.custodyState(cash).lots[0].amount,3n);
+ const received=l.custodyState({kind:"account",id:"note.5.b"});assert.equal(received.titleOwner,1n);assert.equal(received.lots[0].holder.id,1n);
+ move({action:"retrieve",asset:cash,actor:0n,amount:1n,site:"locker"});
+ move({action:"store",asset:card,actor:0n,amount:1n,site:"ground"});
+ const found=move({action:"retrieve",asset:card,actor:1n,amount:1n,site:"ground"});
+ assert.equal(found.asset.titleOwner,0n);assert.equal(found.asset.lots[0].holder.id,1n);
+ const blocked=cmd(offer("deposit.cent",250n));assert.equal(blocked.outcome,"infeasible");assert.ok(blocked.issues.some(x=>x.reason==="credential-not-held"));assert.equal(l.account("deposit.cent.a").balance,2000n);
+ const hand=move({action:"handoff",asset:card,actor:1n,recipient:0n,amount:1n});
+ assert.equal(hand.asset.titleOwner,0n);assert.equal(cmd(offer("deposit.cent",250n)).outcome,"settled");
+ assert.equal(l.account("deposit.cent.a").balance,1750n);
+ assert.ok(l.stats().units.every(u=>u.held+u.boundary===0n));assert.ok(l.stats().touchedCustodyAssets<10);
+ const restored=new EconomicLedger(MacroWorld.fromCheckpoint(w.checkpoint()),config);
+ assert.deepEqual(restored.custodyState(cash),l.custodyState(cash));assert.deepEqual(restored.custodyState(card),l.custodyState(card));assert.deepEqual(restored.stats(),l.stats());
+ const occurrence=projectOccurrence(w.events(hand.eventId-1,1)[0]);assert.ok(occurrence.effects.some(e=>e.kind==="custody"&&e.titleOwner===0n));
+});
+test("explicit baseline custody and unauthorized physical holding do not convey economic title",()=>{
+ const {w,config}=custodyFixture(),cash={kind:"account",id:"note.5.a"};
+ config.settlement.custody.initial=[{asset:cash,lots:[{holder:{kind:"person",id:1n},amount:2n},{holder:{kind:"person",id:0n},amount:2n}]}];
+ const l=new EconomicLedger(w,config),before=w.eventCount;
+ assert.equal(l.custodyState(cash).titleOwner,0n);
+ assert.throws(()=>l.moveCustody({action:"store",asset:cash,actor:0n,amount:3n,site:"ground"},{expectedRevision:w.revision}),/Insufficient physical custody/);assert.equal(w.eventCount,before);
+ const cmd=q=>l.settle(q,{expectedRevision:w.revision});
+ assert.equal(cmd(offer("note.5",3n)).outcome,"infeasible");
+ assert.equal(cmd(offer("note.5",2n)).outcome,"settled");assert.equal(l.account(cash.id).balance,2n);assert.equal(l.custodyState(cash).lots[0].holder.id,1n);
+ const cp=w.checkpoint(),child=new EconomicLedger(MacroWorld.fromCheckpoint(cp),config);
+ l.moveCustody({action:"handoff",asset:cash,actor:1n,recipient:0n,amount:2n},{expectedRevision:w.revision});
+ assert.equal(child.custodyState(cash).lots[0].holder.id,1n);assert.equal(l.custodyState(cash).lots[0].holder.id,0n);
+ const corrupted=w.checkpoint();corrupted.events.at(-1).evidence.plan.titleOwner=1n;
+ assert.throws(()=>new EconomicLedger(MacroWorld.fromCheckpoint(corrupted),config).stats(),/Custody replay mismatch/);
+});

@@ -5,13 +5,14 @@
 // for account-holding structures.
 import {normalizeMotivation,compileMotivation} from "./motivation-template.mjs";
 import {normalizeEra,assessMethod} from "./transaction-era.mjs";
+import {normalizeCustody} from "./asset-custody.mjs";
 const valid=x=>typeof x==="string"&&x.length>0&&x.length<=200&&x.trim()===x;
 const plain=(x,keys)=>{if(!x||typeof x!=="object"||Array.isArray(x)||Object.keys(x).some(k=>!keys.includes(k)))throw Error("Invalid settlement contract")};
 const cmp=(a,b)=>a<b?-1:a>b?1:0;
 const integer=x=>{if(typeof x==="bigint")return x;if(typeof x==="string"&&/^(0|[1-9]\d*)$/.test(x)||Number.isSafeInteger(x)&&x>=0)return BigInt(x);throw Error("Invalid tender integer")};
 const rating=x=>{if(!Number.isSafeInteger(x)||x<0||x>10000)throw Error("Invalid personal acceptance assessment");return x};
 function normalizeSettlement(raw,accounts){
- plain(raw,["version","units","terminals","credentials","acceptance","era"]);
+ plain(raw,["version","units","terminals","credentials","acceptance","era","custody"]);
  if(raw.version!==1||!Array.isArray(raw.units)||!raw.units.length||raw.units.length>256||!Array.isArray(raw.terminals)||raw.terminals.length>1024||!Array.isArray(raw.credentials)||raw.credentials.length>100000||!Array.isArray(raw.acceptance)||raw.acceptance.length>100000)throw Error("Invalid settlement profile");
  const ids=new Set(),units=raw.units.map(x=>{
   plain(x,["unit","form","denomination","issuer"]);
@@ -43,7 +44,7 @@ function normalizeSettlement(raw,accounts){
   if((x.minimum===undefined)===(x.motivation===undefined))throw Error("Acceptance requires exactly one threshold or motivation policy");
   return x.motivation===undefined?{actor,minimum:rating(x.minimum)}:{actor,motivation:normalizeMotivation(x.motivation)};
  }).sort((a,b)=>cmp(a.actor,b.actor));
- return {version:1,units,terminals,credentials,acceptance,...(era?{era}:{})};
+ return {version:1,units,terminals,credentials,acceptance,...(era?{era}:{}),...(raw.custody===undefined?{}:{custody:normalizeCustody(raw.custody,accounts,units,credentials)})};
 }
 // An assessment is explicitly attributed to the recipient, not derived
 // from actual issuer status. It represents a trusted personal projection
@@ -59,11 +60,11 @@ function normalizeMeasurements(raw,motivation){
   return [metric,{value:m.value,unit:m.unit,...(m.evidence===undefined?{}:{evidence:m.evidence})}];
  }));
 }
-function planSettlement(profile,request,account,region,readCondition,subjectFor,tick){
+function planSettlement(profile,request,account,region,readCondition,subjectFor,tick,checkCustody){
  plain(request,["buyer","seller","legs","assessments","bundleAssessments","purpose"]);
  const buyer=integer(request.buyer),seller=integer(request.seller);
  if(buyer===seller||!valid(request.purpose)||!Array.isArray(request.legs)||request.legs.length<2||request.legs.length>16||!Array.isArray(request.assessments)||request.assessments.length!==request.legs.length)throw Error("Invalid bilateral offer");
- const actors=[buyer,seller].sort(cmp),used=new Set(),directions=new Set(),legs=[],postings=[],checks=[],decisions=[],issues=[],assessments=[],bundleAssessments=[],methodEvidence=[];
+ const actors=[buyer,seller].sort(cmp),used=new Set(),directions=new Set(),legs=[],postings=[],checks=[],decisions=[],issues=[],assessments=[],bundleAssessments=[],methodEvidence=[],custodyEvidence=[];
  const bundled=new Map();
  if(request.bundleAssessments!==undefined&&!Array.isArray(request.bundleAssessments))throw Error("Invalid bundle assessments");
  for(const q of request.bundleAssessments??[]){
@@ -93,6 +94,12 @@ function planSettlement(profile,request,account,region,readCondition,subjectFor,
     checks.push({leg:i,region:requirement.region,id:requirement.id,required:requirement.value,value:state.value,lastEvent:state.lastEvent});
     if(state.value!==requirement.value)issues.push({leg:i,reason:"infrastructure-unavailable"});
    }
+  }
+  if(profile.custody){
+   if(typeof checkCustody!=="function")throw Error("Physical custody projection required");
+   const result=checkCustody({unit,from:a.id,to:b.id,sender,recipient,amount,credential:leg.credential});
+   custodyEvidence.push({leg:i,...result});
+   if(!result.available)issues.push({leg:i,reason:unit.form==="physical"?"physical-tender-not-held":"credential-not-held"});
   }
   const assessment=request.assessments[i],policy=profile.acceptance.find(p=>p.actor===recipient);
   if(!policy)throw Error("Missing recipient-specific acceptance policy");
@@ -124,6 +131,6 @@ function planSettlement(profile,request,account,region,readCondition,subjectFor,
  }
  if(bundled.size!==bundleAssessments.length)throw Error("Unexpected bundle assessment");
  const feasible=issues.length===0,accepted=decisions.every(x=>x.accepted);
- return {buyer,seller,actors,legs,decisions,checks,issues,feasible,accepted,outcome:!feasible?"infeasible":!accepted?"refused":"settled",purpose:request.purpose,postings,assessments,bundleAssessments,methodEvidence};
+ return {buyer,seller,actors,legs,decisions,checks,issues,feasible,accepted,outcome:!feasible?"infeasible":!accepted?"refused":"settled",purpose:request.purpose,postings,assessments,bundleAssessments,methodEvidence,custodyEvidence};
 }
 export {normalizeSettlement,planSettlement};
