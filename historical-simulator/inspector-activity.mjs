@@ -2,7 +2,7 @@ import {projectOccurrence} from "./history-model.mjs";
 const count=rs=>rs.reduce((n,r)=>n+r.end-r.start,0n);
 const living=["susceptible","resistant","incubating","ill"];
 const total=(c,keys)=>keys.reduce((n,k)=>n+(c[k]??0n),0n);
-const empty=()=>({events:0,meals:0n,work:0n,attendance:0n,school:0n,shopping:0n,shoppingIntentions:0n,coordinatedParticipants:0n,coordinationBatches:0,contestedBatches:0,differentiatedBatches:0,differentiatedParticipants:0n,checkoutAttempts:0n,checkoutUnfulfilled:0n,acquisitionPurchased:0n,acquisitionDelivered:0n,acquisitionRestocked:0n,groceryPurchased:0n,groceryDelivered:0n,groceryRestocked:0n,leisure:0n,ordinaryEncounters:0n,interactions:0n,departures:0n,arrivals:0n,transitions:0n,stockEvents:0,conditions:0});
+const empty=()=>({events:0,meals:0n,work:0n,attendance:0n,school:0n,shopping:0n,shoppingIntentions:0n,coordinatedParticipants:0n,coordinationBatches:0,contestedBatches:0,differentiatedBatches:0,differentiatedParticipants:0n,obligationsFulfilled:0n,obligationsMissed:0n,obligationsCancelled:0n,checkoutAttempts:0n,checkoutUnfulfilled:0n,acquisitionPurchased:0n,acquisitionDelivered:0n,acquisitionRestocked:0n,groceryPurchased:0n,groceryDelivered:0n,groceryRestocked:0n,leisure:0n,ordinaryEncounters:0n,interactions:0n,departures:0n,arrivals:0n,transitions:0n,stockEvents:0,conditions:0});
 const merge=(a,b)=>{for(const k of Object.keys(a))a[k]+=b[k];return a};
 const measure=(o,region)=>{
  const a=empty();a.events=1;
@@ -11,6 +11,7 @@ const measure=(o,region)=>{
  if(o.kind==="activity"&&o.mechanism.kind==="activity"){
   const n=o.roles.filter(r=>r.region===region).reduce((n,r)=>n+count(r.ranges),0n),id=o.mechanism.id;
   if(id.endsWith(".attendance"))a.attendance=n;
+  if(o.assessment&&id.startsWith("obligation.")){if(o.evidence.status==="fulfilled")a.obligationsFulfilled=n;else if(o.evidence.status==="missed")a.obligationsMissed=n;else if(o.evidence.status==="cancelled")a.obligationsCancelled=n;}
   if(id==="commerce.replenishment-intention")a.shoppingIntentions=n;
   if(o.evidence?.competition&&(id==="commerce.replenishment-intention"||id==="local.intention")){a.coordinatedParticipants=n;a.coordinationBatches=1;if(o.evidence.competition.alternatives.length)a.contestedBatches=1;if(o.evidence.competition.differentiation?.groups>1){a.differentiatedBatches=1;a.differentiatedParticipants=n}}
   if(id==="commerce.checkout-attempt")a.checkoutAttempts=n;
