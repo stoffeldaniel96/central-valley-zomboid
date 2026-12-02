@@ -10,7 +10,7 @@ import {SimulatorInspector} from "./inspector.mjs";
 const stringify=v=>JSON.stringify(v,(_,x)=>typeof x==="bigint"?String(x):x);
 const directory=new URL("./inspector-ui/",import.meta.url);
 const assets=new Map([["/",["index.html","text/html; charset=utf-8"]],["/app.js",["app.js","text/javascript; charset=utf-8"]],["/style.css",["style.css","text/css; charset=utf-8"]],["/map.js",["map.js","text/javascript; charset=utf-8"]],["/california-map.json",["california-map.json","application/json; charset=utf-8"]]]);
-const queries=new Map([["metadata","metadata"],["activity","activity"],["local","local"],["households","households"],["status","status"],["region","regions"],["capacity","capacity"],["routes","routes"],["ranges","ranges"],["occurrences","occurrences"],["occurrence","occurrence"],["citizen","citizen"],["residue","residue"],["trace","trace"],["compare","compare"],["checkpoint","export"]]);
+const queries=new Map([["metadata","metadata"],["activity","activity"],["local","local"],["households","households"],["realization","realization"],["status","status"],["region","regions"],["capacity","capacity"],["routes","routes"],["ranges","ranges"],["occurrences","occurrences"],["occurrence","occurrence"],["citizen","citizen"],["residue","residue"],["trace","trace"],["compare","compare"],["checkpoint","export"]]);
 const commands=new Map([["advance","advance"],["reset","reset"],["extend","extend"],["fork","fork"],["mark","mark"],["rewind","rewind"],["restore","restore"]]);
 function createInspectorServer(inspector){
  const token=randomBytes(24).toString("hex");

@@ -1,3 +1,4 @@
+import {buildRealization,retainContinuity} from "./realization.mjs";
 import {performance} from "node:perf_hooks";
 import {geographyV1,geographyAudit} from "./geography.mjs";
 import {makeGeographicRegistry,startGeographic} from "./geographic-world.mjs";
@@ -105,6 +106,17 @@ class SimulatorInspector{
   return {...this.#token(r),occurrences,next,complete:next===w.eventCount};
  }
  occurrence({branch="ordinary",eventId,...q}){const r=this.#read(branch);this.#pin(r,q);const id=integer(eventId,"event",1);return {...this.#token(r),occurrence:r.history.occurrence(id),causal:r.history.causalTrace({eventId:id,limit:30}).nodes.map(brief)}}
+ realization({branch="ordinary",id,before,limit=32,...q}={}){
+  const r=this.#read(branch);this.#pin(r,q);
+  if(before!==undefined&&(q.generation===undefined||q.revision===undefined))throw Error("Realization history continuation requires a pinned snapshot");
+  return {...this.#token(r),context:buildRealization(r,this.#data,ordinal(id),{before:before===undefined?undefined:integer(before,"history cursor"),limit:integer(limit,"history limit",1,100),households:this.#households(r.world)})};
+ }
+ // Trusted in-process adapter boundary only; deliberately not a browser
+ // mutation endpoint. Inspector generations must match after reset/restore.
+ retainRealization({branch="ordinary",generation,request}={}){
+  const r=this.#read(branch);if(generation===undefined||integer(generation,"generation")!==this.#generation)throw Error("Stale realization generation");
+  return retainContinuity(r,request);
+ }
  citizen({branch="ordinary",id,...q}){
   const r=this.#read(branch);this.#pin(r,q);const n=ordinal(id),entity=r.world.locate(n),{after,limit}=this.#page(q);if(after>r.world.eventCount)throw Error("Invalid citizen cursor");
   const events=[];let next=after;const scan=Math.min(r.world.eventCount,after+2000);

@@ -1,3 +1,4 @@
+import {bindContinuity} from "./realization.mjs";
 import {initializeLocalActivity,installLocalActivity} from "./local-activity.mjs";
 import { geographyV1 } from "./geography.mjs";
 import { MacroWorld } from "./macro-world.mjs";
@@ -67,12 +68,15 @@ function initialize(d){
  w.defineGroup({id:FOOD,kind:"occupation",members:memberships.food});w.defineGroup({id:SERVICE,kind:"occupation",members:memberships.service});
  if(leaves.some(r=>r.demographics)){w.defineGroup({id:"geography.adults",kind:"demographic",members:memberships.adults});w.defineGroup({id:"geography.minors",kind:"demographic",members:memberships.minors})}
  initializeLocalActivity(w,d.localActivity??[]);
+ bindContinuity(w);
  for(const r of d.connections)w.defineCondition({region:r.from,id:road(r),value:r.open});
  for(const r of cargos)w.defineResource({region:cargo(r),id:"food",unit:"q",amount:0});
  for(const r of travel)w.defineResource({region:r.lane,id:"food",unit:"q",amount:0});
  return w;
 }
 function bind(d,{world:w,resume}){
+ // Also binds legacy geographic checkpoints that predate this optional detail profile.
+ bindContinuity(w);
  const {p,regions,leaves,travel,cargos}=model(d),scheduler=new ActivationScheduler({world:w}),routes=new Map(travel.map(r=>[r.lane,r])),edges=new Map(d.connections.map(r=>[r.id,r])),incoming=new Map(leaves.map(r=>[r.id,[]]));
  for(const r of travel)if(r.mode==="people")incoming.get(r.to).push(r);
  const local=(group,r)=>w.groupRanges(group,{region:r,template:"human"}).filter(x=>HEALTHY.includes(x.state));
