@@ -45,3 +45,4 @@ jobs:
           node historical-simulator/district-regional.demo.mjs
           node historical-simulator/district-livelihood.demo.mjs
           node historical-simulator/district-adaptive.demo.mjs
+          node historical-simulator/district-workforce.demo.mjs
