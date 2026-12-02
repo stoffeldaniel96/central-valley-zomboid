@@ -20,7 +20,7 @@ class HostService{
   events({after=0,limit=1000}={}){
     const s=this.#settled();
     if(!Number.isSafeInteger(after)||after<0||after>s.eventCount||!Number.isSafeInteger(limit)||limit<1||limit>10000)throw Error("Invalid event page");
-    const events=this.#world.events(after).slice(0,limit),next=after+events.length;
+    const events=this.#world.events(after,limit),next=after+events.length;
     return {time:s.time,revision:s.revision,events,next,complete:next===s.eventCount};
   }
   #lease(host,ordinal,token){
