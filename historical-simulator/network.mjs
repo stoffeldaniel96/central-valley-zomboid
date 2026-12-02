@@ -111,7 +111,21 @@ class ResourceNetwork {
       const value=d.mode==="all"?checks.every(c=>c.condition?.value===c.expected):checks.some(c=>c.condition?.value===c.expected);
       return {value,causes:checks.map(c=>c.condition?.lastEvent).filter(v=>v!=null)};
     };
-    scheduler.register({id:conditionRule,plan:({time})=>[...this.#derived.values()].filter(d=>this.#world.condition(d.target.region,d.target.id).value!==evaluate(d).value).map(d=>({key:d.id,at:time,priority:conditionPriority+depths.get(d.id),payload:d.id})),execute:({activation})=>{const d=this.#derived.get(activation.payload),e=evaluate(d);if(this.#world.condition(d.target.region,d.target.id).value!==e.value)this.#world.setCondition({...d.target,value:e.value,causes:e.causes,reason:"Derived dependency: "+d.id})}});
+    const byRegion=new Map();let conditionCursor=null;
+    for(const d of this.#derived.values())for(const region of new Set([d.target.region,...d.sources.map(s=>s.region)])){
+      if(!byRegion.has(region))byRegion.set(region,new Set());byRegion.get(region).add(d.id);
+    }
+    scheduler.register({id:conditionRule,planDelta:({time,revisit})=>{
+      const changes=this.#world.changesSince(conditionCursor??0),dirty=new Set(revisit.map(t=>t.key)),upsert=[],remove=[];
+      if(conditionCursor===null||changes.global)for(const id of this.#derived.keys())dirty.add(id);
+      else for(const region of changes.regions)for(const id of byRegion.get(region)??[])dirty.add(id);
+      for(const id of dirty){
+        const d=this.#derived.get(id);
+        if(this.#world.condition(d.target.region,d.target.id).value!==evaluate(d).value)upsert.push({key:id,at:time,priority:conditionPriority+depths.get(id),payload:id});
+        else remove.push(id);
+      }
+      conditionCursor=changes.cursor;return {upsert,remove};
+    },execute:({activation})=>{const d=this.#derived.get(activation.payload),e=evaluate(d);if(this.#world.condition(d.target.region,d.target.id).value!==e.value)this.#world.setCondition({...d.target,value:e.value,causes:e.causes,reason:"Derived dependency: "+d.id})}});
     scheduler.register({id,execute:({activation,time,schedule})=>{const f=this.#flows.get(activation.payload);this.execute(f.id);schedule(id,{key:f.id,at:time+f.period,priority:f.priority,payload:f.id})}});
     for(const f of this.#flows.values())scheduler.schedule(id,{key:f.id,at:f.first,priority:f.priority,payload:f.id});
     this.#installed=true;
