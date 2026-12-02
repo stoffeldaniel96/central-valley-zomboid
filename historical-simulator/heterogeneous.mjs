@@ -28,13 +28,14 @@ function createBenchmarkWorld({regions=1000,pairs=4,scale=1000,seed=42,ticks=12,
     cells.push({id:"r"+String(i).padStart(6,"0"),populations});
   }
   for(let i=0;i<cells.length;i+=1000){
-    const children=cells.slice(i,i+1000),counts=new Map();
+    const children=cells.slice(i,i+1000+(cells.length-i===1001?1:0)),counts=new Map();
     for(const cell of children)for(const p of cell.populations){const k=JSON.stringify([p.template,p.state]);counts.set(k,(counts.get(k)??0n)+p.count)}
     groups.push({id:"g"+i,children,populations:[...counts].map(([k,count])=>{const [template,state]=JSON.parse(k);return {template,state,count}})});
+    if(children.length===1001)i++;
   }
   const templates=[benchTemplate("human","energyBalance","viability.energy",1000,2,"food",["living","ill","dead"]),benchTemplate("cattle","energyBalance","viability.energy",1200,3,"food"),benchTemplate("tree","waterBalance","viability.water",2000,1,"water"),benchTemplate("seedling","waterBalance","viability.water",11,1,"water")];
   const world=new MacroWorld({id:"heterogeneous-"+seed,templates,populations:[...totals].map(([k,count])=>{const [template,state]=JSON.parse(k);return {template,state,count}})});
-  if(groups.length>1){world.partition("world",groups.map(({id,populations})=>({id,populations})));for(const g of groups){if(g.children.length===1){world.partition(g.id,[g.children[0],{id:g.id+"-empty",count:0}]);}else world.partition(g.id,g.children)}}
+  if(groups.length>1){world.partition("world",groups.map(({id,populations})=>({id,populations})));for(const g of groups)world.partition(g.id,g.children)}
   else world.partition("world",cells);
   const scheduler=new ActivationScheduler({world}),network=new ResourceNetwork({world}),opportunities=new OpportunityRegistry(),forces=registerReferenceForces();
   for(const [resource,tag] of [["food","requires:energy"],["water","requires:water"]])opportunities.register({id:"maintain."+resource,facts:["accessible"],selector:{all:[tag,"phase:metabolic"]},effect:{kind:"activity",restore:{requirement:resource,amount:4}},costs:[{id:resource,unit:"q",perEntity:4}]});
