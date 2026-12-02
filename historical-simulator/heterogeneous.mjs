@@ -105,4 +105,16 @@ function runBenchmark(config={},instrument={}){
   return {config:c,represented:String(world.total),segments:summary.segments,ownershipIntervals,leaves:summary.leaves,buildMs,initialPlanMs,advanceMs:elapsed,auditMs,worstSliceMs,calls,units,activations,clockJumps,commits,kinds,stockDebits:String(stockDebits),stockCredits:String(stockCredits),dead:String(summary.counts.dead??0n),historyHash:hash.toString(16).padStart(8,"0"),ledgerJsonChars:json.length,initialEncounterChecks:initialChecks,subsequentEncounterChecks:encounterChecks()-initialChecks,lifecycle:{materializations:after.leafMaterializations-before.leafMaterializations,reindexes:after.leafReindexes-before.leafReindexes,dueLeaves:after.deadlineLeaves-before.deadlineLeaves,indexedLeaves:after.indexedLeaves},queue:{refreshes:afterQueue.refreshes-beforeQueue.refreshes,upserts:afterQueue.upserts-beforeQueue.upserts,removals:afterQueue.removals-beforeQueue.removals,pending:afterQueue.pending},memory:{start:memoryStart,built:memoryBuilt,advanced:memoryAdvanced}};
 }
 
-export { createBenchmarkWorld, runBenchmark };
+
+function runDeadlineBurst({regions=1000,scale=1000,budget=1}={},instrument={}){
+  benchInt(regions,"regions",2,100000);benchInt(scale,"scale",1,1000000000);benchInt(budget,"budget",1,1000000);
+  const now=instrument.now??(()=>Date.now()),mem=instrument.memory??(()=>null),start=now(),memoryStart=mem();
+  const world=new MacroWorld({id:"deadline-burst",templates:[benchTemplate("seedling","waterBalance","viability.water",10,1,"water")],populations:[{template:"seedling",state:"living",count:BigInt(regions)*BigInt(scale)}]});
+  world.partition("world",Array.from({length:regions},(_,i)=>({id:"r"+i,count:scale})));
+  const scheduler=new ActivationScheduler({world}),buildMs=now()-start,memoryBuilt=mem(),pre=world.lifecycleStats();
+  const t0=now(),r=scheduler.advance(10,{budget}),advanceMs=now()-t0,memoryAdvanced=mem(),after=world.lifecycleStats();
+  if(!r.complete||r.commits!==regions||world.summary().counts.dead!==world.total||world.eventCount!==regions)throw Error("Deadline burst conservation failed");
+  return {config:{regions,scale,budget},represented:String(world.total),buildMs,advanceMs,units:r.units,commits:r.commits,dueLeaves:after.deadlineLeaves-pre.deadlineLeaves,materializations:after.leafMaterializations-pre.leafMaterializations,memory:{start:memoryStart,built:memoryBuilt,advanced:memoryAdvanced}};
+}
+
+export { createBenchmarkWorld, runBenchmark, runDeadlineBurst };
