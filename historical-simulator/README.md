@@ -1,4 +1,4 @@
-# Historical / Live Simulator — H3G
+# Historical / Live Simulator — H3K
 
 An independent, headless simulation engine. Central Valley and Project Zomboid are its first consumers, not its dependencies. This workstream is independent of the terrain/elevation branch of development.
 
@@ -491,6 +491,60 @@ Synchronized lifecycle deadlines (budget = 1):
 
 This confirms a work-unit budget is not a frame-time bound. Next deliver direct keyed activation deltas, localized dependency/wake invalidation and resumable same-tick mandatory phases (without allowing ordinary activations to observe an incompletely settled deadline). Profile and repeat these benchmarks, including actual native Node memory results, before claiming production readiness. No terrain or host integration is changed.
 
+## H3H — Direct activation deltas
+
+The scheduler now accepts keyed planner upserts/removals and retains legacy snapshot planners. Maintenance, encounters and derived conditions emit local deltas; explicit tasks directly update the heap. The dense H3G benchmark (1,000 leaves, 128 active pairs, 7,294 events) improved from 32.519 s to 3.153 s with the same history hash. These are single-run V8 measurements, not calibrated native Node benchmarks. Six targeted delta tests passed. Global dormant wake semantics and large mandatory deadline bursts remain optimization opportunities, not prerequisites for offline historical generation.
+
+## H3I — Persistent checkpoints
+
+`checkpoint.mjs` provides versioned lossless serialization (including BigInt and undefined), validated macro world restoration, authoritative histories, scheduler pending/dormant tasks and planner continuation hooks. Indexes are rebuilt on load. `checkpoint.node.mjs` adds checksum-verified file envelopes and temporary-file synchronization/replacement. Executable providers must be rebound; they are not deserialized from the file. Nine new core tests passed. Native filesystem round-trip/replacement/corruption tests are committed but unverified in Node.
+
+```sh
+node historical-simulator/checkpoint.test.mjs
+node historical-simulator/checkpoint.node.test.mjs
+node historical-simulator/checkpoint.demo.mjs verify world.json
+```
+
+## H3J — Historical initialization and branch orchestration
+
+`ScenarioRegistry` registers versioned trusted initialize/bind providers. `HistoricalRun` advances a sequence of named absolute stage boundaries with optional work budgets, tracks stage completion and an explicitly marked playable boundary, and checkpoints the run cursor and provider version. A fork from a settled boundary clones authoritative state and pending scheduler history, records parent branch/time/event count/revision, and accepts future signals using existing registered rules. The parent is unchanged; the branch name namespaces diverging worlds with the same identity space. New rule providers or schema changes require explicit migration rather than silently swapping rules. Stage completion currently means the configured tick is fully settled, not an arbitrary scenario predicate.
+
+The supply fixture establishes ordinary history through tick 4, then branches into normal operation and a tick-5 grid outage. The normal branch retains four living inhabitants through tick 12; the outage branch loses four at tick 9 through existing constraints. No mortality is scripted. Six scenario tests passed, including mid-stage restart, budget invariance and rejection of unsettled forks/provider version mismatches.
+
+```sh
+node historical-simulator/scenario.test.mjs
+```
+
+## H3K — Independent execution and host synchronization foundation
+
+`HostService` exposes a single-writer service over a completed playable historical run. Simulation advancement is controlled independently from the physical host (explicit advance requests); there is no requirement to run inside a Zomboid frame or JVM. The main integration objectives are pregame historical throughput, causal consistency and temporal alignment rather than strict synchronous frame latency.
+
+- `status` reports branch, world, committed tick, revision, event count and settled state. `advance` may be called in work slices. Host observations/commands and service checkpoints require a settled tick; no host interaction sees a partially processed ordinary activation boundary.
+- `command` uses host ID, increasing sequence, world/branch, exact tick and expected revision. Supported commands acquire/release an exclusive realization lease and request exact-identity external lifecycle transitions or transfers. A retry of the latest identical request returns its original receipt; older/out-of-order/conflicting sequences reject. The revision guard is deliberately coarse. Commands are synchronous trusted single-writer operations; no historical backdating or rollback.
+- Leases guarantee at most one active host representation per ordinal, not exclusive behavioral simulation. The macro world remains authoritative and continues applying ordinary aggregate effects to leased entities. Hosts must poll and reconcile location/state changes, not run an independent population. Actual physical executive authority, lease recovery/expiration, per-entity versioning and conflict policies are future integration requirements. Tokens are monotonic service-local identifiers, not authentication credentials.
+- `poll` pages currently leased identities; `events` pages committed history by cursor. Host checkpointing preserves lease ownership, token counter, latest per-host receipts and the historical run. Durable retry safety extends only through the latest persisted checkpoint; no transactional write-ahead log yet.
+- `host-service.node.mjs` provides a reference independent local JSON-lines process over stdin/stdout. It uses the synthetic supply scenario by default or restores a saved host checkpoint. Operations: status, advance, events, poll, command, save. Integer ordinals/ticks/tokens are decimal strings on the wire. It is not a network server, authenticated protocol, actual Zomboid adapter or production process supervisor. Native execution remains unverified.
+
+```sh
+node historical-simulator/host-service.test.mjs
+node historical-simulator/host-service.node.mjs
+node historical-simulator/host-service.node.mjs --load host.json
+```
+
+Example requests to stdin (one JSON object per line):
+```json
+{"id":1,"op":"status"}
+{"id":2,"op":"advance","target":"6","budget":100}
+{"id":3,"op":"events","after":0,"limit":10}
+{"id":4,"op":"save","path":"host.json"}
+```
+
+Eight new host tests passed, covering playable gating, duplicate realization prevention, lease release/reacquire, stale/wrong-branch commands, exact identity transitions, retry protection, restored receipts, paginated events, unsettled boundary rejection and background lifecycle changes visible through polling.
+
+## H4 handoff
+
+H3J/H3K core foundations are implemented and tested in V8 source evaluation. Prioritize H4 typed causal occurrences, constrained historical elaboration and discoverable residue over further frame-centric optimization. Maintain the authored Sim De Jure versus generated De Facto distinction; no fake events or unrelated randomized narrative scenes. Build history from actual persistent entities, opportunities, environmental/institutional dependencies and consequences; do not invent contradictory history at realization time. Keep scenario/domain providers generic and separate from the host adapter. H5 is Knox/non-apocalyptic scenario calibration and H9/H10 physical integration. Do not treat synthetic supply/contact fixtures as calibrated human history. Before release, perform consolidated native Node regressions, filesystem/stdio integration tests, benchmark memory and sustained generation, and review schema/provider compatibility and checkpoint sizes. Resumable mandatory deadline phases, regional consolidation, real geographic adapters, physical ownership and production host synchronization are intentionally outstanding.
+
 ## Next delivery gates
 
 | Gate | Acceptance |
@@ -504,7 +558,10 @@ This confirms a work-unit budget is not a frame-time bound. Next deliver direct 
 | H3E | Implemented: interval ownership index, regional change journal, cached encounter eligibility and maintenance deadlines |
 | H3F | Implemented: lazy leaf reserve clocks, indexed mandatory deadlines, persistent activation heap reconciliation |
 | H3G | Implemented: heterogeneous sparse/dense/sustained benchmarks, synchronized deadline stress test, reproducibility runner |
-| H3H+ | Direct activation deltas, resumable deadline phases, reversible geographic refinement, behavioral detail integration, container/group lifecycles, geographic adapters and host realization |
+| H3H | Implemented: direct keyed activation deltas and regional dependency invalidation |
+| H3I | Implemented: versioned macro/scheduler checkpoints and native file adapter |
+| H3J | Implemented: staged historical orchestration and checkpoint-based branching |
+| H3K | Implemented foundation: independent service, settled boundaries, exclusive realization leases, idempotent host commands and local JSON-lines adapter |
 | H4 | Typed event rules and effects, force/opportunity resolution with causal evidence, resource accounting, hooks, constrained historical elaboration, independently discoverable residue |
 | H5 | Configurable Knox scenario and non-apocalyptic control; infection, mortality, reanimation, evacuation and convergence constraints |
 | H6 | Standalone inspector: regional populations, time controls, citizen/event traces and horde flows |
