@@ -1,7 +1,8 @@
 // H6I-B1: exact sparse quantity accounting, independent of geography and host.
 // Opening balances are authored commitments against explicit boundary accounts.
 // A quantity account is not physical title, possession, or an autonomous agent.
-const mechanism="economy.exchange.v1",eligible=["susceptible","resistant","incubating"];
+import {normalizeSettlement,planSettlement} from "./settlement.mjs";
+const mechanism="economy.exchange.v1",tradeMechanism="economy.settlement.v1",eligible=["susceptible","resistant","incubating"];
 const kinds=["individual","household","organization","public","boundary"];
 const validId=x=>typeof x==="string"&&x.trim()===x&&x.length>0&&x.length<=200;
 const plain=(x,keys)=>{if(!x||typeof x!=="object"||Array.isArray(x)||Object.keys(x).some(k=>!keys.includes(k)))throw Error("Invalid economic contract")};
@@ -14,7 +15,7 @@ function integer(v){
 const cmp=(a,b)=>a<b?-1:a>b?1:0;
 const unique=xs=>[...new Set(xs)];
 function normalizeEconomy(raw){
- plain(raw,["version","source","accounts"]);
+ plain(raw,["version","source","accounts","settlement"]);
  if(raw.version!==1||!validId(raw.source)||!Array.isArray(raw.accounts)||!raw.accounts.length||raw.accounts.length>100000)throw Error("Invalid economy baseline");
  const ids=new Set(),totals=new Map();
  const accounts=raw.accounts.map(x=>{
@@ -28,10 +29,10 @@ function normalizeEconomy(raw){
   return {id:x.id,owner:{kind:x.owner.kind,id:x.owner.id},unit:x.unit,opening,signers};
  }).sort((a,b)=>cmp(a.id,b.id));
  if([...totals.values()].some(n=>n!==0n))throw Error("Opening balances require explicit balanced boundary accounts per unit");
- return {version:1,source:raw.source,accounts};
+ return {version:1,source:raw.source,accounts,...(raw.settlement===undefined?{}:{settlement:normalizeSettlement(raw.settlement,accounts)})};
 }
 class EconomicLedger{
- #world;#config;#accounts=new Map();#cursor=0;#transactions=0;
+ #world;#config;#accounts=new Map();#cursor=0;#transactions=0;#attempts=0;#refused=0;#infeasible=0;
  constructor(world,raw){this.#world=world;this.#config=normalizeEconomy(raw);for(const x of this.#config.accounts)this.#accounts.set(x.id,{...x,balance:x.opening,lastEvent:null});}
  get configuration(){return structuredClone(this.#config)}
  #plan(raw,actors){
@@ -50,26 +51,54 @@ class EconomicLedger{
   postings.sort((a,b)=>cmp(a.account,b.account));
   return {postings,causes:unique(postings.map(p=>this.#accounts.get(p.account).lastEvent).filter(n=>n!==null)).sort((a,b)=>a-b)};
  }
+ #participants(e,actors){
+  const roles=e.kind==="activity"?[{template:e.template,state:e.state,ranges:e.ranges}]:e.kind==="interaction"&&e.observation?e.participants:[];
+  if(e.assessment||roles.length!==actors.length||roles.some((r,i)=>r.template!=="human"||!eligible.includes(r.state)||r.ranges?.length!==1||r.ranges[0].start!==actors[i]||r.ranges[0].end!==actors[i]+1n))throw Error("Economic journal participant mismatch");
+ }
  #apply(e){
   const p=e.evidence;
   if(p?.version!==1||p.source!==this.#config.source||!Array.isArray(p.actors)||!Array.isArray(p.postings)||!validId(p.purpose))throw Error("Invalid economic journal evidence");
-  const actors=p.actors,roles=e.kind==="activity"?[{template:e.template,state:e.state,ranges:e.ranges}]:e.kind==="interaction"&&e.observation?e.participants:[];
-  if(e.assessment||roles.length!==actors.length||roles.some((r,i)=>r.template!=="human"||!eligible.includes(r.state)||r.ranges?.length!==1||r.ranges[0].start!==actors[i]||r.ranges[0].end!==actors[i]+1n))throw Error("Economic journal participant mismatch");
+  const actors=p.actors;this.#participants(e,actors);
   const plan=this.#plan(p.postings.map(({account,delta,signer})=>({account,delta,signer})),actors);
   if(plan.postings.some((x,i)=>Object.keys(x).some(k=>x[k]!==p.postings[i]?.[k]))||plan.causes.some(id=>!e.causes.includes(id)))throw Error("Economic journal replay mismatch");
   for(const x of plan.postings){const a=this.#accounts.get(x.account);a.balance=x.after;a.lastEvent=e.id}
   this.#transactions++;
  }
- #sync(){const r=this.#world.mechanismEvents(this.#cursor,[mechanism]);for(const e of r.events){this.#apply(e);this.#cursor=e.id}this.#cursor=r.next}
+ #applyTrade(e){
+  const p=e.evidence,s=this.#config.settlement;
+  if(!s||p?.version!==1||p.source!==this.#config.source||!p.offer||!Array.isArray(p.postings))throw Error("Invalid settlement journal");
+  this.#participants(e,p.actors);
+  let index=0;
+  const plan=planSettlement(s,p.offer,id=>this.#lookup(id),e.region,(region,id)=>{
+   const c=p.checks?.[index++];
+   if(!c||c.region!==region||c.id!==id)throw Error("Invalid settlement condition evidence");
+   if(c.lastEvent!==null){const prior=this.#world.events(c.lastEvent-1,1)[0];if(!prior||prior.id>=e.id||prior.kind!=="condition"||prior.region!==region||prior.condition!==id||prior.after!==c.value||!e.causes.includes(prior.id))throw Error("Invalid settlement infrastructure provenance")}
+   return c;
+  });
+  const equal=(a,b)=>JSON.stringify(a,(_,v)=>typeof v==="bigint"?String(v)+"n":v)===JSON.stringify(b,(_,v)=>typeof v==="bigint"?String(v)+"n":v);
+  if(index!==p.checks.length||!equal(plan.actors,p.actors)||!equal(plan.decisions,p.decisions)||!equal(plan.checks,p.checks)||!equal(plan.issues,p.issues)||plan.outcome!==p.outcome)throw Error("Settlement replay mismatch");
+  const causes=this.#tradeCauses(plan);if(causes.some(id=>!e.causes.includes(id)))throw Error("Missing settlement causal predecessor");
+  if(plan.outcome==="settled"){
+   const expected=this.#plan(plan.postings,plan.actors);
+   if(!equal(expected.postings,p.postings))throw Error("Invalid settled postings");
+   for(const x of expected.postings){const a=this.#accounts.get(x.account);a.balance=x.after;a.lastEvent=e.id}
+   this.#transactions++;
+  }else if(p.postings.length)throw Error("Unsettled trade cannot have postings");
+  this.#attempts++;if(plan.outcome==="refused")this.#refused++;if(plan.outcome==="infeasible")this.#infeasible++;
+ }
+ #tradeCauses(plan){return unique([...plan.checks.map(x=>x.lastEvent),...plan.postings.map(p=>this.#lookup(p.account).lastEvent)].filter(Number.isSafeInteger)).sort((a,b)=>a-b)}
+ #lookup(id){const a=this.#accounts.get(id);if(!a)throw Error("Unknown economic account");return a}
+ #sync(){const r=this.#world.mechanismEvents(this.#cursor,[mechanism,tradeMechanism]);for(const e of r.events){if(e.interactionId===tradeMechanism)this.#applyTrade(e);else {if(this.#config.settlement)throw Error("Abstract exchange cannot bypass settlement");this.#apply(e)}this.#cursor=e.id}this.#cursor=r.next}
  account(id){this.#sync();const a=this.#accounts.get(id);if(!a)throw Error("Unknown economic account");return structuredClone(a)}
  stats(){
   this.#sync();const totals=new Map();for(const a of this.#accounts.values()){const t=totals.get(a.unit)??{unit:a.unit,held:0n,boundary:0n};if(a.owner.kind==="boundary")t.boundary+=a.balance;else t.held+=a.balance;totals.set(a.unit,t)}
-  return {source:this.#config.source,accounts:this.#accounts.size,transactions:this.#transactions,units:[...totals.values()].sort((a,b)=>cmp(a.unit,b.unit))};
+  return {source:this.#config.source,accounts:this.#accounts.size,transactions:this.#transactions,...(this.#config.settlement?{attempts:this.#attempts,refused:this.#refused,infeasible:this.#infeasible}:{}),units:[...totals.values()].sort((a,b)=>cmp(a.unit,b.unit))};
  }
  // Trusted in-process command. The caller supplies actual individuals, and
  // the adapter must validate present authority beyond the authored grants.
  commit(request,{expectedRevision,authorize}={}){
   const w=this.#world;if(expectedRevision!==w.revision)throw Error("Stale economic transaction");
+  if(this.#config.settlement)throw Error("Settlement-enabled profile requires a tender offer");
   plain(request,["actors","postings","purpose"]);if(!validId(request.purpose)||typeof authorize!=="function"||!Array.isArray(request.actors))throw Error("Economic transaction requires explicit authorization");
   this.#sync();const actors=request.actors.map(integer).sort(cmp),plan=this.#plan(request.postings,actors);
   const people=actors.map(id=>w.locate(id)),region=people[0].region;
@@ -79,6 +108,20 @@ class EconomicLedger{
   const ranges=id=>[{start:id,end:id+1n}];
   const event=actors.length===1?w.recordParticipation({...common,activityId:mechanism,template:"human",state:people[0].state,ranges:ranges(actors[0])}):w.commitInteraction({...common,interactionId:mechanism,batches:1n,observation:true,roles:people.map((e,i)=>({id:"signer."+i,template:"human",state:e.state,count:1n,ranges:ranges(actors[i])}))});
   this.#sync();return {eventId:event.id,postings:structuredClone(plan.postings)};
+ }
+ // Resolve an actual bilateral proposal. Neither rejection nor physical
+ // infeasibility changes balances. Attempts are exact observed encounters.
+ settle(request,{expectedRevision}={}){
+  const w=this.#world;if(expectedRevision!==w.revision)throw Error("Stale economic settlement");
+  if(!this.#config.settlement)throw Error("Settlement profile not enabled");
+  this.#sync();const buyer=integer(request?.buyer),seller=integer(request?.seller),actors=[buyer,seller].sort(cmp),people=actors.map(id=>w.locate(id)),region=people[0].region;
+  if(buyer===seller||people.some(e=>e.template!=="human"||!eligible.includes(e.state)||e.region!==region))throw Error("Trade actors must be distinct eligible and co-located");
+  const plan=planSettlement(this.#config.settlement,request,id=>this.#lookup(id),region,(r,id)=>w.condition(r,id));
+  const postings=plan.outcome==="settled"?this.#plan(plan.postings,actors).postings:[];
+  const offer={buyer,seller,purpose:plan.purpose,legs:plan.legs,assessments:plan.decisions.map(d=>({actor:d.actor,value:d.value,basis:d.basis}))};
+  const evidence={version:1,source:this.#config.source,purpose:plan.purpose,actors,offer,decisions:plan.decisions,checks:plan.checks,issues:plan.issues,outcome:plan.outcome,postings};
+  const event=w.commitInteraction({expectedRevision,region,interactionId:tradeMechanism,batches:1n,observation:true,roles:people.map((e,i)=>({id:"signer."+i,template:"human",state:e.state,count:1n,ranges:[{start:actors[i],end:actors[i]+1n}]})),reason:plan.outcome==="settled"?"Individuals settle reciprocal tender":plan.outcome==="refused"?"Individual refuses offered tender":"Proposed tender cannot settle",causes:this.#tradeCauses(plan),evidence});
+  this.#sync();return {eventId:event.id,outcome:plan.outcome,feasible:plan.feasible,accepted:plan.accepted,issues:structuredClone(plan.issues),decisions:structuredClone(plan.decisions),postings:structuredClone(postings)};
  }
 }
 export {EconomicLedger,normalizeEconomy};

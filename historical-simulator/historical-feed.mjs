@@ -8,7 +8,9 @@ function describe(o,names){
  const actor=roleCount("actor"),site=name(e.place??o.anchors.find(a=>a.relation==="scope")?.region),home=name(e.home),quantity=e.amount;
  const resource=e.resourceLabel??"Groceries",units=e.resource??"food";
  let headline,summary,category;
- if(id==="economy.exchange.v1"&&e.version===1){
+ if(id==="economy.settlement.v1"&&e.version===1){
+  category="commerce";headline=e.outcome==="settled"?"Tender exchange settled":e.outcome==="refused"?"Offered tender refused":"Offered tender infeasible";summary="Citizens #"+e.offer.buyer+" and #"+e.offer.seller+" resolve reciprocal tender. "+(e.outcome==="settled"?"Exact portable lots or claims transferred.":"No balances transferred.")+" Purpose: "+e.purpose+".";
+ }else if(id==="economy.exchange.v1"&&e.version===1){
   category="commerce";headline="Individuals authorize economic exchange";summary=e.actors.length+" exact signers authorize "+e.postings.length+" balanced account postings. Purpose: "+e.purpose+". No physical delivery is inferred.";
  }else if(id==="household.membership.v1"&&e.version===1){
   category="daily-life";headline=e.action==="leave"?"Household departure":e.action==="found"?"Household founded":"Household admission";summary="Citizen #"+e.actor+(e.action==="leave"?" left a household.":e.action==="found"?" established a new household.":" joined a household with explicit adult sponsor #"+e.sponsor+".")+" Membership is separate from dwelling, physical location and ownership.";

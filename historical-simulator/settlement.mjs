@@ -1,0 +1,82 @@
+// H6I-B2: bounded reference tender instruments and individual acceptance.
+// Physical units are authoritative portable lot counts, never bank balances.
+// Digital units are claims; credentials and terminals are distinct fixtures.
+// No automatic conversion, universal currency, issuer omniscience or agency
+// for account-holding structures.
+const valid=x=>typeof x==="string"&&x.length>0&&x.length<=200&&x.trim()===x;
+const plain=(x,keys)=>{if(!x||typeof x!=="object"||Array.isArray(x)||Object.keys(x).some(k=>!keys.includes(k)))throw Error("Invalid settlement contract")};
+const cmp=(a,b)=>a<b?-1:a>b?1:0;
+const integer=x=>{if(typeof x==="bigint")return x;if(typeof x==="string"&&/^(0|[1-9]\d*)$/.test(x)||Number.isSafeInteger(x)&&x>=0)return BigInt(x);throw Error("Invalid tender integer")};
+const rating=x=>{if(!Number.isSafeInteger(x)||x<0||x>10000)throw Error("Invalid personal acceptance assessment");return x};
+function normalizeSettlement(raw,accounts){
+ plain(raw,["version","units","terminals","credentials","acceptance"]);
+ if(raw.version!==1||!Array.isArray(raw.units)||!raw.units.length||raw.units.length>256||!Array.isArray(raw.terminals)||raw.terminals.length>1024||!Array.isArray(raw.credentials)||raw.credentials.length>100000||!Array.isArray(raw.acceptance)||raw.acceptance.length>100000)throw Error("Invalid settlement profile");
+ const ids=new Set(),units=raw.units.map(x=>{
+  plain(x,["unit","form","denomination","issuer"]);
+  if(!valid(x.unit)||ids.has(x.unit)||!["physical","claim"].includes(x.form)||!valid(x.denomination)||!valid(x.issuer))throw Error("Invalid tender unit");
+  ids.add(x.unit);return {...x};
+ }).sort((a,b)=>cmp(a.unit,b.unit));
+ const byUnit=new Map(units.map(x=>[x.unit,x])),byAccount=new Map(accounts.map(a=>[a.id,a]));
+ if(accounts.some(a=>!byUnit.has(a.unit)||a.owner.kind!=="boundary"&&a.owner.kind!=="individual"))throw Error("Reference settlement requires declared units and personal lot/claim accounts");
+ const terminalIds=new Set(),terminals=raw.terminals.map(x=>{
+  plain(x,["id","region","units","requires"]);
+  if(!valid(x.id)||terminalIds.has(x.id)||!valid(x.region)||!Array.isArray(x.units)||!x.units.length||new Set(x.units).size!==x.units.length||x.units.some(u=>byUnit.get(u)?.form!=="claim")||!Array.isArray(x.requires)||!x.requires.length||x.requires.length>32)throw Error("Invalid payment terminal");
+  terminalIds.add(x.id);const seen=new Set(),requires=x.requires.map(c=>{
+   plain(c,["region","id","value"]);const k=JSON.stringify([c.region,c.id]);
+   if(!valid(c.region)||!valid(c.id)||typeof c.value!=="boolean"||seen.has(k))throw Error("Invalid payment infrastructure requirement");
+   seen.add(k);return {...c};
+  }).sort((a,b)=>cmp(JSON.stringify([a.region,a.id]),JSON.stringify([b.region,b.id])));
+  return {id:x.id,region:x.region,units:[...x.units].sort(),requires};
+ }).sort((a,b)=>cmp(a.id,b.id));
+ const credentialIds=new Set(),credentials=raw.credentials.map(x=>{
+  plain(x,["id","account","holder"]);const a=byAccount.get(x.account),holder=integer(x.holder);
+  if(!valid(x.id)||credentialIds.has(x.id)||a?.owner.kind!=="individual"||a.owner.id!==String(holder)||byUnit.get(a.unit)?.form!=="claim")throw Error("Invalid physical payment credential");
+  credentialIds.add(x.id);return {id:x.id,account:x.account,holder};
+ }).sort((a,b)=>cmp(a.id,b.id));
+ const actors=new Set(),acceptance=raw.acceptance.map(x=>{
+  plain(x,["actor","minimum"]);const actor=integer(x.actor);
+  if(actor<0n||actors.has(actor))throw Error("Duplicate acceptance policy");actors.add(actor);
+  return {actor,minimum:rating(x.minimum)};
+ }).sort((a,b)=>cmp(a.actor,b.actor));
+ return {version:1,units,terminals,credentials,acceptance};
+}
+// An assessment is explicitly attributed to the recipient, not derived
+// from actual issuer status. It represents a trusted personal projection
+// of the desirability of this particular offered leg, not money or belief.
+function planSettlement(profile,request,account,region,readCondition){
+ plain(request,["buyer","seller","legs","assessments","purpose"]);
+ const buyer=integer(request.buyer),seller=integer(request.seller);
+ if(buyer===seller||!valid(request.purpose)||!Array.isArray(request.legs)||request.legs.length<2||request.legs.length>16||!Array.isArray(request.assessments)||request.assessments.length!==request.legs.length)throw Error("Invalid bilateral offer");
+ const actors=[buyer,seller].sort(cmp),used=new Set(),directions=new Set(),legs=[],postings=[],checks=[],decisions=[],issues=[];
+ for(let i=0;i<request.legs.length;i++){
+  const x=request.legs[i];plain(x,["from","to","amount","terminal","credential"]);
+  const a=account(x.from),b=account(x.to),amount=integer(x.amount),sender=integer(a.owner.id),recipient=integer(b.owner.id),unit=profile.units.find(u=>u.unit===a.unit);
+  if(amount<=0n||a.owner.kind!=="individual"||b.owner.kind!=="individual"||sender===recipient||!actors.includes(sender)||!actors.includes(recipient)||a.unit!==b.unit||!unit||used.has(a.id)||used.has(b.id))throw Error("Invalid exact tender leg");
+  used.add(a.id);used.add(b.id);directions.add(sender);
+  if(a.balance<amount)issues.push({leg:i,reason:"insufficient-tender"});
+  const leg={from:a.id,to:b.id,amount};
+  if(unit.form==="physical"){
+   if(x.terminal!==undefined||x.credential!==undefined)throw Error("Portable physical lot cannot use a claim rail");
+  }else{
+   const terminal=profile.terminals.find(t=>t.id===x.terminal),credential=profile.credentials.find(c=>c.id===x.credential);
+   if(!terminal||!credential||!terminal.units.includes(a.unit)||credential.account!==a.id||credential.holder!==sender)throw Error("Invalid payment instrument binding");
+   leg.terminal=terminal.id;leg.credential=credential.id;
+   if(terminal.region!==region)issues.push({leg:i,reason:"terminal-not-present"});
+   for(const requirement of terminal.requires){
+    const state=readCondition(requirement.region,requirement.id);
+    if(!state||typeof state.value!=="boolean")throw Error("Missing authoritative payment condition");
+    checks.push({leg:i,region:requirement.region,id:requirement.id,required:requirement.value,value:state.value,lastEvent:state.lastEvent});
+    if(state.value!==requirement.value)issues.push({leg:i,reason:"infrastructure-unavailable"});
+   }
+  }
+  const assessment=request.assessments[i];plain(assessment,["actor","value","basis"]);
+  const value=rating(assessment.value),policy=profile.acceptance.find(p=>p.actor===recipient);
+  if(integer(assessment.actor)!==recipient||!policy||!valid(assessment.basis))throw Error("Missing recipient-specific acceptance assessment");
+  const accepted=value>=policy.minimum;decisions.push({leg:i,actor:recipient,value,minimum:policy.minimum,basis:assessment.basis,accepted});
+  legs.push(leg);postings.push({account:a.id,delta:-amount,signer:sender},{account:b.id,delta:amount,signer:recipient});
+ }
+ if(directions.size!==2)throw Error("Exchange requires reciprocal tender");
+ const feasible=issues.length===0,accepted=decisions.every(x=>x.accepted);
+ return {buyer,seller,actors,legs,decisions,checks,issues,feasible,accepted,outcome:!feasible?"infeasible":!accepted?"refused":"settled",purpose:request.purpose,postings};
+}
+export {normalizeSettlement,planSettlement};

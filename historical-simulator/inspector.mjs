@@ -156,6 +156,10 @@ class SimulatorInspector{
   const result=l.commit(request,{expectedRevision:r.world.revision,authorize:({account,signer})=>account.owner.kind==="individual"?account.owner.id===String(signer):account.owner.kind==="household"?h.locate(signer)?.id===account.owner.id:false});
   return {...this.#token(r),...result};
  }
+ resolveTender({branch="ordinary",generation,revision,request}={}){
+  const r=this.#read(branch);if(generation===undefined||revision===undefined||r.status().complete)throw Error("Tender resolution requires a pinned settled snapshot");this.#pin(r,{generation,revision});
+  const result=this.#ledger(r.world).settle(request,{expectedRevision:r.world.revision});return {...this.#token(r),...result};
+ }
  foundedHouseholds({branch="ordinary",home,after=0,limit=20,...q}={}){
   const r=this.#read(branch);this.#pin(r,q);return {...this.#token(r),...this.#households(r.world).foundedPage(home,ordinal(after),integer(limit,"limit",1,100))};
  }
