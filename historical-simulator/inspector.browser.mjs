@@ -118,4 +118,18 @@ try{
   assert.match(await page.locator("#view").innerText(),/affiliation-satisfaction/);assert.match(await page.locator("#view").innerText(),/Exact temporal cohort/);
   assert.deepEqual(errors,[]);await page.close();console.log("H6H-E temporal force browser acceptance passed");
  }finally{await new Promise(resolve=>temporalServer.close(resolve))}
+ const institutionalPolicy=readCoordinationTemplate(new URL("./templates/local-institution-forces.json",import.meta.url)),institutional=new SimulatorInspector(refineCompetitionCity(data,"turlock",institutionalPolicy),{horizon:24}),institutionalServer=createInspectorServer(institutional);
+ await new Promise(resolve=>institutionalServer.listen(0,"127.0.0.1",resolve));
+ try{
+  const page=await browser.newPage({viewport:{width:1440,height:1000}});page.on("pageerror",e=>errors.push(e.message));
+  const idle=()=>page.waitForFunction(()=>document.body.dataset.busy==="false");
+  await page.goto("http://127.0.0.1:"+institutionalServer.address().port);await page.getByRole("heading",{name:"Institutional service capacity",exact:true}).waitFor();await idle();
+  await page.locator("#budget").fill("100000");await page.locator("#ticks").fill("20");await page.locator("#step").click();await page.waitForFunction(()=>document.querySelector("#status").textContent.includes("tick 20 /"));await idle();
+  assert.match(await page.locator("#localPanel").innerText(),/retail-service-readiness/);
+  await page.getByRole("button",{name:"Inspect institutional changes"}).click();await idle();
+  assert.equal(await page.getByRole("combobox",{name:"Activity feed category"}).inputValue(),"institutions");
+  assert.ok(await page.locator(".feed-entry").count()>0);await page.locator(".feed-entry button").first().click();await page.locator("#detail h2").waitFor();await idle();
+  assert.match(await page.locator("#detail pre").innerText(),/capacity-point/);
+  assert.deepEqual(errors,[]);await page.close();console.log("H6H-H institutional capacity browser acceptance passed");
+ }finally{await new Promise(resolve=>institutionalServer.close(resolve))}
 }finally{await browser.close();await new Promise(resolve=>server.close(resolve))}

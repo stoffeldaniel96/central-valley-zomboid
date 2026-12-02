@@ -70,6 +70,8 @@ jobs:
         run: node historical-simulator/competition.bench.mjs
       - name: Sparse temporal force dynamics and multi-day participation
         run: node historical-simulator/temporal-measurements.bench.mjs
+      - name: Institutional capacity multi-day feedback comparison
+        run: node historical-simulator/institutional-capacity.bench.mjs
   inspector-browser:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
