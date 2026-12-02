@@ -44,13 +44,14 @@ function supplyPermission(w,c,source,destination){
  const condition=w.condition(c.city,relationId(r.id)),access=[w.condition(source.id,accessId),w.condition(destination.id,accessId)];
  return {allowed:condition.value&&access.every(x=>x.value),causes:[condition,...access].map(x=>x.lastEvent).filter(x=>x!==null),relationship:{id:r.id,supplier:a.id,customer:b.id,resource:r.resource}};
 }
-function changeOrganizationCondition(w,c,{kind,id,active}){
+function changeOrganizationCondition(w,c,{kind,id,active},{authority,causes=[]}={}){
  const config=c.coordination?.organizations;if(!config||typeof active!=="boolean")throw Error("Invalid organization intervention");
  let region,condition,proof;
  if(kind==="facility"){const site=c.places.find(p=>p.id===id),o=site&&operator(c,site);if(!o)throw Error("Unknown operated facility");region=id;condition=accessId;proof={organization:o.id,place:id}}
  else if(kind==="supply"){const r=config.supplies.find(r=>r.id===id);if(!r)throw Error("Unknown supply relationship");region=c.city;condition=relationId(id);proof={relationship:r.id,supplier:r.supplier,customer:r.customer,resource:r.resource}}
  else throw Error("Unknown organization intervention kind");
- if(w.condition(region,condition).value!==active)w.setCondition({region,id:condition,value:active,reason:"Explicit organizational access intervention",evidence:{...proof,source:"scenario-signal",organizationCondition:kind}});
+ if(w.condition(region,condition).value!==active)return w.setCondition({region,id:condition,value:active,reason:authority?"Authorized individual organizational action":"Explicit organizational access intervention",causes,evidence:{...proof,source:authority?"delegated-individual":"scenario-signal",organizationCondition:kind,...(authority?{authority}:{})}});
+ return null;
 }
 function organizationSnapshot(w,c,assignmentGroup){
  const config=c.coordination?.organizations;if(!config)return null;

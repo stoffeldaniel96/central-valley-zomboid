@@ -1,3 +1,4 @@
+import {authoritySnapshot,commitAuthorizedAction} from "./organizational-authority.mjs";
 import {organizationSnapshot,operator} from "./organizations.mjs";
 import {readInstitution,sitePolicies} from "./institutional-capacity.mjs";
 import {TemporalMeasurements} from "./temporal-measurements.mjs";
@@ -77,12 +78,22 @@ class SimulatorInspector{
   const obligationCycles=c.coordination?.obligations?(r.scheduler.ruleState("local.day")?.obligations?.find(x=>x.city===city)?.cycles??[]).map(p=>({id:p.id,place:p.place,openedAt:p.at,due:p.due,roster:size(p.roster),credited:size(p.fulfilled)})):null;
   const institutions=c.coordination?.institutions?c.places.flatMap(p=>sitePolicies(c,p).map(policy=>readInstitution(w,p,policy))):null;
   const organizations=organizationSnapshot(w,c,assignmentGroup);
-  return {...this.#token(r),city,version:c.version,temporal,obligationCycles,institutions,organizations,commerce:c.commerce??null,coordination:c.coordination??null,acquisition:acquisition?{id:acquisition.id,label:acquisition.label,stock:acquisition.stock,unit:acquisition.unit,destinationPurpose:acquisition.destinationPurpose}:null,weekday:Number(w.time/BigInt(c.dayTicks)%7n),day:Number(w.time/BigInt(c.dayTicks))+1,phase:Number(w.time%BigInt(c.dayTicks)),dayTicks:c.dayTicks,source:c.source,citySummary:w.summary(city),homes,places,lanes:c.places.map(p=>rows.get(p.lane)),window:a.window,from:a.from,through:a.through};
+  const authority=authoritySnapshot(w,c,assignmentGroup);
+  return {...this.#token(r),city,version:c.version,temporal,obligationCycles,institutions,organizations,authority,commerce:c.commerce??null,coordination:c.coordination??null,acquisition:acquisition?{id:acquisition.id,label:acquisition.label,stock:acquisition.stock,unit:acquisition.unit,destinationPurpose:acquisition.destinationPurpose}:null,weekday:Number(w.time/BigInt(c.dayTicks)%7n),day:Number(w.time/BigInt(c.dayTicks))+1,phase:Number(w.time%BigInt(c.dayTicks)),dayTicks:c.dayTicks,source:c.source,citySummary:w.summary(city),homes,places,lanes:c.places.map(p=>rows.get(p.lane)),window:a.window,from:a.from,through:a.through};
  }
  feed({branch="ordinary",region="world",category="all",before,limit=30,...q}={}){
   const r=this.#read(branch);this.#pin(r,q);
   if(before!==undefined&&(q.generation===undefined||q.revision===undefined))throw Error("Feed continuation requires a pinned snapshot");
   return {...this.#token(r),...historicalFeed(r.world,this.#data,{region,category,before:before===undefined?undefined:integer(before,"feed cursor"),limit:integer(limit,"feed limit",1,100)})};
+ }
+ // Explicit trusted adapter command, not a browser or scenario signal.
+ // It supplies the acting individual; it never chooses an actor for an institution.
+ authorizedOrganizationAction({branch="ordinary",city,generation,revision,request}={}){
+  const r=this.#read(branch),c=(this.#data.localActivity??[]).find(c=>c.city===city);
+  if(!c?.coordination?.authority||generation===undefined||revision===undefined||!r.status().settled)throw Error("Authorized action requires a pinned settled snapshot");
+  this.#pin(r,{generation,revision});
+  const result=commitAuthorizedAction(r.world,c,{...request,actor:ordinal(request?.actor)},assignmentGroup,{expectedRevision:r.world.revision});
+  return {...this.#token(r),...result};
  }
  organizationSignal({branch="ordinary",city,kind,id,active}={}){
   const r=this.#read(branch),c=(this.#data.localActivity??[]).find(c=>c.city===city),config=c?.coordination?.organizations;
@@ -164,7 +175,8 @@ class SimulatorInspector{
   const transit=this.#data.connections.find(x=>["travel.people."+x.id,"travel.horde."+x.id].includes(entity.region));
   const config=(this.#data.localActivity??[]).find(c=>c.city===local?.city),ledger=this.#temporal(r,config),temporal=ledger?config.coordination.temporal.fields.map(f=>({id:f.id,...ledger.measure(f.id,[{start:n,end:n+1n}],r.world.time)})):null;
   const affiliations=config?.coordination?.organizations?config.places.filter(p=>r.world.groupMembers(assignmentGroup(config,p,"staff")).some(x=>contains(x,n))).map(p=>({facility:p.id,organization:operator(config,p)?.id??null})).filter(x=>x.organization):null;
-  return {...this.#token(r),entity,groups,local,temporal,affiliations,household:this.#households(r.world).locate(n),events,next,complete:next===r.world.eventCount,recent,recentSearchComplete:!!recent||floor===0,transit:transit?{id:transit.id,from:transit.from,to:transit.to}:null};
+  const authority=authoritySnapshot(r.world,config,assignmentGroup)?.flatMap(x=>x.holders.filter(h=>h.id===n).map(h=>({organization:x.organization,role:x.role,facility:x.facility,permissions:x.permissions,available:h.available})))??null;
+  return {...this.#token(r),entity,groups,local,temporal,affiliations,authority,household:this.#households(r.world).locate(n),events,next,complete:next===r.world.eventCount,recent,recentSearchComplete:!!recent||floor===0,transit:transit?{id:transit.id,from:transit.from,to:transit.to}:null};
  }
  residue({branch="ordinary",region,site,kind,mode="available",...q}={}){
   const r=this.#read(branch);this.#pin(r,q);const {after,limit}=this.#page(q);if(!["available","historical"].includes(mode)||after>0&&q.revision===undefined)throw Error("Invalid or unpinned residue page");

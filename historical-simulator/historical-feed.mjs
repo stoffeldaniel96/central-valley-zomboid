@@ -8,9 +8,12 @@ function describe(o,names){
  const actor=roleCount("actor"),site=name(e.place??o.anchors.find(a=>a.relation==="scope")?.region),home=name(e.home),quantity=e.amount;
  const resource=e.resourceLabel??"Groceries",units=e.resource??"food";
  let headline,summary,category;
- if(o.kind==="condition"&&e.organizationCondition){
+ if(id==="organization.authorized-action"){
+  category="organizations";headline="Individual exercises delegated authority";
+  summary="Citizen #"+e.actor+" acts on behalf of "+e.organization+" as "+e.role+" at "+name(e.facility)+". "+e.permission+" · "+e.id+" → "+(e.active?"available":"unavailable")+".";
+ }else if(o.kind==="condition"&&e.organizationCondition){
   category="organizations";headline=e.organizationCondition==="facility"?"Facility access changes":"Supply relationship changes";
-  const effect=o.effects.find(x=>x.kind==="condition");summary=(e.organizationCondition==="facility"?name(e.place)+" · "+e.organization:e.supplier+" → "+e.customer+" · "+e.resource)+" becomes "+(effect.after?"available":"unavailable")+". Explicit scenario intervention; organization identity and physical stocks remain unchanged.";
+  const effect=o.effects.find(x=>x.kind==="condition");summary=(e.organizationCondition==="facility"?name(e.place)+" · "+e.organization:e.supplier+" → "+e.customer+" · "+e.resource)+" becomes "+(effect.after?"available":"unavailable")+". "+(e.authority?"Authorized by citizen #"+e.authority.actor+" acting as "+e.authority.role+" for "+e.authority.organization+".":"Explicit scenario intervention.")+" Organization identity and physical stocks remain unchanged.";
  }else if(o.kind==="resource-flow"&&id.startsWith("institution.")&&id.endsWith(".adjust")){
   category="institutions";headline="Institutional service capacity changes";
   summary=site+": "+e.institution+" readiness changes from "+(Number(e.before)/10000).toFixed(2)+"% to "+(Number(e.after)/10000).toFixed(2)+"%. Deadline outcomes: "+e.outcomes.fulfilled+" fulfilled, "+e.outcomes.missed+" missed, "+e.outcomes.cancelled+" cancelled out of "+e.roster+" assigned people. Capacity points are an abstract operational accounting measure, not money or supplies.";

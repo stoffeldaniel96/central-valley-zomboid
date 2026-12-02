@@ -140,7 +140,7 @@ try{
   await page.goto("http://127.0.0.1:"+orgServer.address().port);await page.getByRole("heading",{name:"Organizations and facilities",exact:true}).waitFor();await idle();
   await page.getByRole("button",{name:"Interrupt facility access"}).first().click();await idle();
   await page.getByRole("button",{name:"Interrupt supply relationship"}).click();await idle();
-  await page.locator("#budget").fill("100000");await page.locator("#ticks").fill("20");await page.locator("#step").click();await page.waitForFunction(()=>document.querySelector("#status").textContent.includes("tick 20 /"));await idle();
+  await page.locator("#budget").fill("100000");await page.locator("#ticks").fill("1");await page.locator("#step").click();await page.waitForFunction(()=>document.querySelector("#status").textContent.includes("tick 1 /"));await idle();
   await page.getByRole("button",{name:"Restore facility access"}).waitFor();await page.getByRole("button",{name:"Restore supply relationship"}).waitFor();
   await page.getByRole("button",{name:"Inspect organizational changes"}).click();await idle();assert.equal(await page.getByRole("combobox",{name:"Activity feed category"}).inputValue(),"organizations");assert.ok(await page.locator(".feed-entry").count()>=2);
   assert.deepEqual(errors,[]);await page.close();console.log("H6H-I organization browser acceptance passed");

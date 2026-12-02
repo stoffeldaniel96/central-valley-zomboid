@@ -1,3 +1,4 @@
+import {initializeAuthority} from "./organizational-authority.mjs";
 import {initializeOrganizations,facilityAccessible,changeOrganizationCondition,operator} from "./organizations.mjs";
 import {initializeInstitutions,serviceCapacity,settleInstitution} from "./institutional-capacity.mjs";
 import {ObligationCycles} from "./obligation-cycles.mjs";
@@ -88,6 +89,7 @@ function initializeLocalActivity(w,configs){
   if(c.commerce)initializeCommerce(w,c);
   initializeInstitutions(w,c);
   initializeOrganizations(w,c);
+  initializeAuthority(w,c,assignmentGroup);
  }
 }
 function installLocalActivity(scheduler,configs,{resume=false,regions}){

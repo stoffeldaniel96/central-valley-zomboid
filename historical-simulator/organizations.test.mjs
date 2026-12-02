@@ -10,9 +10,9 @@ test("organizations have stable identities independent of access, staff and faci
  const d=refineCompetitionCity(raw,city,policy);assert.deepEqual(geographyV1(d),d);
  const i=new SimulatorInspector(d,{horizon:48}),snapshot=(branch="ordinary")=>i.local({city,branch}).organizations,retail=()=>snapshot().organizations.find(o=>o.id==="retail-provider"),before=retail(),site=before.facilities[0].id;
  assert.equal(before.facilities.length,2);assert.ok(before.assigned>0n);
- i.organizationSignal({city,kind:"facility",id:site,active:false});const cp=i.export();advance(i,20);
+ i.organizationSignal({city,kind:"facility",id:site,active:false});const cp=i.export();advance(i,1);assert.ok(i.feed({region:city,category:"organizations",limit:100}).rows.some(r=>r.headline.includes("Facility")));advance(i,20);
  const after=retail();assert.equal(after.identity,before.identity);assert.equal(after.assigned,before.assigned);assert.equal(after.accessibleFacilities,1);assert.equal(after.facilities.find(f=>f.id===site).present,0n);assert.ok(after.facilities.find(f=>f.id===site).stocks.length);
- assert.ok(snapshot().supplies[0].active);assert.ok(i.feed({region:city,category:"organizations",limit:100}).rows.some(r=>r.headline.includes("Facility")));
+ assert.ok(snapshot().supplies[0].active);
  const end=i.export();i.restore(cp);advance(i,20);assert.equal(i.export(),end);
  i.fork({region:city,count:1});assert.deepEqual(snapshot("knox"),snapshot());i.organizationSignal({branch:"knox",city,kind:"facility",id:site,active:true});advance(i,21,"knox");assert.equal(snapshot("knox").organizations.find(o=>o.id==="retail-provider").accessibleFacilities,2);assert.equal(retail().accessibleFacilities,1);
  assert.equal(i.activity().worldTotal,39538223n);
