@@ -102,7 +102,7 @@ class ActivationScheduler {
     if(this.#world.revision!==rev)throw new Error("Planner mutated world");
     this.#queueStats.refreshes++;
     for(const {rule,tasks,removals} of staged){
-      for(const key of removals){if(tasks.has(key))continue;rule.planned.delete(key);this.#drop(JSON.stringify([rule.id,key]))}
+      for(const key of removals){if(tasks.has(key))continue;if(rule.planned.delete(key))this.#drop(JSON.stringify([rule.id,key]))}
       for(const [key,t] of tasks){rule.planned.set(key,t);const k=this.#key(t);if(this.#blocked.has(k))this.#drop(k);else this.#put(k,t)}
       this.#revisit.delete(rule.id);
     }
