@@ -702,6 +702,25 @@ Regional isolation now needs finite maintenance stock and sufficient observed pu
 
 Regional snapshot includes all citizen states in all leaves, including in transit, and reports cargo stock separately. Eight regression cases cover shipment conservation, delay/closure, destination headroom, restore, manifest validation, nested area continuity, ordinary control, outbreak propagation, isolation maintenance and deterministic budget/restore behavior. Run `node historical-simulator/district-regional.demo.mjs` for the regional sensitivity comparison.
 
+### Verified H5E results and H5F handoff
+
+Native CI [46820034248](https://github.com/stoffeldaniel96/central-valley-zomboid/actions/runs/46820034248) at code commit 18e256e1cadfed10eab205fe1658bcd868999ca4 passed 18/18 original H3K suites, 29/29 current native suites (including eight regional/shipments tests), six existing benchmark workloads and all district sensitivity comparisons. The independent geography workflow is not modified.
+
+All regional comparisons start with the same 260 identities and a common ordinary prefix through tick 6. The ordinary control retains 260 living in every comparison.
+
+| Configuration | Tick | Living | Reanimated | Awaiting reanimation | Ordinary dead | Destroyed | Isolation failures | Events | Residue |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Default | 36 | 150 | 81 | 20 | 0 | 9 | 2 | 520 | 605 |
+| Default sustained | 120 | 0 | 240 | 0 | 0 | 20 | 3 | 790 | 912 |
+| No isolation upkeep | 36 | 0 | 253 | 0 | 0 | 7 | 3 | 616 | 674 |
+| Extended isolation upkeep | 120 | 0 | 168 | 0 | 81 | 11 | 3 | 745 | 887 |
+
+The default tick-36 snapshot includes 33 clinically ill citizens within its 150 living. It has 57 living in protective facilities, 29 shipment dispatches and 29 arrivals, and 11 committed boundary arrivals. All totals conserve 260 identities. These are fixture outcomes rather than desired canon or gameplay quotas. Extended maintenance stock alone is insufficient because observed public staffing can still fail; collapse of the sole agricultural supply hub also leaves ordinary mortality possible. The optional ordinary-death reanimation policy is disabled in these comparisons.
+
+The current provider uses a closed, nested synthetic two-area world, not independently federated simulation shards or arbitrary external population ingress. Boundary migration is a bounded gross demand fixture, not household/job/commuter identity behavior. The shipment service allows one outstanding consignment per dedicated route, requires whole-consignment delivery, and currently polls periodic routes and blocked arrivals. It is not yet a large-world demand-driven logistics scheduler; cargo lane mutations outside the provider are rejected at arrival by manifest consistency checks rather than reconciled as losses. Isolation maintenance is a finite local stock conversion and an aggregate public staffing threshold, not actual assigned workers, repair, resupply or staffed patient disposition.
+
+For H5F, prioritize institutional and livelihood continuity: assigned persistent workers/roles, finite support with replenishment and restoration, alternative supply paths/local production, shelter/isolated occupant disposition and differentiated long-term survival. Build a regional (not just global) living-capacity audit that distinguishes simulation truth from host realization. Then calibrate against geographic/demographic inputs and stress multi-area scheduling; do not force any predetermined survivor count or convert ordinary deaths unless the explicit fictional policy requires it. Earlier H5A–D providers remain independent baseline controls. No Zomboid integration or terrain changes in H5E.
+
 ## Next delivery gates
 
 | Gate | Acceptance |
@@ -720,7 +739,7 @@ Regional snapshot includes all citizen states in all leaves, including in transi
 | H3J | Implemented: staged historical orchestration and checkpoint-based branching |
 | H3K | Implemented foundation: independent service, settled boundaries, exclusive realization leases, idempotent host commands and local JSON-lines adapter |
 | H4 | Implemented baseline: typed causal occurrences, resource effects, explicit constrained batch elaboration, historical hooks, independent residue discovery and authoritative residue lifecycle; native archive benchmarks |
-| H5 | In progress (H5A–D verified): ordinary/Knox fork, persistent infection/death/reanimation, staffing/resource dependencies, delayed mobility, refuge reservations, horde movement, protective responses, optional ordinary-death policy, exact identity transitions and sensitivity audits; boundary exchange, facility lifecycle and calibration remain |
+| H5 | In progress (H5A–E verified): ordinary/Knox fork, persistent infection/death/reanimation, staffing/resource dependencies, delayed mobility, protective responses, exact identity transitions, nested regional exchange, delayed cargo, isolation maintenance and sensitivity audits; sustainable institutions, differentiated livelihoods and calibration remain |
 | H6 | Standalone inspector: regional populations, time controls, citizen/event traces and horde flows |
 | H7 | Durable versioned checkpoints, deterministic continuation, event log compaction and integrity tests |
 | H8 | Live scheduling with mandatory deadlines, preemptible optional work and host-safe resource budgets |
