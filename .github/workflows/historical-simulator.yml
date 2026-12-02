@@ -64,6 +64,8 @@ jobs:
         run: node historical-simulator/local-activity.bench.mjs
       - name: Weekly Turlock household and destination diagnostic
         run: node historical-simulator/weekly-pilot.bench.mjs
+      - name: Ordinary grocery economy and supply interruption counterfactual
+        run: node historical-simulator/commerce.bench.mjs
   inspector-browser:
     runs-on: ubuntu-24.04
     timeout-minutes: 10

@@ -4,6 +4,7 @@ import {pathToFileURL} from "node:url";
 import {parseGeography} from "./geography.mjs";
 import {refineLocalCity} from "./local-pilot.mjs";
 import {refineWeeklyCity} from "./weekly-pilot.mjs";
+import {refineCommerceCity} from "./commerce-pilot.mjs";
 import {SimulatorInspector} from "./inspector.mjs";
 import {createInspectorServer} from "./inspector-server.mjs";
 const {chromium}=await import(pathToFileURL(process.env.INSPECTOR_PLAYWRIGHT).href);
@@ -75,4 +76,19 @@ try{
   assert.ok((await page.locator(".school-map-point circle").all()).length===12);assert.ok((await page.locator(".school-map-point").first().getAttribute("aria-label")).includes("present"));
   assert.deepEqual(errors,[]);await page.close();console.log("H6G weekly browser acceptance passed: sourced points, weekly schedule, household pagination and citizen navigation");
  }finally{await new Promise(resolve=>weeklyServer.close(resolve))}
+ const grocery=new SimulatorInspector(refineCommerceCity(data),{horizon:24}),groceryServer=createInspectorServer(grocery);
+ await new Promise(resolve=>groceryServer.listen(0,"127.0.0.1",resolve));
+ try{
+  const page=await browser.newPage({viewport:{width:1440,height:1000}});page.on("pageerror",e=>errors.push(e.message));
+  const idle=()=>page.waitForFunction(()=>document.body.dataset.busy==="false");
+  await page.goto("http://127.0.0.1:"+groceryServer.address().port);await page.getByRole("heading",{name:"Residential grocery economy"}).waitFor();await idle();
+  await page.getByRole("button",{name:"Interrupt deliveries"}).first().click();await idle();
+  await page.locator("#budget").fill("100000");await page.locator("#ticks").fill("23");await page.locator("#step").click();await page.waitForFunction(()=>document.querySelector("#status").textContent.includes("tick 23 /"));await idle();
+  await page.getByRole("button",{name:"Resume deliveries"}).waitFor();
+  await page.getByRole("button",{name:"Historical feed",exact:true}).click();await page.getByRole("heading",{name:"Historical activity feed"}).waitFor();await idle();
+  await page.getByRole("combobox",{name:"Activity feed category"}).selectOption("commerce");await idle();
+  assert.ok(await page.locator(".feed-entry").count()>0);
+  await page.locator(".feed-entry button").first().click();await page.locator("#detail h2").waitFor();await idle();
+  assert.deepEqual(errors,[]);await page.close();console.log("H6H-B commerce browser acceptance passed: stock, supply controls, historical feed and occurrence detail");
+ }finally{await new Promise(resolve=>groceryServer.close(resolve))}
 }finally{await browser.close();await new Promise(resolve=>server.close(resolve))}

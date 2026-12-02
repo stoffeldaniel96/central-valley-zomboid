@@ -1015,3 +1015,5 @@ The inspector exposes food stocks, shopping intentions, checkout attempts, fulfi
 | H10 | Replace ungrounded native meta-events and realize historical tableaux; gameplay tests for save/load, migration and duplicate prevention |
 
 Do not merge to main until the interfaces, acceptance criteria and integration strategy are reviewed. Do not assume old native NPC/Metaworld plans will deliver a usable dependency.
+
+The H6H-B Historical feed view projects selected committed commerce, movement, attendance and condition events into readable chronological entries with occurrence links. It explicitly labels compressed batches; it does not claim simulated private thoughts or conversations. The native counterfactual diagnostic reuses a shared settled checkpoint, compares three more ordinary days with both grocery supply routes interrupted, and reports stocks, demand, checkout outcomes and mortality. Browser acceptance covers the new profile, supply controls and feed navigation.
