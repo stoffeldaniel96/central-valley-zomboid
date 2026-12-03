@@ -419,6 +419,13 @@ class EconomicLedger{
   if(!equal(p,{version:1,source:this.#config.source,actors,...plan})||!e.causes.includes(plan.change.prior))throw Error("Obligation extension replay mismatch");
   this.#deferred.applyExtension(plan.change);
  }
+ previewObligationExtension(proposal,{expectedRevision}={}){
+  const w=this.#world;if(expectedRevision!==w.revision)throw Error("Stale obligation extension");
+  this.#sync();if(!this.#deferred)throw Error("Deferred obligations not enabled");
+  const terms=this.#deferred.extensionTerms(proposal,{at:w.time}),people=[terms.debtor,terms.creditor].map(id=>w.locate(id)),region=people[0].region;
+  if(people.some(p=>p.template!=="human"||!eligible.includes(p.state)||p.region!==region))throw Error("Extension requires eligible co-located parties");
+  return structuredClone({revision:expectedRevision,at:w.time,region,terms});
+ }
  extendObligation(request,{expectedRevision}={}){
   const w=this.#world;if(expectedRevision!==w.revision)throw Error("Stale obligation extension");
   this.#sync();if(!this.#deferred)throw Error("Deferred obligations not enabled");

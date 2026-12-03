@@ -61,11 +61,18 @@ class DeferredPayments{
   return {request:{id:o.id,actor,terminal:terminal.id},outcome,issues,checks,documentEvent:document.lastEvent,postings,causes};
  }
  applyPresentation(plan,event){const o=this.#records.get(plan.request.id);o.lastEvent=event;o.presentations++;if(plan.outcome==="cleared"){o.status="cleared";this.#counts.cleared++}else this.#counts.failedPresentations++}
+ extensionTerms(request,{at}){
+  plain(request,["id","debtor","creditor","dueAt"]);
+  const o=this.state(request.id),p=this.#extensions,original=o.origin?.dueAt,prior=o.effectiveDueAt??original,count=o.amendments??0;
+  if(!p||o.status!=="outstanding"||!["recurring","trade-credit"].includes(o.origin?.kind)||o.document!==null||typeof o.debtor!=="bigint"||request.debtor!==o.debtor||request.creditor!==o.creditor||typeof request.dueAt!=="bigint"||request.dueAt<=at||request.dueAt<=prior||request.dueAt>original+p.maxExtraTicks||count>=p.maxAmendments)throw Error("Invalid obligation extension terms or assent");
+  return {id:o.id,debtor:o.debtor,creditor:o.creditor,unit:o.unit,principal:o.remaining,originalDueAt:original,priorDueAt:prior,dueAt:request.dueAt,amendments:count+1,prior:o.lastEvent};
+ }
  extension(request,{at,event}){
   plain(request,["id","debtor","creditor","dueAt","debtorAssent","creditorAssent"]);
-  const o=this.state(request.id),p=this.#extensions,original=o.origin?.dueAt,prior=o.effectiveDueAt??original,count=o.amendments??0;
-  if(!p||o.status!=="outstanding"||!["recurring","trade-credit"].includes(o.origin?.kind)||o.document!==null||typeof o.debtor!=="bigint"||request.debtor!==o.debtor||request.creditor!==o.creditor||request.debtorAssent!==true||request.creditorAssent!==true||typeof request.dueAt!=="bigint"||request.dueAt<=at||request.dueAt<=prior||request.dueAt>original+p.maxExtraTicks||count>=p.maxAmendments)throw Error("Invalid obligation extension terms or assent");
-  return {request:{id:o.id,debtor:o.debtor,creditor:o.creditor,dueAt:request.dueAt,debtorAssent:true,creditorAssent:true},change:{id:o.id,unit:o.unit,principal:o.remaining,originalDueAt:original,priorDueAt:prior,dueAt:request.dueAt,amendments:count+1,prior:o.lastEvent,event}};
+  const {debtorAssent,creditorAssent,...proposal}=request;
+  if(debtorAssent!==true||creditorAssent!==true)throw Error("Invalid obligation extension terms or assent");
+  const {debtor,creditor,...terms}=this.extensionTerms(proposal,{at});
+  return {request:{id:terms.id,debtor,creditor,dueAt:terms.dueAt,debtorAssent:true,creditorAssent:true},change:{...terms,event}};
  }
  applyExtension(change){const o=this.#records.get(change.id);o.effectiveDueAt=change.dueAt;o.amendments=change.amendments;o.lastEvent=change.event}
  repayment(id,reduction,plan,representative){
