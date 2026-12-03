@@ -7,6 +7,7 @@ import {HouseholdIndex} from "./households.mjs";
 import {planHouseholdPurchase} from "./household-provisioning.mjs";
 import {deriveProvisionTarget} from "./provisioning-target.mjs";
 import {ActivationScheduler} from "./activation.mjs";
+import {installEmployment} from "./employment.mjs";
 import {HouseholdConsumption,installHouseholdConsumption} from "./household-consumption.mjs";
 import {installProvisioningJourneys} from "./household-journeys.mjs";
 import {projectOccurrence} from "./history-model.mjs";
@@ -887,4 +888,41 @@ test("blocked configured edge defers travel without creating a sale",()=>{
  a.scheduler.advance(5n);assert.equal(w.locate(0n).region,"home-site");assert.equal(a.ledger.account("note.5.a").balance,4n);
  w.setCondition({region:"road",id:"passable",value:true,reason:"reopened route"});
  a.scheduler.advance(13n);assert.ok(w.events().some(e=>e.interactionId==="economy.merchant-checkout.v1"));
+});
+
+function employmentFixture(){
+ const {w,config}=serviceFixture();
+ w.defineResource({region:"world",id:"raw",unit:"lot",amount:3n});
+ w.defineResource({region:"world",id:"product",unit:"lot",amount:0n});
+ w.defineCondition({region:"world",id:"work-open",value:true});
+ config.settlement.deferred.services.push({id:"paid-production",kind:"resource-flow",mechanism:"reference.paid-production",unit:"deposit.cent",rate:250n,maxTicks:12n,accrual:"automatic"});
+ const l=new EconomicLedger(w,config),contract=l.agreeService({policy:"paid-production",debtor:0n,worker:1n,duration:10n,debtorAssent:true,workerAssent:true},{expectedRevision:w.revision}).eventId;
+ const job={id:"work",contract,firstAt:1n,workEvery:2n,inputs:[{region:"world",id:"raw",unit:"lot",amount:1n}],outputs:[{region:"world",id:"product",unit:"lot",amount:1n}],requires:[{region:"world",id:"work-open",value:true}],payDelay:1n,retryEvery:2n,maxPayAttempts:2};
+ const make=(world=w,seed=true,payment=({obligation})=>repayment(obligation.id,obligation.remaining))=>{
+  const ledger=new EconomicLedger(world,config),scheduler=new ActivationScheduler({world});
+  installEmployment(scheduler,{ledger,jobs:[job],payment},{seed});return {ledger,scheduler};
+ };
+ return {w,config,contract,job,make};
+}
+test("recurring productive work earns debt before actual wage payment and stops at finite inputs",()=>{
+ const {w,contract,make}=employmentFixture(),a=make();
+ a.scheduler.advance(1n);assert.equal(w.resource("world","product").amount,1n);assert.equal(a.ledger.serviceContract(contract).credited,1);assert.equal(a.ledger.account("note.5.b").balance,0n);assert.equal(a.ledger.stats().obligations.units[0].payable,250n);
+ const child=MacroWorld.fromCheckpoint(w.checkpoint()),b=make(child,false);b.scheduler.restoreCheckpoint(a.scheduler.checkpoint());
+ a.scheduler.advance(12n);while(!b.scheduler.advance(12n,{budget:1}).complete){}
+ assert.deepEqual(child.checkpoint(),w.checkpoint());assert.deepEqual(b.ledger.stats(),a.ledger.stats());
+ assert.equal(w.resource("world","raw").amount,0n);assert.equal(w.resource("world","product").amount,3n);
+ assert.equal(a.ledger.serviceContract(contract).credited,3);assert.equal(a.ledger.account("note.5.b").balance,3n);assert.equal(a.ledger.account("note.5.a").balance,1n);assert.equal(a.ledger.stats().obligations.outstanding,0);
+ for(const e of w.events().filter(e=>e.interactionId==="economy.repayment.v1"))assert.ok(e.causes.includes(contract));
+});
+test("blocked work and declined payroll create neither fictional work nor money",()=>{
+ const {w,contract,make}=employmentFixture(),a=make(w,true,()=>null);
+ w.setCondition({region:"world",id:"work-open",value:false,reason:"closed workplace"});a.scheduler.advance(2n);assert.equal(a.ledger.serviceContract(contract).credited,0);
+ w.setCondition({region:"world",id:"work-open",value:true,reason:"opened workplace"});a.scheduler.advance(12n);
+ assert.equal(a.ledger.serviceContract(contract).credited,3);assert.equal(a.ledger.account("note.5.b").balance,0n);assert.equal(a.ledger.stats().obligations.units[0].payable,750n);
+ assert.ok(!w.events().some(e=>e.interactionId==="economy.repayment.v1"));
+});
+test("actual insufficient wage tender leaves debt outstanding after bounded retries",()=>{
+ const {w,make}=employmentFixture(),a=make(w,true,({obligation})=>repayment(obligation.id,obligation.remaining,"note.5",5n));
+ a.scheduler.advance(12n);assert.equal(a.ledger.stats().obligations.outstanding,3);assert.equal(a.ledger.account("note.5.a").balance,4n);assert.equal(a.ledger.account("note.5.b").balance,0n);
+ assert.equal(w.events().filter(e=>e.interactionId==="economy.repayment.v1").length,6);
 });
