@@ -9,7 +9,7 @@ import {RecurringObligations} from "./recurring-expenses.mjs";
 import {proveEconomicAuthority} from "./economic-authority.mjs";
 import {assessMethod} from "./transaction-era.mjs";
 import {evaluatePurchaseIntent} from "./purchase-opportunities.mjs";
-const mechanism="economy.exchange.v1",tradeMechanism="economy.settlement.v1",custodyMechanism="economy.custody.v1",clearingMechanism="economy.clearing.v1",repaymentMechanism="economy.repayment.v1",agreementMechanism="economy.service-agreement.v1",earnMechanism="economy.service-earned.v1",recurringAgreementMechanism="economy.recurring-agreement.v1",recurringDueMechanism="economy.recurring-due.v1",merchantMechanism="economy.merchant-checkout.v1",procurementMechanism="economy.procurement.v1",deliveryMechanism="economy.merchant-delivery.v1",distributionMechanism="economy.claim-distribution.v1",debitMechanism="economy.claim-collection.v1",eligible=["susceptible","resistant","incubating"];
+const mechanism="economy.exchange.v1",tradeMechanism="economy.settlement.v1",custodyMechanism="economy.custody.v1",clearingMechanism="economy.clearing.v1",repaymentMechanism="economy.repayment.v1",agreementMechanism="economy.service-agreement.v1",earnMechanism="economy.service-earned.v1",recurringAgreementMechanism="economy.recurring-agreement.v1",recurringDueMechanism="economy.recurring-due.v1",merchantMechanism="economy.merchant-checkout.v1",procurementMechanism="economy.procurement.v1",creditProcurementMechanism="economy.credit-procurement.v1",deliveryMechanism="economy.merchant-delivery.v1",distributionMechanism="economy.claim-distribution.v1",debitMechanism="economy.claim-collection.v1",eligible=["susceptible","resistant","incubating"];
 const kinds=["individual","household","organization","public","boundary"];
 const validId=x=>typeof x==="string"&&x.trim()===x&&x.length>0&&x.length<=200;
 const plain=(x,keys)=>{if(!x||typeof x!=="object"||Array.isArray(x)||Object.keys(x).some(k=>!keys.includes(k)))throw Error("Invalid economic contract")};
@@ -203,7 +203,7 @@ function normalizeEconomy(raw){
  return {version:1,source:raw.source,accounts,...(pools.length?{pools}:{}),...(settlement?{settlement}:{}),...(raw.distributions===undefined?{}:{distributions:normalizeDistributions(raw.distributions,poolMap,accounts,settlement)}),...(raw.collections===undefined?{}:{collections:normalizeCollections(raw.collections,poolMap,accounts,settlement)})};
 }
 class EconomicLedger{
- #world;#config;#accounts=new Map();#pools=new Map();#credits=new Map();#distributed=new Set();#collected=new Set();#cursor=0;#transactions=0;#attempts=0;#refused=0;#infeasible=0;#custody=null;#deferred=null;#services=null;#recurring=null;
+ #world;#config;#accounts=new Map();#pools=new Map();#credits=new Map();#distributed=new Set();#collected=new Set();#cursor=0;#transactions=0;#attempts=0;#refused=0;#infeasible=0;#custody=null;#deferred=null;#services=null;#recurring=null;#tradeCredit=new Map();
  constructor(world,raw){this.#world=world;this.#config=normalizeEconomy(raw);
  for(const p of this.#config.pools??[])this.#pools.set(p.id,p);
  if(this.#pools.size){
@@ -402,6 +402,7 @@ class EconomicLedger{
   if(organization===null&&request.grant!==undefined)throw Error("Unexpected organizational repayment grant");
   const authority=organization===null?null:this.#authority(request.grant,organization,representative,region,"repayment",before,readCondition);
   const plan=planSettlement(this.#config.settlement,request.offer,id=>this.#lookup(id),region,readCondition,subjectFor,tick,x=>this.#custody.check(x,id=>this.#lookup(id)),undefined,"repayment",organization);
+  if(o.origin?.kind==="trade-credit"&&(plan.legs.length!==1||this.#lookup(plan.legs[0].from).unit!==o.unit||plan.legs[0].amount!==integer(request.reduction)))throw Error("Trade credit requires exact same-unit repayment");
   const change=this.#deferred.repayment(request.id,request.reduction,plan,representative);
   const postings=change.applied?this.#plan(plan.postings,plan.actors).postings:[];
   const offer={buyer:plan.buyer,seller:plan.seller,purpose:plan.purpose,legs:plan.legs,assessments:plan.assessments,...(plan.bundleAssessments.length?{bundleAssessments:plan.bundleAssessments}:{})};
@@ -535,6 +536,44 @@ class EconomicLedger{
   const stock=this.#world.resourceBefore(m.region,m.stock),supplier=this.#world.resourceBefore(m.region,p.supplier.stock);
   if(!stock||!supplier||stock.unit!==m.unit||supplier.unit!==m.unit)throw Error("Missing procurement stock binding");
   return structuredClone({procurement:p.id,merchant:m.id,region:m.region,unit:m.unit,stock,supplier,quote,balance:a.balance,requires:p.requires});
+ }
+ #creditPosition(id){
+  const {p,m}=this.#procurementBinding(id);
+  if(!p.credit||!this.#deferred)throw Error("Trade credit not enabled");
+  const records=(this.#tradeCredit.get(id)??[]).map(id=>this.#deferred.state(id)),outstanding=records.reduce((n,o)=>n+o.remaining,0n);
+  return {procurement:id,merchant:m.id,unit:p.credit.unit,limit:p.credit.limit,maxDelay:p.credit.maxDelay,outstanding,available:p.credit.limit-outstanding,records};
+ }
+ creditPosition(id){this.#sync();return structuredClone(this.#creditPosition(id))}
+ #creditProcurementPlan(request,region,tick,before){
+  plain(request,["procurement","quantity","buyer","seller","unit","delay","buyerAssent","creditorAssent"]);
+  const {p,m}=this.#procurementBinding(request.procurement),position=this.#creditPosition(p.id),quantity=integer(request.quantity),buyer=integer(request.buyer),seller=integer(request.seller),delay=integer(request.delay);
+  if(region!==m.region||buyer===seller||m.owner.kind!=="individual"||p.supplier.owner.kind!=="individual"||m.owner.id!==String(buyer)||p.supplier.owner.id!==String(seller)||request.unit!==position.unit||quantity<=0n||delay<=0n||delay>position.maxDelay||request.buyerAssent!==true||typeof request.creditorAssent!=="boolean")throw Error("Invalid trade credit terms or authority");
+  const quote=p.prices.find(q=>q.unit===position.unit),amount=quantity*quote.perLot,stock=this.#world.resourceBefore(region,m.stock,before),supplier=this.#world.resourceBefore(region,p.supplier.stock,before);
+  if(!stock||!supplier||stock.unit!==m.unit||supplier.unit!==m.unit)throw Error("Missing procurement stock binding");
+  const requirements=p.requires.map(q=>{const c=this.#world.conditionBefore(q.region,q.id,before);if(!c)throw Error("Missing procurement condition");return {...q,actual:c.value,lastEvent:c.lastEvent}});
+  const issues=[...(amount>position.available?[{reason:"credit-limit"}]:[]),...(position.records.length>=4096?[{reason:"credit-record-limit"}]:[]),...(supplier.amount<quantity?[{reason:"insufficient-supplier-stock"}]:[]),...requirements.filter(q=>q.actual!==q.value).map(q=>({reason:"procurement-condition-unavailable",region:q.region,id:q.id}))];
+  const outcome=issues.length?"infeasible":request.creditorAssent?"issued":"refused",issued=outcome==="issued";
+  const obligation=issued?{id:"trade-credit:"+before,method:null,document:null,debtor:buyer,creditor:seller,from:null,to:null,unit:position.unit,amount,issuedAt:tick,earliestAt:null,expiresAt:null,status:"outstanding",lastEvent:before,presentations:0,origin:{kind:"trade-credit",procurement:p.id,dueAt:tick+delay}}:null;
+  const transfers=issued?[{from:supplier.id,to:stock.id,unit:m.unit,amount:quantity}]:[],resources=issued?[{region,id:supplier.id,unit:m.unit,before:supplier.amount,after:supplier.amount-quantity,debit:quantity,credit:0n},{region,id:stock.id,unit:m.unit,before:stock.amount,after:stock.amount+quantity,debit:0n,credit:quantity}]:[];
+  const evidence={version:1,source:this.#config.source,actors:[buyer,seller].sort(cmp),request:{procurement:p.id,quantity,buyer,seller,unit:position.unit,delay,buyerAssent:true,creditorAssent:request.creditorAssent},quote,credit:{limit:position.limit,outstanding:position.outstanding,available:position.available},stock,supplier,requirements,outcome,issues,postings:[],obligation};
+  const causes=unique([stock.lastEvent,supplier.lastEvent,...requirements.map(q=>q.lastEvent),...position.records.map(o=>o.lastEvent)].filter(Number.isSafeInteger)).sort((a,b)=>a-b);
+  return {evidence,causes,transfers,resources};
+ }
+ #applyCreditProcurement(e){
+  const p=e.evidence;if(p?.version!==1||p.source!==this.#config.source||e.kind!=="interaction"||!e.observation||!Array.isArray(p.actors)||e.batches!==1n||e.effects.length||e.created.length)throw Error("Invalid trade credit journal");
+  this.#participants(e,p.actors);const plan=this.#creditProcurementPlan(p.request,e.region,e.at,e.id);
+  const equal=(a,b)=>JSON.stringify(a,(_,v)=>typeof v==="bigint"?String(v)+"n":v)===JSON.stringify(b,(_,v)=>typeof v==="bigint"?String(v)+"n":v);
+  if(!equal(p,plan.evidence)||!equal(e.resources,plan.resources)||plan.causes.some(c=>!e.causes.includes(c)))throw Error("Trade credit replay mismatch");
+  if(p.obligation){this.#deferred.applyIssue(p.obligation);const id=p.request.procurement;this.#tradeCredit.set(id,[...(this.#tradeCredit.get(id)??[]),p.obligation.id]);}
+  this.#attempts++;if(p.outcome==="refused")this.#refused++;else if(p.outcome==="infeasible")this.#infeasible++;
+ }
+ creditProcure(request,{expectedRevision}={}){
+  const w=this.#world;if(expectedRevision!==w.revision)throw Error("Stale credit procurement");
+  this.#sync();const actors=[integer(request.buyer),integer(request.seller)].sort(cmp),people=actors.map(id=>w.locate(id)),region=people[0].region;
+  if(actors[0]===actors[1]||people.some(e=>e.template!=="human"||!eligible.includes(e.state)||e.region!==region))throw Error("Credit procurement requires distinct eligible co-located parties");
+  const plan=this.#creditProcurementPlan(request,region,w.time,w.eventCount+1),p=plan.evidence;
+  const e=w.commitInteraction({expectedRevision,region,interactionId:creditProcurementMechanism,batches:1n,observation:true,roles:people.map((x,i)=>({id:"party."+i,template:"human",state:x.state,count:1n,ranges:[{start:actors[i],end:actors[i]+1n}]})),localTransfers:plan.transfers,reason:p.outcome==="issued"?"Individuals agree to deliver finite inventory on trade credit":"Proposed inventory credit not issued",causes:plan.causes,evidence:p});
+  this.#sync();return {eventId:e.id,outcome:p.outcome,issues:structuredClone(p.issues),obligation:p.obligation?this.obligation(p.obligation.id):null,resources:structuredClone(e.resources)};
  }
  #procurementPlan(request,region,tick,before,subjectFor){
   plain(request,["procurement","quantity","offer","buyerAssent","buyerGrant","sellerGrant"]);
@@ -722,7 +761,7 @@ class EconomicLedger{
   const e=w.recordParticipation({expectedRevision,region:person.region,activityId:debitMechanism,template:"human",state:person.state,ranges:[{start:actor,end:actor+1n}],reason:"Authorized individual collects standing mandated claims from financially qualified prior participants",causes:plan.causes,evidence:plan.evidence});
   this.#sync();return {eventId:e.id,posting:structuredClone(plan.evidence.posting),debit:structuredClone(plan.evidence.debit),excludedCount:plan.evidence.excludedCount,unaffordableCount:plan.evidence.qualification.counts.unaffordable};
  }
- #sync(){const r=this.#world.mechanismEvents(this.#cursor,[mechanism,tradeMechanism,custodyMechanism,clearingMechanism,repaymentMechanism,agreementMechanism,earnMechanism,recurringAgreementMechanism,recurringDueMechanism,merchantMechanism,procurementMechanism,deliveryMechanism,distributionMechanism,debitMechanism,...(this.#services?.automaticMechanisms??[])]);for(const e of r.events){if(e.interactionId===tradeMechanism)this.#applyTrade(e);else if((e.activityId??e.interactionId)===custodyMechanism)this.#applyCustody(e);else if(e.activityId===clearingMechanism)this.#applyClearing(e);else if(e.interactionId===repaymentMechanism)this.#applyRepayment(e);else if(e.interactionId===agreementMechanism)this.#applyAgreement(e);else if(e.activityId===earnMechanism)this.#applyEarned(e);else if(e.interactionId===recurringAgreementMechanism)this.#applyRecurringAgreement(e);else if(e.activityId===recurringDueMechanism)this.#applyRecurringDue(e);else if(e.interactionId===merchantMechanism)this.#applyMerchant(e);else if(e.interactionId===procurementMechanism)this.#applyProcurement(e);else if(e.movementId===deliveryMechanism)this.#applyDelivery(e);else if(e.activityId===distributionMechanism)this.#applyDistribution(e);else if(e.activityId===debitMechanism)this.#applyCollection(e);else if(this.#services?.automaticMechanisms.includes(e.activityId??e.interactionId??e.flowId??e.opportunity?.id)){for(const plan of this.#services.accrue(e))this.#deferred.applyIssue(plan.obligation)}else {if(this.#config.settlement)throw Error("Abstract exchange cannot bypass settlement");this.#apply(e)}this.#cursor=e.id}this.#cursor=r.next}
+ #sync(){const r=this.#world.mechanismEvents(this.#cursor,[mechanism,tradeMechanism,custodyMechanism,clearingMechanism,repaymentMechanism,agreementMechanism,earnMechanism,recurringAgreementMechanism,recurringDueMechanism,merchantMechanism,procurementMechanism,creditProcurementMechanism,deliveryMechanism,distributionMechanism,debitMechanism,...(this.#services?.automaticMechanisms??[])]);for(const e of r.events){if(e.interactionId===tradeMechanism)this.#applyTrade(e);else if((e.activityId??e.interactionId)===custodyMechanism)this.#applyCustody(e);else if(e.activityId===clearingMechanism)this.#applyClearing(e);else if(e.interactionId===repaymentMechanism)this.#applyRepayment(e);else if(e.interactionId===agreementMechanism)this.#applyAgreement(e);else if(e.activityId===earnMechanism)this.#applyEarned(e);else if(e.interactionId===recurringAgreementMechanism)this.#applyRecurringAgreement(e);else if(e.activityId===recurringDueMechanism)this.#applyRecurringDue(e);else if(e.interactionId===merchantMechanism)this.#applyMerchant(e);else if(e.interactionId===procurementMechanism)this.#applyProcurement(e);else if(e.interactionId===creditProcurementMechanism)this.#applyCreditProcurement(e);else if(e.movementId===deliveryMechanism)this.#applyDelivery(e);else if(e.activityId===distributionMechanism)this.#applyDistribution(e);else if(e.activityId===debitMechanism)this.#applyCollection(e);else if(this.#services?.automaticMechanisms.includes(e.activityId??e.interactionId??e.flowId??e.opportunity?.id)){for(const plan of this.#services.accrue(e))this.#deferred.applyIssue(plan.obligation)}else {if(this.#config.settlement)throw Error("Abstract exchange cannot bypass settlement");this.#apply(e)}this.#cursor=e.id}this.#cursor=r.next}
  serviceContract(id){this.#sync();if(!this.#services)throw Error("Service contracts not enabled");return this.#services.state(id)}
  obligation(id){this.#sync();if(!this.#deferred)throw Error("Deferred payment profile not enabled");return this.#deferred.state(id)}
  custodyState(asset){this.#sync();if(!this.#custody)throw Error("Custody profile not enabled");return this.#custody.state(asset,id=>this.#lookup(id))}

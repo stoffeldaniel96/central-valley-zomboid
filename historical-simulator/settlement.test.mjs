@@ -1042,3 +1042,25 @@ test("retailer revenue can fund a genuine fixed expense without treating an unpa
  const purchase=merchantOrder(2n);purchase.offer.legs[0].method="cash";l.checkout(purchase,{expectedRevision:w.revision});assert.equal(l.account("note.5.b").balance,2n);assert.equal(l.repay(payment,{expectedRevision:w.revision}).outcome,"settled");
  assert.equal(l.account("note.5.b").balance,0n);assert.equal(l.recurringExposure(id,8n).exposure,0n);assert.equal(w.resource("world","shelf").amount,1n);
 });
+
+function creditProcurementFixture(){
+ const {w,config}=procurementFixture(),era=eraFixture().config.settlement,s=config.settlement;
+ s.era=era.era;s.terminals=era.terminals;s.credentials=era.credentials;s.deferred={version:1,rules:[],recurring:true};
+ s.procurement[0].credit={unit:"note.5",limit:2n,maxDelay:3n};
+ const request=(quantity,creditorAssent=true)=>({procurement:"wholesale",quantity,buyer:1n,seller:0n,unit:"note.5",delay:3n,buyerAssent:true,creditorAssent});
+ const repay=(id,reduction,amount=reduction)=>({id,reduction,debtorAssent:true,offer:{buyer:1n,seller:0n,purpose:"credit payment",legs:[{from:"note.5.b",to:"note.5.a",amount,method:"cash"}],assessments:[{actor:0n,value:9000,basis:"creditor accepts exact payment"}]}});
+ return {w,config,request,repay};
+}
+test("trade credit transfers finite stock with bilateral assent and no cash creation; exposure limits reuse",()=>{
+ const {w,config,request,repay}=creditProcurementFixture(),l=new EconomicLedger(w,config),issue=q=>l.creditProcure(q,{expectedRevision:w.revision});
+ assert.equal(issue(request(1n,false)).outcome,"refused");assert.equal(w.resource("world","shelf").amount,3n);
+ const a=issue(request(2n));assert.equal(a.outcome,"issued");assert.equal(a.obligation.origin.dueAt,3n);assert.equal(l.account("note.5.b").balance,0n);assert.equal(l.creditPosition("wholesale").outstanding,2n);assert.equal(w.resource("world","supplier").amount,2n);
+ assert.equal(issue(request(1n)).outcome,"infeasible");assert.equal(w.resource("world","shelf").amount,5n);
+ const sale=merchantOrder(2n);sale.offer.legs[0].method="cash";l.checkout(sale,{expectedRevision:w.revision});
+ assert.throws(()=>l.repay(repay(a.obligation.id,2n,1n),{expectedRevision:w.revision}),/exact same-unit/);
+ assert.equal(l.repay(repay(a.obligation.id,1n),{expectedRevision:w.revision}).change.applied,1n);
+ const b=issue(request(1n));assert.equal(b.outcome,"issued");assert.equal(l.creditPosition("wholesale").outstanding,2n);assert.equal(l.account("note.5.b").balance,1n);
+ assert.ok(projectOccurrence(w.events(a.eventId-1,1)[0]).effects.some(x=>x.kind==="payment-obligation"));
+ const restored=new EconomicLedger(MacroWorld.fromCheckpoint(w.checkpoint()),config);assert.deepEqual(restored.creditPosition("wholesale"),l.creditPosition("wholesale"));
+ const cp=w.checkpoint();cp.events[a.eventId-1].evidence.obligation.origin.dueAt=9n;assert.throws(()=>new EconomicLedger(MacroWorld.fromCheckpoint(cp),config).stats(),/Trade credit replay mismatch/);
+});

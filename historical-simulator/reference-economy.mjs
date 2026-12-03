@@ -117,7 +117,7 @@ function referenceSummary(pilot){
  return {time:w.time,events:w.eventCount,stock,balances,produced,sold,procured,earned,paid,outstanding,consumed,unfulfilled,checks,...(financial?{expenses:expenseRows,allOutstanding,householdBudget:recurringBudget({world:w,ledger:l},{actor:worker,account:"worker",agreements:[expenses[0]],through:w.time+day,buffer:1n,expectedRevision:w.revision}),retailBudget:recurringBudget({world:w,ledger:l},{actor:retailer,account:"retailer",agreements:[expenses[1]],through:w.time+day,expectedRevision:w.revision})}:{}),consumption:consumption.verify()};
 }
 function runReferenceEconomy({disruption=false,independent=false,competitive=null,financial=false}={}){
- const pilot=createReferenceEconomy({independent,competitive,financial}),weeks=[];
+ const pilot=createReferenceEconomy({independent,competitive,financial,recovery}),weeks=[];
  for(let d=1;d<=28;d++){
   if(disruption&&(d===8||d===11))pilot.world.setCondition({region,id:"work-open",value:d===11,reason:d===8?"Reference workplace interruption":"Reference workplace reopens"});
   pilot.scheduler.advance(BigInt(d)*day);

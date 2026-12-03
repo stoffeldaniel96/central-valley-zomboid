@@ -9,7 +9,7 @@ function normalizeProcurement(raw,{merchants,accounts,units,authority,custody}){
  if(!custody||!Array.isArray(raw)||!raw.length||raw.length>1024||!merchants)throw Error("Invalid procurement profile");
  const ids=new Set(),pairs=new Set(),inventory=new Set(merchants.flatMap(m=>[JSON.stringify([m.region,m.stock]),...m.collection.flatMap(c=>[JSON.stringify([m.region,c.stock]),...(c.delivery?.stops??[]).map(s=>JSON.stringify([s.region,s.stock]))])])),suppliers=new Map();
  return raw.map(x=>{
-  plain(x,["id","merchant","supplier","prices","requires"]);plain(x.supplier,["stock","owner"]);plain(x.supplier.owner,["kind","id"]);
+  plain(x,["id","merchant","supplier","prices","requires","credit"]);plain(x.supplier,["stock","owner"]);plain(x.supplier.owner,["kind","id"]);
   const m=merchants.find(m=>m.id===x.merchant),o=x.supplier.owner;
   if(!m||!token(x.id)||ids.has(x.id)||!token(x.supplier.stock)||!token(o.id)||!["individual","organization"].includes(o.kind)||!accounts.some(a=>a.owner.kind===o.kind&&a.owner.id===o.id)||m.owner.kind===o.kind&&m.owner.id===o.id)throw Error("Invalid procurement parties");
   const key=JSON.stringify([m.region,x.supplier.stock]),pair=JSON.stringify([m.id,key]);
@@ -23,7 +23,13 @@ function normalizeProcurement(raw,{merchants,accounts,units,authority,custody}){
    priced.add(p.unit);return {unit:p.unit,perLot};
   }).sort((a,b)=>cmp(a.unit,b.unit));
   const seen=new Set(),requires=x.requires.map(q=>{plain(q,["region","id","value"]);const k=JSON.stringify([q.region,q.id]);if(!token(q.region)||!token(q.id)||typeof q.value!=="boolean"||seen.has(k))throw Error("Invalid procurement condition");seen.add(k);return {...q}}).sort((a,b)=>cmp(JSON.stringify([a.region,a.id]),JSON.stringify([b.region,b.id])));
-  return {id:x.id,merchant:m.id,supplier:{stock:x.supplier.stock,owner:{kind:o.kind,id:o.id}},prices,requires};
+  let credit;
+  if(x.credit!==undefined){
+   plain(x.credit,["unit","limit","maxDelay"]);const limit=exact(x.credit.limit),maxDelay=exact(x.credit.maxDelay);
+   if(m.owner.kind!=="individual"||o.kind!=="individual"||!priced.has(x.credit.unit)||limit<=0n||maxDelay<=0n)throw Error("Invalid trade credit policy");
+   credit={unit:x.credit.unit,limit,maxDelay};
+  }
+  return {id:x.id,merchant:m.id,supplier:{stock:x.supplier.stock,owner:{kind:o.kind,id:o.id}},prices,requires,...(credit?{credit}:{})};
  }).sort((a,b)=>cmp(a.id,b.id));
 }
 // Authored reserve target is an upper bound, not automatic authority to buy.

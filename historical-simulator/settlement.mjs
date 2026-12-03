@@ -52,6 +52,7 @@ function normalizeSettlement(raw,accounts,{poolUnits=[],resolveAccount=()=>null}
  const custody=raw.custody===undefined?null:normalizeCustody(raw.custody,accounts,units,credentials);
  const merchants=raw.merchants===undefined?null:normalizeMerchants(raw.merchants,accounts,units,authority,custody);
  const procurement=raw.procurement===undefined?null:normalizeProcurement(raw.procurement,{merchants,accounts,units,authority,custody});
+ if(procurement?.some(p=>p.credit)&&raw.deferred===undefined)throw Error("Trade credit requires obligation ledger");
  return {version:1,units,terminals,credentials,acceptance,...(authority?{authority}:{}),...(merchants?{merchants}:{}),...(procurement?{procurement}:{}),...(era?{era}:{}),...(custody?{custody}:{}),...(raw.deferred===undefined?{}:{deferred:normalizeDeferred(raw.deferred,{era,custody,terminals,credentials,units})})};
 }
 // Bind existing world stock, not a second inventory.
