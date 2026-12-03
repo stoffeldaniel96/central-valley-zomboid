@@ -30,7 +30,7 @@ function installProvisioningJourneys(scheduler,{households,ledger,journeys,offer
  }
  function step(world,c,p,activation){
   const b=c.binding,owner=rule+":"+c.id,person=world.locate(b.buyer),route=ledger.purchaseRoute(b.merchant,b.buyer,c.tenderAccount),state=ledger.deliveryState(b.merchant,b.buyer),index=route.stops.findIndex(s=>s.region===person.region),home=route.stops.length-1;
-  const idle=()=>({mode:"home",last:null,delay:c.idleTicks});
+  const idle=()=>({mode:"home",last:null,delay:c.departureEvery===undefined?c.idleTicks:c.firstAt+((world.time-c.firstAt)/c.departureEvery+1n)*c.departureEvery-world.time});
   const next=(mode,last=p.last)=>({mode,last,delay:c.stepTicks});
   if(person.template!=="human"||!eligible.has(person.state)||index<0)return idle();
   const hh=households.household(b.household.home,b.household.index);

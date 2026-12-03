@@ -555,6 +555,13 @@ class EconomicLedger{
   this.#custody.applyTrade(result.custodyChanges,e.id);
   this.#attempts++;if(p.outcome==="settled")this.#transactions++;else if(p.outcome==="refused")this.#refused++;else this.#infeasible++;
  }
+ previewProcurement(request,{expectedRevision}={}){
+  const w=this.#world;if(expectedRevision!==w.revision)throw Error("Stale procurement");
+  this.#sync();const buyer=integer(request?.offer?.buyer),seller=integer(request?.offer?.seller),actors=[buyer,seller].sort(cmp),people=actors.map(id=>w.locate(id)),region=people[0].region;
+  if(buyer===seller||people.some(e=>e.template!=="human"||!eligible.includes(e.state)||e.region!==region))throw Error("Procurement actors must be distinct eligible and co-located");
+  const result=this.#procurementPlan(request,region,w.time,w.eventCount+1,actor=>{const e=people[actors.indexOf(actor)];return this.#subject(e.template,e.state)});
+  return structuredClone({revision:expectedRevision,outcome:result.evidence.outcome,issues:result.evidence.issues,quote:result.evidence.quote,quantity:result.evidence.request.quantity});
+ }
  procure(request,{expectedRevision}={}){
   const w=this.#world;if(expectedRevision!==w.revision)throw Error("Stale procurement");
   this.#sync();const buyer=integer(request?.offer?.buyer),seller=integer(request?.offer?.seller),actors=[buyer,seller].sort(cmp),people=actors.map(id=>w.locate(id)),region=people[0].region;

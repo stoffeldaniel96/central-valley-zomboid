@@ -56,4 +56,45 @@ function installProcurement(scheduler,{ledger,policies,offer},{rule="merchant.pr
  if(seed)for(const p of specs.values())scheduler.schedule(rule,{key:p.id,at:p.firstAt,priority,payload:p});
  return rule;
 }
-export {normalizeProcurement,installProcurement};
+// One retailer representative, multiple independently offered local suppliers.
+// A read-only assessment ranks feasible offers; only the winner settles.
+function installCompetingProcurement(scheduler,{ledger,policies,offer,score},{rule="merchant.competing-procure",priority=4,seed=true}={}){
+ if(!token(rule)||!Number.isSafeInteger(priority)||typeof seed!=="boolean"||!Array.isArray(policies)||!policies.length||policies.length>1024||typeof offer!=="function"||typeof score!=="function")throw Error("Invalid competing procurement provider");
+ const specs=new Map(),merchants=new Set();
+ for(const raw of policies){
+  plain(raw,["id","buyer","account","target","maxQuantity","firstAt","every","suppliers"]);
+  const {id,buyer,account}=raw,target=exact(raw.target),maxQuantity=exact(raw.maxQuantity),firstAt=exact(raw.firstAt),every=exact(raw.every);
+  if(!token(id)||specs.has(id)||typeof buyer!=="bigint"||buyer<0n||!token(account)||target<=0n||maxQuantity<=0n||firstAt<0n||every<=0n||seed&&firstAt<scheduler.time||!Array.isArray(raw.suppliers)||!raw.suppliers.length||raw.suppliers.length>64)throw Error("Invalid competing procurement binding");
+  const ids=new Set(),suppliers=raw.suppliers.map(x=>{
+   plain(x,["procurement","seller"]);if(!token(x.procurement)||ids.has(x.procurement)||typeof x.seller!=="bigint"||x.seller<0n||x.seller===buyer)throw Error("Invalid competing supplier");ids.add(x.procurement);return {...x};
+  }).sort((a,b)=>cmp(a.procurement,b.procurement));
+  const states=suppliers.map(s=>ledger.procurementState(s.procurement,account)),m=states[0].merchant;
+  if(merchants.has(m)||states.some(x=>x.merchant!==m))throw Error("Conflicting competing procurement merchant");merchants.add(m);
+  specs.set(id,{id,buyer,account,target,maxQuantity,firstAt,every,suppliers});
+ }
+ scheduler.register({id:rule,execute:({world,time,activation,schedule})=>{
+  const p=specs.get(activation.key);
+  if(!p||!same(p,activation.payload)||time<p.firstAt||(time-p.firstAt)%p.every!==0n)throw Error("Invalid competing procurement activation");
+  const rev=world.revision,actor=world.locate(p.buyer),rows=[];
+  const eligible=(x,s)=>x.template==="human"&&["susceptible","resistant","incubating"].includes(x.state)&&x.region===s.region;
+  for(const supplier of p.suppliers){
+   const s=ledger.procurementState(supplier.procurement,p.account),seller=world.locate(supplier.seller);
+   if(!eligible(actor,s)||!eligible(seller,s)||s.stock.amount>=p.target||!s.requires.every(q=>world.condition(q.region,q.id)?.value===q.value))continue;
+   const quantity=min(p.target-s.stock.amount,min(p.maxQuantity,min(s.supplier.amount,s.balance/s.quote.perLot)));
+   if(quantity<=0n)continue;
+   const request=offer({world,policy:structuredClone(p),supplier:structuredClone(supplier),state:s,quantity});
+   if(world.revision!==rev)throw Error("Competing procurement offer mutated world");
+   if(request?.buyerAssent!==true)continue;
+   if(request.procurement!==supplier.procurement||request.quantity!==quantity||request.offer?.buyer!==p.buyer||request.offer?.seller!==supplier.seller||request.offer?.legs?.[0]?.from!==p.account)throw Error("Competing procurement offer mismatch");
+   const preview=ledger.previewProcurement(request,{expectedRevision:rev});if(preview.outcome!=="settled")continue;
+   const value=score({world,policy:structuredClone(p),supplier:structuredClone(supplier),state:s,quantity,preview});
+   if(world.revision!==rev||typeof value!=="number"||!Number.isFinite(value))throw Error("Invalid competing procurement score");
+   if(value>0)rows.push({id:supplier.procurement,value,request});
+  }
+  rows.sort((a,b)=>b.value-a.value||cmp(a.id,b.id));if(rows.length)ledger.procure(rows[0].request,{expectedRevision:rev});
+  schedule(rule,{key:p.id,at:time+p.every,priority,payload:p});
+ }});
+ if(seed)for(const p of specs.values())scheduler.schedule(rule,{key:p.id,at:p.firstAt,priority,payload:p});
+ return rule;
+}
+export {normalizeProcurement,installProcurement,installCompetingProcurement};
