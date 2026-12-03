@@ -1,21 +1,25 @@
 // Citizen-facing historical projection. No new events, inferred presence,
 // population enumeration, or division of aggregate quantities.
 import {projectOccurrence} from "./history-model.mjs";
+import {CitizenOccurrenceIndex} from "./citizen-index.mjs";
+import {normalizeContextPolicy,elaborateCitizenContext} from "./citizen-context.mjs";
 const nat=x=>typeof x==="bigint"&&x>=0n;
 const integer=x=>Number.isSafeInteger(x)&&x>=0;
 const inside=(rs,id)=>rs.some(r=>r.start<=id&&id<r.end);
 const cmp=(a,b)=>a<b?-1:a>b?1:0;
 class CitizenHistory{
- #world;#ledger;#households;#branch;#accounts;
- constructor({world,ledger,households,branch="root"}){
+ #world;#ledger;#households;#branch;#accounts;#index;#context;
+ constructor({world,ledger,households,branch="root",contextPolicy=null}){
   if(!world||typeof world.events!=="function"||typeof branch!=="string"||!branch.trim())throw Error("Invalid citizen history source");
   this.#world=world;this.#ledger=ledger;this.#households=households;this.#branch=branch;
   // Explicitly authored accounts only. Pooled balances require a separate
   // indexed projection, not fabricated individual allocations.
-  this.#accounts=(ledger?.configuration.accounts??[]).filter(a=>a.owner.kind==="individual");
+  const accounts=(ledger?.configuration.accounts??[]).filter(a=>a.owner.kind==="individual");
+  this.#accounts=new Map();for(const a of accounts){const list=this.#accounts.get(a.owner.id)??[];list.push(a);this.#accounts.set(a.owner.id,list)}
+  this.#index=new CitizenOccurrenceIndex({world,accounts});this.#context=contextPolicy===null?null:normalizeContextPolicy(contextPolicy);
  }
  #actor(actor){if(!nat(actor))throw Error("Invalid citizen ordinal");this.#world.locate(actor)}
- #owned(actor){return this.#accounts.filter(a=>a.owner.id===String(actor))}
+ #owned(actor){return this.#accounts.get(String(actor))??[]}
  #event(id){return this.#world.events(id-1,1)[0]}
  #project(event,actor,accounts){
   const o=projectOccurrence(event),e=o.evidence??{},id=o.mechanism.id,roles=o.roles.filter(r=>inside(r.ranges,actor)).map(r=>({key:r.key,region:r.region,ranges:r.ranges.filter(q=>q.start<=actor&&actor<q.end).map(q=>({...q,start:actor,end:actor+1n}))}));
@@ -91,6 +95,36 @@ class CitizenHistory{
    }
   }
   return {world:this.#world.id,branch:this.#branch,actor,through,after,next,examined,complete:next===through,rows};
+ }
+ indexStats(){return this.#index.stats()}
+ // Scoped continuation includes the pinned actor and branch. Indexing and
+ // exact candidate projection each have their own bounded work budget.
+ indexedPage({actor,cursor,through,limit=100,scan=2048,indexBudget=2048}={}){
+  const world=this.#world;
+  if(cursor!==undefined){
+   if(cursor?.world!==world.id||cursor.branch!==this.#branch||cursor.actor!==actor||through!==undefined&&through!==cursor.through)throw Error("Citizen cursor scope mismatch");
+   through=cursor.through;
+  }
+  through??=world.eventCount;const after=cursor?.after??0;
+  this.#actor(actor);
+  if(!integer(after)||!integer(through)||after>through||through>world.eventCount||!integer(limit)||limit<1||limit>1000||!integer(scan)||scan<1||scan>10000)throw Error("Invalid citizen indexed cursor");
+  const sync=this.#index.sync({through,budget:indexBudget}),frontier=Math.min(through,sync.indexedThrough),rows=[];let next=after,candidatesExamined=0;
+  const accounts=new Set(this.#owned(actor).map(a=>a.id));
+  if(frontier>after){
+   const candidates=this.#index.candidates({actor,after,through:frontier,limit:scan});
+   for(const id of candidates.ids){
+    const row=this.#project(this.#event(id),actor,accounts);next=id;candidatesExamined++;
+    if(row)rows.push(row);
+    if(rows.length===limit)break;
+   }
+   if(candidates.complete&&candidatesExamined===candidates.ids.length)next=frontier;
+  }
+  return {world:world.id,branch:this.#branch,actor,through,after,next,examined:next-after,complete:next===through,rows,candidatesExamined,indexedThisPage:sync.indexed,indexedThrough:sync.indexedThrough,cursor:{world:world.id,branch:this.#branch,actor,through,after:next}};
+ }
+ context(actor){
+  this.#actor(actor);
+  if(this.#context===null)return null;
+  return elaborateCitizenContext({world:this.#world.id,actor,baseline:this.#households?.baselineMembership(actor)??null,referenceDate:this.#households?.referenceDate,policy:this.#context});
  }
  // Current profile explicitly has a different temporal boundary from
  // pinned historical pages. Baseline context is authored, not biography.
