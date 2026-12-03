@@ -9,6 +9,7 @@ import {installProvisioningJourneys} from "./household-journeys.mjs";
 import {installEmployment} from "./employment.mjs";
 import {installProcurement} from "./procurement.mjs";
 import {installActivityCommitments} from "./activity-commitments.mjs";
+import {installActivityCompetition} from "./activity-competition.mjs";
 const day=24n,rawOpening=56n,retailOpening=2n,cashOpening=6n;
 const region="market",home="home",road="road",unit="lot",money="cash.unit";
 const worker=0n,retailer=1n,producer=2n,minor=3n;
@@ -29,8 +30,9 @@ function configuration(){
   procurement:[{id:"wholesale",merchant:"retail",supplier:{stock:"supplier",owner:{kind:"individual",id:String(producer)}},prices:[{unit:money,perLot:1n}],requires:[condition(region,"supplier-open")]}]
  }};
 }
-function createReferenceEconomy({checkpoint=null,independent=false}={}){
- if(checkpoint)independent=checkpoint.independent??false;
+function createReferenceEconomy({checkpoint=null,independent=false,competitive=null}={}){
+ if(checkpoint){independent=checkpoint.independent??false;competitive=checkpoint.competitive??null;}
+ if(competitive!==null){if(!["income","goods"].includes(competitive))throw Error("Unknown reference competition");independent=true;}
  const config=configuration(),world=checkpoint?MacroWorld.fromCheckpoint(checkpoint.world):new MacroWorld({id:"reference-circular-economy",count:4n,initialState:"susceptible"});
  let contract;
  if(!checkpoint){
@@ -45,13 +47,20 @@ function createReferenceEconomy({checkpoint=null,independent=false}={}){
  }else contract=checkpoint.contract;
  const ledger=new EconomicLedger(world,config),households=new HouseholdIndex(world,data),scheduler=new ActivationScheduler({world}),seed=!checkpoint;
  const commitments=independent?installActivityCommitments(scheduler):null;
+ const competition=competitive===null?null:installActivityCompetition(scheduler,{commitments,motivation:{version:1,id:"reference-time-choice",forces:[{id:"income",metric:"income",unit:"ratio",channel:"income",lower:1,scale:1},{id:"goods",metric:"goods",unit:"ratio",channel:"goods",lower:1,scale:1}],activation:[{force:"income",above:0},{force:"goods",above:0}],tradeoff:{channelWeights:{income:competitive==="income"?2:1,goods:competitive==="goods"?2:1}}},measure:({opportunity})=>{
+  const measurement=(income,goods)=>({income:{unit:"ratio",value:income,evidence:"reference projected tender reserve"},goods:{unit:"ratio",value:goods,evidence:"reference projected household stock reserve"}});
+  const ratio=(n,d)=>d>0n?Number((n>=d?d:n)*1000000n/d)/1000000:0;
+  const cash=ledger.account("worker").balance,goods=ledger.deliveryState("retail",worker).stocks.reduce((n,s)=>n+s.amount,0n),current=measurement(ratio(cash,6n),ratio(goods,2n));
+  const after=opportunity.context.kind==="employment"?measurement(ratio(cash+opportunity.context.rate,6n),ratio(goods,2n)):measurement(ratio(cash>2n?cash-2n:0n,6n),ratio(goods+2n,2n));
+  return {current,after};
+ }});
  const consumption=new HouseholdConsumption({world,households,bindings:[{id:"household-food",household:binding.household,delivery:binding.delivery,requirements,firstAt:day}]});
  installHouseholdConsumption(scheduler,consumption,{seed});
- installEmployment(scheduler,{ledger,commitments,jobs:[{id:"work",contract,firstAt:independent?6n:3n,workEvery:day,...(independent?{commute:{route:[{region:home,requires:[]},{region:road,requires:[condition(road,"passable")]},{region,requires:[condition(road,"passable")]}],edgeTicks:1n,shiftTicks:3n}}:{}),inputs:[line(region,"raw",2n)],outputs:[line(region,"supplier",2n)],requires:[condition(region,"work-open")],payDelay:1n,retryEvery:day,maxPayAttempts:2}],payment:({obligation})=>({id:obligation.id,reduction:obligation.remaining,debtorAssent:true,offer:offer(producer,worker,"producer","worker",obligation.remaining,"pay earned compensation")})},{seed});
+ installEmployment(scheduler,{ledger,commitments,competition,jobs:[{id:"work",contract,firstAt:independent?6n:3n,...(competitive?{competitive:true}:{}),workEvery:day,...(independent?{commute:{route:[{region:home,requires:[]},{region:road,requires:[condition(road,"passable")]},{region,requires:[condition(road,"passable")]}],edgeTicks:1n,shiftTicks:3n}}:{}),inputs:[line(region,"raw",2n)],outputs:[line(region,"supplier",2n)],requires:[condition(region,"work-open")],payDelay:1n,retryEvery:day,maxPayAttempts:2}],payment:({obligation})=>({id:obligation.id,reduction:obligation.remaining,debtorAssent:true,offer:offer(producer,worker,"producer","worker",obligation.remaining,"pay earned compensation")})},{seed});
  installProcurement(scheduler,{ledger,policies:[{id:"restock",procurement:"wholesale",buyer:retailer,seller:producer,account:"retailer",target:2n,maxQuantity:2n,firstAt:independent?17n:4n,every:day}],offer:({quantity})=>({procurement:"wholesale",quantity,buyerAssent:true,offer:offer(retailer,producer,"retailer","producer",quantity,"wholesale replenishment")})},{seed});
- installProvisioningJourneys(scheduler,{ledger,households,commitments,journeys:[{id:"shop",binding,requirements,policy,tenderAccount:"worker",firstAt:independent?11n:1n,idleTicks:20n,stepTicks:1n,maxQuantity:2n}],offers:({maximum})=>Array.from({length:Number(maximum)},(_,i)=>{const quantity=BigInt(i+1);return {id:String(quantity),request:{merchant:"retail",quantity,buyerAssent:true,offer:offer(worker,retailer,"worker","retailer",quantity,"household supplies")}}})},{seed});
+ installProvisioningJourneys(scheduler,{ledger,households,commitments,competition,journeys:[{id:"shop",binding,requirements,policy,tenderAccount:"worker",firstAt:competitive?1n:independent?11n:1n,idleTicks:20n,stepTicks:1n,maxQuantity:2n}],offers:({maximum})=>Array.from({length:Number(maximum)},(_,i)=>{const quantity=BigInt(i+1);return {id:String(quantity),request:{merchant:"retail",quantity,buyerAssent:true,offer:offer(worker,retailer,"worker","retailer",quantity,"household supplies")}}})},{seed});
  if(checkpoint)scheduler.restoreCheckpoint(checkpoint.scheduler);
- return {world,ledger,households,scheduler,consumption,contract,commitments,checkpoint:()=>({world:world.checkpoint(),scheduler:scheduler.checkpoint(),contract,independent})};
+ return {world,ledger,households,scheduler,consumption,contract,commitments,competition,checkpoint:()=>({world:world.checkpoint(),scheduler:scheduler.checkpoint(),contract,independent,competitive})};
 }
 function referenceSummary(pilot){
  const {world:w,ledger:l,consumption,contract}=pilot,events=w.events(),sum=(xs,fn)=>xs.reduce((n,e)=>n+fn(e),0n);

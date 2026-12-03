@@ -8,7 +8,7 @@ const plain=(x,keys)=>{if(!x||typeof x!=="object"||Array.isArray(x)||Object.keys
 const same=(a,b)=>JSON.stringify(a,(_,v)=>typeof v==="bigint"?String(v)+"n":v)===JSON.stringify(b,(_,v)=>typeof v==="bigint"?String(v)+"n":v);
 const links=xs=>[...new Set(xs.filter(Number.isSafeInteger))].sort((a,b)=>a-b);
 function normalizeEmployment(raw){
- plain(raw,["id","contract","firstAt","workEvery","group","inputs","outputs","requires","payDelay","retryEvery","maxPayAttempts","commute"]);
+ plain(raw,["id","contract","firstAt","workEvery","group","inputs","outputs","requires","payDelay","retryEvery","maxPayAttempts","commute","competitive"]);
  if(!token(raw.id)||!Number.isSafeInteger(raw.contract)||raw.contract<1||typeof raw.firstAt!=="bigint"||raw.firstAt<0n||!positive(raw.workEvery)||!positive(raw.payDelay)||!positive(raw.retryEvery)||!Number.isSafeInteger(raw.maxPayAttempts)||raw.maxPayAttempts<1||raw.maxPayAttempts>64||raw.group!==undefined&&!token(raw.group))throw Error("Invalid employment schedule");
  const lines=(xs)=>{
   if(!Array.isArray(xs)||!xs.length||xs.length>32)throw Error("Employment production requires finite inputs and outputs");
@@ -18,6 +18,7 @@ function normalizeEmployment(raw){
  const requires=raw.requires.map(q=>{plain(q,["region","id","value"]);if(!token(q.region)||!token(q.id)||typeof q.value!=="boolean")throw Error("Invalid employment condition");return {...q}});
  const inputs=lines(raw.inputs),outputs=lines(raw.outputs);
  if(outputs.some(o=>inputs.some(i=>i.region===o.region&&i.id===o.id)))throw Error("Employment requires distinct input and output stocks");
+ if(raw.competitive!==undefined&&typeof raw.competitive!=="boolean"||raw.competitive&&!raw.commute)throw Error("Invalid competitive employment");
  let commute;
  if(raw.commute!==undefined){
   const c=raw.commute;plain(c,["route","edgeTicks","shiftTicks"]);
@@ -30,7 +31,8 @@ function normalizeEmployment(raw){
  }
  return structuredClone({...raw,inputs,outputs,requires,...(commute?{commute}:{})});
 }
-function installEmployment(scheduler,{ledger,jobs,payment,commitments=null},{rule="employment",workPriority=5,payPriority=6,seed=true}={}){
+function installEmployment(scheduler,{ledger,jobs,payment,commitments=null,competition=null},{rule="employment",workPriority=5,payPriority=6,seed=true}={}){
+ if(competition&&!commitments)throw Error("Activity competition requires commitments");
  if(!token(rule)||!Array.isArray(jobs)||!jobs.length||jobs.length>4096||typeof payment!=="function"||!Number.isSafeInteger(workPriority)||!Number.isSafeInteger(payPriority)||typeof seed!=="boolean")throw Error("Invalid bounded employment provider");
  const world=scheduler.world,specs=new Map(),workers=new Set(),policies=ledger.configuration.settlement?.deferred?.services??[];
  for(const raw of jobs){
@@ -47,7 +49,8 @@ function installEmployment(scheduler,{ledger,jobs,payment,commitments=null},{rul
    s.firstDeparture=first;s.duration=duration;s.travel=travel;
    // Last work occurrence can complete before expiry; return can finish later.
    const last=c.firstAt+((contract.until-1n-c.firstAt)/c.workEvery)*c.workEvery;
-   commitments.protect({actor:s.worker,owner:s.owner,first,every:c.workEvery,duration,until:last-travel-q.shiftTicks+duration});
+   if(c.competitive){if(!competition)throw Error("Competitive employment requires activity competition");}
+   else commitments.protect({actor:s.worker,owner:s.owner,first,every:c.workEvery,duration,until:last-travel-q.shiftTicks+duration});
   }
   workers.add(contract.worker);specs.set(c.id,s);
  }
@@ -56,6 +59,12 @@ function installEmployment(scheduler,{ledger,jobs,payment,commitments=null},{rul
  const commuteTask=(s,at,phase,workAt,last=null)=>({key:"commute:"+s.c.id,at,priority:phase==="return"?payPriority+1:workPriority,payload:{kind:"commute",config:s.c,phase,workAt,last}});
  const edgeTask=(s,at,phase,workAt,last)=>({...commuteTask(s,at,phase,workAt,last),key:"edge:"+s.c.id});
  const payTask=(s,event,at,attempt)=>({key:payKey(s.c.id,event),at,priority:payPriority,payload:{kind:"pay",config:s.c,event,attempt}});
+ if(competition)competition.registerSource(rule,(task,actor)=>{
+  const p=task.payload,s=specs.get(p?.config?.id);if(!s||s.worker!==actor||!s.c.competitive||p.kind!=="commute"||p.phase!=="depart"||!same(p.config,s.c))return null;
+  const c=s.c,person=world.locate(actor),q=c.commute;
+  if(person.template!=="human"||!eligible.has(person.state)||person.region!==q.route[0].region||world.time!==p.workAt-s.travel-q.shiftTicks||!c.requires.every(q=>world.condition(q.region,q.id)?.value===q.value)||!q.route[1].requires.every(q=>world.condition(q.region,q.id)?.value===q.value)||c.group!==undefined&&!world.groupMembershipBefore(c.group,actor).member)return null;
+  return {actor,owner:s.owner,duration:s.duration,weight:1,context:{kind:"employment",contract:c.contract,workAt:p.workAt,rate:ledger.serviceContract(c.contract).rate}};
+ });
  scheduler.register({id:rule,execute:({world,time,activation,schedule})=>{
   const p=activation.payload,s=specs.get(p?.config?.id);
   if(!s||!same(p.config,s.c))throw Error("Invalid employment activation binding");
@@ -71,7 +80,7 @@ function installEmployment(scheduler,{ledger,jobs,payment,commitments=null},{rul
     const next=p.workAt+c.workEvery;
     if(next<s.until)schedule(rule,commuteTask(s,next-s.travel-q.shiftTicks,"depart",next));
     // The next departure is a distinct key while a current commute is active.
-    if(commitments.owner(s.worker)!==null||!valid||index!==0||!c.requires.every(q=>world.condition(q.region,q.id)?.value===q.value)||!commitments.acquire(s.worker,s.owner,s.duration))return;
+    if(commitments.owner(s.worker)!==null||!valid||index!==0||!c.requires.every(q=>world.condition(q.region,q.id)?.value===q.value)||c.competitive&&!competition.authorize(activation,s.worker,s.owner)||!commitments.acquire(s.worker,s.owner,s.duration))return;
     schedule(rule,edgeTask(s,time+q.edgeTicks,"out",p.workAt,null));return;
    }
    if(commitments.owner(s.worker)!==s.owner)return;
