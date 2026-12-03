@@ -10,12 +10,21 @@ const cmp=(a,b)=>a<b?-1:a>b?1:0,min=(a,b)=>a<b?a:b;
 const links=xs=>[...new Set(xs.filter(Number.isSafeInteger))].sort((a,b)=>a-b);
 const same=(a,b)=>JSON.stringify(a,(_,v)=>typeof v==="bigint"?String(v)+"n":v)===JSON.stringify(b,(_,v)=>typeof v==="bigint"?String(v)+"n":v);
 function normalizeJourney(raw){
- plain(raw,["id","binding","requirements","policy","tenderAccount","firstAt","idleTicks","stepTicks","maxQuantity","departureEvery"]);
+ plain(raw,["id","binding","requirements","policy","tenderAccount","firstAt","idleTicks","stepTicks","maxQuantity","departureEvery","departureOffsets"]);
  const b=raw.binding;plain(b,["household","buyer","merchant","delivery"]);plain(b.household,["home","index"]);plain(b.delivery,["region","stock"]);
  plain(raw.policy,["motivation","bindings","tenderReserve"]);
  if(!token(raw.id)||!token(b.household.home)||typeof b.household.index!=="bigint"||b.household.index<0n||typeof b.buyer!=="bigint"||b.buyer<0n||!token(b.merchant)||!token(b.delivery.region)||!token(b.delivery.stock)||!token(raw.tenderAccount)||typeof raw.firstAt!=="bigint"||raw.firstAt<0n||!pos(raw.idleTicks)||!pos(raw.stepTicks)||!pos(raw.maxQuantity)||raw.maxQuantity>64n)throw Error("Invalid provisioning journey binding");
  if(raw.departureEvery!==undefined&&(!pos(raw.departureEvery)||raw.departureEvery<raw.stepTicks))throw Error("Invalid recurring departure cadence");
+ if(raw.departureOffsets!==undefined&&(!raw.departureEvery||!Array.isArray(raw.departureOffsets)||!raw.departureOffsets.length||raw.departureOffsets.length>32||raw.departureOffsets[0]!==0n||raw.departureOffsets.some((x,i,a)=>typeof x!=="bigint"||x<0n||x>=raw.departureEvery||i>0&&x-a[i-1]<raw.stepTicks)||raw.departureEvery-raw.departureOffsets.at(-1)<raw.stepTicks))throw Error("Invalid recurring departure offsets");
  return structuredClone({...raw,requirements:normalizeRequirements(raw.requirements)});
+}
+// Strictly later encounter, preserving the authored periodic calendar.
+function nextProvisioningEncounter(c,time){
+ if(time<c.firstAt)return c.firstAt;
+ if(c.departureEvery===undefined)return time+c.idleTicks;
+ const base=c.firstAt+(time-c.firstAt)/c.departureEvery*c.departureEvery;
+ for(const offset of c.departureOffsets??[0n])if(base+offset>time)return base+offset;
+ return base+c.departureEvery;
 }
 function installProvisioningJourneys(scheduler,{households,ledger,journeys,offers,commitments=null,competition=null,observeArrival=null,reserveFor=null},{rule="household.provision",priority=10,seed=true}={}){
  if(reserveFor!==null&&typeof reserveFor!=="function")throw Error("Invalid purchase reserve provider");
@@ -32,7 +41,7 @@ function installProvisioningJourneys(scheduler,{households,ledger,journeys,offer
  }
  function step(world,c,p,activation){
   const b=c.binding,owner=rule+":"+c.id,person=world.locate(b.buyer),route=ledger.purchaseRoute(b.merchant,b.buyer,c.tenderAccount),state=ledger.deliveryState(b.merchant,b.buyer),index=route.stops.findIndex(s=>s.region===person.region),home=route.stops.length-1;
-  const idle=()=>({mode:"home",last:null,delay:c.departureEvery===undefined?c.idleTicks:c.firstAt+((world.time-c.firstAt)/c.departureEvery+1n)*c.departureEvery-world.time});
+  const idle=()=>({mode:"home",last:null,delay:nextProvisioningEncounter(c,world.time)-world.time});
   const next=(mode,last=p.last)=>({mode,last,delay:c.stepTicks});
   if(person.template!=="human"||!eligible.has(person.state)||index<0)return idle();
   const hh=households.household(b.household.home,b.household.index);
@@ -121,4 +130,4 @@ function installProvisioningJourneys(scheduler,{households,ledger,journeys,offer
  if(seed)for(const c of [...specs.values()].sort((a,b)=>cmp(a.id,b.id)))scheduler.schedule(rule,{key:c.id,at:c.firstAt,priority,payload:{config:c,mode:"home",last:null}});
  return rule;
 }
-export {normalizeJourney,installProvisioningJourneys};
+export {normalizeJourney,installProvisioningJourneys,nextProvisioningEncounter};
