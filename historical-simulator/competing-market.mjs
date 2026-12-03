@@ -27,7 +27,9 @@ function configuration(){
   procurement:suppliers.map(s=>({id:s.id,merchant:s.merchant,supplier:{stock:s.id,owner:{kind:"individual",id:String(s.actor)}},prices:[{unit:money,perLot:s.price}],requires:[condition(retail.find(m=>m.id===s.merchant).region,"open")]}))
  }};
 }
-function createCompetingMarket({checkpoint=null}={}){
+function createCompetingMarket({checkpoint=null,explore=false}={}){
+ if(checkpoint)explore=checkpoint.explore??false;
+ if(typeof explore!=="boolean")throw Error("Invalid market exploration mode");
  const world=checkpoint?MacroWorld.fromCheckpoint(checkpoint.world):new MacroWorld({id:"competing-market",count:7n,initialState:"susceptible"}),seed=!checkpoint;
  if(seed){
   // Exact identity order: buyers, sellers, then suppliers.
@@ -40,7 +42,7 @@ function createCompetingMarket({checkpoint=null}={}){
  }
  const ledger=new EconomicLedger(world,configuration()),households=new HouseholdIndex(world,data),scheduler=new ActivationScheduler({world}),commitments=installActivityCommitments(scheduler);
  const experience=new ExperienceLedger(world,{version:1,actors:buyers,topics:retail.map(m=>({id:m.id,region:m.region,stock:"shelf",unit,quantity:1n,source:"reference local display"})),samples:8,maxAgeTicks:7n*day,priorSuccess:3,priorFailure:1});
- const competition=installActivityCompetition(scheduler,{commitments,motivation:{version:1,id:"market-choice",forces:[{id:"goods",metric:"goods",unit:"ratio",channel:"goods",lower:1,scale:1},{id:"cash",metric:"cash",unit:"ratio",channel:"cash",lower:1,scale:1}],activation:[{force:"goods",above:0}],tradeoff:{channelWeights:{goods:2,cash:1}}},measure:({actor,opportunity})=>{
+ const competition=installActivityCompetition(scheduler,{commitments,...(explore?{exploration:{version:1,maxBonusBps:5000,staleTicks:7n*day},evidence:({actor,opportunity})=>{const e=experience.expectation(actor,opportunity.context.merchant);return {samples:e.samples,latestAt:e.latest?.at??null}}}:{}),motivation:{version:1,id:"market-choice",forces:[{id:"goods",metric:"goods",unit:"ratio",channel:"goods",lower:1,scale:1},{id:"cash",metric:"cash",unit:"ratio",channel:"cash",lower:1,scale:1}],activation:[{force:"goods",above:0}],tradeoff:{channelWeights:{goods:2,cash:1}}},measure:({actor,opportunity})=>{
   const c=opportunity.context,prob=experience.expectation(actor,c.merchant).probabilityBps/10000,ratio=n=>Number(n>40n?40n:n)/40;
   return {current:{goods:{unit:"ratio",value:0},cash:{unit:"ratio",value:ratio(c.balance)}},after:{goods:{unit:"ratio",value:prob},cash:{unit:"ratio",value:ratio(c.balance-c.price)}}};
  }});
@@ -59,7 +61,7 @@ function createCompetingMarket({checkpoint=null}={}){
  installCompetingProcurement(scheduler,{ledger,policies:retail.map(m=>({id:m.id,buyer:m.actor,account:account(m.actor),target:2n,maxQuantity:2n,firstAt:12n,every:day,suppliers:suppliers.filter(s=>s.merchant===m.id).map(s=>({procurement:s.id,seller:s.actor}))})),offer:({policy,supplier,state,quantity})=>({procurement:supplier.procurement,quantity,buyerAssent:true,offer:offer(policy.buyer,supplier.seller,quantity*state.quote.perLot,"wholesale supplies")}),score:({state,quantity})=>Number(quantity)/Number(state.quote.perLot)},{seed});
  installProvisioningJourneys(scheduler,{households,ledger,commitments,competition,observeArrival:({world,buyer,merchant})=>experience.observe(buyer,merchant,{expectedRevision:world.revision}),journeys:buyers.flatMap(b=>retail.map(m=>({id:String(b)+"-"+m.id,binding:binding(b,m),requirements,policy,tenderAccount:account(b),firstAt:1n,idleTicks:20n,stepTicks:1n,maxQuantity:1n,departureEvery:day}))),offers:({journey,maximum})=>{const m=retail.find(x=>x.id===journey.binding.merchant);if(!world.condition(m.region,"open").value)return [];return [{id:"one",request:{merchant:m.id,quantity:maximum,buyerAssent:true,offer:offer(journey.binding.buyer,m.actor,maximum*m.price,"household supplies")}}]}},{seed});
  if(checkpoint)scheduler.restoreCheckpoint(checkpoint.scheduler);
- return {world,ledger,experience,competition,scheduler,consumption,checkpoint:()=>({world:world.checkpoint(),scheduler:scheduler.checkpoint()})};
+ return {world,ledger,experience,competition,scheduler,consumption,checkpoint:()=>({world:world.checkpoint(),scheduler:scheduler.checkpoint(),explore})};
 }
 function marketSummary({world:w,ledger:l,experience,consumption}){
  const es=w.events(),sum=(xs,fn)=>xs.reduce((n,x)=>n+fn(x),0n),sales=es.filter(e=>e.interactionId==="economy.merchant-checkout.v1"&&e.evidence.outcome==="settled"),wholesale=es.filter(e=>e.interactionId==="economy.procurement.v1"&&e.evidence.outcome==="settled"),meals=es.filter(e=>e.interactionId==="household.consumption.v1"),consumed=sum(meals,e=>e.resources[0].debit);
@@ -71,8 +73,8 @@ function marketSummary({world:w,ledger:l,experience,consumption}){
  if(Object.values(checks).some(v=>!v))throw Error("Market conservation failure");
  return {time:w.time,events:w.eventCount,consumed,merchants,suppliers:supplierRows,customers:customerRows,checks,consumption:consumption.verify()};
 }
-function runCompetingMarket({disruption=false}={}){
- const market=createCompetingMarket(),days=[];
+function runCompetingMarket({disruption=false,explore=false}={}){
+ const market=createCompetingMarket({explore}),days=[];
  for(let d=1;d<=14;d++){
   if(disruption&&(d===5||d===9))for(const h of homes)market.world.setCondition({region:h,id:"route-a",value:d===9,reason:d===5?"Reference access interruption":"Reference access restored"});
   market.scheduler.advance(BigInt(d)*day);days.push(marketSummary(market));
