@@ -25,7 +25,7 @@ function rankCapitalChoices({actor,subject,position,motivation,graph,limits,choi
 // Explicit detailed encounter. A selected root may still be refused by
 // the authority-owning domain; no automatic fallback or future execution.
 function installCapitalAllocation(scheduler,{actor,firstAt,every,preview,execute},{rule="finance.capital-allocation",priority=4,seed=true}={}){
- if(!token(rule)||!nonnegative(actor)||!nonnegative(firstAt)||!nonnegative(every)||every===0n||typeof preview!=="function"||typeof execute!=="function"||!Number.isSafeInteger(priority)||typeof seed!=="boolean"||seed&&firstAt<scheduler.time)throw Error("Invalid capital allocation provider");
+ if(!token(rule)||!nonnegative(actor)||!nonnegative(firstAt)||!nonnegative(every)||every===0n||typeof preview!=="function"||execute!==undefined&&typeof execute!=="function"||!Number.isSafeInteger(priority)||typeof seed!=="boolean"||seed&&firstAt<scheduler.time)throw Error("Invalid capital allocation provider");
  const config={actor,firstAt,every},key=String(actor);
  const task=at=>({key,at,priority,payload:config});
  scheduler.register({id:rule,execute:({world,time,activation,schedule})=>{
@@ -41,7 +41,11 @@ function installCapitalAllocation(scheduler,{actor,firstAt,every,preview,execute
     if(world.revision!==rev)throw Error("Capital projection mutated world");
     if(decision.selected!==null){
      const choice=input.choices.find(x=>x.id===decision.selected);
-     execute({world,actor,time,choice:structuredClone(choice),decision:structuredClone(decision),expectedRevision:rev});
+     if(execute)execute({world,actor,time,choice:structuredClone(choice),decision:structuredClone(decision),expectedRevision:rev});
+     else {
+      if(typeof input.dispatch!=="function")throw Error("Missing registered opportunity dispatcher");
+      input.dispatch({decision:structuredClone(decision),expectedRevision:rev});
+     }
     }
    }
   }
