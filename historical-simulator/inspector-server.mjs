@@ -10,12 +10,16 @@ import {refineCommerceCity} from "./commerce-pilot.mjs";
 import {refineAcquisitionCity,readAcquisitionTemplate} from "./acquisition-pilot.mjs";
 import {refineCompetitionCity,readCoordinationTemplate} from "./competition-pilot.mjs";
 import {SimulatorInspector} from "./inspector.mjs";
+import {TownInspector} from "./town-inspector.mjs";
 const stringify=v=>JSON.stringify(v,(_,x)=>typeof x==="bigint"?String(x):x);
 const directory=new URL("./inspector-ui/",import.meta.url);
-const assets=new Map([["/",["index.html","text/html; charset=utf-8"]],["/app.js",["app.js","text/javascript; charset=utf-8"]],["/style.css",["style.css","text/css; charset=utf-8"]],["/map.js",["map.js","text/javascript; charset=utf-8"]],["/california-map.json",["california-map.json","application/json; charset=utf-8"]]]);
+const assets=new Map([["/town",["town.html","text/html; charset=utf-8"]],["/town.js",["town.js","text/javascript; charset=utf-8"]],["/",["index.html","text/html; charset=utf-8"]],["/app.js",["app.js","text/javascript; charset=utf-8"]],["/style.css",["style.css","text/css; charset=utf-8"]],["/map.js",["map.js","text/javascript; charset=utf-8"]],["/california-map.json",["california-map.json","application/json; charset=utf-8"]]]);
 const queries=new Map([["metadata","metadata"],["activity","activity"],["local","local"],["feed","feed"],["households","households"],["realization","realization"],["status","status"],["region","regions"],["capacity","capacity"],["routes","routes"],["ranges","ranges"],["occurrences","occurrences"],["occurrence","occurrence"],["citizen","citizen"],["citizen-history","citizenHistory"],["residue","residue"],["trace","trace"],["compare","compare"],["checkpoint","export"]]);
 const commands=new Map([["advance","advance"],["reset","reset"],["extend","extend"],["fork","fork"],["mark","mark"],["rewind","rewind"],["restore","restore"],["commerce-supply","commerceSupply"],["organization-signal","organizationSignal"]]);
+const townQueries=new Map([["town-status","status"],["town-household","household"],["town-citizen-history","citizenHistory"],["town-occurrence","occurrence"]]);
+const townCommands=new Map([["town-reset","reset"],["town-advance","advance"],["town-corridor","corridor"]]);
 function createInspectorServer(inspector){
+ let town;const getTown=()=>town??=new TownInspector();
  const token=randomBytes(24).toString("hex");
  return createServer(async(req,res)=>{
   const send=(status,body,type="application/json; charset=utf-8")=>{res.writeHead(status,{"Content-Type":type,"Cache-Control":"no-store","X-Content-Type-Options":"nosniff","Referrer-Policy":"no-referrer","Cross-Origin-Resource-Policy":"same-origin","Content-Security-Policy":"default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"});res.end(type.startsWith("application/json")?stringify(body):body)};
@@ -28,14 +32,16 @@ function createInspectorServer(inspector){
    if(req.method==="GET"&&path==="/api/session")return send(200,{token});
    if(!path.startsWith("/api/"))return send(404,{error:"Not found"});
    const name=path.slice(5);
+   if(req.method==="GET"&&townQueries.has(name))return send(200,getTown()[townQueries.get(name)](Object.fromEntries(url.searchParams)));
    if(req.method==="GET"&&queries.has(name)){
     const q=Object.fromEntries(url.searchParams),method=queries.get(name);return send(200,inspector[method](q));
    }
-   if(req.method==="POST"&&commands.has(name)){
+   if(req.method==="POST"&&(commands.has(name)||townCommands.has(name))){
     const supplied=req.headers["x-inspector-token"]??"";if(typeof supplied!=="string"||supplied.length!==token.length||!timingSafeEqual(Buffer.from(supplied),Buffer.from(token)))return send(403,{error:"Invalid local session token"});
     if(!/^application\/json(?:;|$)/i.test(req.headers["content-type"]??""))return send(415,{error:"JSON required"});
     const chunks=[];let size=0;for await(const chunk of req){size+=chunk.length;if(size>128*1024*1024){send(413,{error:"Checkpoint/request too large"});return}chunks.push(chunk)}
     const q=JSON.parse(Buffer.concat(chunks).toString("utf8"));if(!q||typeof q!=="object"||Array.isArray(q))throw Error("Invalid command body");
+    if(townCommands.has(name))return send(200,getTown()[townCommands.get(name)](q));
     const arg=name==="mark"||name==="rewind"?q.name:name==="restore"?q.encoded:q;
     return send(200,inspector[commands.get(name)](arg));
    }
