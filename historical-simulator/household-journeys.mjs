@@ -16,7 +16,8 @@ function normalizeJourney(raw){
  if(!token(raw.id)||!token(b.household.home)||typeof b.household.index!=="bigint"||b.household.index<0n||typeof b.buyer!=="bigint"||b.buyer<0n||!token(b.merchant)||!token(b.delivery.region)||!token(b.delivery.stock)||!token(raw.tenderAccount)||typeof raw.firstAt!=="bigint"||raw.firstAt<0n||!pos(raw.idleTicks)||!pos(raw.stepTicks)||!pos(raw.maxQuantity)||raw.maxQuantity>64n)throw Error("Invalid provisioning journey binding");
  return structuredClone({...raw,requirements:normalizeRequirements(raw.requirements)});
 }
-function installProvisioningJourneys(scheduler,{households,ledger,journeys,offers,commitments=null,competition=null},{rule="household.provision",priority=10,seed=true}={}){
+function installProvisioningJourneys(scheduler,{households,ledger,journeys,offers,commitments=null,competition=null,observeArrival=null},{rule="household.provision",priority=10,seed=true}={}){
+ if(observeArrival!==null&&typeof observeArrival!=="function")throw Error("Invalid arrival observation provider");
  if(competition&&!commitments)throw Error("Activity competition requires commitments");
  if(!Array.isArray(journeys)||!journeys.length||journeys.length>4096||typeof offers!=="function"||!token(rule)||!Number.isSafeInteger(priority)||typeof seed!=="boolean")throw Error("Invalid provisioning journey provider");
  const specs=new Map(),buyers=new Set(),stocks=new Set();
@@ -70,6 +71,7 @@ function installProvisioningJourneys(scheduler,{households,ledger,journeys,offer
    if(index===home)return idle();
    if(current.amount>0n)return move(index+1,"back",min(current.amount,route.carryLimit));
    if(index>0)return move(index-1,"out");
+   if(observeArrival)observeArrival({world,buyer:b.buyer,merchant:b.merchant,journey:c.id});
    const q=planHouseholdPurchase({world,households,ledger},{binding:b,requirements:c.requirements,expectedRevision:world.revision});
    if(q.complete&&q.shortfall>0n){
     const maximum=min(q.shortfall,min(route.carryLimit,c.maxQuantity)),revision=world.revision;

@@ -22,13 +22,14 @@ function compileInstrumental(raw,options){
  });
  if(!Array.isArray(raw.actions)||!raw.actions.length||raw.actions.length>128)throw Error("Invalid instrumental actions");
  const ids=new Set(),actions=raw.actions.map(a=>{
-  plain(a,["id","ticks","requires","minimum","delta"]);
+  plain(a,["id","ticks","requires","minimum","delta","successBps"]);
   if(!token(a.id)||ids.has(a.id)||!finite(a.ticks,1,limits.horizonTicks)||!Array.isArray(a.requires)||a.requires.length>32||new Set(a.requires).size!==a.requires.length||a.requires.some(x=>!token(x)||x===a.id))throw Error("Invalid instrumental action");
   ids.add(a.id);
   for(const [name,x] of [["minimum",a.minimum],["delta",a.delta]]){
    if(!x||typeof x!=="object"||Array.isArray(x)||Object.entries(x).some(([k,v])=>!quantities.has(k)||typeof v!=="bigint"||name==="minimum"&&v<0n))throw Error("Invalid instrumental quantity effect");
   }
-  return {id:a.id,ticks:a.ticks,requires:[...a.requires].sort(cmp),minimum:{...a.minimum},delta:{...a.delta}};
+  const successBps=a.successBps??10000;if(!finite(successBps,0,10000))throw Error("Invalid instrumental success probability");
+  return {id:a.id,ticks:a.ticks,requires:[...a.requires].sort(cmp),minimum:{...a.minimum},delta:{...a.delta},successBps};
  }).sort((a,b)=>cmp(a.id,b.id));
  for(const a of actions)if(a.requires.some(x=>!ids.has(x)))throw Error("Unknown instrumental prerequisite");
  const byId=new Map(actions.map(a=>[a.id,a])),visiting=new Set(),visited=new Set();
@@ -53,9 +54,9 @@ function compileInstrumental(raw,options){
   let best=null,nodes=0,complete=true;
   const ignore=new Set(["no active motivation","no demonstrated improvement"]);
   const discount=t=>limits.discountTicks/(limits.discountTicks+t);
-  function explore(state,a,done,path,ticks,score){
+  function explore(state,a,done,path,ticks,score,survival){
    if(nodes>=limits.maxNodes){complete=false;return}
-   if(ticks+a.ticks>limits.horizonTicks)return;
+   if(ticks+a.ticks>limits.horizonTicks||a.successBps===0)return;
    const after=advance(state,a,done);if(!after)return;
    nodes++;
    const step=model.evaluate({subject,current:measurements(state),after:measurements(after)});
@@ -63,13 +64,13 @@ function compileInstrumental(raw,options){
    // policy permits its tradeoff. Unknown facts and hard pressure limits
    // remain binding at every intermediate boundary.
    if(step.reasons.some(x=>!ignore.has(x))||!Number.isFinite(step.score))return;
-   const elapsed=ticks+a.ticks,value=score+step.score*discount(elapsed),next=[...path,{id:a.id,elapsed,score:step.score,discount:discount(elapsed)}],used=new Set([...done,a.id]);
+   const elapsed=ticks+a.ticks,reach=survival*a.successBps/10000,value=score+step.score*discount(elapsed)*reach,next=[...path,{id:a.id,elapsed,score:step.score,discount:discount(elapsed),successBps:a.successBps,reachProbability:reach}],used=new Set([...done,a.id]);
    const key=next.map(x=>x.id).join("|");
    if(value>1e-12&&(!best||value>best.score+1e-12||Math.abs(value-best.score)<=1e-12&&(elapsed<best.elapsed||elapsed===best.elapsed&&key<best.key)))best={score:value,path:next,elapsed,key,after};
    if(next.length>=limits.maxDepth)return;
-   for(const b of actions){if(!used.has(b.id)&&!rootIds.has(b.id))explore(after,b,used,next,elapsed,value);if(!complete)break}
+   for(const b of actions){if(!used.has(b.id)&&!rootIds.has(b.id))explore(after,b,used,next,elapsed,value,reach);if(!complete)break}
   }
-  explore({...initial},root,new Set(),[],0,0);
+  explore({...initial},root,new Set(),[],0,0,1);
   // Do not rank a partially searched root against fully searched roots.
   if(!complete)return {eligible:false,score:0,path:[],reason:"search-budget",nodes,complete};
   return best?{eligible:true,score:best.score,path:best.path,elapsed:best.elapsed,after:best.after,nodes,complete}:{eligible:false,score:0,path:[],reason:"no-demonstrated-delayed-improvement",nodes,complete};

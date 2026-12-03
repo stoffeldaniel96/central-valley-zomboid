@@ -10,6 +10,7 @@ import {installEmployment} from "./employment.mjs";
 import {installProcurement} from "./procurement.mjs";
 import {installActivityCommitments} from "./activity-commitments.mjs";
 import {installActivityCompetition} from "./activity-competition.mjs";
+import {ExperienceLedger} from "./experience-ledger.mjs";
 const day=24n,rawOpening=56n,retailOpening=2n,cashOpening=6n;
 const region="market",home="home",road="road",unit="lot",money="cash.unit";
 const worker=0n,retailer=1n,producer=2n,minor=3n;
@@ -45,9 +46,26 @@ function referenceInstrumentalPlan(world,ledger,alternatives){
  if(shop&&!work){/* no unoffered work departure is manufactured */}
  return {initial,metrics:{income:{quantity:"cash",unit:"ratio",scale:6n},goods:{quantity:"goods",unit:"ratio",scale:2n}},actions,roots};
 }
+// No current remote stock or other person's bank balance is read here.
+// Unobserved quantities are explicitly synthetic one-cycle planning priors.
+// The direct local observation changes only the probability of shopping.
+function referenceExperiencedPlan(ledger,experience,alternatives){
+ const initial={cash:ledger.account("worker").balance,goods:ledger.deliveryState("retail",worker).stocks.reduce((n,s)=>n+s.amount,0n),raw:2n,shelf:2n,supplier:0n,retailCash:2n,producerCash:2n,owed:0n};
+ const chance=experience.expectation(worker,"retail-two-lots").probabilityBps,actions=[],roots={};
+ const add=(id,ticks,minimum,delta,requires=[],successBps=10000)=>actions.push({id,ticks,minimum,delta,requires,successBps});
+ const work=alternatives.find(x=>x.context.kind==="employment"),shop=alternatives.find(x=>x.context.kind==="provisioning");
+ if(shop){roots[shop.owner]="shop";add("shop",Number(shop.duration),{cash:2n,shelf:2n},{cash:-2n,shelf:-2n,goods:2n,retailCash:2n},[],chance)}
+ if(work){
+  roots[work.owner]="work";add("work",Number(work.duration),{raw:2n},{raw:-2n,supplier:2n,owed:2n});
+  add("pay",1,{owed:2n,producerCash:2n},{owed:-2n,producerCash:-2n,cash:2n},["work"]);
+  add("restock",8,{supplier:2n,retailCash:2n},{supplier:-2n,shelf:2n,retailCash:-2n,producerCash:2n},["work"],9000);
+  add("future-shop",8,{cash:2n,shelf:2n},{cash:-2n,shelf:-2n,goods:2n,retailCash:2n},["work","restock"],9000);
+ }
+ return {initial,metrics:{income:{quantity:"cash",unit:"ratio",scale:6n},goods:{quantity:"goods",unit:"ratio",scale:2n}},actions,roots};
+}
 function createReferenceEconomy({checkpoint=null,independent=false,competitive=null}={}){
  if(checkpoint){independent=checkpoint.independent??false;competitive=checkpoint.competitive??null;}
- if(competitive!==null){if(!["income","goods","instrumental"].includes(competitive))throw Error("Unknown reference competition");independent=true;}
+ if(competitive!==null){if(!["income","goods","instrumental","experienced"].includes(competitive))throw Error("Unknown reference competition");independent=true;}
  const config=configuration(),world=checkpoint?MacroWorld.fromCheckpoint(checkpoint.world):new MacroWorld({id:"reference-circular-economy",count:4n,initialState:"susceptible"});
  let contract;
  if(!checkpoint){
@@ -62,7 +80,8 @@ function createReferenceEconomy({checkpoint=null,independent=false,competitive=n
  }else contract=checkpoint.contract;
  const ledger=new EconomicLedger(world,config),households=new HouseholdIndex(world,data),scheduler=new ActivationScheduler({world}),seed=!checkpoint;
  const commitments=independent?installActivityCommitments(scheduler):null;
- const competition=competitive===null?null:installActivityCompetition(scheduler,{commitments,...(competitive==="instrumental"?{instrumental:{horizonTicks:48,discountTicks:24,maxDepth:5,maxNodes:256},plan:({alternatives})=>referenceInstrumentalPlan(world,ledger,alternatives)}:{}),motivation:{version:1,id:"reference-time-choice",forces:[{id:"income",metric:"income",unit:"ratio",channel:"income",lower:1,scale:1},{id:"goods",metric:"goods",unit:"ratio",channel:"goods",lower:1,scale:1}],activation:[{force:"income",above:0},{force:"goods",above:0}],tradeoff:{channelWeights:{income:competitive==="income"?2:1,goods:competitive==="income"?1:2}}},measure:({opportunity})=>{
+ const experience=competitive==="experienced"?new ExperienceLedger(world,{version:1,actors:[worker],topics:[{id:"retail-two-lots",region,stock:"shelf",unit,quantity:2n,source:"reference public shelf availability"}],samples:8,maxAgeTicks:7n*day,priorSuccess:3,priorFailure:1}):null;
+ const competition=competitive===null?null:installActivityCompetition(scheduler,{commitments,...(["instrumental","experienced"].includes(competitive)?{instrumental:{horizonTicks:48,discountTicks:24,maxDepth:5,maxNodes:256},plan:({alternatives})=>experience?referenceExperiencedPlan(ledger,experience,alternatives):referenceInstrumentalPlan(world,ledger,alternatives)}:{}),motivation:{version:1,id:"reference-time-choice",forces:[{id:"income",metric:"income",unit:"ratio",channel:"income",lower:1,scale:1},{id:"goods",metric:"goods",unit:"ratio",channel:"goods",lower:1,scale:1}],activation:[{force:"income",above:0},{force:"goods",above:0}],tradeoff:{channelWeights:{income:competitive==="income"?2:1,goods:competitive==="income"?1:2}}},measure:({opportunity})=>{
   const measurement=(income,goods)=>({income:{unit:"ratio",value:income,evidence:"reference projected tender reserve"},goods:{unit:"ratio",value:goods,evidence:"reference projected household stock reserve"}});
   const ratio=(n,d)=>d>0n?Number((n>=d?d:n)*1000000n/d)/1000000:0;
   const cash=ledger.account("worker").balance,goods=ledger.deliveryState("retail",worker).stocks.reduce((n,s)=>n+s.amount,0n),current=measurement(ratio(cash,6n),ratio(goods,2n));
@@ -73,9 +92,9 @@ function createReferenceEconomy({checkpoint=null,independent=false,competitive=n
  installHouseholdConsumption(scheduler,consumption,{seed});
  installEmployment(scheduler,{ledger,commitments,competition,jobs:[{id:"work",contract,firstAt:independent?6n:3n,...(competitive?{competitive:true}:{}),workEvery:day,...(independent?{commute:{route:[{region:home,requires:[]},{region:road,requires:[condition(road,"passable")]},{region,requires:[condition(road,"passable")]}],edgeTicks:1n,shiftTicks:3n}}:{}),inputs:[line(region,"raw",2n)],outputs:[line(region,"supplier",2n)],requires:[condition(region,"work-open")],payDelay:1n,retryEvery:day,maxPayAttempts:2}],payment:({obligation})=>({id:obligation.id,reduction:obligation.remaining,debtorAssent:true,offer:offer(producer,worker,"producer","worker",obligation.remaining,"pay earned compensation")})},{seed});
  installProcurement(scheduler,{ledger,policies:[{id:"restock",procurement:"wholesale",buyer:retailer,seller:producer,account:"retailer",target:2n,maxQuantity:2n,firstAt:independent?17n:4n,every:day}],offer:({quantity})=>({procurement:"wholesale",quantity,buyerAssent:true,offer:offer(retailer,producer,"retailer","producer",quantity,"wholesale replenishment")})},{seed});
- installProvisioningJourneys(scheduler,{ledger,households,commitments,competition,journeys:[{id:"shop",binding,requirements,policy,tenderAccount:"worker",firstAt:competitive?1n:independent?11n:1n,idleTicks:20n,stepTicks:1n,maxQuantity:2n}],offers:({maximum})=>Array.from({length:Number(maximum)},(_,i)=>{const quantity=BigInt(i+1);return {id:String(quantity),request:{merchant:"retail",quantity,buyerAssent:true,offer:offer(worker,retailer,"worker","retailer",quantity,"household supplies")}}})},{seed});
+ installProvisioningJourneys(scheduler,{ledger,households,commitments,competition,observeArrival:experience?({world,buyer})=>experience.observe(buyer,"retail-two-lots",{expectedRevision:world.revision}):null,journeys:[{id:"shop",binding,requirements,policy,tenderAccount:"worker",firstAt:competitive?1n:independent?11n:1n,idleTicks:20n,stepTicks:1n,maxQuantity:2n}],offers:({maximum})=>Array.from({length:Number(maximum)},(_,i)=>{const quantity=BigInt(i+1);return {id:String(quantity),request:{merchant:"retail",quantity,buyerAssent:true,offer:offer(worker,retailer,"worker","retailer",quantity,"household supplies")}}})},{seed});
  if(checkpoint)scheduler.restoreCheckpoint(checkpoint.scheduler);
- return {world,ledger,households,scheduler,consumption,contract,commitments,competition,checkpoint:()=>({world:world.checkpoint(),scheduler:scheduler.checkpoint(),contract,independent,competitive})};
+ return {world,ledger,households,scheduler,consumption,contract,commitments,competition,experience,checkpoint:()=>({world:world.checkpoint(),scheduler:scheduler.checkpoint(),contract,independent,competitive})};
 }
 function referenceSummary(pilot){
  const {world:w,ledger:l,consumption,contract}=pilot,events=w.events(),sum=(xs,fn)=>xs.reduce((n,e)=>n+fn(e),0n);
