@@ -61,7 +61,22 @@ function normalizeMerchants(raw,accounts,units,authority,custody){
   if(!valid(x.id)||ids.has(x.id)||sources.has(key)||!valid(x.region)||!valid(x.stock)||!valid(x.unit)||!["individual","organization"].includes(x.owner.kind)||!valid(x.owner.id)||!accounts.some(a=>a.owner.kind===x.owner.kind&&a.owner.id===x.owner.id)||x.owner.kind==="organization"&&!authority?.some(g=>g.organization===x.owner.id&&g.region===x.region&&g.permissions.includes("sale"))||!Array.isArray(x.prices)||!x.prices.length||x.prices.length>32||!Array.isArray(x.collection)||!x.collection.length||x.collection.length>100000)throw Error("Invalid merchant binding");
   ids.add(x.id);sources.add(key);const priced=new Set(),buyers=new Set();
   const prices=x.prices.map(p=>{plain(p,["unit","perLot"]);const perLot=integer(p.perLot);if(!byUnit.has(p.unit)||priced.has(p.unit)||perLot<=0n||x.owner.kind==="organization"&&byUnit.get(p.unit).form!=="claim")throw Error("Invalid merchant price");priced.add(p.unit);return {unit:p.unit,perLot}}).sort((a,b)=>cmp(a.unit,b.unit));
-  const collection=x.collection.map(c=>{plain(c,["buyer","stock"]);const buyer=integer(c.buyer),k=JSON.stringify([x.region,c.stock]);if(buyer<0n||buyers.has(buyer)||!valid(c.stock)||slots.has(k)||c.stock===x.stock)throw Error("Invalid merchant collection slot");buyers.add(buyer);slots.add(k);return {buyer,stock:c.stock}}).sort((a,b)=>cmp(a.buyer,b.buyer));
+  const collection=x.collection.map(c=>{
+   plain(c,["buyer","stock","delivery"]);const buyer=integer(c.buyer),k=JSON.stringify([x.region,c.stock]);if(buyer<0n||buyers.has(buyer)||!valid(c.stock)||slots.has(k)||c.stock===x.stock)throw Error("Invalid merchant collection slot");buyers.add(buyer);slots.add(k);
+   if(c.delivery===undefined)return {buyer,stock:c.stock};
+   plain(c.delivery,["carryLimit","stops"]);const carryLimit=integer(c.delivery.carryLimit),regions=new Set([x.region]);
+   if(carryLimit<=0n||!Array.isArray(c.delivery.stops)||!c.delivery.stops.length||c.delivery.stops.length>32)throw Error("Invalid delivery route");
+   const stops=c.delivery.stops.map(s=>{
+    plain(s,["region","stock","requires"]);const k=JSON.stringify([s.region,s.stock]);
+    if(!valid(s.region)||regions.has(s.region)||!valid(s.stock)||slots.has(k)||!Array.isArray(s.requires)||s.requires.length>32)throw Error("Invalid delivery stop");
+    regions.add(s.region);slots.add(k);const seen=new Set(),requires=s.requires.map(c=>{
+     plain(c,["region","id","value"]);const key=JSON.stringify([c.region,c.id]);
+     if(!valid(c.region)||!valid(c.id)||typeof c.value!=="boolean"||seen.has(key))throw Error("Invalid delivery condition");seen.add(key);return {...c};
+    }).sort((a,b)=>cmp(JSON.stringify([a.region,a.id]),JSON.stringify([b.region,b.id])));
+    return {region:s.region,stock:s.stock,requires};
+   });
+   return {buyer,stock:c.stock,delivery:{carryLimit,stops}};
+  }).sort((a,b)=>cmp(a.buyer,b.buyer));
   return {id:x.id,region:x.region,stock:x.stock,unit:x.unit,owner:{...x.owner},prices,collection};
  }).sort((a,b)=>cmp(a.id,b.id));
  if([...slots].some(k=>sources.has(k)))throw Error("Collection stock overlaps merchant stock");

@@ -30,6 +30,7 @@ function projectOccurrence(e){
   if(e.activityId)mechanism={kind:"activity",id:e.activityId};
   else if(e.opportunity)mechanism={kind:"opportunity",id:e.opportunity.id};
   else if(e.lifecycle)mechanism={kind:"lifecycle",id:e.lifecycle.requirement};
+  else if(e.kind==="transfer"&&e.movementId)mechanism={kind:"external",id:e.movementId};
   else if(e.kind==="interaction")mechanism={kind:"interaction",id:e.interactionId};
   else if(e.kind==="resource-flow")mechanism={kind:"resource-flow",id:e.flowId};
   else if(e.kind==="condition")mechanism={kind:"condition",id:e.condition};

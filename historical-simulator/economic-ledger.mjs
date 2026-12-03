@@ -6,7 +6,7 @@ import {AssetCustody} from "./asset-custody.mjs";
 import {DeferredPayments} from "./deferred-payment.mjs";
 import {ServiceContracts} from "./service-contracts.mjs";
 import {proveEconomicAuthority} from "./economic-authority.mjs";
-const mechanism="economy.exchange.v1",tradeMechanism="economy.settlement.v1",custodyMechanism="economy.custody.v1",clearingMechanism="economy.clearing.v1",repaymentMechanism="economy.repayment.v1",agreementMechanism="economy.service-agreement.v1",earnMechanism="economy.service-earned.v1",merchantMechanism="economy.merchant-checkout.v1",eligible=["susceptible","resistant","incubating"];
+const mechanism="economy.exchange.v1",tradeMechanism="economy.settlement.v1",custodyMechanism="economy.custody.v1",clearingMechanism="economy.clearing.v1",repaymentMechanism="economy.repayment.v1",agreementMechanism="economy.service-agreement.v1",earnMechanism="economy.service-earned.v1",merchantMechanism="economy.merchant-checkout.v1",deliveryMechanism="economy.merchant-delivery.v1",eligible=["susceptible","resistant","incubating"];
 const kinds=["individual","household","organization","public","boundary"];
 const validId=x=>typeof x==="string"&&x.trim()===x&&x.length>0&&x.length<=200;
 const plain=(x,keys)=>{if(!x||typeof x!=="object"||Array.isArray(x)||Object.keys(x).some(k=>!keys.includes(k)))throw Error("Invalid economic contract")};
@@ -203,7 +203,42 @@ class EconomicLedger{
   const e=w.commitInteraction({expectedRevision,region,interactionId:merchantMechanism,batches:1n,observation:true,roles:people.map((p,i)=>({id:"party."+i,template:"human",state:p.state,count:1n,ranges:[{start:actors[i],end:actors[i]+1n}]})),localTransfers:result.transfers,reason:result.evidence.outcome==="settled"?"Individuals settle tender and allocate finite merchandise for collection":"Merchant checkout does not settle",causes:result.causes,evidence:result.evidence});
   this.#sync();return {eventId:e.id,outcome:result.evidence.outcome,issues:structuredClone(result.evidence.issues),postings:structuredClone(result.evidence.postings),resources:structuredClone(e.resources)};
  }
- #sync(){const r=this.#world.mechanismEvents(this.#cursor,[mechanism,tradeMechanism,custodyMechanism,clearingMechanism,repaymentMechanism,agreementMechanism,earnMechanism,merchantMechanism,...(this.#services?.automaticMechanisms??[])]);for(const e of r.events){if(e.interactionId===tradeMechanism)this.#applyTrade(e);else if((e.activityId??e.interactionId)===custodyMechanism)this.#applyCustody(e);else if(e.activityId===clearingMechanism)this.#applyClearing(e);else if(e.interactionId===repaymentMechanism)this.#applyRepayment(e);else if(e.interactionId===agreementMechanism)this.#applyAgreement(e);else if(e.activityId===earnMechanism)this.#applyEarned(e);else if(e.interactionId===merchantMechanism)this.#applyMerchant(e);else if(this.#services?.automaticMechanisms.includes(e.activityId??e.interactionId??e.flowId??e.opportunity?.id)){for(const plan of this.#services.accrue(e))this.#deferred.applyIssue(plan.obligation)}else {if(this.#config.settlement)throw Error("Abstract exchange cannot bypass settlement");this.#apply(e)}this.#cursor=e.id}this.#cursor=r.next}
+ #deliveryRoute(merchant,buyer){
+  const m=this.#config.settlement?.merchants?.find(x=>x.id===merchant),slot=m?.collection.find(x=>x.buyer===buyer);
+  if(!m||!slot?.delivery)throw Error("No exact buyer delivery binding");
+  return {m,slot,route:[{region:m.region,stock:slot.stock,requires:[]},...slot.delivery.stops]};
+ }
+ #deliveryPlan(request,from,before){
+  plain(request,["merchant","buyer","to","quantity"]);
+  const buyer=integer(request.buyer),amount=integer(request.quantity),{m,slot,route}=this.#deliveryRoute(request.merchant,buyer),index=route.findIndex(s=>s.region===from),dest=route[index+1];
+  if(index<0||!dest||dest.region!==request.to||amount<=0n||amount>slot.delivery.carryLimit)throw Error("Invalid delivery leg or carrying capacity");
+  const source=this.#world.resourceBefore(from,route[index].stock,before),target=this.#world.resourceBefore(dest.region,dest.stock,before);
+  if(!source||!target||source.unit!==m.unit||target.unit!==m.unit||source.amount<amount)throw Error("Missing or insufficient purchased stock");
+  const checks=dest.requires.map(c=>{const actual=this.#world.conditionBefore(c.region,c.id,before);if(!actual||actual.value!==c.value)throw Error("Delivery route unavailable");return {...c,lastEvent:actual.lastEvent}});
+  const resources=[{region:source.region,id:source.id,unit:m.unit,before:source.amount,after:source.amount-amount,debit:amount,credit:0n},{region:target.region,id:target.id,unit:m.unit,before:target.amount,after:target.amount+amount,debit:0n,credit:amount}];
+  const causes=unique([source.lastEvent,target.lastEvent,...checks.map(c=>c.lastEvent)].filter(Number.isSafeInteger)).sort((a,b)=>a-b);
+  return {evidence:{version:1,source:this.#config.source,request:{merchant:m.id,buyer,to:dest.region,quantity:amount},sourceStock:source,targetStock:target,checks},resources,causes,cargo:[{from:source.id,to:target.id,unit:m.unit,amount}]};
+ }
+ #applyDelivery(e){
+  const p=e.evidence;
+  if(p?.version!==1||p.source!==this.#config.source||e.kind!=="transfer"||e.template!=="human"||!eligible.includes(e.state)||e.count!==1n||e.ranges?.length!==1||e.ranges[0].start!==p.request?.buyer||e.ranges[0].end!==p.request.buyer+1n||e.to!==p.request.to)throw Error("Invalid purchased cargo journal");
+  const plan=this.#deliveryPlan(p.request,e.from,e.id);
+  const equal=(a,b)=>JSON.stringify(a,(_,v)=>typeof v==="bigint"?String(v)+"n":v)===JSON.stringify(b,(_,v)=>typeof v==="bigint"?String(v)+"n":v);
+  if(!equal(p,plan.evidence)||!equal(e.resources,plan.resources)||plan.causes.some(c=>!e.causes.includes(c)))throw Error("Purchased cargo replay mismatch");
+ }
+ deliveryState(merchant,buyer){
+  this.#sync();const {m,slot,route}=this.#deliveryRoute(merchant,integer(buyer));
+  return {merchant:m.id,buyer:slot.buyer,unit:m.unit,carryLimit:slot.delivery.carryLimit,location:this.#world.locate(slot.buyer).region,stocks:route.map(s=>{const v=this.#world.resourceBefore(s.region,s.stock);if(!v||v.unit!==m.unit)throw Error("Missing delivery stock");return v})};
+ }
+ carryPurchase(request,{expectedRevision}={}){
+  const w=this.#world;if(expectedRevision!==w.revision)throw Error("Stale purchased cargo transfer");
+  this.#sync();const buyer=integer(request?.buyer),person=w.locate(buyer);
+  if(person.template!=="human"||!eligible.includes(person.state))throw Error("Invalid purchased cargo carrier");
+  const plan=this.#deliveryPlan(request,person.region,w.eventCount+1);
+  const e=w.transferRanges({expectedRevision,from:person.region,to:request.to,template:"human",state:person.state,ranges:[{start:buyer,end:buyer+1n}],movementId:deliveryMechanism,cargo:plan.cargo,reason:"Buyer moves purchased goods along configured route",causes:plan.causes,evidence:plan.evidence});
+  this.#sync();return {eventId:e.id,delivery:this.deliveryState(request.merchant,buyer)};
+ }
+ #sync(){const r=this.#world.mechanismEvents(this.#cursor,[mechanism,tradeMechanism,custodyMechanism,clearingMechanism,repaymentMechanism,agreementMechanism,earnMechanism,merchantMechanism,deliveryMechanism,...(this.#services?.automaticMechanisms??[])]);for(const e of r.events){if(e.interactionId===tradeMechanism)this.#applyTrade(e);else if((e.activityId??e.interactionId)===custodyMechanism)this.#applyCustody(e);else if(e.activityId===clearingMechanism)this.#applyClearing(e);else if(e.interactionId===repaymentMechanism)this.#applyRepayment(e);else if(e.interactionId===agreementMechanism)this.#applyAgreement(e);else if(e.activityId===earnMechanism)this.#applyEarned(e);else if(e.interactionId===merchantMechanism)this.#applyMerchant(e);else if(e.movementId===deliveryMechanism)this.#applyDelivery(e);else if(this.#services?.automaticMechanisms.includes(e.activityId??e.interactionId??e.flowId??e.opportunity?.id)){for(const plan of this.#services.accrue(e))this.#deferred.applyIssue(plan.obligation)}else {if(this.#config.settlement)throw Error("Abstract exchange cannot bypass settlement");this.#apply(e)}this.#cursor=e.id}this.#cursor=r.next}
  serviceContract(id){this.#sync();if(!this.#services)throw Error("Service contracts not enabled");return this.#services.state(id)}
  obligation(id){this.#sync();if(!this.#deferred)throw Error("Deferred payment profile not enabled");return this.#deferred.state(id)}
  custodyState(asset){this.#sync();if(!this.#custody)throw Error("Custody profile not enabled");return this.#custody.state(asset,id=>this.#lookup(id))}

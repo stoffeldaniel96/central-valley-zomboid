@@ -455,3 +455,42 @@ test("organizational merchant sale requires current delegated authority and pays
  w.commitGroupChange({expectedRevision:w.revision,region:"world",template:"human",states:["susceptible"],ranges:[{start:1n,end:2n}],kind:"sales",fromGroup:"sales",toGroup:null,reason:"resigns"});
  assert.throws(buy,/lacks economic authority membership/);assert.deepEqual(new EconomicLedger(MacroWorld.fromCheckpoint(w.checkpoint()),config).stats(),l.stats());
 });
+
+function deliveryFixture(){
+ const {w,config}=custodyFixture(),s=config.settlement;
+ w.partition("world",[{id:"shop-site",count:3n},{id:"road",count:0n},{id:"home-site",count:39999997n}]);
+ w.defineCondition({region:"road",id:"passable",value:true});
+ for(const [region,id,amount] of [["shop-site","shelf",3n],["shop-site","collection.0",0n],["road","cargo.0",0n],["home-site","pantry.0",0n]])w.defineResource({region,id,unit:"lot",amount});
+ s.merchants=[{id:"shop",region:"shop-site",stock:"shelf",unit:"lot",owner:{kind:"individual",id:"1"},prices:[{unit:"note.5",perLot:1n}],collection:[{buyer:0n,stock:"collection.0",delivery:{carryLimit:2n,stops:[{region:"road",stock:"cargo.0",requires:[{region:"road",id:"passable",value:true}]},{region:"home-site",stock:"pantry.0",requires:[{region:"road",id:"passable",value:true}]}]}}]}];
+ return {w,config};
+}
+test("exact buyer carries conserved purchased stock through real movement, partial trips and route interruption",()=>{
+ const {w,config}=deliveryFixture(),l=new EconomicLedger(w,config),carry=(to,quantity,buyer=0n)=>l.carryPurchase({merchant:"shop",buyer,to,quantity},{expectedRevision:w.revision});
+ const purchase=l.checkout(merchantOrder(3n),{expectedRevision:w.revision});
+ assert.equal(purchase.outcome,"settled");assert.equal(l.deliveryState("shop",0n).stocks[0].amount,3n);
+ const count=w.eventCount;assert.throws(()=>carry("home-site",1n),/Invalid delivery leg/);assert.throws(()=>carry("road",3n),/carrying capacity/);assert.throws(()=>carry("road",1n,2n),/No exact buyer/);assert.equal(w.eventCount,count);
+ const a=carry("road",2n);assert.equal(w.locate(0n).region,"road");assert.equal(a.delivery.stocks[0].amount,1n);assert.equal(a.delivery.stocks[1].amount,2n);
+ assert.ok(w.events(a.eventId-1,1)[0].causes.includes(purchase.eventId));
+ assert.equal(projectOccurrence(w.events(a.eventId-1,1)[0]).mechanism.id,"economy.merchant-delivery.v1");
+ w.setCondition({region:"road",id:"passable",value:false,reason:"route interrupted"});
+ assert.throws(()=>carry("home-site",2n),/route unavailable/);assert.equal(w.locate(0n).region,"road");
+ const cp=w.checkpoint(),forkWorld=MacroWorld.fromCheckpoint(cp),fork=new EconomicLedger(forkWorld,config);
+ const reopen=w.setCondition({region:"road",id:"passable",value:true,reason:"route reopened"});
+ const b=carry("home-site",2n);assert.ok(w.events(b.eventId-1,1)[0].causes.includes(reopen.id));assert.equal(b.delivery.stocks[2].amount,2n);assert.equal(fork.deliveryState("shop",0n).stocks[1].amount,2n);
+ // Empty-handed travel uses the existing population movement; cargo does not follow magically.
+ w.transferRanges({expectedRevision:w.revision,from:"home-site",to:"road",template:"human",state:"susceptible",ranges:[{start:0n,end:1n}],reason:"return without cargo"});
+ w.transferRanges({expectedRevision:w.revision,from:"road",to:"shop-site",template:"human",state:"susceptible",ranges:[{start:0n,end:1n}],reason:"return for remaining goods"});
+ assert.equal(l.deliveryState("shop",0n).stocks[2].amount,2n);
+ carry("road",1n);const end=carry("home-site",1n);
+ assert.deepEqual(end.delivery.stocks.map(s=>s.amount),[0n,0n,3n]);assert.equal(w.resource("shop-site","shelf").amount,0n);
+ assert.equal(l.account("note.5.a").balance,1n);assert.equal(l.account("food.lot.a").balance,0n);assert.equal(w.summary().total,40000000n);
+ const restored=new EconomicLedger(MacroWorld.fromCheckpoint(w.checkpoint()),config);assert.deepEqual(restored.deliveryState("shop",0n),l.deliveryState("shop",0n));assert.deepEqual(restored.stats(),l.stats());
+ const corrupt=w.checkpoint();corrupt.events[b.eventId-1].evidence.targetStock.amount=999n;
+ assert.throws(()=>new EconomicLedger(MacroWorld.fromCheckpoint(corrupt),config).stats(),/Purchased cargo replay mismatch/);
+});
+test("carried stock movement fails atomically if stock or actor is unavailable",()=>{
+ const {w}=deliveryFixture(),before=w.eventCount,revision=w.revision;
+ const q={expectedRevision:revision,from:"shop-site",to:"road",template:"human",state:"susceptible",ranges:[{start:0n,end:1n}],movementId:"reference.carry",cargo:[{from:"collection.0",to:"cargo.0",unit:"lot",amount:1n}],reason:"invalid movement"};
+ assert.throws(()=>w.transferRanges(q),/insufficient carried stock/);assert.equal(w.eventCount,before);assert.equal(w.revision,revision);assert.equal(w.locate(0n).region,"shop-site");
+ assert.throws(()=>w.transferRanges({...q,cargo:[],ranges:[{start:3n,end:4n}]}),/transfer|range|identity|selection not available/i);assert.equal(w.eventCount,before);assert.equal(w.revision,revision);assert.equal(w.locate(0n).region,"shop-site");
+});

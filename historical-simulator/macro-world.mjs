@@ -447,17 +447,31 @@ class MacroWorld {
     }
     return this.#record("transition",reason,{region,template:template??null,from,to,count:n,effects,via,...(opportunity?{opportunity}: {}),...(links.length?{causes:links}:{}),...(proof===undefined?{}:{evidence:proof})});
   }
-  transferRanges({from,to,template,state,ranges,expectedRevision,reason,causes=[],evidence}){
+  transferRanges({from,to,template,state,ranges,expectedRevision,reason,causes=[],evidence,cargo=[],movementId}){
     if(expectedRevision!==this.#revision)throw Error("Stale range transfer");
     name(template,"template");name(state,"state");name(reason,"reason");
     const source=this.#node(from),target=this.#node(to);
     if(source===target||source.children.length||target.children.length)throw Error("Transfer requires two different leaf containers");
-    const links=this.#validateCauses(causes),proof=evidence===undefined?undefined:detailData(evidence);
+    const links=new Set(this.#validateCauses(causes)),proof=evidence===undefined?undefined:detailData(evidence);
+    if(!Array.isArray(cargo)||cargo.length>32||cargo.length&&!movementId)throw Error("Invalid carried stock");
+    if(movementId!==undefined)name(movementId,"movement mechanism");
+    const resources=[],used=new Set();
+    for(const t of cargo){
+      const amount=quantity(t.amount),a=this.resource(from,t.from),b=this.resource(to,t.to);
+      if(!amount||!a||!b||a.unit!==t.unit||b.unit!==t.unit||a.amount<amount)throw Error("Invalid or insufficient carried stock");
+      for(const [s,debit,credit] of [[a,amount,0n],[b,0n,amount]]){
+        const k=JSON.stringify([s.region,s.id]);if(used.has(k))throw Error("Duplicate carried stock");used.add(k);
+        const prior=this.resourceLastEvent(s.region,s.id);if(prior!==null)links.add(prior);
+        resources.push({region:s.region,id:s.id,unit:s.unit,before:s.amount,after:s.amount-debit+credit,debit,credit});
+      }
+    }
     const part=selectExact(source.runs.map(r=>this.#currentRun(source,r)),ranges);
     if(!part.count||part.selected.some(r=>r.template!==template||r.state!==state))throw Error("Exact transfer participant state mismatch");
     const sourceRuns=normalize(part.rest),targetRuns=normalize([...target.runs.map(r=>this.#currentRun(target,r)),...part.selected]);
-    const event=this.#record("transfer",reason,{from,to,template,state,count:part.count,ranges:part.selected,causes:links,...(proof===undefined?{}:{evidence:proof})});
-    this.#writeRuns(source,sourceRuns);this.#writeRuns(target,targetRuns);this.#assignOwner(part.selected,to);return event;
+    const event=this.#record("transfer",reason,{from,to,template,state,count:part.count,ranges:part.selected,causes:[...links].sort((a,b)=>a-b),...(movementId===undefined?{}:{movementId}),...(resources.length?{resources}:{}),...(proof===undefined?{}:{evidence:proof})});
+    this.#writeRuns(source,sourceRuns);this.#writeRuns(target,targetRuns);this.#assignOwner(part.selected,to);
+    for(const s of resources){const stock=this.#resources.get(s.region).get(s.id);stock.amount=s.after;stock.lastEvent=event.id}
+    return event;
   }
   transfer({from,to,template,state,count,reason,opportunity,causes=[],evidence}){
     name(state,"state");name(reason,"reason");
@@ -1045,7 +1059,7 @@ class MacroWorld {
     return this.#events.slice(after).filter(e=>has(e.ranges)||has(e.created)||(e.effects??[]).some(p=>has(p.ranges))||(Array.isArray(e.participants)?e.participants.some(p=>has(p.ranges)):has(e.participants?.ranges))||has(e.instructor?.ranges)||(e.supportingWorkers??[]).some(p=>has(p.ranges))).map(structuredCopy);
   }
   // Sparse domain projections can advance a cursor without cloning unrelated events.
-  mechanismEvents(after,ids){if(!Number.isSafeInteger(after)||after<0||after>this.#events.length||!Array.isArray(ids)||ids.some(id=>typeof id!=="string"))throw Error("Invalid mechanism cursor");const wanted=new Set(ids),events=[];for(let i=after;i<this.#events.length;i++){const e=this.#events[i];if(wanted.has(e.activityId??e.interactionId??e.flowId??e.opportunity?.id))events.push(structuredCopy(e))}return {next:this.#events.length,events}}
+  mechanismEvents(after,ids){if(!Number.isSafeInteger(after)||after<0||after>this.#events.length||!Array.isArray(ids)||ids.some(id=>typeof id!=="string"))throw Error("Invalid mechanism cursor");const wanted=new Set(ids),events=[];for(let i=after;i<this.#events.length;i++){const e=this.#events[i];if(wanted.has(e.activityId??e.interactionId??e.flowId??e.movementId??e.opportunity?.id))events.push(structuredCopy(e))}return {next:this.#events.length,events}}
   events(after=0,limit=Number.MAX_SAFE_INTEGER){if(!Number.isSafeInteger(after)||after<0||!Number.isSafeInteger(limit)||limit<0)throw new RangeError("Invalid event page");return this.#events.slice(after,after+limit).map(structuredCopy)}
 }
 

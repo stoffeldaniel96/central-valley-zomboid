@@ -179,6 +179,11 @@ class SimulatorInspector{
   const r=this.#read(branch);if(generation===undefined||revision===undefined||r.status().complete)throw Error("Payment presentation requires a pinned settled snapshot");this.#pin(r,{generation,revision});
   return {...this.#token(r),...this.#ledger(r.world).presentPayment(request,{expectedRevision:r.world.revision})};
  }
+ purchasedDelivery({branch="ordinary",merchant,buyer,...q}={}){const r=this.#read(branch);this.#pin(r,q);return {...this.#token(r),delivery:this.#ledger(r.world).deliveryState(merchant,ordinal(buyer))}}
+ authorizedPurchaseCarry({branch="ordinary",generation,revision,request}={}){
+  const r=this.#read(branch);if(generation===undefined||revision===undefined||r.status().complete)throw Error("Purchased cargo requires a pinned settled snapshot");this.#pin(r,{generation,revision});
+  return {...this.#token(r),...this.#ledger(r.world).carryPurchase(request,{expectedRevision:r.world.revision})};
+ }
  authorizedMerchantCheckout({branch="ordinary",generation,revision,request}={}){
   const r=this.#read(branch);if(generation===undefined||revision===undefined||r.status().complete)throw Error("Merchant checkout requires a pinned settled snapshot");this.#pin(r,{generation,revision});
   const result=this.#ledger(r.world).checkout(request,{expectedRevision:r.world.revision});return {...this.#token(r),...result};
