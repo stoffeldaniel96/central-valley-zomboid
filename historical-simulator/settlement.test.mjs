@@ -1008,7 +1008,8 @@ test("sourced stock report changes actual competing merchant departure and settl
 });
 
 function recurringFixture(){
- const {w,config}=merchantFixture();config.settlement.deferred={version:1,rules:[],recurring:true};
+ const {w,config}=merchantFixture(),era=eraFixture().config.settlement;
+ config.settlement.era=era.era;config.settlement.terminals=era.terminals;config.settlement.credentials=era.credentials;config.settlement.deferred={version:1,rules:[],recurring:true};
  return {w,config};
 }
 const recurringTerms={debtor:0n,creditor:1n,unit:"note.5",amount:2n,firstDelay:2n,every:3n,installments:3,purpose:"reference fixed expense",debtorAssent:true,creditorAssent:true};
@@ -1038,6 +1039,6 @@ test("retailer revenue can fund a genuine fixed expense without treating an unpa
  w.advanceLifecycle(2n);const o=l.recognizeRecurring({agreement:id,installment:1,creditor:0n},{expectedRevision:w.revision}).obligation;
  const payment={id:o.id,reduction:2n,debtorAssent:true,offer:{buyer:1n,seller:0n,purpose:"fixed expense",legs:[{from:"note.5.b",to:"note.5.a",amount:2n,method:"cash"}],assessments:[{actor:0n,value:9000,basis:"creditor accepts payment"}]}};
  assert.equal(l.repay(payment,{expectedRevision:w.revision}).outcome,"infeasible");assert.equal(l.account("note.5.b").balance,0n);
- l.checkout(merchantOrder(2n),{expectedRevision:w.revision});assert.equal(l.account("note.5.b").balance,2n);assert.equal(l.repay(payment,{expectedRevision:w.revision}).outcome,"settled");
+ const purchase=merchantOrder(2n);purchase.offer.legs[0].method="cash";l.checkout(purchase,{expectedRevision:w.revision});assert.equal(l.account("note.5.b").balance,2n);assert.equal(l.repay(payment,{expectedRevision:w.revision}).outcome,"settled");
  assert.equal(l.account("note.5.b").balance,0n);assert.equal(l.recurringExposure(id,8n).exposure,0n);assert.equal(w.resource("world","shelf").amount,1n);
 });
