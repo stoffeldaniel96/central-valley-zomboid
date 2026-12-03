@@ -13,7 +13,8 @@ import {installActivityCompetition} from "./activity-competition.mjs";
 import {ExperienceLedger} from "./experience-ledger.mjs";
 import {installRecurringExpenses} from "./recurring-expenses.mjs";
 import {recurringBudget} from "./financial-position.mjs";
-import {liquidityBudget} from "./temporal-liquidity.mjs";
+import {liquidityBudget,effectiveDue} from "./temporal-liquidity.mjs";
+import {installCapitalAllocation} from "./capital-allocation.mjs";
 import {installCreditProcurement} from "./credit-procurement.mjs";
 import {evaluateBilateral} from "./financial-agreements.mjs";
 const day=24n,rawOpening=56n,retailOpening=2n,cashOpening=6n;
@@ -74,22 +75,6 @@ function referenceExperiencedPlan(ledger,experience,alternatives){
 function referenceCreditAssessment({ledger,world,quantity,credit,state}){
  const subject={template:"human",state:"susceptible",tags:[]};
  const policy=(id,metric,weight)=>({version:1,id,forces:[{id:"benefit",metric,unit:"ratio",channel:"benefit",lower:1,scale:1},{id:"risk",metric:"risk",unit:"ratio",channel:"risk",upper:0,scale:1}],activation:[{force:"benefit",above:0}],tradeoff:{channelWeights:{benefit:2,risk:weight},maxPressure:{risk:1}}});
- const ratio=(n,d)=>Number(n>=d?d:n)*1/Number(d);
- const values=(name,value,risk)=>({[name]:{unit:"ratio",value},risk:{unit:"ratio",value:risk}});
- const amount=quantity*state.quote.perLot;
- const debtor={actor:retailer,subject,motivation:policy("reference-inventory","inventory",0.25),current:values("inventory",ratio(state.stock.amount,2n),ratio(credit.outstanding,credit.limit)),after:values("inventory",ratio(state.stock.amount+quantity,2n),ratio(credit.outstanding+amount,credit.limit))};
- // No other person's balances consulted. A low own cash reserve makes
- // further extension unattractive. Expected future receipts discounted.
- const cash=ledger.account("producer").balance,benefit=ratio(amount,2n)*0.8,risk=ratio(credit.outstanding+amount,credit.limit),currentRisk=ratio(credit.outstanding,credit.limit);
- const creditor={actor:producer,subject,motivation:policy("reference-future-receipts","receipts",cash<5n?4:0.5),current:values("receipts",0,currentRisk),after:values("receipts",benefit,risk)};
- return evaluateBilateral({debtor,creditor});
-}
-// Synthetic independently scoped forecasts: retailer knows its own shelf
-// and offered terms; supplier knows own cash, stock and existing exposure.
-// Future demand and repayment likelihood are authored estimates, not facts.
-function referenceCreditAssessment({ledger,world,quantity,credit,state}){
- const subject={template:"human",state:"susceptible",tags:[]};
- const policy=(id,metric,weight)=>({version:1,id,forces:[{id:"benefit",metric,unit:"ratio",channel:"benefit",lower:1,scale:1},{id:"risk",metric:"risk",unit:"ratio",channel:"risk",upper:0,scale:1}],activation:[{force:"benefit",above:0}],tradeoff:{channelWeights:{benefit:2,risk:weight},maxPressure:{risk:1}}});
  const ratio=(n,d)=>Number(n>=d?d:n)/Number(d);
  const values=(name,value,risk)=>({[name]:{unit:"ratio",value},risk:{unit:"ratio",value:risk}});
  const amount=quantity*state.quote.perLot;
@@ -98,8 +83,40 @@ function referenceCreditAssessment({ledger,world,quantity,credit,state}){
  const creditor={actor:producer,subject,motivation:policy("reference-future-receipts","receipts",cash<5n?4:0.5),current:values("receipts",0,currentRisk),after:values("receipts",benefit,risk)};
  return evaluateBilateral({debtor,creditor});
 }
-function createReferenceEconomy({checkpoint=null,independent=false,competitive=null,financial=false,recovery=false,adaptive=false,temporal=false}={}){
- if(checkpoint){independent=checkpoint.independent??false;competitive=checkpoint.competitive??null;financial=checkpoint.financial??false;recovery=checkpoint.recovery??false;adaptive=checkpoint.adaptive??false;temporal=checkpoint.temporal??false;}
+// Explicit synthetic retailer forecast: only own cash, stock, known
+// obligations and a current offered supplier quote. Future retail demand
+// is a conditional authored hypothesis, never a read of customer funds.
+function referenceCapitalPreview({world,ledger,expenses,position}){
+ const state=ledger.procurementState("wholesale","retailer"),credit=ledger.creditPosition("wholesale"),balance=position.balance;
+ const initial={cash:balance,stock:state.stock.amount,due:position.recognizedThrough},roots={},actions=[],choices=[];
+ const add=(id,spend,minimum,delta,request,kind)=>{
+  roots[id]=id;choices.push({id,spend,request,kind});actions.push({id,ticks:1,requires:[],minimum:{cash:spend,...minimum},delta:{cash:-spend,...delta}});
+ };
+ const seller=world.locate(producer),buyer=world.locate(retailer),local=x=>x.template==="human"&&["susceptible","resistant","incubating"].includes(x.state)&&x.region===region;
+ if(!local(seller)||!local(buyer))return null;
+ const agreement=ledger.recurringAgreement(expenses[1]),liabilities=[...Array.from({length:agreement.recognized},(_,i)=>ledger.obligation("recurring:"+agreement.id+":"+(i+1))),...credit.records].filter(o=>o.status==="outstanding"&&o.remaining>0n&&effectiveDue(o)<=position.through).sort((a,b)=>effectiveDue(a)<effectiveDue(b)?-1:effectiveDue(a)>effectiveDue(b)?1:a.id<b.id?-1:a.id>b.id?1:0);
+ const min=(a,b)=>a<b?a:b;
+ // Detailed bounded encounter: at most eight currently payable claims.
+ for(const [i,o] of liabilities.slice(0,8).entries()){
+  const reduction=min(balance,o.remaining);if(reduction===0n)continue;
+  add("repay-"+i,reduction,{due:reduction},{due:-reduction},{id:o.id,reduction,debtorAssent:true,offer:offer(retailer,producer,"retailer","producer",reduction,"capital allocation repayment")},"repay");
+ }
+ const quantity=min(state.stock.amount<2n?2n-state.stock.amount:0n,min(state.supplier.amount,balance/state.quote.perLot));
+ if(quantity>0n&&state.requires.every(q=>world.condition(q.region,q.id)?.value===q.value)){
+  const amount=quantity*state.quote.perLot,request={procurement:"wholesale",quantity,buyerAssent:true,offer:offer(retailer,producer,"retailer","producer",amount,"capital allocation replenishment")};
+  if(ledger.previewProcurement(request,{expectedRevision:world.revision}).outcome==="settled"){
+   add("restock",amount,{}, {stock:quantity},request,"procure");
+   actions.push({id:"future-sale",ticks:12,requires:["restock"],minimum:{stock:quantity},delta:{stock:-quantity,cash:quantity*2n},successBps:7500});
+   const reduction=min(position.recognizedThrough,quantity*2n);
+   if(reduction>0n)actions.push({id:"future-debt-reduction",ticks:4,requires:["future-sale"],minimum:{cash:reduction,due:reduction},delta:{cash:-reduction,due:-reduction},successBps:10000});
+  }
+ }
+ const motivation={version:1,id:"reference-capital",forces:[{id:"liquidity",metric:"cash",unit:"ratio",channel:"liquidity",lower:1,scale:1},{id:"inventory",metric:"stock",unit:"ratio",channel:"inventory",lower:1,scale:1},{id:"debt",metric:"due",unit:"ratio",channel:"debt",upper:0,scale:1}],activation:[{force:"liquidity",above:0},{force:"inventory",above:0},{force:"debt",above:0}],tradeoff:{channelWeights:{liquidity:1,inventory:1,debt:2}}};
+ return {position,motivation,choices,limits:{horizonTicks:24,discountTicks:24,maxDepth:3,maxNodes:64},graph:choices.length?{initial,roots,actions,metrics:{cash:{quantity:"cash",unit:"ratio",scale:4n},stock:{quantity:"stock",unit:"ratio",scale:2n},due:{quantity:"due",unit:"ratio",scale:4n,cap:false}}}:null};
+}
+function createReferenceEconomy({checkpoint=null,independent=false,competitive=null,financial=false,recovery=false,adaptive=false,temporal=false,allocation=false}={}){
+ if(checkpoint){independent=checkpoint.independent??false;competitive=checkpoint.competitive??null;financial=checkpoint.financial??false;recovery=checkpoint.recovery??false;adaptive=checkpoint.adaptive??false;temporal=checkpoint.temporal??false;allocation=checkpoint.allocation??false;}
+ if(typeof allocation!=="boolean"||allocation&&!temporal)throw Error("Capital allocation requires temporal financing");
  if(typeof temporal!=="boolean"||temporal&&!recovery)throw Error("Temporal financing requires recovery mode");
  if(typeof adaptive!=="boolean"||adaptive&&!recovery)throw Error("Adaptive financing requires recovery mode");
  if(typeof recovery!=="boolean"||recovery&&!financial)throw Error("Recovery requires financial reference");
@@ -133,7 +150,8 @@ function createReferenceEconomy({checkpoint=null,independent=false,competitive=n
  installEmployment(scheduler,{ledger,commitments,competition,jobs:[{id:"work",contract,firstAt:independent?6n:3n,...(competitive?{competitive:true}:{}),workEvery:day,...(independent?{commute:{route:[{region:home,requires:[]},{region:road,requires:[condition(road,"passable")]},{region,requires:[condition(road,"passable")]}],edgeTicks:1n,shiftTicks:3n}}:{}),inputs:[line(region,"raw",2n)],outputs:[line(region,"supplier",2n)],requires:[condition(region,"work-open")],payDelay:1n,retryEvery:day,maxPayAttempts:2}],payment:({obligation})=>({id:obligation.id,reduction:obligation.remaining,debtorAssent:true,offer:offer(producer,worker,"producer","worker",obligation.remaining,"pay earned compensation")})},{seed});
  if(financial)installRecurringExpenses(scheduler,{ledger,agreements:expenses.map(agreement=>({agreement,retryEvery:day,payDelay:1n,maxPayAttempts:2,...(temporal?{dueAware:true}:{})})),payment:({agreement,obligation})=>({id:obligation.id,reduction:obligation.remaining,debtorAssent:true,offer:offer(agreement.debtor,producer,agreement.debtor===worker?"worker":"retailer","producer",obligation.remaining,"pay reference fixed installment")})},{seed});
  const budget=(actor,account,agreement,through,buffer=0n)=>temporal?liquidityBudget({world,ledger},{actor,account,agreements:[agreement],creditObligations:actor===retailer?ledger.creditPosition("wholesale").records.map(o=>o.id):[],through,buffer,expectedRevision:world.revision}):recurringBudget({world,ledger},{actor,account,agreements:[agreement],through,buffer,expectedRevision:world.revision});
- installProcurement(scheduler,{ledger,policies:[{id:"restock",procurement:"wholesale",buyer:retailer,seller:producer,account:"retailer",target:2n,maxQuantity:2n,firstAt:independent?17n:4n,every:day}],offer:({quantity})=>financial&&budget(retailer,"retailer",expenses[1],world.time).free<quantity?null:({procurement:"wholesale",quantity,buyerAssent:true,offer:offer(retailer,producer,"retailer","producer",quantity,"wholesale replenishment")})},{seed});
+ if(allocation)installCapitalAllocation(scheduler,{actor:retailer,firstAt:17n,every:day,preview:()=>referenceCapitalPreview({world,ledger,expenses,position:budget(retailer,"retailer",expenses[1],world.time+day)}),execute:({choice,expectedRevision})=>choice.kind==="procure"?ledger.procure(choice.request,{expectedRevision}):ledger.repay(choice.request,{expectedRevision})},{seed});
+ else installProcurement(scheduler,{ledger,policies:[{id:"restock",procurement:"wholesale",buyer:retailer,seller:producer,account:"retailer",target:2n,maxQuantity:2n,firstAt:independent?17n:4n,every:day}],offer:({quantity})=>financial&&budget(retailer,"retailer",expenses[1],world.time).free<quantity?null:({procurement:"wholesale",quantity,buyerAssent:true,offer:offer(retailer,producer,"retailer","producer",quantity,"wholesale replenishment")})},{seed});
  if(recovery)installCreditProcurement(scheduler,{ledger,policies:[{id:"credit-restock",procurement:"wholesale",buyer:retailer,seller:producer,account:"retailer",target:2n,maxQuantity:2n,firstAt:17n,every:day,delay:day,payDelay:day-1n,retryEvery:day,maxPayAttempts:14,...(temporal?{dueAware:true}:{})}],offer:({quantity,credit,state})=>{
   const assessment=adaptive?referenceCreditAssessment({ledger,world,quantity,credit,state}):null;
   if(assessment&&!assessment.debtor.eligible)return null;
@@ -141,7 +159,7 @@ function createReferenceEconomy({checkpoint=null,independent=false,competitive=n
  },payment:({obligation})=>{const balance=ledger.account("retailer").balance,reduction=balance<obligation.remaining?balance:obligation.remaining;return reduction>0n?{id:obligation.id,reduction,debtorAssent:true,offer:offer(retailer,producer,"retailer","producer",reduction,"repay wholesale credit")}:null}},{seed});
  installProvisioningJourneys(scheduler,{ledger,households,commitments,competition,reserveFor:financial?()=>budget(worker,"worker",expenses[0],world.time+day,1n).reserve:null,observeArrival:experience?({world,buyer})=>experience.observe(buyer,"retail-two-lots",{expectedRevision:world.revision}):null,journeys:[{id:"shop",binding,requirements,policy,tenderAccount:"worker",firstAt:competitive?1n:independent?11n:1n,idleTicks:20n,stepTicks:1n,maxQuantity:2n}],offers:({maximum})=>Array.from({length:Number(maximum)},(_,i)=>{const quantity=BigInt(i+1);return {id:String(quantity),request:{merchant:"retail",quantity,buyerAssent:true,offer:offer(worker,retailer,"worker","retailer",quantity*(financial?2n:1n),"household supplies")}}})},{seed});
  if(checkpoint)scheduler.restoreCheckpoint(checkpoint.scheduler);
- return {world,ledger,households,scheduler,consumption,contract,commitments,competition,experience,financial,recovery,adaptive,temporal,expenses,checkpoint:()=>({world:world.checkpoint(),scheduler:scheduler.checkpoint(),contract,independent,competitive,financial,recovery,adaptive,...(temporal?{temporal:true}:{}),expenses:structuredClone(expenses)})};
+ return {world,ledger,households,scheduler,consumption,contract,commitments,competition,experience,financial,recovery,adaptive,temporal,allocation,expenses,checkpoint:()=>({world:world.checkpoint(),scheduler:scheduler.checkpoint(),contract,independent,competitive,financial,recovery,adaptive,...(temporal?{temporal:true}:{}),...(allocation?{allocation:true}:{}),expenses:structuredClone(expenses)})};
 }
 function referenceSummary(pilot){
  const {world:w,ledger:l,consumption,contract,financial,recovery,expenses}=pilot,events=w.events(),sum=(xs,fn)=>xs.reduce((n,e)=>n+fn(e),0n);
@@ -158,8 +176,8 @@ function referenceSummary(pilot){
  if(Object.values(checks).some(x=>!x))throw Error("Reference economy conservation failure");
  return {time:w.time,events:w.eventCount,stock,balances,produced,sold,procured,earned,paid,outstanding,consumed,unfulfilled,checks,...(recovery?{tradeCredit:{goods:creditGoods,issued:creditIssued,paid:creditPaid,outstanding:credit.outstanding,limit:credit.limit}}:{}),...(financial?{expenses:expenseRows,allOutstanding,householdBudget:recurringBudget({world:w,ledger:l},{actor:worker,account:"worker",agreements:[expenses[0]],through:w.time+day,buffer:1n,expectedRevision:w.revision}),retailBudget:recurringBudget({world:w,ledger:l},{actor:retailer,account:"retailer",agreements:[expenses[1]],through:w.time+day,expectedRevision:w.revision})}:{}),consumption:consumption.verify()};
 }
-function runReferenceEconomy({disruption=false,independent=false,competitive=null,financial=false,recovery=false,adaptive=false,temporal=false}={}){
- const pilot=createReferenceEconomy({independent,competitive,financial,recovery,adaptive,temporal}),weeks=[];
+function runReferenceEconomy({disruption=false,independent=false,competitive=null,financial=false,recovery=false,adaptive=false,temporal=false,allocation=false}={}){
+ const pilot=createReferenceEconomy({independent,competitive,financial,recovery,adaptive,temporal,allocation}),weeks=[];
  for(let d=1;d<=28;d++){
   if(disruption&&(d===8||d===11))pilot.world.setCondition({region,id:"work-open",value:d===11,reason:d===8?"Reference workplace interruption":"Reference workplace reopens"});
   pilot.scheduler.advance(BigInt(d)*day);
