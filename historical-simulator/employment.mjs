@@ -34,10 +34,12 @@ function normalizeEmployment(raw){
 function installEmployment(scheduler,{ledger,jobs,payment,commitments=null,competition=null},{rule="employment",workPriority=5,payPriority=6,seed=true}={}){
  if(competition&&!commitments)throw Error("Activity competition requires commitments");
  if(!token(rule)||!Array.isArray(jobs)||!jobs.length||jobs.length>4096||typeof payment!=="function"||!Number.isSafeInteger(workPriority)||!Number.isSafeInteger(payPriority)||typeof seed!=="boolean")throw Error("Invalid bounded employment provider");
- const world=scheduler.world,specs=new Map(),workers=new Set(),policies=ledger.configuration.settlement?.deferred?.services??[];
+ const world=scheduler.world,specs=new Map(),workers=new Map(),contracts=new Set(),policies=ledger.configuration.settlement?.deferred?.services??[];
  for(const raw of jobs){
   const c=normalizeEmployment(raw),contract=ledger.serviceContract(c.contract),policy=policies.find(p=>p.id===contract.policy),terms=policy?.clauses?clauseTerms(policy.clauses):policy;
-  if(!terms||contract.accrual!=="automatic"||terms.kind!=="resource-flow"||c.firstAt<contract.openedAt||c.firstAt>=contract.until||seed&&c.firstAt<world.time||specs.has(c.id)||workers.has(contract.worker))throw Error("Employment requires a unique active automatic production contract");
+  if(!terms||contract.accrual!=="automatic"||terms.kind!=="resource-flow"||c.firstAt<contract.openedAt||c.firstAt>=contract.until||seed&&c.firstAt<world.time||specs.has(c.id)||contracts.has(c.contract))throw Error("Employment requires a unique active automatic production contract");
+  const prior=workers.get(contract.worker)??[];
+  if(prior.length>=64||prior.length&&(!c.competitive||prior.some(x=>!x.competitive)))throw Error("Multiple employment bindings require exclusively competitive contracts");
   for(const x of [...c.inputs,...c.outputs])if(x.region!==contract.region||world.resource(x.region,x.id)?.unit!==x.unit)throw Error("Employment requires bound workplace stocks");
   for(const q of c.requires)if(!world.condition(q.region,q.id))throw Error("Unknown employment condition");
   if(c.group!==undefined)world.groupMembers(c.group);
@@ -52,7 +54,7 @@ function installEmployment(scheduler,{ledger,jobs,payment,commitments=null,compe
    if(c.competitive){if(!competition)throw Error("Competitive employment requires activity competition");}
    else commitments.protect({actor:s.worker,owner:s.owner,first,every:c.workEvery,duration,until:last-travel-q.shiftTicks+duration});
   }
-  workers.add(contract.worker);specs.set(c.id,s);
+  workers.set(contract.worker,[...prior,c]);contracts.add(c.contract);specs.set(c.id,s);
  }
  const workKey=id=>"work:"+id,payKey=(id,event)=>"pay:"+id+":"+event;
  const workTask=(s,at)=>({key:workKey(s.c.id),at,priority:workPriority,payload:{kind:"work",config:s.c}});
@@ -63,7 +65,7 @@ function installEmployment(scheduler,{ledger,jobs,payment,commitments=null,compe
   const p=task.payload,s=specs.get(p?.config?.id);if(!s||s.worker!==actor||!s.c.competitive||p.kind!=="commute"||p.phase!=="depart"||!same(p.config,s.c))return null;
   const c=s.c,person=world.locate(actor),q=c.commute;
   if(person.template!=="human"||!eligible.has(person.state)||person.region!==q.route[0].region||world.time!==p.workAt-s.travel-q.shiftTicks||!c.requires.every(q=>world.condition(q.region,q.id)?.value===q.value)||!q.route[1].requires.every(q=>world.condition(q.region,q.id)?.value===q.value)||c.group!==undefined&&!world.groupMembershipBefore(c.group,actor).member)return null;
-  return {actor,owner:s.owner,duration:s.duration,weight:1,context:{kind:"employment",contract:c.contract,workAt:p.workAt,rate:ledger.serviceContract(c.contract).rate}};
+  return {actor,owner:s.owner,duration:s.duration,weight:1,context:{kind:"employment",contract:c.contract,workplace:s.region,workAt:p.workAt,rate:ledger.serviceContract(c.contract).rate,unit:ledger.serviceContract(c.contract).unit,shiftTicks:q.shiftTicks,travelTicks:s.travel*2n}};
  });
  scheduler.register({id:rule,execute:({world,time,activation,schedule})=>{
   const p=activation.payload,s=specs.get(p?.config?.id);
