@@ -31,6 +31,7 @@ try{
  }
  await page.locator('[data-tab="history"]').click();await idle();await page.locator("#view table button").first().click();await page.locator("#detail h2").waitFor();await idle();
  await page.locator('[data-tab="population"]').click();await idle();await page.locator("#view table button").first().click();await page.locator("#view h2").filter({hasText:"Persistent citizen investigation"}).waitFor();await page.locator("#view table").first().waitFor();await idle();
+ await page.getByRole("heading",{name:"Indexed citizen history"}).waitFor();await page.getByRole("button",{name:"First evidence page"}).waitFor();await idle();
  await page.locator("#marks").selectOption("Common prefix");await page.locator("#rewind").click();await wait("Restored bookmarked timeline.");
  assert.equal((await page.locator("#branch option").count()),1);assert.match(await page.locator("#status").innerText(),/ordinary · tick 6/);
  await page.locator("#ticks").fill("1");await page.locator("#speed").selectOption("50");await page.locator("#play").click();await page.waitForFunction(()=>Number(document.querySelector("#status").textContent.match(/tick (\d+)/)[1])>=7);await page.locator("#pause").click();

@@ -195,6 +195,7 @@ async function renderView(){
   v.append(node("h3","Most recent recorded participation"));
   if(p.recent)v.append(eventTable([p.recent]),node("p","Recorded at tick "+p.recent.at+"; this is not a claim about the citizen's current action.","muted"));
   else v.append(node("p",p.recentSearchComplete?"No recorded participation yet.":"No participation found in the newest 2,000 events; browse earlier history below.","muted"));
+  const evidence=node("section",undefined,"commerce-panel");v.append(evidence);await renderCitizenEvidence(evidence,citizen);
   v.append(node("h3","Committed participant history"),eventTable(p.events));pager(v,p);return;
  }
  if(tab==="compare"){
@@ -207,6 +208,24 @@ async function renderView(){
  if(tab==="performance"){
   const v=heading("Performance instrumentation","Process-wide memory; timing includes scheduler and settled historical archive work. Counters reset after restoring a bookmark or imported checkpoint.");const b=status.branches.find(x=>x.branch===branch);v.append(table(["Metric","Value"],Object.entries({...b.metrics,...status.memory,events:b.events,residue:b.archive?.residue,segments:b.summary?.segments})),node("h3","Lifecycle index counters"),node("pre",json(b.lifecycle)),node("h3","Next scheduled activation"),node("pre",json(b.nextActivation)));return;
  }
+}
+async function renderCitizenEvidence(panel,id,cursor=null){
+ const response=await api("citizen-history",{...pin(),id,cursor,limit:24,indexBudget:2048,scan:2048}),p=response.page;
+ panel.replaceChildren(node("h3","Indexed citizen history"),node("p","Direct participation and recorded relevance are distinct. Source occurrences and causal predecessors remain authoritative.","muted"));
+ if(response.context?.classification==="deterministic-contextual-elaboration"){
+  const c=response.context,f=c.fields;panel.append(node("h4","Generated personal context (not historical evidence)"),table(["Field","Context"],[["Name",f.givenName+" "+f.familyName],["Birth date",f.birthDate],["Age at reference date",f.ageAtReference],["Policy",c.policy],["Source",c.source]]));
+ }else panel.append(node("p","No personal name or age elaboration is enabled for this identity.","muted"));
+ if(response.profile.accounts.length)panel.append(node("h4","Current personally titled accounts"),table(["Account","Unit","Opening","Current balance"],response.profile.accounts.map(a=>[a.id,a.unit,a.opening,a.balance])));
+ panel.append(node("p","Pinned through occurrence "+p.through+" · covered through "+p.next+" · "+p.candidatesExamined+" candidates examined · "+p.indexedThisPage+" newly indexed","muted"));
+ panel.append(table(["Occurrence","Tick","Relevance","Mechanism","Typed evidence","Causal sources"],p.rows.map(r=>{
+  const fact=node("div");fact.append(node("span",r.facts.map(f=>f.kind).join(", ")||"Recorded role"),button("Inspect evidence",()=>{
+   const d=$("detail");d.hidden=false;d.replaceChildren(node("h2","Citizen evidence · occurrence #"+r.eventId),node("p",r.classification),button("Open committed occurrence",()=>eventDetail(r.eventId)),table(["Counterparty","Connection"],r.relations.map(x=>[button(String(x.other),()=>inspectCitizen(x.other)),x.kind])),node("pre",json(r)));d.scrollIntoView({block:"start"});
+  }));const causes=node("div");for(const cause of r.causes.slice(0,8))causes.append(button("#"+cause,()=>eventDetail(cause)));if(r.causes.length>8)causes.append(node("span","… "+(r.causes.length-8)+" more in source"));
+  return [button("#"+r.eventId,()=>eventDetail(r.eventId)),r.at,r.classification,r.mechanism.id,fact,causes];
+ })));
+ if(!p.rows.length&&!p.complete)panel.append(node("p","No matching evidence in this bounded step. Continue to advance the index or history frontier.","muted"));
+ const controls=node("div",undefined,"controls");controls.append(button("First evidence page",()=>renderCitizenEvidence(panel,id),""));if(!p.complete)controls.append(button("Next evidence page",()=>renderCitizenEvidence(panel,id,p.cursor),""));else controls.append(node("span","Pinned history complete","muted"));panel.append(controls);
+ if(response.summary)panel.append(node("h4","Complete recorded-history summary"),node("pre",json(response.summary)));
 }
 function eventTable(es){return table(["Event","Tick","Kind","Reason","Anchors"],es.map(e=>[button("#"+e.eventId,()=>eventDetail(e.eventId)),e.at,e.kind,e.reason,e.anchors?.map(a=>a.region).join(", ")??""]))}
 function tabs(){for(const b of document.querySelectorAll("[data-tab]"))b.setAttribute("aria-selected",String(b.dataset.tab===tab))}

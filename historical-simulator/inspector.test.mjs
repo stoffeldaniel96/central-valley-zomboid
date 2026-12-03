@@ -50,6 +50,7 @@ test("local HTTP API, authorization, static assets and checkpoint round trip",as
   assert.equal((await post("advance",{ticks:1},"bad")).status,403);
   assert.equal((await post("advance",{ticks:6})).status,200);
   const region=await (await request("/api/region?region=world")).json();assert.equal(region.summary.total,"4000");
+  const evidence=await (await request("/api/citizen-history?id=0&indexBudget=1&limit=1")).json();assert.equal(evidence.profile.identity.ordinal,"0");assert.ok(evidence.page.cursor);const continued=await (await request("/api/citizen-history?id=0&cursor="+encodeURIComponent(evidence.page.cursor))).json();assert.equal(continued.page.after,evidence.page.next);assert.equal((await request("/api/citizen-history?id=1&cursor="+encodeURIComponent(evidence.page.cursor))).status,400);
   const encoded=await (await request("/api/checkpoint")).json();assert.equal(typeof encoded,"string");
   assert.equal((await post("advance",{ticks:1})).status,200);assert.equal((await post("restore",{encoded})).status,200);
   assert.equal(await (await request("/api/checkpoint")).json(),encoded);

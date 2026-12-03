@@ -19,6 +19,9 @@ import {ActivityIndex} from "./inspector-activity.mjs";
 import {localGroups,homeGroup,assignmentGroup} from "./local-activity.mjs";
 import {HouseholdIndex} from "./households.mjs";
 import {EconomicLedger,normalizeEconomy} from "./economic-ledger.mjs";
+import {CitizenHistory} from "./citizen-history.mjs";
+import {normalizeContextPolicy} from "./citizen-context.mjs";
+import {inspectCitizenHistory} from "./citizen-inspection.mjs";
 
 const LIVING=["susceptible","resistant","incubating","ill"];
 const size=rs=>rs.reduce((n,r)=>n+r.end-r.start,0n);
@@ -32,8 +35,9 @@ const brief=e=>({eventId:e.eventId,at:e.at,kind:e.kind,reason:e.reason,mechanism
 const kinds=new Set(["transition","transfer","activity","interaction","resource-flow","condition","detail","residue-change","group-change"]);
 const contains=(r,id)=>r.start<=id&&id<r.end;
 class SimulatorInspector{
- #data;#registry;#audit;#regions;#runs=new Map();#metrics=new Map();#marks=new Map();#horizon;#generation=0;#capacity;#activity=new Map();#household=new WeakMap();#economyConfig=null;#economy=new WeakMap();
- constructor(raw,{horizon=120,economy=null}={}){
+ #data;#registry;#audit;#regions;#runs=new Map();#metrics=new Map();#marks=new Map();#horizon;#generation=0;#capacity;#activity=new Map();#household=new WeakMap();#economyConfig=null;#economy=new WeakMap();#citizenHistory=new WeakMap();#contextPolicy=null;
+ constructor(raw,{horizon=120,economy=null,contextPolicy=null}={}){
+  this.#contextPolicy=contextPolicy===null?null:normalizeContextPolicy(contextPolicy);
   this.#economyConfig=economy===null?null:normalizeEconomy(economy);
   this.#data=geographyV1(raw);this.#audit=geographyAudit(this.#data);this.#registry=makeGeographicRegistry(this.#data);this.#regions=new Map(this.#data.regions.map(r=>[r.id,r]));this.#horizon=integer(horizon,"horizon",1,10000);
   this.#capacity=this.#data.regions.filter(r=>r.model).map(r=>({region:r.id,capacity:r.model.livingCapacity}));
@@ -269,6 +273,12 @@ class SimulatorInspector{
   const r=this.#read(branch);if(generation===undefined||integer(generation,"generation")!==this.#generation)throw Error("Stale realization generation");
   return retainContinuity(r,request);
  }
+ citizenHistory({branch="ordinary",...q}={}){
+  const r=this.#read(branch);this.#pin(r,q);
+  let h=this.#citizenHistory.get(r.world);
+  if(!h){h=new CitizenHistory({world:r.world,ledger:this.#economyConfig?this.#ledger(r.world):null,households:this.#households(r.world),branch,contextPolicy:this.#contextPolicy});this.#citizenHistory.set(r.world,h)}
+  return inspectCitizenHistory(h,this.#token(r),q);
+ }
  citizen({branch="ordinary",id,...q}){
   const r=this.#read(branch);this.#pin(r,q);const n=ordinal(id),entity=r.world.locate(n),{after,limit}=this.#page(q);if(after>r.world.eventCount)throw Error("Invalid citizen cursor");
   const events=[];let next=after;const scan=Math.min(r.world.eventCount,after+2000);
@@ -298,11 +308,12 @@ class SimulatorInspector{
   const a=this.#read("ordinary"),b=this.#read("knox"),x=a.world.summary(region),y=b.world.summary(region),states=[...new Set([...Object.keys(x.counts),...Object.keys(y.counts)])];
   return {generation:this.#generation,region,aligned:a.world.time===b.world.time,ordinary:{time:a.world.time,summary:x},knox:{time:b.world.time,summary:y},delta:Object.fromEntries(states.map(s=>[s,(y.counts[s]??0n)-(x.counts[s]??0n)])),prefix:b.status().parent};
  }
- #capture(){return {format:"simulator-inspector",version:1,dataset:this.#data.id,horizon:this.#horizon,...(this.#economyConfig?{economy:this.#economyConfig}:{}),runs:[...this.#runs].map(([id,r])=>{this.#read(id);return [id,r.checkpoint()]})}}
+ #capture(){return {format:"simulator-inspector",version:1,dataset:this.#data.id,horizon:this.#horizon,...(this.#economyConfig?{economy:this.#economyConfig}:{}),...(this.#contextPolicy?{contextPolicy:this.#contextPolicy}:{}),runs:[...this.#runs].map(([id,r])=>{this.#read(id);return [id,r.checkpoint()]})}}
  export(){return encodeCheckpoint(this.#capture())}
  restore(encoded){
   const cp=decodeCheckpoint(encoded);if(cp.format!=="simulator-inspector"||cp.version!==1||cp.dataset!==this.#data.id||!Array.isArray(cp.runs)||cp.runs.length<1||cp.runs.length>2)throw Error("Invalid inspector checkpoint");
   if(encodeCheckpoint(cp.economy??null)!==encodeCheckpoint(this.#economyConfig))throw Error("Economic checkpoint profile mismatch");
+  if(encodeCheckpoint(cp.contextPolicy??null)!==encodeCheckpoint(this.#contextPolicy))throw Error("Citizen context checkpoint policy mismatch");
   const h=integer(cp.horizon,"checkpoint horizon",1,10000);const runs=new Map();for(const [id,c] of cp.runs){if(!["ordinary","knox"].includes(id)||runs.has(id)||c.branch!==id)throw Error("Invalid checkpoint branch");const r=HistoricalRun.restore({registry:this.#registry,checkpoint:c});if(!settled(r)||r.world.time>BigInt(h)||c.stages.at(-1).at!==BigInt(h))throw Error("Invalid checkpoint boundary");runs.set(id,r)}
   if(!runs.has("ordinary")||runs.has("knox")&&runs.get("knox").status().parent?.branch!=="ordinary")throw Error("Invalid checkpoint lineage");
   if(this.#economyConfig)for(const r of runs.values())this.#ledger(r.world).stats();
