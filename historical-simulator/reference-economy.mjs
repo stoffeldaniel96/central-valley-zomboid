@@ -72,6 +72,14 @@ function referenceExperiencedPlan(ledger,experience,alternatives){
  }
  return {initial,metrics:{income:{quantity:"cash",unit:"ratio",scale:6n},goods:{quantity:"goods",unit:"ratio",scale:2n}},actions,roots};
 }
+// Authored 48-hour decision horizon. Time is a common resource, not a
+// new clock or reservation; execution still uses actual route commitments.
+function referenceIndividualPlan(ledger,experience,alternatives){
+ const graph=referenceExperiencedPlan(ledger,experience,alternatives);
+ graph.initial.time=48n;
+ graph.actions=graph.actions.map(a=>({...a,minimum:{...a.minimum,time:BigInt(a.ticks)},delta:{...a.delta,time:-BigInt(a.ticks)}}));
+ return graph;
+}
 // Synthetic independently scoped forecasts: retailer knows its own shelf
 // and offered terms; supplier knows own cash, stock and existing exposure.
 // Future demand and repayment likelihood are authored estimates, not facts.
@@ -207,7 +215,7 @@ function createReferenceEconomy({checkpoint=null,independent=false,competitive=n
  if(typeof adaptive!=="boolean"||adaptive&&!recovery)throw Error("Adaptive financing requires recovery mode");
  if(typeof recovery!=="boolean"||recovery&&!financial)throw Error("Recovery requires financial reference");
  if(typeof financial!=="boolean"||financial&&competitive!==null)throw Error("Financial reference requires independent scheduled activities");if(financial)independent=true;
- if(competitive!==null){if(!["income","goods","instrumental","experienced"].includes(competitive))throw Error("Unknown reference competition");independent=true;}
+ if(competitive!==null){if(!["income","goods","instrumental","experienced","individual"].includes(competitive))throw Error("Unknown reference competition");independent=true;}
  const config=configuration(financial,recovery,temporal),world=checkpoint?MacroWorld.fromCheckpoint(checkpoint.world):new MacroWorld({id:"reference-circular-economy",count:4n,initialState:"susceptible"});
  let contract,expenses=[];
  if(!checkpoint){
@@ -223,8 +231,8 @@ function createReferenceEconomy({checkpoint=null,independent=false,competitive=n
  }else {contract=checkpoint.contract;expenses=checkpoint.expenses??[];}
  const ledger=new EconomicLedger(world,config),households=new HouseholdIndex(world,data),scheduler=new ActivationScheduler({world}),seed=!checkpoint;
  const commitments=independent?installActivityCommitments(scheduler):null;
- const experience=competitive==="experienced"?new ExperienceLedger(world,{version:1,actors:[worker],topics:[{id:"retail-two-lots",region,stock:"shelf",unit,quantity:2n,source:"reference public shelf availability"}],samples:8,maxAgeTicks:7n*day,priorSuccess:3,priorFailure:1}):null;
- const competition=competitive===null?null:installActivityCompetition(scheduler,{commitments,...(["instrumental","experienced"].includes(competitive)?{instrumental:{horizonTicks:48,discountTicks:24,maxDepth:5,maxNodes:256},plan:({alternatives})=>experience?referenceExperiencedPlan(ledger,experience,alternatives):referenceInstrumentalPlan(world,ledger,alternatives)}:{}),motivation:{version:1,id:"reference-time-choice",forces:[{id:"income",metric:"income",unit:"ratio",channel:"income",lower:1,scale:1},{id:"goods",metric:"goods",unit:"ratio",channel:"goods",lower:1,scale:1}],activation:[{force:"income",above:0},{force:"goods",above:0}],tradeoff:{channelWeights:{income:competitive==="income"?2:1,goods:competitive==="income"?1:2}}},measure:({opportunity})=>{
+ const experience=["experienced","individual"].includes(competitive)?new ExperienceLedger(world,{version:1,actors:[worker],topics:[{id:"retail-two-lots",region,stock:"shelf",unit,quantity:2n,source:"reference public shelf availability"}],samples:8,maxAgeTicks:7n*day,priorSuccess:3,priorFailure:1}):null;
+ const competition=competitive===null?null:installActivityCompetition(scheduler,{commitments,...(["instrumental","experienced","individual"].includes(competitive)?{instrumental:{horizonTicks:48,discountTicks:24,maxDepth:5,maxNodes:256},plan:({alternatives})=>competitive==="individual"?referenceIndividualPlan(ledger,experience,alternatives):experience?referenceExperiencedPlan(ledger,experience,alternatives):referenceInstrumentalPlan(world,ledger,alternatives),...(competitive==="individual"?{individualResources:["cash","time"]}:{})}:{}),motivation:{version:1,id:"reference-time-choice",forces:[{id:"income",metric:"income",unit:"ratio",channel:"income",lower:1,scale:1},{id:"goods",metric:"goods",unit:"ratio",channel:"goods",lower:1,scale:1}],activation:[{force:"income",above:0},{force:"goods",above:0}],tradeoff:{channelWeights:{income:competitive==="income"?2:1,goods:competitive==="income"?1:2}}},measure:({opportunity})=>{
   const measurement=(income,goods)=>({income:{unit:"ratio",value:income,evidence:"reference projected tender reserve"},goods:{unit:"ratio",value:goods,evidence:"reference projected household stock reserve"}});
   const ratio=(n,d)=>d>0n?Number((n>=d?d:n)*1000000n/d)/1000000:0;
   const cash=ledger.account("worker").balance,goods=ledger.deliveryState("retail",worker).stocks.reduce((n,s)=>n+s.amount,0n),current=measurement(ratio(cash,6n),ratio(goods,2n));
