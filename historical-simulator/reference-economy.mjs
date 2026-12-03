@@ -30,9 +30,24 @@ function configuration(){
   procurement:[{id:"wholesale",merchant:"retail",supplier:{stock:"supplier",owner:{kind:"individual",id:String(producer)}},prices:[{unit:money,perLot:1n}],requires:[condition(region,"supplier-open")]}]
  }};
 }
+// Reference-only shared local inventory report: exact fixture observations
+// at decision time are assumed known, not universal remote omniscience.
+// Forecasts deliberately describe one next work/stock/payment/purchase cycle.
+function referenceInstrumentalPlan(world,ledger,alternatives){
+ const initial={cash:ledger.account("worker").balance,goods:ledger.deliveryState("retail",worker).stocks.reduce((n,s)=>n+s.amount,0n),raw:world.resource(region,"raw").amount,shelf:world.resource(region,"shelf").amount,supplier:world.resource(region,"supplier").amount,retailCash:ledger.account("retailer").balance,producerCash:ledger.account("producer").balance,owed:0n};
+ const actions=[],roots={};
+ const add=(id,ticks,minimum,delta,requires=[])=>actions.push({id,ticks,minimum,delta,requires});
+ const work=alternatives.find(x=>x.context.kind==="employment"),shop=alternatives.find(x=>x.context.kind==="provisioning");
+ if(work){roots[work.owner]="work";add("work",Number(work.duration),{raw:2n},{raw:-2n,supplier:2n,owed:2n});add("pay",1,{owed:2n,producerCash:2n},{owed:-2n,producerCash:-2n,cash:2n},["work"])}
+ if(shop){roots[shop.owner]="shop";add("shop",Number(shop.duration),{cash:2n,shelf:2n},{cash:-2n,shelf:-2n,goods:2n,retailCash:2n})}
+ if(world.condition(region,"supplier-open").value)add("restock",8,{supplier:2n,retailCash:2n},{supplier:-2n,shelf:2n,retailCash:-2n,producerCash:2n});
+ if(work)add("future-shop",8,{cash:2n,shelf:2n},{cash:-2n,shelf:-2n,goods:2n,retailCash:2n},["work"]);
+ if(shop&&!work){/* no unoffered work departure is manufactured */}
+ return {initial,metrics:{income:{quantity:"cash",unit:"ratio",scale:6n},goods:{quantity:"goods",unit:"ratio",scale:2n}},actions,roots};
+}
 function createReferenceEconomy({checkpoint=null,independent=false,competitive=null}={}){
  if(checkpoint){independent=checkpoint.independent??false;competitive=checkpoint.competitive??null;}
- if(competitive!==null){if(!["income","goods"].includes(competitive))throw Error("Unknown reference competition");independent=true;}
+ if(competitive!==null){if(!["income","goods","instrumental"].includes(competitive))throw Error("Unknown reference competition");independent=true;}
  const config=configuration(),world=checkpoint?MacroWorld.fromCheckpoint(checkpoint.world):new MacroWorld({id:"reference-circular-economy",count:4n,initialState:"susceptible"});
  let contract;
  if(!checkpoint){
@@ -47,7 +62,7 @@ function createReferenceEconomy({checkpoint=null,independent=false,competitive=n
  }else contract=checkpoint.contract;
  const ledger=new EconomicLedger(world,config),households=new HouseholdIndex(world,data),scheduler=new ActivationScheduler({world}),seed=!checkpoint;
  const commitments=independent?installActivityCommitments(scheduler):null;
- const competition=competitive===null?null:installActivityCompetition(scheduler,{commitments,motivation:{version:1,id:"reference-time-choice",forces:[{id:"income",metric:"income",unit:"ratio",channel:"income",lower:1,scale:1},{id:"goods",metric:"goods",unit:"ratio",channel:"goods",lower:1,scale:1}],activation:[{force:"income",above:0},{force:"goods",above:0}],tradeoff:{channelWeights:{income:competitive==="income"?2:1,goods:competitive==="goods"?2:1}}},measure:({opportunity})=>{
+ const competition=competitive===null?null:installActivityCompetition(scheduler,{commitments,...(competitive==="instrumental"?{instrumental:{horizonTicks:48,discountTicks:24,maxDepth:5,maxNodes:256},plan:({alternatives})=>referenceInstrumentalPlan(world,ledger,alternatives)}:{}),motivation:{version:1,id:"reference-time-choice",forces:[{id:"income",metric:"income",unit:"ratio",channel:"income",lower:1,scale:1},{id:"goods",metric:"goods",unit:"ratio",channel:"goods",lower:1,scale:1}],activation:[{force:"income",above:0},{force:"goods",above:0}],tradeoff:{channelWeights:{income:competitive==="income"?2:1,goods:competitive==="income"?1:2}}},measure:({opportunity})=>{
   const measurement=(income,goods)=>({income:{unit:"ratio",value:income,evidence:"reference projected tender reserve"},goods:{unit:"ratio",value:goods,evidence:"reference projected household stock reserve"}});
   const ratio=(n,d)=>d>0n?Number((n>=d?d:n)*1000000n/d)/1000000:0;
   const cash=ledger.account("worker").balance,goods=ledger.deliveryState("retail",worker).stocks.reduce((n,s)=>n+s.amount,0n),current=measurement(ratio(cash,6n),ratio(goods,2n));
@@ -73,8 +88,8 @@ function referenceSummary(pilot){
  if(Object.values(checks).some(x=>!x))throw Error("Reference economy conservation failure");
  return {time:w.time,events:w.eventCount,stock,balances,produced,sold,procured,earned,paid,outstanding,consumed,unfulfilled,checks,consumption:consumption.verify()};
 }
-function runReferenceEconomy({disruption=false,independent=false}={}){
- const pilot=createReferenceEconomy({independent}),weeks=[];
+function runReferenceEconomy({disruption=false,independent=false,competitive=null}={}){
+ const pilot=createReferenceEconomy({independent,competitive}),weeks=[];
  for(let d=1;d<=28;d++){
   if(disruption&&(d===8||d===11))pilot.world.setCondition({region,id:"work-open",value:d===11,reason:d===8?"Reference workplace interruption":"Reference workplace reopens"});
   pilot.scheduler.advance(BigInt(d)*day);
