@@ -583,3 +583,60 @@ test("household economic allocation is compressed at California scale and reject
  const c=correlatedFixture();c.config.pools[1].seed="incompatible";
  assert.throws(()=>new EconomicLedger(c.w,c.config),/Inconsistent correlated household asset layout/);
 });
+
+function distributionFixture(households=false){
+ const {w,config}=merchantFixture(),s=config.settlement,n=40000000n;
+ const layout={home:"reference-home",households:15000000n,adults:[{start:0n,end:30000000n}],minors:[{start:30000000n,end:n}],adultWeight:10n,minorWeight:0n,correlation:"reference"};
+ config.pools=[{id:"deposits",unit:"deposit.cent",start:0n,end:households?layout.households:n,total:n*1000n,seed:"reference",skew:0,source:"reference deposits",...(households?{layout}:{})}];
+ config.accounts.find(a=>a.id==="deposit.cent.source").opening-=n*1000n;
+ const funding=config.accounts.find(a=>a.id==="deposit.cent.a");funding.opening+=n*20n;config.accounts.find(a=>a.id==="deposit.cent.source").opening-=n*20n;
+ s.credentials.push({id:"recipient-card",account:"pool:deposits:1",holder:1n});
+ config.distributions=[{id:"reference-credit",pool:"deposits",account:"deposit.cent.a",kind:"activity",mechanism:"reference.completed-service",region:"world",rate:10n,terminal:"terminal",credential:"card"}];
+ return {w,config};
+}
+test("compressed funded credits compose with exact postings, preserve causality and replay without recipient expansion",()=>{
+ const {w,config}=distributionFixture(),l=new EconomicLedger(w,config),id="pool:deposits:1";
+ const act=(start,end,assessment=false)=>w[assessment?"recordAssessment":"recordParticipation"]({expectedRevision:w.revision,region:"world",activityId:"reference.completed-service",template:"human",state:"susceptible",ranges:[{start,end}],reason:"reference service"});
+ const pay=e=>l.distributeClaims({policy:"reference-credit",sourceEvent:e.id,actor:0n,assent:true},{expectedRevision:w.revision});
+ const opening=l.account(id).balance,funding=l.account("deposit.cent.a").balance;
+ assert.throws(()=>pay(act(1n,30000001n,true)),/does not qualify/);
+ const e=act(1n,30000001n);w.setCondition({region:"world",id:"network",value:false,reason:"outage"});
+ const rev=w.revision;assert.throws(()=>pay(e),/rail unavailable/);assert.equal(w.revision,rev);assert.equal(l.account(id).balance,opening);
+ w.setCondition({region:"world",id:"network",value:true,reason:"restored"});
+ const first=pay(e);assert.equal(first.credit.count,30000000n);assert.equal(first.credit.total,300000000n);
+ assert.equal(l.stats().pools[0].materialized,0);assert.equal(l.account(id).balance,opening+10n);assert.equal(l.account("pool:deposits:30000001").balance,1000n);
+ assert.equal(l.poolRange("deposits",0n,2n).balance,2010n);assert.equal(l.account("deposit.cent.a").balance,funding-300000000n);
+ assert.throws(()=>pay(e),/already credited/);
+ // Exact credit recipient later spends from their own materialized balance.
+ const order={merchant:"shop",quantity:1n,buyerAssent:true,offer:{buyer:0n,seller:1n,purpose:"exact personal transfer through sale",legs:[{from:"deposit.cent.a",to:id,amount:500n,terminal:"terminal",credential:"card"}],assessments:[{actor:1n,value:9000,basis:"accepts"}]}};
+ const purchase=l.checkout(order,{expectedRevision:w.revision});assert.equal(purchase.outcome,"settled");assert.equal(l.account(id).balance,opening+510n);assert.equal(l.stats().pools[0].materialized,1);
+ assert.ok(w.events(purchase.eventId-1,1)[0].causes.includes(first.eventId));
+ const fork=new EconomicLedger(MacroWorld.fromCheckpoint(w.checkpoint()),config);
+ const next=pay(act(0n,2n));assert.equal(l.account(id).balance,opening+520n);assert.equal(l.account(id).lastEvent,next.eventId);assert.equal(fork.account(id).balance,opening+510n);
+ assert.equal(l.poolRange("deposits").balance,40000000000n+300000000n+500n+20n);
+ assert.ok(l.stats().units.every(u=>u.held+u.boundary===0n));
+ const occurrence=projectOccurrence(w.events(first.eventId-1,1)[0]);assert.equal(occurrence.roles.length,1);assert.ok(occurrence.effects.some(x=>x.kind==="pool-credit"&&x.count===30000000n));
+ const restored=new EconomicLedger(MacroWorld.fromCheckpoint(w.checkpoint()),config);assert.deepEqual(restored.stats(),l.stats());assert.deepEqual(restored.account(id),l.account(id));
+ const bad=w.checkpoint();bad.events[first.eventId-1].evidence.credit.total+=1n;assert.throws(()=>new EconomicLedger(MacroWorld.fromCheckpoint(bad),config).stats(),/Claim distribution replay mismatch/);
+});
+test("household-axis credits use actual recipient identity not household rank and conserve zero-weight member credits",()=>{
+ const {w,config}=distributionFixture(true),l=new EconomicLedger(w,config);
+ const e=w.recordParticipation({expectedRevision:w.revision,region:"world",activityId:"reference.completed-service",template:"human",state:"susceptible",ranges:[{start:0n,end:2n},{start:30000000n,end:30000001n}],reason:"reference service"});
+ const prior=l.poolRange("deposits",0n,1n).balance;
+ assert.equal(l.account("pool:deposits:30000000").balance,0n);
+ const paid=l.distributeClaims({policy:"reference-credit",sourceEvent:e.id,actor:0n,assent:true},{expectedRevision:w.revision});
+ assert.equal(paid.credit.total,30n);assert.equal(l.account("pool:deposits:30000000").balance,10n);assert.equal(l.poolRange("deposits",0n,1n).balance,prior+30n);assert.equal(l.stats().pools[0].materialized,0);
+ assert.ok(l.stats().units.every(u=>u.held+u.boundary===0n));
+});
+test("claim distribution requires actual funding and physical credential; no physical-cash shortcut",()=>{
+ const {w,config}=distributionFixture(),l=new EconomicLedger(w,config);
+ config.distributions[0].pool="missing";
+ assert.throws(()=>new EconomicLedger(w,config),/Invalid claim distribution binding/);
+ const e=w.recordParticipation({expectedRevision:w.revision,region:"world",activityId:"reference.completed-service",template:"human",state:"susceptible",ranges:[{start:1n,end:2n}],reason:"reference service"});
+ l.moveCustody({action:"handoff",asset:{kind:"credential",id:"card"},actor:0n,recipient:1n,amount:1n},{expectedRevision:w.revision});
+ assert.throws(()=>l.distributeClaims({policy:"reference-credit",sourceEvent:e.id,actor:0n,assent:true},{expectedRevision:w.revision}),/credential not held/);
+ const bad=l.configuration;bad.distributions[0].rate=1000000000000n;
+ const other=new EconomicLedger(w,bad);
+ other.moveCustody({action:"handoff",asset:{kind:"credential",id:"card"},actor:1n,recipient:0n,amount:1n},{expectedRevision:w.revision});
+ assert.throws(()=>other.distributeClaims({policy:"reference-credit",sourceEvent:e.id,actor:0n,assent:true},{expectedRevision:w.revision}),/Insufficient distribution funding/);
+});

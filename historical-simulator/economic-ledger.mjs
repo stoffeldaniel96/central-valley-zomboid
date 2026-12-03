@@ -6,7 +6,8 @@ import {AssetCustody} from "./asset-custody.mjs";
 import {DeferredPayments} from "./deferred-payment.mjs";
 import {ServiceContracts} from "./service-contracts.mjs";
 import {proveEconomicAuthority} from "./economic-authority.mjs";
-const mechanism="economy.exchange.v1",tradeMechanism="economy.settlement.v1",custodyMechanism="economy.custody.v1",clearingMechanism="economy.clearing.v1",repaymentMechanism="economy.repayment.v1",agreementMechanism="economy.service-agreement.v1",earnMechanism="economy.service-earned.v1",merchantMechanism="economy.merchant-checkout.v1",deliveryMechanism="economy.merchant-delivery.v1",eligible=["susceptible","resistant","incubating"];
+import {assessMethod} from "./transaction-era.mjs";
+const mechanism="economy.exchange.v1",tradeMechanism="economy.settlement.v1",custodyMechanism="economy.custody.v1",clearingMechanism="economy.clearing.v1",repaymentMechanism="economy.repayment.v1",agreementMechanism="economy.service-agreement.v1",earnMechanism="economy.service-earned.v1",merchantMechanism="economy.merchant-checkout.v1",deliveryMechanism="economy.merchant-delivery.v1",distributionMechanism="economy.claim-distribution.v1",eligible=["susceptible","resistant","incubating"];
 const kinds=["individual","household","organization","public","boundary"];
 const validId=x=>typeof x==="string"&&x.trim()===x&&x.length>0&&x.length<=200;
 const plain=(x,keys)=>{if(!x||typeof x!=="object"||Array.isArray(x)||Object.keys(x).some(k=>!keys.includes(k)))throw Error("Invalid economic contract")};
@@ -85,8 +86,32 @@ function virtualAccount(pools,id){
  const total=poolAllocation(p,coordinate.index,coordinate.index+1n),opening=p.layout?total*(coordinate.offset+coordinate.weight)/coordinate.totalWeight-total*coordinate.offset/coordinate.totalWeight:total;
  return {id,owner:{kind:"individual",id:String(actor)},unit:p.unit,opening,signers:[actor],balance:opening,lastEvent:null,allocation:{pool:p.id,algorithm:p.algorithm,source:p.source,...(p.layout?{baselineHousehold:{home:p.layout.home,index:coordinate.index},baselineAge:coordinate.age}:{})}};
 }
+// Intersect compressed identity ranges without expanding recipients.
+function overlapCount(a,b){
+ let n=0n,i=0,j=0;while(i<a.length&&j<b.length){const x=a[i],y=b[j],lo=x.start>y.start?x.start:y.start,hi=min(x.end,y.end);if(lo<hi)n+=hi-lo;if(x.end<=y.end)i++;else j++}return n;
+}
+function rankSlice(rs,start,end){
+ let offset=0n;const out=[];for(const r of rs){const next=offset+r.end-r.start,lo=start>offset?start:offset,hi=min(end,next);if(lo<hi)out.push({start:r.start+lo-offset,end:r.start+hi-offset});if(next>=end)break;offset=next}return out;
+}
+function poolIdentityRanges(p,start=p.start,end=p.end){
+ if(!p.layout)return start===end?[]:[{start,end}];
+ const l=p.layout,a=rangeCount(l.adults),m=rangeCount(l.minors),h=l.households;
+ return [...rankSlice(l.adults,cut(a,h,start),cut(a,h,end)),...rankSlice(l.minors,cut(m,h,start),cut(m,h,end))].sort((a,b)=>cmp(a.start,b.start));
+}
+function normalizeDistributions(raw,pools,accounts,s){
+ if(!s?.custody||!Array.isArray(raw)||!raw.length||raw.length>256)throw Error("Invalid claim distribution profile");
+ const ids=new Set();
+ return raw.map(x=>{
+  plain(x,["id","pool","account","kind","mechanism","region","rate","terminal","credential","method","grant"]);
+  const p=pools.get(x.pool),a=accounts.find(a=>a.id===x.account),t=s.terminals.find(t=>t.id===x.terminal),c=s.credentials.find(c=>c.id===x.credential),rate=integer(x.rate),m=s.era?.methods.find(m=>m.id===x.method);
+  if(!validId(x.id)||ids.has(x.id)||!p||!a||!["individual","organization"].includes(a.owner.kind)||a.unit!==p.unit||s.units.find(u=>u.unit===p.unit)?.form!=="claim"||!["activity","resource-flow"].includes(x.kind)||!validId(x.mechanism)||x.mechanism.startsWith("economy.")||!validId(x.region)||rate<=0n||!t||t.region!==x.region||!t.units.includes(p.unit)||!c||c.account!==a.id||!a.signers.includes(c.holder))throw Error("Invalid claim distribution binding");
+  if(s.era?(!m||m.form!=="claim"||m.workflow!=="immediate"||m.recipientAccess!=="open"||!m.units.includes(p.unit)||!t.methods.includes(m.id)||!c.methods.includes(m.id)):x.method!==undefined)throw Error("Invalid distribution rail method");
+  if(a.owner.kind==="organization"?(!s.authority?.some(g=>g.id===x.grant&&g.organization===a.owner.id&&g.region===x.region&&g.permissions.includes("distribution"))):x.grant!==undefined)throw Error("Invalid distribution authority binding");
+  ids.add(x.id);return {id:x.id,pool:p.id,account:a.id,kind:x.kind,mechanism:x.mechanism,region:x.region,rate,terminal:t.id,credential:c.id,...(m?{method:m.id}:{}),...(x.grant===undefined?{}:{grant:x.grant})};
+ }).sort((a,b)=>cmp(a.id,b.id));
+}
 function normalizeEconomy(raw){
- plain(raw,["version","source","accounts","settlement","pools"]);
+ plain(raw,["version","source","accounts","settlement","pools","distributions"]);
  if(raw.version!==1||!validId(raw.source)||!Array.isArray(raw.accounts)||!raw.accounts.length||raw.accounts.length>100000)throw Error("Invalid economy baseline");
  const ids=new Set(),totals=new Map();
  const accounts=raw.accounts.map(x=>{
@@ -109,10 +134,11 @@ function normalizeEconomy(raw){
   }
  }
  if([...totals.values()].some(n=>n!==0n))throw Error("Opening balances require explicit balanced boundary accounts per unit");
- return {version:1,source:raw.source,accounts,...(pools.length?{pools}:{}),...(raw.settlement===undefined?{}:{settlement:normalizeSettlement(raw.settlement,accounts,{poolUnits:pools.map(p=>p.unit),resolveAccount:id=>virtualAccount(poolMap,id)})})};
+ const settlement=raw.settlement===undefined?null:normalizeSettlement(raw.settlement,accounts,{poolUnits:pools.map(p=>p.unit),resolveAccount:id=>virtualAccount(poolMap,id)});
+ return {version:1,source:raw.source,accounts,...(pools.length?{pools}:{}),...(settlement?{settlement}:{}),...(raw.distributions===undefined?{}:{distributions:normalizeDistributions(raw.distributions,poolMap,accounts,settlement)})};
 }
 class EconomicLedger{
- #world;#config;#accounts=new Map();#pools=new Map();#cursor=0;#transactions=0;#attempts=0;#refused=0;#infeasible=0;#custody=null;#deferred=null;#services=null;
+ #world;#config;#accounts=new Map();#pools=new Map();#credits=new Map();#distributed=new Set();#cursor=0;#transactions=0;#attempts=0;#refused=0;#infeasible=0;#custody=null;#deferred=null;#services=null;
  constructor(world,raw){this.#world=world;this.#config=normalizeEconomy(raw);
  for(const p of this.#config.pools??[])this.#pools.set(p.id,p);
  if(this.#pools.size){
@@ -187,13 +213,25 @@ class EconomicLedger{
  }
  #subject(template,state){const definition=this.#world.templates().find(t=>t.id===template);return {template,state,tags:definition?.tags??[]}}
  #tradeCauses(plan){return unique([...plan.deferredCauses,...plan.checks.map(x=>x.lastEvent),...plan.custodyEvidence.flatMap(x=>x.assets.map(a=>a.lastEvent)),...plan.postings.map(p=>this.#lookup(p.account).lastEvent)].filter(Number.isSafeInteger)).sort((a,b)=>a-b)}
- #resolve(id){return this.#accounts.get(id)??virtualAccount(this.#pools,id)}
+ #creditInfo(pool,actor){
+  let amount=0n,lastEvent=null;for(const b of this.#credits.get(pool)??[])if(b.ranges.some(r=>r.start<=actor&&actor<r.end)){amount+=b.rate;lastEvent=b.event}return {amount,lastEvent};
+ }
+ #creditTotal(p,start=p.start,end=p.end){
+  const ranges=poolIdentityRanges(p,start,end);let total=0n;
+  for(const b of this.#credits.get(p.id)??[])total+=b.rate*overlapCount(ranges,b.ranges);
+  return total;
+ }
+ #resolve(id){
+  const a=this.#accounts.get(id)??virtualAccount(this.#pools,id);if(!a?.allocation)return a;
+  const credit=this.#creditInfo(a.allocation.pool,BigInt(a.owner.id));return {...a,balance:a.balance+credit.amount,lastEvent:Math.max(a.lastEvent??0,credit.lastEvent??0)||null};
+ }
  #lookup(id){const a=this.#resolve(id);if(!a)throw Error("Unknown economic account");return a}
- #writePosting(x,event){const a=this.#lookup(x.account);a.balance=x.after;a.lastEvent=event;this.#accounts.set(a.id,a)}
+ // Store only exact deviations from the immutable opening plus compressed credits.
+ #writePosting(x,event){const a=this.#lookup(x.account);a.balance=x.after-(a.allocation?this.#creditInfo(a.allocation.pool,BigInt(a.owner.id)).amount:0n);a.lastEvent=event;this.#accounts.set(a.id,a)}
  poolRange(id,start,end){
   this.#sync();const p=this.#pools.get(id);if(!p)throw Error("Unknown asset pool");
   start=integer(start??p.start);end=integer(end??p.end);
-  const opening=poolAllocation(p,start,end);let delta=0n,materialized=0;
+  const opening=poolAllocation(p,start,end);let delta=this.#creditTotal(p,start,end),materialized=0;
   for(const a of this.#accounts.values())if(a.allocation?.pool===id){const n=poolCoordinate(p,BigInt(a.owner.id))?.index;if(n!==undefined&&n>=start&&n<end){delta+=a.balance-a.opening;materialized++}}
   return {pool:id,unit:p.unit,start,end,opening,balance:opening+delta,materialized,algorithm:p.algorithm,source:p.source,...(p.layout?{axis:"baseline-household",home:p.layout.home}:{})};
  }
@@ -345,7 +383,46 @@ class EconomicLedger{
   const e=w.transferRanges({expectedRevision,from:person.region,to:request.to,template:"human",state:person.state,ranges:[{start:buyer,end:buyer+1n}],movementId:deliveryMechanism,cargo:plan.cargo,reason:"Buyer moves purchased goods along configured route",causes:plan.causes,evidence:plan.evidence});
   this.#sync();return {eventId:e.id,delivery:this.deliveryState(request.merchant,buyer)};
  }
- #sync(){const r=this.#world.mechanismEvents(this.#cursor,[mechanism,tradeMechanism,custodyMechanism,clearingMechanism,repaymentMechanism,agreementMechanism,earnMechanism,merchantMechanism,deliveryMechanism,...(this.#services?.automaticMechanisms??[])]);for(const e of r.events){if(e.interactionId===tradeMechanism)this.#applyTrade(e);else if((e.activityId??e.interactionId)===custodyMechanism)this.#applyCustody(e);else if(e.activityId===clearingMechanism)this.#applyClearing(e);else if(e.interactionId===repaymentMechanism)this.#applyRepayment(e);else if(e.interactionId===agreementMechanism)this.#applyAgreement(e);else if(e.activityId===earnMechanism)this.#applyEarned(e);else if(e.interactionId===merchantMechanism)this.#applyMerchant(e);else if(e.movementId===deliveryMechanism)this.#applyDelivery(e);else if(this.#services?.automaticMechanisms.includes(e.activityId??e.interactionId??e.flowId??e.opportunity?.id)){for(const plan of this.#services.accrue(e))this.#deferred.applyIssue(plan.obligation)}else {if(this.#config.settlement)throw Error("Abstract exchange cannot bypass settlement");this.#apply(e)}this.#cursor=e.id}this.#cursor=r.next}
+ #distributionPlan(request,region,tick,before){
+  plain(request,["policy","sourceEvent","actor","assent"]);
+  const rule=this.#config.distributions?.find(p=>p.id===request.policy),actor=integer(request.actor),id=request.sourceEvent;
+  if(!rule||request.assent!==true||region!==rule.region||!Number.isSafeInteger(id)||id<1||id>=before)throw Error("Invalid claim distribution request");
+  const key=JSON.stringify([rule.id,id]);if(this.#distributed.has(key))throw Error("Source occurrence already credited by distribution policy");
+  const e=this.#world.events(id-1,1)[0],role=rule.kind==="activity"?e:e?.participants;
+  if(!e||e.kind!==rule.kind||e.assessment||(rule.kind==="activity"?e.activityId:e.flowId)!==rule.mechanism||rule.kind==="resource-flow"&&e.flowKind!=="production"||role?.region!==region||role.template!=="human"||!eligible.includes(role.state)||!role.ranges?.length||e.at>tick)throw Error("Distribution source occurrence does not qualify");
+  const ranges=role.ranges.map(r=>({start:r.start,end:r.end})).sort((a,b)=>cmp(a.start,b.start)),count=rangeCount(ranges),p=this.#pools.get(rule.pool);
+  if(!count||count!==role.count||ranges.some((r,i)=>r.end<=r.start||i>0&&r.start<ranges[i-1].end)||overlapCount(ranges,poolIdentityRanges(p))!==count)throw Error("Distribution recipients outside configured asset pool");
+  const a=this.#lookup(rule.account),s=this.#config.settlement,t=s.terminals.find(t=>t.id===rule.terminal),c=s.credentials.find(c=>c.id===rule.credential);
+  if(!a.signers.includes(actor)||c.holder!==actor)throw Error("Distribution signer lacks account authorization");
+  const readCondition=(r,id)=>this.#world.conditionBefore(r,id,before),authority=a.owner.kind==="organization"?this.#authority(rule.grant,a.owner.id,actor,region,"distribution",before,readCondition):null;
+  const checks=t.requires.map(req=>{const v=readCondition(req.region,req.id);if(!v||v.value!==req.value)throw Error("Distribution rail unavailable");return v});
+  const credential=this.#custody.state({kind:"credential",id:c.id},id=>this.#lookup(id));
+  if(!credential.lots.some(l=>l.holder.kind==="person"&&l.holder.id===actor&&l.amount===1n))throw Error("Distribution credential not held");
+  const method=s.era?assessMethod(s.era,{method:rule.method,unit:s.units.find(u=>u.unit===p.unit),sender:actor,recipient:null,region,tick}):null;
+  if(method?.issues.length)throw Error("Distribution method unavailable");
+  const total=count*rule.rate;if(a.balance<total)throw Error("Insufficient distribution funding");
+  const posting={account:a.id,unit:a.unit,signer:actor,delta:-total,before:a.balance,after:a.balance-total};
+  const credit={pool:p.id,unit:p.unit,ranges,count,rate:rule.rate,total};
+  const causes=unique([id,a.lastEvent,credential.lastEvent,...checks.map(c=>c.lastEvent),...(authority?.causes??[])].filter(Number.isSafeInteger)).sort((a,b)=>a-b);
+  return {key,causes,evidence:{version:1,source:this.#config.source,request:{policy:rule.id,sourceEvent:id,actor,assent:true},posting,credit,checks,credential,...(authority?{authority}:{}),...(method?{method}:{})}};
+ }
+ #applyDistribution(e){
+  const p=e.evidence;
+  if(p?.version!==1||p.source!==this.#config.source||e.kind!=="activity"||e.assessment)throw Error("Invalid claim distribution journal");
+  this.#participants(e,[p.request.actor]);const plan=this.#distributionPlan(p.request,e.region,e.at,e.id);
+  const equal=(a,b)=>JSON.stringify(a,(_,v)=>typeof v==="bigint"?String(v)+"n":v)===JSON.stringify(b,(_,v)=>typeof v==="bigint"?String(v)+"n":v);
+  if(!equal(p,plan.evidence)||plan.causes.some(c=>!e.causes.includes(c)))throw Error("Claim distribution replay mismatch");
+  this.#writePosting(p.posting,e.id);const list=this.#credits.get(p.credit.pool)??[];list.push({...p.credit,event:e.id});this.#credits.set(p.credit.pool,list);this.#distributed.add(plan.key);this.#transactions++;
+ }
+ distributeClaims(request,{expectedRevision}={}){
+  const w=this.#world;if(expectedRevision!==w.revision)throw Error("Stale claim distribution");
+  this.#sync();const actor=integer(request?.actor),person=w.locate(actor);
+  if(person.template!=="human"||!eligible.includes(person.state))throw Error("Invalid distribution signer");
+  const plan=this.#distributionPlan(request,person.region,w.time,w.eventCount+1);
+  const e=w.recordParticipation({expectedRevision,region:person.region,activityId:distributionMechanism,template:"human",state:person.state,ranges:[{start:actor,end:actor+1n}],reason:"Authorized individual transfers funded claims to eligible prior participants",causes:plan.causes,evidence:plan.evidence});
+  this.#sync();return {eventId:e.id,posting:structuredClone(plan.evidence.posting),credit:structuredClone(plan.evidence.credit)};
+ }
+ #sync(){const r=this.#world.mechanismEvents(this.#cursor,[mechanism,tradeMechanism,custodyMechanism,clearingMechanism,repaymentMechanism,agreementMechanism,earnMechanism,merchantMechanism,deliveryMechanism,distributionMechanism,...(this.#services?.automaticMechanisms??[])]);for(const e of r.events){if(e.interactionId===tradeMechanism)this.#applyTrade(e);else if((e.activityId??e.interactionId)===custodyMechanism)this.#applyCustody(e);else if(e.activityId===clearingMechanism)this.#applyClearing(e);else if(e.interactionId===repaymentMechanism)this.#applyRepayment(e);else if(e.interactionId===agreementMechanism)this.#applyAgreement(e);else if(e.activityId===earnMechanism)this.#applyEarned(e);else if(e.interactionId===merchantMechanism)this.#applyMerchant(e);else if(e.movementId===deliveryMechanism)this.#applyDelivery(e);else if(e.activityId===distributionMechanism)this.#applyDistribution(e);else if(this.#services?.automaticMechanisms.includes(e.activityId??e.interactionId??e.flowId??e.opportunity?.id)){for(const plan of this.#services.accrue(e))this.#deferred.applyIssue(plan.obligation)}else {if(this.#config.settlement)throw Error("Abstract exchange cannot bypass settlement");this.#apply(e)}this.#cursor=e.id}this.#cursor=r.next}
  serviceContract(id){this.#sync();if(!this.#services)throw Error("Service contracts not enabled");return this.#services.state(id)}
  obligation(id){this.#sync();if(!this.#deferred)throw Error("Deferred payment profile not enabled");return this.#deferred.state(id)}
  custodyState(asset){this.#sync();if(!this.#custody)throw Error("Custody profile not enabled");return this.#custody.state(asset,id=>this.#lookup(id))}
@@ -353,8 +430,8 @@ class EconomicLedger{
  stats(){
   this.#sync();const totals=new Map(),poolStats=new Map();
   for(const p of this.#pools.values()){
-   const t=totals.get(p.unit)??{unit:p.unit,held:0n,boundary:0n};t.held+=p.total;totals.set(p.unit,t);
-   poolStats.set(p.id,{id:p.id,unit:p.unit,identities:p.layout?rangeCount(p.layout.adults)+rangeCount(p.layout.minors):p.end-p.start,...(p.layout?{households:p.layout.households,home:p.layout.home}:{}),opening:p.total,unmaterialized:p.total,balance:p.total,materialized:0});
+   const credited=this.#creditTotal(p),t=totals.get(p.unit)??{unit:p.unit,held:0n,boundary:0n};t.held+=p.total+credited;totals.set(p.unit,t);
+   poolStats.set(p.id,{id:p.id,unit:p.unit,identities:p.layout?rangeCount(p.layout.adults)+rangeCount(p.layout.minors):p.end-p.start,...(p.layout?{households:p.layout.households,home:p.layout.home}:{}),opening:p.total,unmaterialized:p.total,balance:p.total+credited,materialized:0,...(this.#config.distributions?{credited}: {})});
   }
   for(const a of this.#accounts.values()){
    const t=totals.get(a.unit)??{unit:a.unit,held:0n,boundary:0n};
