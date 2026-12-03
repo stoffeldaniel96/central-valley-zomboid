@@ -30,3 +30,14 @@ test("unified financial encounters preserve cash, goods, obligations and checkpo
  }
  assert.ok(ticks.size>0);
 });
+
+// A bounded force must retain meaningful marginal relief above its old
+// normalization scale; a financial shock must not become a permanent stall.
+test("unified liquidity recovers after the three-day production interruption",()=>{
+ const normal=runReferenceEconomy(options).final;
+ assert.equal(normal.consumed,56n);assert.equal(normal.paid,140n);assert.equal(normal.allOutstanding,0n);
+ const {weeks,final}=runReferenceEconomy({...options,disruption:true});
+ assert.deepEqual(weeks.map(x=>x.consumed),[14n,22n,36n,50n]);
+ assert.equal(final.produced,50n);assert.equal(final.paid,125n);assert.equal(final.allOutstanding,6n);
+ assert.equal(final.tradeCredit.issued,0n);assert.ok(Object.values(final.checks).every(Boolean));
+});
