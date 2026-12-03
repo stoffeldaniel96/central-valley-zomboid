@@ -44,7 +44,7 @@ class SimulatorInspector{
  #token(r){return {generation:this.#generation,branch:r.branch,time:r.world.time,revision:r.world.revision}}
  #pin(r,q){if(q.generation!==undefined&&integer(q.generation,"generation")!==this.#generation||q.revision!==undefined&&integer(q.revision,"revision")!==r.world.revision)throw Error("Stale inspector observation; reload the page")}
  #page(q){return {after:integer(q.after??0,"cursor"),limit:integer(q.limit??30,"limit",1,100)}}
- #ledger(w){if(!this.#economyConfig)throw Error("Economic profile not enabled");let l=this.#economy.get(w);if(!l){l=new EconomicLedger(w,this.#economyConfig);this.#economy.set(w,l)}return l}
+ #ledger(w){if(!this.#economyConfig)throw Error("Economic profile not enabled");let l=this.#economy.get(w);if(!l){for(const p of this.#economyConfig.pools??[])if(p.layout){const actual=this.#households(w).baselineAssetLayout(p.layout.home),{home,households,adults,minors}=p.layout;if(encodeCheckpoint(actual)!==encodeCheckpoint({home,households,adults,minors}))throw Error("Household asset pool layout differs from authoritative baseline")}l=new EconomicLedger(w,this.#economyConfig);this.#economy.set(w,l)}return l}
  #households(w){let h=this.#household.get(w);if(!h){h=new HouseholdIndex(w,this.#data);this.#household.set(w,h)}return h}
  #social(r,c){
   if(!c?.coordination?.social)return null;
@@ -156,6 +156,7 @@ class SimulatorInspector{
   const result=l.commit(request,{expectedRevision:r.world.revision,authorize:({account,signer})=>account.owner.kind==="individual"?account.owner.id===String(signer):account.owner.kind==="household"?h.locate(signer)?.id===account.owner.id:false});
   return {...this.#token(r),...result};
  }
+ householdAssetLayout({branch="ordinary",home,...q}={}){const r=this.#read(branch);this.#pin(r,q);return {...this.#token(r),layout:this.#households(r.world).baselineAssetLayout(home)}}
  economicPool({branch="ordinary",pool,start,end,...q}={}){const r=this.#read(branch);this.#pin(r,q);return {...this.#token(r),pool:this.#ledger(r.world).poolRange(pool,start,end)}}
  citizenEconomicAssets({branch="ordinary",id,...q}={}){const r=this.#read(branch);this.#pin(r,q);return {...this.#token(r),assets:this.#ledger(r.world).citizenAssets(ordinal(id))}}
  householdEconomicAssets({branch="ordinary",id,...q}={}){

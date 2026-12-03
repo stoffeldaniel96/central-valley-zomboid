@@ -56,3 +56,16 @@ test("founding creates sparse permanent identity, with separate enumeration and 
  i.restore(cp);assert.equal(found().households[0].count,2n);assert.equal(i.citizen({id:other}).household.id,hh.id);
  i.restore(initial);assert.equal(cmd({action:"found",actor}).to.index,first.to.index);
 });
+
+test("household asset layout excludes group quarters and never changes after membership changes",()=>{
+ const w=new MacroWorld({id:"fixture-assets",count:12n,initialState:"susceptible"});
+ w.partition("world",[{id:"home",count:12n},{id:"else",count:0n}]);
+ w.defineGroup({id:"local.city.home.home",members:[{start:0n,end:12n}]});
+ w.defineGroup({id:"geography.adults",members:[{start:0n,end:8n}]});
+ w.defineGroup({id:"geography.minors",members:[{start:8n,end:12n}]});
+ const data={localActivity:[{version:2,city:"city",source:"synthetic",homes:["home"]}],regions:[{id:"home",demographics:{groupQuarters:2n,occupiedHousing:3n}}]},h=new HouseholdIndex(w,data);
+ const layout=h.baselineAssetLayout("home");assert.deepEqual(layout,{home:"home",households:3n,adults:[{start:2n,end:8n}],minors:[{start:8n,end:12n}]});
+ const actor=h.household("home",0n).members.find(m=>m.age==="adult").ordinal;
+ h.commit({action:"leave",actor},{expectedRevision:w.revision});assert.equal(h.locate(actor).kind,"unattached");assert.deepEqual(h.baselineAssetLayout("home"),layout);
+ assert.deepEqual(new HouseholdIndex(MacroWorld.fromCheckpoint(w.checkpoint()),data).baselineAssetLayout("home"),layout);
+});

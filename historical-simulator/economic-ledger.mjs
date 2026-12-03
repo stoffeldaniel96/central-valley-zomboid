@@ -21,15 +21,43 @@ const unique=xs=>[...new Set(xs)];
 // Stable dyadic disaggregation: every interval splits a conserved integer
 // total. A domain-separated hash chooses bounded imbalance, never query order.
 // No floating point, mutable random stream, or per-person baseline objects.
-const poolAlgorithm="he.asset-pool.dyadic.v1",poolPrefix="pool:";
+const poolAlgorithm="he.asset-pool.dyadic.v1",householdAlgorithm="he.asset-pool.household.v1",poolPrefix="pool:";
+// Household coordinates use exactly the same quotient/remainder rank
+// partition as the immutable baseline household layout. No roster expansion.
+const rangeCount=rs=>rs.reduce((n,r)=>n+r.end-r.start,0n);
+const min=(a,b)=>a<b?a:b;
+const cut=(n,h,i)=>i*(n/h)+min(i,n%h);
+const rank=(rs,id)=>{let offset=0n;for(const r of rs){if(id<r.start)return null;if(id<r.end)return offset+id-r.start;offset+=r.end-r.start}return null};
+const bucket=(n,h,i)=>{const base=n/h,extra=n%h,limit=extra*(base+1n);return i<limit?i/(base+1n):extra+(i-limit)/base};
+function normalizeLayout(raw,h){
+ plain(raw,["home","households","adults","minors","adultWeight","minorWeight","correlation"]);
+ const norm=rs=>{
+  if(!Array.isArray(rs)||rs.length>100000)throw Error("Invalid household asset ranges");
+  const out=rs.map(r=>{plain(r,["start","end"]);const start=integer(r.start),end=integer(r.end);if(start<0n||end<=start||end>18446744073709551616n)throw Error("Invalid household asset range");return {start,end}}).sort((a,b)=>cmp(a.start,b.start));
+  for(let i=1;i<out.length;i++)if(out[i].start<out[i-1].end)throw Error("Overlapping household asset ranges");return out;
+ };
+ const adults=norm(raw.adults),minors=norm(raw.minors),all=[...adults,...minors].sort((a,b)=>cmp(a.start,b.start));
+ for(let i=1;i<all.length;i++)if(all[i].start<all[i-1].end)throw Error("Overlapping household age ranges");
+ const adultWeight=integer(raw.adultWeight),minorWeight=integer(raw.minorWeight);
+ if(!validId(raw.home)||integer(raw.households)!==h||!validId(raw.correlation)||rangeCount(adults)<h||adultWeight<=0n||minorWeight<0n||adultWeight>1000000n||minorWeight>1000000n)throw Error("Invalid household asset layout");
+ return {home:raw.home,households:h,adults,minors,adultWeight,minorWeight,correlation:raw.correlation};
+}
+function poolCoordinate(p,actor){
+ if(!p.layout)return actor>=p.start&&actor<p.end?{index:actor}:null;
+ const l=p.layout,ar=rank(l.adults,actor),mr=ar===null?rank(l.minors,actor):null;if(ar===null&&mr===null)return null;
+ const na=rangeCount(l.adults),nm=rangeCount(l.minors),h=l.households,index=ar!==null?bucket(na,h,ar):bucket(nm,h,mr);
+ const a0=cut(na,h,index),a1=cut(na,h,index+1n),m0=cut(nm,h,index),m1=cut(nm,h,index+1n);
+ const weight=ar!==null?l.adultWeight:l.minorWeight,offset=ar!==null?(ar-a0)*weight:(a1-a0)*l.adultWeight+(mr-m0)*weight;
+ return {index,age:ar!==null?"adult":"minor",offset,weight,totalWeight:(a1-a0)*l.adultWeight+(m1-m0)*l.minorWeight};
+}
 function normalizePools(raw){
  if(!Array.isArray(raw)||!raw.length||raw.length>1024)throw Error("Invalid economic asset pools");
  const ids=new Set();
  return raw.map(p=>{
-  plain(p,["id","unit","start","end","total","seed","skew","source","algorithm"]);
-  const start=integer(p.start),end=integer(p.end),total=integer(p.total);
-  if(typeof p.id!=="string"||!/^[A-Za-z0-9._-]{1,100}$/.test(p.id)||ids.has(p.id)||!validId(p.unit)||!validId(p.seed)||!validId(p.source)||start<0n||end<=start||end>18446744073709551616n||total<0n||!Number.isSafeInteger(p.skew)||p.skew<0||p.skew>5000||p.algorithm!==undefined&&p.algorithm!==poolAlgorithm)throw Error("Invalid asset pool allocation");
-  ids.add(p.id);return {id:p.id,unit:p.unit,start,end,total,seed:p.seed,skew:p.skew,source:p.source,algorithm:poolAlgorithm};
+  plain(p,["id","unit","start","end","total","seed","skew","source","algorithm","layout"]);
+  const start=integer(p.start),end=integer(p.end),total=integer(p.total),algorithm=p.layout===undefined?poolAlgorithm:householdAlgorithm;
+  if(typeof p.id!=="string"||!/^[A-Za-z0-9._-]{1,100}$/.test(p.id)||ids.has(p.id)||!validId(p.unit)||!validId(p.seed)||!validId(p.source)||start<0n||end<=start||end>18446744073709551616n||total<0n||!Number.isSafeInteger(p.skew)||p.skew<0||p.skew>5000||p.algorithm!==undefined&&p.algorithm!==algorithm||p.layout!==undefined&&start!==0n)throw Error("Invalid asset pool allocation");
+  ids.add(p.id);return {id:p.id,unit:p.unit,start,end,total,seed:p.seed,skew:p.skew,source:p.source,algorithm,...(p.layout===undefined?{}:{layout:normalizeLayout(p.layout,end)})};
  }).sort((a,b)=>cmp(a.id,b.id));
 }
 function hash64(parts){
@@ -44,7 +72,7 @@ function poolAllocation(p,start,end){
   if(end<=lo||start>=hi)return 0n;
   if(start<=lo&&hi<=end)return n;
   const mid=(lo+hi)/2n,base=n*(mid-lo)/(hi-lo),other=n-base;
-  const signed=hash64([p.algorithm,p.seed,p.id,p.unit,String(lo),String(hi)])%BigInt(2*p.skew+1)-BigInt(p.skew);
+  const signed=hash64(p.layout?[p.algorithm,p.seed,p.layout.home,p.layout.correlation,String(lo),String(hi)]:[p.algorithm,p.seed,p.id,p.unit,String(lo),String(hi)])%BigInt(2*p.skew+1)-BigInt(p.skew);
   const left=base+(base<other?base:other)*signed/10000n;
   return sum(lo,mid,left)+sum(mid,hi,n-left);
  }
@@ -53,9 +81,9 @@ function poolAllocation(p,start,end){
 function virtualAccount(pools,id){
  if(typeof id!=="string")return null;
  const m=/^pool:([A-Za-z0-9._-]{1,100}):(0|[1-9]\d{0,19})$/.exec(id);if(!m)return null;
- const p=pools.get(m[1]),actor=BigInt(m[2]);if(!p||actor<p.start||actor>=p.end)return null;
- const opening=poolAllocation(p,actor,actor+1n);
- return {id,owner:{kind:"individual",id:String(actor)},unit:p.unit,opening,signers:[actor],balance:opening,lastEvent:null,allocation:{pool:p.id,algorithm:p.algorithm,source:p.source}};
+ const p=pools.get(m[1]),actor=BigInt(m[2]),coordinate=p?poolCoordinate(p,actor):null;if(!coordinate)return null;
+ const total=poolAllocation(p,coordinate.index,coordinate.index+1n),opening=p.layout?total*(coordinate.offset+coordinate.weight)/coordinate.totalWeight-total*coordinate.offset/coordinate.totalWeight:total;
+ return {id,owner:{kind:"individual",id:String(actor)},unit:p.unit,opening,signers:[actor],balance:opening,lastEvent:null,allocation:{pool:p.id,algorithm:p.algorithm,source:p.source,...(p.layout?{baselineHousehold:{home:p.layout.home,index:coordinate.index},baselineAge:coordinate.age}:{})}};
 }
 function normalizeEconomy(raw){
  plain(raw,["version","source","accounts","settlement","pools"]);
@@ -72,7 +100,14 @@ function normalizeEconomy(raw){
   return {id:x.id,owner:{kind:x.owner.kind,id:x.owner.id},unit:x.unit,opening,signers};
  }).sort((a,b)=>cmp(a.id,b.id));
  const pools=raw.pools===undefined?[]:normalizePools(raw.pools),poolMap=new Map(pools.map(p=>[p.id,p]));
- for(const p of pools)totals.set(p.unit,(totals.get(p.unit)??0n)+p.total);
+ const correlations=new Map();
+ for(const p of pools){
+  totals.set(p.unit,(totals.get(p.unit)??0n)+p.total);
+  if(p.layout){
+   const k=JSON.stringify([p.layout.home,p.layout.correlation]),signature=JSON.stringify([p.seed,p.skew,p.layout.households,p.layout.adults,p.layout.minors],(_,v)=>typeof v==="bigint"?String(v)+"n":v);
+   if(correlations.has(k)&&correlations.get(k)!==signature)throw Error("Inconsistent correlated household asset layout");correlations.set(k,signature);
+  }
+ }
  if([...totals.values()].some(n=>n!==0n))throw Error("Opening balances require explicit balanced boundary accounts per unit");
  return {version:1,source:raw.source,accounts,...(pools.length?{pools}:{}),...(raw.settlement===undefined?{}:{settlement:normalizeSettlement(raw.settlement,accounts,{poolUnits:pools.map(p=>p.unit),resolveAccount:id=>virtualAccount(poolMap,id)})})};
 }
@@ -85,8 +120,10 @@ class EconomicLedger{
   // lookup per citizen. Baseline membership is by identity, not current site.
   const human=[...world.ranges(undefined,undefined,"human")].sort((a,b)=>cmp(a.start,b.start));
   for(const p of this.#pools.values()){
-   let next=p.start;for(const r of human){if(r.end<=next)continue;if(r.start>next)break;next=r.end;if(next>=p.end)break}
-   if(next<p.end||p.end>world.total)throw Error("Asset pool must cover existing human identities");
+   const ranges=p.layout?[...p.layout.adults,...p.layout.minors]:[{start:p.start,end:p.end}];
+   for(const range of ranges){let next=range.start;for(const r of human){if(r.end<=next)continue;if(r.start>next)break;next=r.end;if(next>=range.end)break}
+    if(next<range.end||range.end>world.total)throw Error("Asset pool must cover existing human identities");
+   }
   }
  }
  for(const x of this.#config.accounts)this.#accounts.set(x.id,{...x,balance:x.opening,lastEvent:null});if(this.#config.settlement?.custody)this.#custody=new AssetCustody(this.#config.settlement);if(this.#config.settlement?.deferred)this.#deferred=new DeferredPayments(this.#config.settlement);if(this.#config.settlement?.deferred?.services)this.#services=new ServiceContracts(this.#config.settlement.deferred.services)}
@@ -157,14 +194,14 @@ class EconomicLedger{
   this.#sync();const p=this.#pools.get(id);if(!p)throw Error("Unknown asset pool");
   start=integer(start??p.start);end=integer(end??p.end);
   const opening=poolAllocation(p,start,end);let delta=0n,materialized=0;
-  for(const a of this.#accounts.values())if(a.allocation?.pool===id){const n=BigInt(a.owner.id);if(n>=start&&n<end){delta+=a.balance-a.opening;materialized++}}
-  return {pool:id,unit:p.unit,start,end,opening,balance:opening+delta,materialized,algorithm:p.algorithm,source:p.source};
+  for(const a of this.#accounts.values())if(a.allocation?.pool===id){const n=poolCoordinate(p,BigInt(a.owner.id))?.index;if(n!==undefined&&n>=start&&n<end){delta+=a.balance-a.opening;materialized++}}
+  return {pool:id,unit:p.unit,start,end,opening,balance:opening+delta,materialized,algorithm:p.algorithm,source:p.source,...(p.layout?{axis:"baseline-household",home:p.layout.home}:{})};
  }
  citizenAssets(id){
   this.#sync();const n=integer(id),person=this.#world.locate(n);
   if(person.template!=="human")throw Error("Citizen assets require human identity");
   const accounts=[...this.#accounts.values()].filter(a=>a.owner.kind==="individual"&&a.owner.id===String(n)&&!a.allocation);
-  for(const p of this.#pools.values())if(n>=p.start&&n<p.end)accounts.push(this.#lookup(poolPrefix+p.id+":"+n));
+  for(const p of this.#pools.values())if(poolCoordinate(p,n))accounts.push(this.#lookup(poolPrefix+p.id+":"+n));
   accounts.sort((a,b)=>cmp(a.id,b.id));const totals=new Map();
   for(const a of accounts)totals.set(a.unit,(totals.get(a.unit)??0n)+a.balance);
   return structuredClone({citizen:n,accounts,units:[...totals].sort(([a],[b])=>cmp(a,b)).map(([unit,amount])=>({unit,amount}))});
@@ -317,7 +354,7 @@ class EconomicLedger{
   this.#sync();const totals=new Map(),poolStats=new Map();
   for(const p of this.#pools.values()){
    const t=totals.get(p.unit)??{unit:p.unit,held:0n,boundary:0n};t.held+=p.total;totals.set(p.unit,t);
-   poolStats.set(p.id,{id:p.id,unit:p.unit,identities:p.end-p.start,opening:p.total,unmaterialized:p.total,balance:p.total,materialized:0});
+   poolStats.set(p.id,{id:p.id,unit:p.unit,identities:p.layout?rangeCount(p.layout.adults)+rangeCount(p.layout.minors):p.end-p.start,...(p.layout?{households:p.layout.households,home:p.layout.home}:{}),opening:p.total,unmaterialized:p.total,balance:p.total,materialized:0});
   }
   for(const a of this.#accounts.values()){
    const t=totals.get(a.unit)??{unit:a.unit,held:0n,boundary:0n};

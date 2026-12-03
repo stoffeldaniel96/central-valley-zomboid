@@ -25,6 +25,7 @@ class HouseholdIndex{
    this.#homes.set(id,{id,city:c.city,source:c.source,h,ga,gm,na,nm,adults,minors});
   }
  }
+ baselineAssetLayout(home){const h=this.#homes.get(home);if(!h)throw Error("Unknown household asset home");return {home,households:h.h,adults:slice(h.adults,h.ga,h.ga+h.na),minors:slice(h.minors,h.gm,h.gm+h.nm)}}
  controls(home){const h=this.#homes.get(home);return h?{households:h.h,householdPopulation:h.na+h.nm,groupQuarters:h.ga+h.gm,source:h.source}:null}
  #valid(ref){const h=ref&&this.#homes.get(ref.home);if(!h||typeof ref.index!=="bigint"||ref.index<0n||ref.index>=h.h&&!this.#founded.has(key(ref)))throw Error("Unknown household");return {home:ref.home,index:ref.index}}
  #members(h,index){if(index>=h.h)return [];return [...slice(h.adults,h.ga+cut(h.na,h.h,index),h.ga+cut(h.na,h.h,index+1n)),...slice(h.minors,h.gm+cut(h.nm,h.h,index),h.gm+cut(h.nm,h.h,index+1n))].sort((a,b)=>a.start<b.start?-1:1)}

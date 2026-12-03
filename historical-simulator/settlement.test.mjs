@@ -537,3 +537,49 @@ test("asset pool configuration rejects duplicate identity namespaces, unbalanced
  bad.pools.pop();bad.pools[0].total+=1n;assert.throws(()=>new EconomicLedger(w,bad),/Opening balances/);
  bad.pools[0].total-=1n;bad.pools[0].end=40000001n;assert.throws(()=>new EconomicLedger(w,bad),/existing human identities/);
 });
+
+function correlatedFixture(){
+ const {w,config}=merchantFixture();
+ const layout={home:"reference-home",households:4n,adults:[{start:0n,end:3n},{start:6n,end:11n}],minors:[{start:12n,end:16n}],adultWeight:10n,minorWeight:1n,correlation:"opening-wealth"};
+ config.pools=[{id:"family-cash",unit:"note.5",start:0n,end:4n,total:4000n,seed:"reference-2003",skew:5000,source:"synthetic household cash control",layout},{id:"family-deposit",unit:"deposit.cent",start:0n,end:4n,total:4000n,seed:"reference-2003",skew:5000,source:"synthetic household deposit control",layout:structuredClone(layout)}];
+ config.accounts.find(a=>a.id==="note.5.source").opening-=4000n;config.accounts.find(a=>a.id==="deposit.cent.source").opening-=4000n;
+ return {w,config};
+}
+test("correlated household pools conserve each unit and split immutable household allocations among actual baseline members",()=>{
+ const {w,config}=correlatedFixture(),l=new EconomicLedger(w,config),other=new EconomicLedger(w,config);
+ // Adult ranks 0..7 are split two per household despite gaps in identity
+ // space; each of the four households receives one minor.
+ const members=[[0n,1n,12n],[2n,6n,13n],[7n,8n,14n],[9n,10n,15n]];
+ let sum=0n;const values=[];
+ for(let i=0;i<members.length;i++){
+  const index=BigInt(i),range=l.poolRange("family-cash",index,index+1n);
+  const accounts=members[i].map(n=>l.account("pool:family-cash:"+n)),deposit=members[i].map(n=>l.account("pool:family-deposit:"+n));
+  assert.equal(range.axis,"baseline-household");assert.equal(accounts.reduce((n,a)=>n+a.opening,0n),range.opening);
+  assert.deepEqual(accounts.map(a=>a.opening),deposit.map(a=>a.opening));
+  assert.ok(accounts[0].opening>accounts[2].opening);assert.equal(accounts[2].allocation.baselineAge,"minor");
+  assert.ok(accounts.every(a=>a.allocation.baselineHousehold.index===index));
+  assert.deepEqual([...members[i]].reverse().map(n=>other.account("pool:family-cash:"+n)).reverse(),accounts);
+  sum+=range.opening;values.push(range.opening);
+ }
+ assert.equal(sum,4000n);assert.ok(new Set(values).size>1);
+ assert.equal(l.stats().pools[0].identities,12n);assert.equal(l.stats().pools[0].households,4n);assert.equal(l.stats().pools[0].materialized,0);
+ assert.throws(()=>l.account("pool:family-cash:3"),/Unknown economic account/);
+ assert.equal(l.citizenAssets(6n).accounts.find(a=>a.allocation?.pool==="family-cash").allocation.baselineHousehold.index,1n);
+ assert.ok(l.stats().units.every(x=>x.held+x.boundary===0n));
+ const initial=l.account("pool:family-cash:0"),sibling=l.account("pool:family-cash:1"),order=merchantOrder(1n);order.offer.legs[0].from=initial.id;
+ assert.equal(l.checkout(order,{expectedRevision:w.revision}).outcome,"settled");
+ assert.equal(l.account(initial.id).balance,initial.opening-1n);assert.deepEqual(l.account(sibling.id),sibling);assert.equal(l.poolRange("family-cash",0n,1n).balance,values[0]-1n);
+ assert.deepEqual(new EconomicLedger(MacroWorld.fromCheckpoint(w.checkpoint()),config).stats(),l.stats());
+});
+test("household economic allocation is compressed at California scale and rejects mismatched layouts",()=>{
+ const {w,config}=merchantFixture(),layout={home:"large-home",households:15000000n,adults:[{start:0n,end:30000000n}],minors:[{start:30000000n,end:40000000n}],adultWeight:10n,minorWeight:0n,correlation:"baseline"};
+ config.pools=[{id:"household-scale",unit:"note.5",start:0n,end:layout.households,total:400000000n,seed:"large",skew:3000,source:"reference",layout}];
+ config.accounts.find(a=>a.id==="note.5.source").opening-=400000000n;
+ const l=new EconomicLedger(w,config),a=l.poolRange("household-scale",0n,12345n),b=l.poolRange("household-scale",12345n,layout.households);
+ assert.equal(a.opening+b.opening,400000000n);assert.equal(l.account("pool:household-scale:39999999").opening,0n);
+ assert.equal(l.stats().pools[0].identities,40000000n);assert.equal(l.stats().pools[0].materialized,0);
+ const bad=structuredClone(config);bad.pools[0].layout.minors[0].start=29999999n;
+ assert.throws(()=>new EconomicLedger(w,bad),/Overlapping household age ranges/);
+ const c=correlatedFixture();c.config.pools[1].seed="incompatible";
+ assert.throws(()=>new EconomicLedger(c.w,c.config),/Inconsistent correlated household asset layout/);
+});
