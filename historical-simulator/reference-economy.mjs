@@ -42,7 +42,7 @@ function createReferenceEconomy({checkpoint=null}={}){
   world.transferRanges({expectedRevision:world.revision,from:region,to:home,template:"human",state:"susceptible",ranges:[{start:worker,end:worker+1n},{start:minor,end:minor+1n}],reason:"Initial reference household placement"});
  }else contract=checkpoint.contract;
  const ledger=new EconomicLedger(world,config),households=new HouseholdIndex(world,data),scheduler=new ActivationScheduler({world}),seed=!checkpoint;
- const consumption=new HouseholdConsumption({world,households,bindings:[{id:"household-food",household:binding.household,delivery:binding.delivery,requirements,firstAt:8n}]});
+ const consumption=new HouseholdConsumption({world,households,bindings:[{id:"household-food",household:binding.household,delivery:binding.delivery,requirements,firstAt:day}]});
  installHouseholdConsumption(scheduler,consumption,{seed});
  installEmployment(scheduler,{ledger,jobs:[{id:"work",contract,firstAt:3n,workEvery:day,inputs:[line(region,"raw",2n)],outputs:[line(region,"supplier",2n)],requires:[condition(region,"work-open")],payDelay:1n,retryEvery:day,maxPayAttempts:2}],payment:({obligation})=>({id:obligation.id,reduction:obligation.remaining,debtorAssent:true,offer:offer(producer,worker,"producer","worker",obligation.remaining,"pay earned compensation")})},{seed});
  installProcurement(scheduler,{ledger,policies:[{id:"restock",procurement:"wholesale",buyer:retailer,seller:producer,account:"retailer",target:2n,maxQuantity:2n,firstAt:4n,every:day}],offer:({quantity})=>({procurement:"wholesale",quantity,buyerAssent:true,offer:offer(retailer,producer,"retailer","producer",quantity,"wholesale replenishment")})},{seed});
