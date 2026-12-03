@@ -590,6 +590,16 @@ class EconomicLedger{
   if(p.obligation){this.#deferred.applyIssue(p.obligation);const id=p.request.procurement;this.#tradeCredit.set(id,[...(this.#tradeCredit.get(id)??[]),p.obligation.id]);}
   this.#attempts++;if(p.outcome==="refused")this.#refused++;else if(p.outcome==="infeasible")this.#infeasible++;
  }
+ // Terms and physical feasibility only; no buyer or creditor assent is
+ // inferred, and the hypothetical issue ID never leaves this preview.
+ previewCreditProcurement(proposal,{expectedRevision}={}){
+  const w=this.#world;if(expectedRevision!==w.revision)throw Error("Stale credit procurement");
+  plain(proposal,["procurement","quantity","buyer","seller","unit","delay"]);
+  this.#sync();const actors=[integer(proposal.buyer),integer(proposal.seller)].sort(cmp),people=actors.map(id=>w.locate(id)),region=people[0].region;
+  if(actors[0]===actors[1]||people.some(e=>e.template!=="human"||!eligible.includes(e.state)||e.region!==region))throw Error("Credit procurement requires distinct eligible co-located parties");
+  const {evidence:p}=this.#creditProcurementPlan({...proposal,buyerAssent:true,creditorAssent:false},region,w.time,w.eventCount+1);
+  return structuredClone({revision:expectedRevision,at:w.time,region,feasible:p.issues.length===0,issues:p.issues,terms:{procurement:p.request.procurement,quantity:p.request.quantity,buyer:p.request.buyer,seller:p.request.seller,unit:p.request.unit,delay:p.request.delay,principal:p.request.quantity*p.quote.perLot,dueAt:w.time+p.request.delay},credit:p.credit});
+ }
  creditProcure(request,{expectedRevision}={}){
   const w=this.#world;if(expectedRevision!==w.revision)throw Error("Stale credit procurement");
   this.#sync();const actors=[integer(request.buyer),integer(request.seller)].sort(cmp),people=actors.map(id=>w.locate(id)),region=people[0].region;

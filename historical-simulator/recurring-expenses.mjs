@@ -39,9 +39,9 @@ function installRecurringExpenses(scheduler,{ledger,agreements,payment},{rule="f
  if(!token(rule)||!Array.isArray(agreements)||!agreements.length||agreements.length>4096||typeof payment!=="function"||!Number.isSafeInteger(duePriority)||!Number.isSafeInteger(payPriority)||typeof seed!=="boolean")throw Error("Invalid recurring expense provider");
  const configs=new Map();
  for(const p of agreements){
-  plain(p,["agreement","retryEvery","payDelay","maxPayAttempts","dueAware"]);
+  plain(p,["agreement","retryEvery","payDelay","maxPayAttempts","dueAware","recognitionOnly"]);
   const c=ledger.recurringAgreement(p.agreement);
-  if(configs.has(c.id)||(p.dueAware!==undefined&&typeof p.dueAware!=="boolean")||!pos(p.retryEvery)||!pos(p.payDelay)||!Number.isSafeInteger(p.maxPayAttempts)||p.maxPayAttempts<1||p.maxPayAttempts>64)throw Error("Invalid recurring expense activation binding");
+  if(configs.has(c.id)||(p.recognitionOnly!==undefined&&typeof p.recognitionOnly!=="boolean")||(p.dueAware!==undefined&&typeof p.dueAware!=="boolean")||!pos(p.retryEvery)||!pos(p.payDelay)||!Number.isSafeInteger(p.maxPayAttempts)||p.maxPayAttempts<1||p.maxPayAttempts>64)throw Error("Invalid recurring expense activation binding");
   configs.set(c.id,structuredClone(p));
  }
  const dueTask=(p,at)=>({key:"due:"+p.agreement,at,priority:duePriority,payload:{kind:"due",config:p}});
@@ -55,11 +55,11 @@ function installRecurringExpenses(scheduler,{ledger,agreements,payment},{rule="f
    if(!eligible(world.locate(c.creditor))){schedule(rule,dueTask(p,time+p.retryEvery));return}
    const i=c.recognized+1;
    ledger.recognizeRecurring({agreement:c.id,installment:i,creditor:c.creditor},{expectedRevision:world.revision});
-   schedule(rule,payTask(p,i,time+p.payDelay,1));
+   if(!p.recognitionOnly)schedule(rule,payTask(p,i,time+p.payDelay,1));
    if(i<c.installments){const next=due+c.every;schedule(rule,dueTask(p,next>time?next:time+1n))}
    return;
   }
-  if(x.kind!=="pay"||!Number.isSafeInteger(x.index)||x.index<1||x.index>c.recognized||activation.key!=="pay:"+c.id+":"+x.index||!Number.isSafeInteger(x.attempt)||x.attempt<1||x.attempt>p.maxPayAttempts)throw Error("Invalid recurring payment activation");
+  if(p.recognitionOnly||x.kind!=="pay"||!Number.isSafeInteger(x.index)||x.index<1||x.index>c.recognized||activation.key!=="pay:"+c.id+":"+x.index||!Number.isSafeInteger(x.attempt)||x.attempt<1||x.attempt>p.maxPayAttempts)throw Error("Invalid recurring payment activation");
   const o=ledger.obligation("recurring:"+c.id+":"+x.index);
   const timing=repaymentTiming({obligation:o,base:repaymentBase(o,p.payDelay,p.dueAware),interval:p.retryEvery,attempt:x.attempt,slot:x.slot,time,dueAware:p.dueAware});
   if(o.status!=="outstanding")return;
