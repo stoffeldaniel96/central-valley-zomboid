@@ -32,11 +32,11 @@ function createCompetingMarket({checkpoint=null}={}){
  if(seed){
   // Exact identity order: buyers, sellers, then suppliers.
   world.partition("world",[{id:homes[0],count:1n},{id:homes[1],count:1n},{id:retail[0].region,count:1n},{id:retail[1].region,count:1n},{id:"supplier-start",count:3n}]);
-  for(const s of suppliers)world.transferRanges({expectedRevision:world.revision,from:"supplier-start",to:retail.find(m=>m.id===s.merchant).region,template:"human",state:"susceptible",ranges:[{start:s.actor,end:s.actor+1n}],reason:"initial supplier placement"});
   world.defineGroup({id:"geography.adults",members:[{start:0n,end:7n}]});world.defineGroup({id:"geography.minors",members:[]});
   for(const b of buyers){const h=homes[Number(b)];world.defineGroup({id:"local.market.home."+h,members:[{start:b,end:b+1n}]});world.defineResource(resource(h,"pantry",0n));for(const m of retail)world.defineCondition(condition(h,"route-"+m.id));}
   for(const m of retail){world.defineResource(resource(m.region,"shelf",m.opening));world.defineResource(resource(m.region,"operating-input",14n,"shift"));world.defineCondition(condition(m.region,"open"));for(const b of buyers)world.defineResource(resource(m.region,"collection."+b,0n));}
   for(const s of suppliers)world.defineResource(resource(retail.find(m=>m.id===s.merchant).region,s.id,s.opening));
+  for(const s of suppliers)world.transferRanges({expectedRevision:world.revision,from:"supplier-start",to:retail.find(m=>m.id===s.merchant).region,template:"human",state:"susceptible",ranges:[{start:s.actor,end:s.actor+1n}],reason:"initial supplier placement"});
  }
  const ledger=new EconomicLedger(world,configuration()),households=new HouseholdIndex(world,data),scheduler=new ActivationScheduler({world}),commitments=installActivityCommitments(scheduler);
  const experience=new ExperienceLedger(world,{version:1,actors:buyers,topics:retail.map(m=>({id:m.id,region:m.region,stock:"shelf",unit,quantity:1n,source:"reference local display"})),samples:8,maxAgeTicks:7n*day,priorSuccess:3,priorFailure:1});
