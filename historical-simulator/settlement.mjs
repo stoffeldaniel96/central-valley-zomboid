@@ -13,7 +13,7 @@ const plain=(x,keys)=>{if(!x||typeof x!=="object"||Array.isArray(x)||Object.keys
 const cmp=(a,b)=>a<b?-1:a>b?1:0;
 const integer=x=>{if(typeof x==="bigint")return x;if(typeof x==="string"&&/^(0|[1-9]\d*)$/.test(x)||Number.isSafeInteger(x)&&x>=0)return BigInt(x);throw Error("Invalid tender integer")};
 const rating=x=>{if(!Number.isSafeInteger(x)||x<0||x>10000)throw Error("Invalid personal acceptance assessment");return x};
-function normalizeSettlement(raw,accounts){
+function normalizeSettlement(raw,accounts,{poolUnits=[],resolveAccount=()=>null}={}){
  plain(raw,["version","units","terminals","credentials","acceptance","era","custody","deferred","authority","merchants"]);
  if(raw.version!==1||!Array.isArray(raw.units)||!raw.units.length||raw.units.length>256||!Array.isArray(raw.terminals)||raw.terminals.length>1024||!Array.isArray(raw.credentials)||raw.credentials.length>100000||!Array.isArray(raw.acceptance)||raw.acceptance.length>100000)throw Error("Invalid settlement profile");
  const ids=new Set(),units=raw.units.map(x=>{
@@ -22,6 +22,7 @@ function normalizeSettlement(raw,accounts){
   ids.add(x.unit);return {...x};
  }).sort((a,b)=>cmp(a.unit,b.unit));
  const byUnit=new Map(units.map(x=>[x.unit,x])),byAccount=new Map(accounts.map(a=>[a.id,a]));
+ if(poolUnits.some(u=>!byUnit.has(u)))throw Error("Asset pool requires declared tender unit");
  const authority=raw.authority===undefined?null:normalizeEconomicAuthority(raw.authority,accounts);
  if(accounts.some(a=>!byUnit.has(a.unit)||!["boundary","individual"].includes(a.owner.kind)&&!(authority&&a.owner.kind==="organization"&&byUnit.get(a.unit).form==="claim"&&authority.some(g=>g.organization===a.owner.id))))throw Error("Reference settlement requires declared personal assets or scoped organizational claims");
  const era=raw.era===undefined?null:normalizeEra(raw.era,units),byMethod=new Map((era?.methods??[]).map(m=>[m.id,m]));
@@ -37,7 +38,7 @@ function normalizeSettlement(raw,accounts){
   return {id:x.id,region:x.region,units:[...x.units].sort(),requires,...methodBindings(x.methods,x.units)};
  }).sort((a,b)=>cmp(a.id,b.id));
  const credentialIds=new Set(),credentials=raw.credentials.map(x=>{
-  plain(x,["id","account","holder","methods"]);const a=byAccount.get(x.account),holder=integer(x.holder);
+  plain(x,["id","account","holder","methods"]);const a=byAccount.get(x.account)??resolveAccount(x.account),holder=integer(x.holder);
   if(!valid(x.id)||credentialIds.has(x.id)||!a||!(a.owner.kind==="individual"&&a.owner.id===String(holder)||a.owner.kind==="organization"&&a.signers.includes(holder))||byUnit.get(a.unit)?.form!=="claim")throw Error("Invalid physical payment credential");
   credentialIds.add(x.id);return {id:x.id,account:x.account,holder,...methodBindings(x.methods,[a.unit])};
  }).sort((a,b)=>cmp(a.id,b.id));

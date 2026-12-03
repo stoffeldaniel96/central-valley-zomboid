@@ -494,3 +494,46 @@ test("carried stock movement fails atomically if stock or actor is unavailable",
  assert.throws(()=>w.transferRanges(q),/insufficient carried stock/);assert.equal(w.eventCount,before);assert.equal(w.revision,revision);assert.equal(w.locate(0n).region,"shop-site");
  assert.throws(()=>w.transferRanges({...q,cargo:[],ranges:[{start:3n,end:4n}]}),/transfer|range|identity|selection not available/i);assert.equal(w.eventCount,before);assert.equal(w.revision,revision);assert.equal(w.locate(0n).region,"shop-site");
 });
+
+function poolFixture(){
+ const {w,config}=merchantFixture();
+ config.pools=[{id:"cash-cohort",unit:"note.5",start:0n,end:40000000n,total:400000000n,seed:"reference-2003",skew:3500,source:"synthetic conserved opening cash control"},{id:"small-deposits",unit:"deposit.cent",start:0n,end:17n,total:17013n,seed:"reference-2003",skew:5000,source:"synthetic deposit control"}];
+ config.accounts.find(a=>a.id==="note.5.source").opening-=400000000n;
+ config.accounts.find(a=>a.id==="deposit.cent.source").opening-=17013n;
+ config.settlement.credentials.push({id:"pool-card",account:"pool:small-deposits:0",holder:0n});
+ return {w,config};
+}
+test("deterministic conserved asset pools refine exact citizens without eager allocation or query-order effects",()=>{
+ const {w,config}=poolFixture(),l=new EconomicLedger(w,config),reverse=new EconomicLedger(w,config),count=w.eventCount,rev=w.revision,initial=l.stats();
+ const ids=[0n,17n,19999999n,39999999n],first=ids.map(id=>l.citizenAssets(id)),second=[...ids].reverse().map(id=>reverse.citizenAssets(id)).reverse();
+ assert.deepEqual(first,second);assert.deepEqual(l.stats(),initial);assert.equal(w.eventCount,count);assert.equal(w.revision,rev);
+ assert.equal(initial.pools[0].identities,40000000n);assert.equal(initial.pools[0].materialized,0);assert.equal(initial.pools[0].opening,400000000n);
+ const full=l.poolRange("cash-cohort"),a=l.poolRange("cash-cohort",0n,1234567n),b=l.poolRange("cash-cohort",1234567n,40000000n);
+ assert.equal(a.opening+b.opening,full.opening);
+ let sum=0n;const values=[];for(let i=0n;i<17n;i++){const x=l.account("pool:small-deposits:"+i);sum+=x.opening;values.push(x.opening);assert.equal(x.balance,x.opening)}
+ assert.equal(sum,17013n);assert.ok(new Set(values).size>1);assert.equal(l.stats().pools[1].materialized,0);
+ assert.throws(()=>l.account("pool:cash-cohort:40000000"),/Unknown economic account/);assert.throws(()=>l.account("pool:cash-cohort:00"),/Unknown economic account/);
+ assert.ok(l.stats().units.every(x=>x.held+x.boundary===0n));
+});
+test("materialized pool balances support real tender, historical replay, and isolated forks",()=>{
+ const {w,config}=poolFixture(),l=new EconomicLedger(w,config),id="pool:cash-cohort:0",opening=l.account(id).opening;
+ const q=merchantOrder(1n);q.offer.legs[0].from=id;
+ const result=l.checkout(q,{expectedRevision:w.revision});assert.equal(result.outcome,"settled");assert.equal(l.account(id).balance,opening-1n);
+ assert.equal(l.stats().pools[0].materialized,1);assert.equal(l.poolRange("cash-cohort",0n,1n).balance,opening-1n);
+ assert.equal(l.poolRange("cash-cohort").balance,400000000n-1n);
+ const forkWorld=MacroWorld.fromCheckpoint(w.checkpoint()),fork=new EconomicLedger(forkWorld,config);
+ const electronic=merchantOrder(1n,"deposit.cent"),bank="pool:small-deposits:0",bankOpening=l.account(bank).opening;
+ electronic.offer.legs[0].from=bank;electronic.offer.legs[0].credential="pool-card";
+ assert.ok(bankOpening>=500n);assert.equal(l.checkout(electronic,{expectedRevision:w.revision}).outcome,"settled");
+ assert.equal(l.account(bank).balance,bankOpening-500n);assert.equal(fork.account(bank).balance,bankOpening);
+ assert.equal(l.account(id).opening,opening);assert.equal(l.stats().pools[1].materialized,1);assert.ok(l.stats().units.every(x=>x.held+x.boundary===0n));
+ assert.deepEqual(new EconomicLedger(MacroWorld.fromCheckpoint(w.checkpoint()),config).stats(),l.stats());
+ const bad=w.checkpoint();bad.events[result.eventId-1].evidence.postings[0].after+=1n;
+ assert.throws(()=>new EconomicLedger(MacroWorld.fromCheckpoint(bad),config).stats(),/Merchant checkout replay mismatch/);
+});
+test("asset pool configuration rejects duplicate identity namespaces, unbalanced totals and out-of-world ranges",()=>{
+ const {w,config}=poolFixture(),bad=structuredClone(config);
+ bad.pools.push(structuredClone(bad.pools[0]));assert.throws(()=>new EconomicLedger(w,bad),/Invalid asset pool allocation/);
+ bad.pools.pop();bad.pools[0].total+=1n;assert.throws(()=>new EconomicLedger(w,bad),/Opening balances/);
+ bad.pools[0].total-=1n;bad.pools[0].end=40000001n;assert.throws(()=>new EconomicLedger(w,bad),/existing human identities/);
+});

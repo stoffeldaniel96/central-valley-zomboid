@@ -18,13 +18,52 @@ function integer(v){
 }
 const cmp=(a,b)=>a<b?-1:a>b?1:0;
 const unique=xs=>[...new Set(xs)];
+// Stable dyadic disaggregation: every interval splits a conserved integer
+// total. A domain-separated hash chooses bounded imbalance, never query order.
+// No floating point, mutable random stream, or per-person baseline objects.
+const poolAlgorithm="he.asset-pool.dyadic.v1",poolPrefix="pool:";
+function normalizePools(raw){
+ if(!Array.isArray(raw)||!raw.length||raw.length>1024)throw Error("Invalid economic asset pools");
+ const ids=new Set();
+ return raw.map(p=>{
+  plain(p,["id","unit","start","end","total","seed","skew","source","algorithm"]);
+  const start=integer(p.start),end=integer(p.end),total=integer(p.total);
+  if(typeof p.id!=="string"||!/^[A-Za-z0-9._-]{1,100}$/.test(p.id)||ids.has(p.id)||!validId(p.unit)||!validId(p.seed)||!validId(p.source)||start<0n||end<=start||end>18446744073709551616n||total<0n||!Number.isSafeInteger(p.skew)||p.skew<0||p.skew>5000||p.algorithm!==undefined&&p.algorithm!==poolAlgorithm)throw Error("Invalid asset pool allocation");
+  ids.add(p.id);return {id:p.id,unit:p.unit,start,end,total,seed:p.seed,skew:p.skew,source:p.source,algorithm:poolAlgorithm};
+ }).sort((a,b)=>cmp(a.id,b.id));
+}
+function hash64(parts){
+ let h=14695981039346656037n;
+ for(const ch of JSON.stringify(parts)){h^=BigInt(ch.codePointAt(0));h=BigInt.asUintN(64,h*1099511628211n)}
+ return h;
+}
+function poolAllocation(p,start,end){
+ if(start<p.start||end>p.end||end<start)throw Error("Invalid asset pool range");
+ if(start===end)return 0n;
+ function sum(lo,hi,n){
+  if(end<=lo||start>=hi)return 0n;
+  if(start<=lo&&hi<=end)return n;
+  const mid=(lo+hi)/2n,base=n*(mid-lo)/(hi-lo),other=n-base;
+  const signed=hash64([p.algorithm,p.seed,p.id,p.unit,String(lo),String(hi)])%BigInt(2*p.skew+1)-BigInt(p.skew);
+  const left=base+(base<other?base:other)*signed/10000n;
+  return sum(lo,mid,left)+sum(mid,hi,n-left);
+ }
+ return sum(p.start,p.end,p.total);
+}
+function virtualAccount(pools,id){
+ if(typeof id!=="string")return null;
+ const m=/^pool:([A-Za-z0-9._-]{1,100}):(0|[1-9]\d{0,19})$/.exec(id);if(!m)return null;
+ const p=pools.get(m[1]),actor=BigInt(m[2]);if(!p||actor<p.start||actor>=p.end)return null;
+ const opening=poolAllocation(p,actor,actor+1n);
+ return {id,owner:{kind:"individual",id:String(actor)},unit:p.unit,opening,signers:[actor],balance:opening,lastEvent:null,allocation:{pool:p.id,algorithm:p.algorithm,source:p.source}};
+}
 function normalizeEconomy(raw){
- plain(raw,["version","source","accounts","settlement"]);
+ plain(raw,["version","source","accounts","settlement","pools"]);
  if(raw.version!==1||!validId(raw.source)||!Array.isArray(raw.accounts)||!raw.accounts.length||raw.accounts.length>100000)throw Error("Invalid economy baseline");
  const ids=new Set(),totals=new Map();
  const accounts=raw.accounts.map(x=>{
   plain(x,["id","owner","unit","opening","signers"]);plain(x.owner,["kind","id"]);
-  if(!validId(x.id)||ids.has(x.id)||!kinds.includes(x.owner.kind)||!validId(x.owner.id)||!validId(x.unit)||!Array.isArray(x.signers)||x.signers.length>64)throw Error("Invalid economic account");
+  if(!validId(x.id)||x.id.startsWith(poolPrefix)||ids.has(x.id)||!kinds.includes(x.owner.kind)||!validId(x.owner.id)||!validId(x.unit)||!Array.isArray(x.signers)||x.signers.length>64)throw Error("Invalid economic account");
   ids.add(x.id);
   const opening=integer(x.opening),signers=x.signers.map(integer).sort(cmp),boundary=x.owner.kind==="boundary";
   if(signers.some(n=>n<0n)||unique(signers).length!==signers.length||boundary&&(signers.length||opening>0n)||!boundary&&(opening<0n||!signers.length))throw Error("Invalid opening balance or signers");
@@ -32,19 +71,32 @@ function normalizeEconomy(raw){
   totals.set(x.unit,(totals.get(x.unit)??0n)+opening);
   return {id:x.id,owner:{kind:x.owner.kind,id:x.owner.id},unit:x.unit,opening,signers};
  }).sort((a,b)=>cmp(a.id,b.id));
+ const pools=raw.pools===undefined?[]:normalizePools(raw.pools),poolMap=new Map(pools.map(p=>[p.id,p]));
+ for(const p of pools)totals.set(p.unit,(totals.get(p.unit)??0n)+p.total);
  if([...totals.values()].some(n=>n!==0n))throw Error("Opening balances require explicit balanced boundary accounts per unit");
- return {version:1,source:raw.source,accounts,...(raw.settlement===undefined?{}:{settlement:normalizeSettlement(raw.settlement,accounts)})};
+ return {version:1,source:raw.source,accounts,...(pools.length?{pools}:{}),...(raw.settlement===undefined?{}:{settlement:normalizeSettlement(raw.settlement,accounts,{poolUnits:pools.map(p=>p.unit),resolveAccount:id=>virtualAccount(poolMap,id)})})};
 }
 class EconomicLedger{
- #world;#config;#accounts=new Map();#cursor=0;#transactions=0;#attempts=0;#refused=0;#infeasible=0;#custody=null;#deferred=null;#services=null;
- constructor(world,raw){this.#world=world;this.#config=normalizeEconomy(raw);for(const x of this.#config.accounts)this.#accounts.set(x.id,{...x,balance:x.opening,lastEvent:null});if(this.#config.settlement?.custody)this.#custody=new AssetCustody(this.#config.settlement);if(this.#config.settlement?.deferred)this.#deferred=new DeferredPayments(this.#config.settlement);if(this.#config.settlement?.deferred?.services)this.#services=new ServiceContracts(this.#config.settlement.deferred.services)}
+ #world;#config;#accounts=new Map();#pools=new Map();#cursor=0;#transactions=0;#attempts=0;#refused=0;#infeasible=0;#custody=null;#deferred=null;#services=null;
+ constructor(world,raw){this.#world=world;this.#config=normalizeEconomy(raw);
+ for(const p of this.#config.pools??[])this.#pools.set(p.id,p);
+ if(this.#pools.size){
+  // Validate human identity coverage using compressed ranges once, not one
+  // lookup per citizen. Baseline membership is by identity, not current site.
+  const human=[...world.ranges(undefined,undefined,"human")].sort((a,b)=>cmp(a.start,b.start));
+  for(const p of this.#pools.values()){
+   let next=p.start;for(const r of human){if(r.end<=next)continue;if(r.start>next)break;next=r.end;if(next>=p.end)break}
+   if(next<p.end||p.end>world.total)throw Error("Asset pool must cover existing human identities");
+  }
+ }
+ for(const x of this.#config.accounts)this.#accounts.set(x.id,{...x,balance:x.opening,lastEvent:null});if(this.#config.settlement?.custody)this.#custody=new AssetCustody(this.#config.settlement);if(this.#config.settlement?.deferred)this.#deferred=new DeferredPayments(this.#config.settlement);if(this.#config.settlement?.deferred?.services)this.#services=new ServiceContracts(this.#config.settlement.deferred.services)}
  get configuration(){return structuredClone(this.#config)}
  #plan(raw,actors){
   if(!Array.isArray(raw)||raw.length<2||raw.length>64||!Array.isArray(actors)||!actors.length||actors.length>32||unique(actors).length!==actors.length||actors.some(a=>typeof a!=="bigint"||a<0n))throw Error("Invalid economic participants or postings");
   const ids=new Set(),totals=new Map(),used=new Set(),postings=[];
   for(const x of raw){
    plain(x,["account","delta","signer"]);
-   const a=this.#accounts.get(x.account),delta=integer(x.delta),signer=integer(x.signer);
+   const a=this.#resolve(x.account),delta=integer(x.delta),signer=integer(x.signer);
    if(!a||a.owner.kind==="boundary"||ids.has(a.id)||!delta||!actors.includes(signer)||!a.signers.includes(signer))throw Error("Invalid account posting or authorization");
    ids.add(a.id);used.add(signer);
    if(a.balance+delta<0n)throw Error("Insufficient account balance");
@@ -53,7 +105,7 @@ class EconomicLedger{
   }
   if(used.size!==actors.length||[...totals.values()].some(n=>n!==0n))throw Error("Economic postings must balance per unit with exact participating signers");
   postings.sort((a,b)=>cmp(a.account,b.account));
-  return {postings,causes:unique(postings.map(p=>this.#accounts.get(p.account).lastEvent).filter(n=>n!==null)).sort((a,b)=>a-b)};
+  return {postings,causes:unique(postings.map(p=>this.#lookup(p.account).lastEvent).filter(n=>n!==null)).sort((a,b)=>a-b)};
  }
  #participants(e,actors){
   const roles=e.kind==="activity"?[{template:e.template,state:e.state,ranges:e.ranges}]:e.kind==="interaction"&&e.observation?e.participants:[];
@@ -65,7 +117,7 @@ class EconomicLedger{
   const actors=p.actors;this.#participants(e,actors);
   const plan=this.#plan(p.postings.map(({account,delta,signer})=>({account,delta,signer})),actors);
   if(plan.postings.some((x,i)=>Object.keys(x).some(k=>x[k]!==p.postings[i]?.[k]))||plan.causes.some(id=>!e.causes.includes(id)))throw Error("Economic journal replay mismatch");
-  for(const x of plan.postings){const a=this.#accounts.get(x.account);a.balance=x.after;a.lastEvent=e.id}
+  for(const x of plan.postings)this.#writePosting(x,e.id)
   this.#transactions++;
  }
  #applyTrade(e){
@@ -90,7 +142,7 @@ class EconomicLedger{
    if(!equal(expected.postings,p.postings))throw Error("Invalid settled postings");
    const custodyChanges=this.#custody?.trade(plan.legs,id=>this.#lookup(id));
    if(obligation)custodyChanges.push(this.#custody.documentHandoff(obligation.document,obligation.debtor,obligation.creditor,id=>this.#lookup(id)));
-   for(const x of expected.postings){const a=this.#accounts.get(x.account);a.balance=x.after;a.lastEvent=e.id}
+   for(const x of expected.postings)this.#writePosting(x,e.id)
    if(custodyChanges)this.#custody.applyTrade(custodyChanges,e.id);
    if(obligation)this.#deferred.applyIssue(obligation);else this.#transactions++;
   }else if(p.postings.length||p.obligation)throw Error("Unsettled trade cannot have postings");
@@ -98,7 +150,25 @@ class EconomicLedger{
  }
  #subject(template,state){const definition=this.#world.templates().find(t=>t.id===template);return {template,state,tags:definition?.tags??[]}}
  #tradeCauses(plan){return unique([...plan.deferredCauses,...plan.checks.map(x=>x.lastEvent),...plan.custodyEvidence.flatMap(x=>x.assets.map(a=>a.lastEvent)),...plan.postings.map(p=>this.#lookup(p.account).lastEvent)].filter(Number.isSafeInteger)).sort((a,b)=>a-b)}
- #lookup(id){const a=this.#accounts.get(id);if(!a)throw Error("Unknown economic account");return a}
+ #resolve(id){return this.#accounts.get(id)??virtualAccount(this.#pools,id)}
+ #lookup(id){const a=this.#resolve(id);if(!a)throw Error("Unknown economic account");return a}
+ #writePosting(x,event){const a=this.#lookup(x.account);a.balance=x.after;a.lastEvent=event;this.#accounts.set(a.id,a)}
+ poolRange(id,start,end){
+  this.#sync();const p=this.#pools.get(id);if(!p)throw Error("Unknown asset pool");
+  start=integer(start??p.start);end=integer(end??p.end);
+  const opening=poolAllocation(p,start,end);let delta=0n,materialized=0;
+  for(const a of this.#accounts.values())if(a.allocation?.pool===id){const n=BigInt(a.owner.id);if(n>=start&&n<end){delta+=a.balance-a.opening;materialized++}}
+  return {pool:id,unit:p.unit,start,end,opening,balance:opening+delta,materialized,algorithm:p.algorithm,source:p.source};
+ }
+ citizenAssets(id){
+  this.#sync();const n=integer(id),person=this.#world.locate(n);
+  if(person.template!=="human")throw Error("Citizen assets require human identity");
+  const accounts=[...this.#accounts.values()].filter(a=>a.owner.kind==="individual"&&a.owner.id===String(n)&&!a.allocation);
+  for(const p of this.#pools.values())if(n>=p.start&&n<p.end)accounts.push(this.#lookup(poolPrefix+p.id+":"+n));
+  accounts.sort((a,b)=>cmp(a.id,b.id));const totals=new Map();
+  for(const a of accounts)totals.set(a.unit,(totals.get(a.unit)??0n)+a.balance);
+  return structuredClone({citizen:n,accounts,units:[...totals].sort(([a],[b])=>cmp(a,b)).map(([unit,amount])=>({unit,amount}))});
+ }
  #applyCustody(e){
   const p=e.evidence;if(!this.#custody||p?.version!==1||p.source!==this.#config.source||!Array.isArray(p.actors))throw Error("Invalid custody journal");
   this.#participants(e,p.actors);
@@ -115,7 +185,7 @@ class EconomicLedger{
   if(!equal(p.actors,[plan.request.actor])||!equal(plan,p.plan)||plan.causes.some(c=>!e.causes.includes(c)))throw Error("Clearing replay mismatch");
   const o=this.#deferred.state(plan.request.id),postings=plan.outcome==="cleared"?this.#plan(plan.postings,[o.debtor,o.creditor].sort(cmp)).postings:[];
   if(!equal(postings,p.postings))throw Error("Clearing posting mismatch");
-  for(const x of postings){const a=this.#lookup(x.account);a.balance=x.after;a.lastEvent=e.id}
+  for(const x of postings)this.#writePosting(x,e.id)
   this.#deferred.applyPresentation(plan,e.id);if(plan.outcome==="cleared")this.#transactions++;
  }
  #authority(grant,organization,actor,region,permission,before,readCondition){return proveEconomicAuthority(this.#config.settlement.authority,{grant,organization,actor,region,permission,member:(id,n)=>this.#world.groupMembershipBefore(id,n,before),condition:readCondition})}
@@ -140,7 +210,7 @@ class EconomicLedger{
   const result=this.#repaymentPlan(p.request,e.region,e.at,(r,id)=>this.#world.conditionBefore(r,id,e.id),actor=>{const role=e.participants.find(r=>r.ranges[0].start===actor);return this.#subject(role.template,role.state)},e.id);
   const equal=(a,b)=>JSON.stringify(a,(_,v)=>typeof v==="bigint"?String(v)+"n":v)===JSON.stringify(b,(_,v)=>typeof v==="bigint"?String(v)+"n":v);
   if(!equal(p,result.evidence)||result.causes.some(c=>!e.causes.includes(c)))throw Error("Repayment replay mismatch");
-  for(const x of p.postings){const a=this.#lookup(x.account);a.balance=x.after;a.lastEvent=e.id}
+  for(const x of p.postings)this.#writePosting(x,e.id)
   this.#custody.applyTrade(result.custodyChanges,e.id);
   this.#deferred.applyRepayment(p.change,e.id);
   if(p.change.applied)this.#transactions++;
@@ -191,7 +261,7 @@ class EconomicLedger{
   const result=this.#merchantPlan(p.request,e.region,e.at,e.id,actor=>{const role=e.participants.find(r=>r.ranges[0].start===actor);return this.#subject(role.template,role.state)});
   const equal=(a,b)=>JSON.stringify(a,(_,v)=>typeof v==="bigint"?String(v)+"n":v)===JSON.stringify(b,(_,v)=>typeof v==="bigint"?String(v)+"n":v);
   if(!equal(p,result.evidence)||!equal(e.resources,result.resources)||result.causes.some(c=>!e.causes.includes(c)))throw Error("Merchant checkout replay mismatch");
-  for(const x of p.postings){const a=this.#lookup(x.account);a.balance=x.after;a.lastEvent=e.id}
+  for(const x of p.postings)this.#writePosting(x,e.id)
   this.#custody.applyTrade(result.custodyChanges,e.id);
   this.#attempts++;if(p.outcome==="settled")this.#transactions++;else if(p.outcome==="refused")this.#refused++;else this.#infeasible++;
  }
@@ -242,10 +312,20 @@ class EconomicLedger{
  serviceContract(id){this.#sync();if(!this.#services)throw Error("Service contracts not enabled");return this.#services.state(id)}
  obligation(id){this.#sync();if(!this.#deferred)throw Error("Deferred payment profile not enabled");return this.#deferred.state(id)}
  custodyState(asset){this.#sync();if(!this.#custody)throw Error("Custody profile not enabled");return this.#custody.state(asset,id=>this.#lookup(id))}
- account(id){this.#sync();const a=this.#accounts.get(id);if(!a)throw Error("Unknown economic account");return structuredClone(a)}
+ account(id){this.#sync();return structuredClone(this.#lookup(id))}
  stats(){
-  this.#sync();const totals=new Map();for(const a of this.#accounts.values()){const t=totals.get(a.unit)??{unit:a.unit,held:0n,boundary:0n};if(a.owner.kind==="boundary")t.boundary+=a.balance;else t.held+=a.balance;totals.set(a.unit,t)}
-  return {source:this.#config.source,accounts:this.#accounts.size,transactions:this.#transactions,...(this.#config.settlement?{attempts:this.#attempts,refused:this.#refused,infeasible:this.#infeasible}:{}),...(this.#custody?{touchedCustodyAssets:this.#custody.touched}:{}),...(this.#deferred?{obligations:this.#deferred.stats()}:{}),...(this.#services?{services:this.#services.stats()}:{}),units:[...totals.values()].sort((a,b)=>cmp(a.unit,b.unit))};
+  this.#sync();const totals=new Map(),poolStats=new Map();
+  for(const p of this.#pools.values()){
+   const t=totals.get(p.unit)??{unit:p.unit,held:0n,boundary:0n};t.held+=p.total;totals.set(p.unit,t);
+   poolStats.set(p.id,{id:p.id,unit:p.unit,identities:p.end-p.start,opening:p.total,unmaterialized:p.total,balance:p.total,materialized:0});
+  }
+  for(const a of this.#accounts.values()){
+   const t=totals.get(a.unit)??{unit:a.unit,held:0n,boundary:0n};
+   if(a.owner.kind==="boundary")t.boundary+=a.balance;
+   else if(a.allocation){const p=poolStats.get(a.allocation.pool);p.unmaterialized-=a.opening;p.balance+=a.balance-a.opening;p.materialized++;t.held+=a.balance-a.opening}
+   else t.held+=a.balance;totals.set(a.unit,t)
+  }
+  return {source:this.#config.source,accounts:this.#accounts.size,...(this.#pools.size?{pools:[...poolStats.values()]}:{}),transactions:this.#transactions,...(this.#config.settlement?{attempts:this.#attempts,refused:this.#refused,infeasible:this.#infeasible}:{}),...(this.#custody?{touchedCustodyAssets:this.#custody.touched}:{}),...(this.#deferred?{obligations:this.#deferred.stats()}:{}),...(this.#services?{services:this.#services.stats()}:{}),units:[...totals.values()].sort((a,b)=>cmp(a.unit,b.unit))};
  }
  // Trusted in-process command. The caller supplies actual individuals, and
  // the adapter must validate present authority beyond the authored grants.
@@ -256,7 +336,7 @@ class EconomicLedger{
   this.#sync();const actors=request.actors.map(integer).sort(cmp),plan=this.#plan(request.postings,actors);
   const people=actors.map(id=>w.locate(id)),region=people[0].region;
   if(people.some(e=>e.template!=="human"||!eligible.includes(e.state)||e.region!==region))throw Error("Economic actors must be eligible and co-located");
-  for(const p of plan.postings){const a=this.#accounts.get(p.account);if(authorize({account:structuredClone(a),signer:p.signer,delta:p.delta})!==true)throw Error("Economic signer lacks current authority")}
+  for(const p of plan.postings){const a=this.#lookup(p.account);if(authorize({account:structuredClone(a),signer:p.signer,delta:p.delta})!==true)throw Error("Economic signer lacks current authority")}
   const evidence={version:1,source:this.#config.source,purpose:request.purpose,actors,postings:plan.postings},common={expectedRevision,region,reason:"Individuals authorize a balanced economic exchange",causes:plan.causes,evidence};
   const ranges=id=>[{start:id,end:id+1n}];
   const event=actors.length===1?w.recordParticipation({...common,activityId:mechanism,template:"human",state:people[0].state,ranges:ranges(actors[0])}):w.commitInteraction({...common,interactionId:mechanism,batches:1n,observation:true,roles:people.map((e,i)=>({id:"signer."+i,template:"human",state:e.state,count:1n,ranges:ranges(actors[i])}))});

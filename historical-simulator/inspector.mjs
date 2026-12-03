@@ -156,6 +156,15 @@ class SimulatorInspector{
   const result=l.commit(request,{expectedRevision:r.world.revision,authorize:({account,signer})=>account.owner.kind==="individual"?account.owner.id===String(signer):account.owner.kind==="household"?h.locate(signer)?.id===account.owner.id:false});
   return {...this.#token(r),...result};
  }
+ economicPool({branch="ordinary",pool,start,end,...q}={}){const r=this.#read(branch);this.#pin(r,q);return {...this.#token(r),pool:this.#ledger(r.world).poolRange(pool,start,end)}}
+ citizenEconomicAssets({branch="ordinary",id,...q}={}){const r=this.#read(branch);this.#pin(r,q);return {...this.#token(r),assets:this.#ledger(r.world).citizenAssets(ordinal(id))}}
+ householdEconomicAssets({branch="ordinary",id,...q}={}){
+  const r=this.#read(branch);this.#pin(r,q);const l=this.#ledger(r.world),h=this.#households(r.world).locate(ordinal(id));
+  if(h?.kind!=="household")throw Error("Household asset view requires current household membership");
+  const members=h.members.map(m=>l.citizenAssets(m.ordinal)),totals=new Map();
+  for(const member of members)for(const x of member.units)totals.set(x.unit,(totals.get(x.unit)??0n)+x.amount);
+  return {...this.#token(r),household:h.id,members,memberOwnedTotals:[...totals].sort(([a],[b])=>a<b?-1:a>b?1:0).map(([unit,amount])=>({unit,amount}))};
+ }
  assetCustody({branch="ordinary",asset,...q}={}){const r=this.#read(branch);this.#pin(r,q);return {...this.#token(r),asset:this.#ledger(r.world).custodyState(asset)}}
  authorizedCustodyAction({branch="ordinary",generation,revision,request}={}){
   const r=this.#read(branch);if(generation===undefined||revision===undefined||r.status().complete)throw Error("Custody action requires a pinned settled snapshot");this.#pin(r,{generation,revision});
