@@ -66,15 +66,18 @@ function hash64(parts){
  for(const ch of JSON.stringify(parts)){h^=BigInt(ch.codePointAt(0));h=BigInt.asUintN(64,h*1099511628211n)}
  return h;
 }
+function poolSplit(p,lo,hi,n){
+ const mid=(lo+hi)/2n,base=n*(mid-lo)/(hi-lo),other=n-base;
+ const signed=hash64(p.layout?[p.algorithm,p.seed,p.layout.home,p.layout.correlation,String(lo),String(hi)]:[p.algorithm,p.seed,p.id,p.unit,String(lo),String(hi)])%BigInt(2*p.skew+1)-BigInt(p.skew);
+ return {mid,left:base+min(base,other)*signed/10000n};
+}
 function poolAllocation(p,start,end){
  if(start<p.start||end>p.end||end<start)throw Error("Invalid asset pool range");
  if(start===end)return 0n;
  function sum(lo,hi,n){
   if(end<=lo||start>=hi)return 0n;
   if(start<=lo&&hi<=end)return n;
-  const mid=(lo+hi)/2n,base=n*(mid-lo)/(hi-lo),other=n-base;
-  const signed=hash64(p.layout?[p.algorithm,p.seed,p.layout.home,p.layout.correlation,String(lo),String(hi)]:[p.algorithm,p.seed,p.id,p.unit,String(lo),String(hi)])%BigInt(2*p.skew+1)-BigInt(p.skew);
-  const left=base+(base<other?base:other)*signed/10000n;
+  const {mid,left}=poolSplit(p,lo,hi,n);
   return sum(lo,mid,left)+sum(mid,hi,n-left);
  }
  return sum(p.start,p.end,p.total);
@@ -97,6 +100,35 @@ function poolIdentityRanges(p,start=p.start,end=p.end){
  if(!p.layout)return start===end?[]:[{start,end}];
  const l=p.layout,a=rangeCount(l.adults),m=rangeCount(l.minors),h=l.households;
  return [...rankSlice(l.adults,cut(a,h,start),cut(a,h,end)),...rankSlice(l.minors,cut(m,h,start),cut(m,h,end))].sort((a,b)=>cmp(a.start,b.start));
+}
+// Conservative integer per-coordinate bounds for every descendant of a
+// dyadic node. A child allocation lies between its proportional integer
+// share +/- the configured fraction of that share. The lower and upper
+// integer average bounds therefore propagate at each remaining depth.
+// With zero skew, floor/ceil of the current average are sufficient.
+const ceilDiv=(a,b)=>(a+b-1n)/b;
+function openingBounds(p,lo,hi,total,age){
+ const length=hi-lo,skew=BigInt(p.skew);
+ let lower=total/length,upper=ceilDiv(total,length);
+ for(let n=length;n>1n;n=ceilDiv(n,2n)){
+  lower=lower*(10000n-skew)/10000n;upper=ceilDiv(upper*(10000n+skew),10000n);
+ }
+ if(!p.layout)return {lower,upper};
+ const l=p.layout,h=l.households,a=rangeCount(l.adults),m=rangeCount(l.minors);
+ const weight=age==="adult"?l.adultWeight:l.minorWeight;
+ if(!weight)return {lower:0n,upper:0n};
+ // Each household's composition is a quotient/remainder partition; use
+ // exact local extrema (the extra member ranks occupy an initial prefix).
+ const minMembers=n=>n/h+(hi<=n%h?1n:0n);
+ const maxMembers=n=>n/h+(lo<n%h?1n:0n);
+ const minWeight=minMembers(a)*l.adultWeight+minMembers(m)*l.minorWeight,maxWeight=maxMembers(a)*l.adultWeight+maxMembers(m)*l.minorWeight;
+ return {lower:lower*weight/maxWeight,upper:ceilDiv(upper*weight,minWeight)};
+}
+function intersectRanges(a,b){
+ const out=[];let i=0,j=0;while(i<a.length&&j<b.length){const x=a[i],y=b[j],start=x.start>y.start?x.start:y.start,end=min(x.end,y.end);if(start<end)out.push({start,end});if(x.end<=y.end)i++;else j++}return out;
+}
+function mergeRanges(rs){
+ const out=[];for(const r of rs.sort((a,b)=>cmp(a.start,b.start))){const prev=out.at(-1);if(prev&&r.start<=prev.end){if(r.end>prev.end)prev.end=r.end}else out.push({...r})}return out;
 }
 function normalizeDistributions(raw,pools,accounts,s){
  if(!s?.custody||!Array.isArray(raw)||!raw.length||raw.length>256)throw Error("Invalid claim distribution profile");
@@ -234,6 +266,71 @@ class EconomicLedger{
   const opening=poolAllocation(p,start,end);let delta=this.#creditTotal(p,start,end),materialized=0;
   for(const a of this.#accounts.values())if(a.allocation?.pool===id){const n=poolCoordinate(p,BigInt(a.owner.id))?.index;if(n!==undefined&&n>=start&&n<end){delta+=a.balance-a.opening;materialized++}}
   return {pool:id,unit:p.unit,start,end,opening,balance:opening+delta,materialized,algorithm:p.algorithm,source:p.source,...(p.layout?{axis:"baseline-household",home:p.layout.home}:{})};
+ }
+ // Financial qualification only: no assumption of assent, spendable
+ // custody, payment rail access, current location, or permission to debit.
+ affordability(request){
+  plain(request,["pool","minimum","ranges","maxNodes"]);
+  this.#sync();const p=this.#pools.get(request.pool),minimum=integer(request.minimum),maxNodes=request.maxNodes??10000;
+  if(!p||minimum<0n||!Number.isSafeInteger(maxNodes)||maxNodes<1||maxNodes>1000000)throw Error("Invalid affordability query");
+  const coverage=poolIdentityRanges(p),raw=request.ranges??coverage;
+  if(!Array.isArray(raw)||raw.length>100000)throw Error("Invalid affordability ranges");
+  const candidates=raw.map(r=>{plain(r,["start","end"]);const start=integer(r.start),end=integer(r.end);if(start<0n||end<=start)throw Error("Invalid affordability range");return {start,end}}).sort((a,b)=>cmp(a.start,b.start));
+  if(candidates.some((r,i)=>i>0&&r.start<candidates[i-1].end)||overlapCount(candidates,coverage)!==rangeCount(candidates))throw Error("Affordability ranges overlap or leave asset pool");
+  // Sweep additive credits and exact account deviations into disjoint
+  // identity intervals with constant balance adjustment. No per-recipient
+  // expansion. Restrict breakpoints to candidate ranges.
+  const changes=new Map(),add=(id,delta)=>changes.set(id,(changes.get(id)??0n)+delta);
+  for(const b of this.#credits.get(p.id)??[])for(const r of intersectRanges(candidates,b.ranges)){add(r.start,b.rate);add(r.end,-b.rate)}
+  for(const a of this.#accounts.values())if(a.allocation?.pool===p.id&&a.balance!==a.opening){
+   const id=BigInt(a.owner.id),r={start:id,end:id+1n};
+   // One binary search, rather than one scan per materialized account.
+   let lo=0,hi=candidates.length;while(lo<hi){const mid=(lo+hi)>>>1;if(candidates[mid].end<=id)lo=mid+1;else hi=mid}
+   if(candidates[lo]?.start<=id){const delta=a.balance-a.opening;add(r.start,delta);add(r.end,-delta)}
+  }
+  const points=[...changes].filter(([,delta])=>delta!==0n).sort(([a],[b])=>cmp(a,b));
+  const result={affordable:[],unaffordable:[],unresolved:[]};let visited=0,exact=0;
+  const append=(kind,rs)=>{for(const r of rs)result[kind].push(r)};
+  function walk(lo,hi,n,rs,delta,age){
+   if(!rs.length)return;
+   if(visited>=maxNodes){append("unresolved",rs);return}visited++;
+   const bound=openingBounds(p,lo,hi,n,age);
+   if(bound.lower+delta>=minimum){append("affordable",rs);return}
+   if(bound.upper+delta<minimum){append("unaffordable",rs);return}
+   if(hi-lo===1n){
+    // Household member rounding can straddle a threshold even when the
+    // exact household allocation is known. Resolve only within budget.
+    for(const r of rs){
+     let id=r.start;for(;id<r.end&&visited<maxNodes;id++){visited++;exact++;const coord=poolCoordinate(p,id),opening=p.layout?n*(coord.offset+coord.weight)/coord.totalWeight-n*coord.offset/coord.totalWeight:n;append(opening+delta>=minimum?"affordable":"unaffordable",[{start:id,end:id+1n}])}
+     if(id<r.end)append("unresolved",[{start:id,end:r.end}]);
+    }return;
+   }
+   const {mid,left}=poolSplit(p,lo,hi,n);
+   let leftCoverage;
+   if(!p.layout)leftCoverage=[{start:lo,end:mid}];
+   else {const group=age==="adult"?p.layout.adults:p.layout.minors,count=rangeCount(group);leftCoverage=rankSlice(group,cut(count,p.layout.households,lo),cut(count,p.layout.households,mid))}
+   const leftRanges=intersectRanges(rs,leftCoverage);
+   let rightCoverage;
+   if(!p.layout)rightCoverage=[{start:mid,end:hi}];
+   else {const group=age==="adult"?p.layout.adults:p.layout.minors,count=rangeCount(group);rightCoverage=rankSlice(group,cut(count,p.layout.households,mid),cut(count,p.layout.households,hi))}
+   walk(lo,mid,left,leftRanges,delta,age);walk(mid,hi,n-left,intersectRanges(rs,rightCoverage),delta,age);
+  }
+  const segment=(start,end,delta)=>{
+   if(start>=end)return;const rs=[{start,end}];
+   if(!p.layout)walk(p.start,p.end,p.total,rs,delta);
+   else for(const [age,group] of [["adult",p.layout.adults],["minor",p.layout.minors]])walk(p.start,p.end,p.total,intersectRanges(rs,group),delta,age);
+  };
+  let cursor=0,delta=0n;
+  for(const r of candidates){
+   let start=r.start;
+   while(cursor<points.length&&points[cursor][0]<=start)delta+=points[cursor++][1];
+   while(cursor<points.length&&points[cursor][0]<r.end){const [at,change]=points[cursor++];segment(start,at,delta);start=at;delta+=change}
+   segment(start,r.end,delta);
+  }
+  for(const k of Object.keys(result))result[k]=mergeRanges(result[k]);
+  const counts=Object.fromEntries(Object.entries(result).map(([k,v])=>[k,rangeCount(v)])),count=rangeCount(candidates);
+  if(counts.affordable+counts.unaffordable+counts.unresolved!==count)throw Error("Affordability partition mismatch");
+  return {pool:p.id,unit:p.unit,minimum,count,counts,...result,complete:counts.unresolved===0n,visited,exact,maxNodes,revision:this.#world.revision};
  }
  citizenAssets(id){
   this.#sync();const n=integer(id),person=this.#world.locate(n);

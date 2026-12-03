@@ -161,6 +161,9 @@ class SimulatorInspector{
   const r=this.#read(branch);if(generation===undefined||revision===undefined||r.status().complete)throw Error("Claim distribution requires a pinned settled snapshot");this.#pin(r,{generation,revision});
   const result=this.#ledger(r.world).distributeClaims(request,{expectedRevision:r.world.revision});return {...this.#token(r),...result};
  }
+ economicAffordability({branch="ordinary",generation,revision,request}={}){
+  const r=this.#read(branch);this.#pin(r,{generation,revision});return {...this.#token(r),affordability:this.#ledger(r.world).affordability(request)};
+ }
  economicPool({branch="ordinary",pool,start,end,...q}={}){const r=this.#read(branch);this.#pin(r,q);return {...this.#token(r),pool:this.#ledger(r.world).poolRange(pool,start,end)}}
  citizenEconomicAssets({branch="ordinary",id,...q}={}){const r=this.#read(branch);this.#pin(r,q);return {...this.#token(r),assets:this.#ledger(r.world).citizenAssets(ordinal(id))}}
  householdEconomicAssets({branch="ordinary",id,...q}={}){

@@ -640,3 +640,50 @@ test("claim distribution requires actual funding and physical credential; no phy
  other.moveCustody({action:"handoff",asset:{kind:"credential",id:"card"},actor:1n,recipient:0n,amount:1n},{expectedRevision:w.revision});
  assert.throws(()=>other.distributeClaims({policy:"reference-credit",sourceEvent:e.id,actor:0n,assent:true},{expectedRevision:w.revision}),/Insufficient distribution funding/);
 });
+
+function verifyAffordable(l,pool,ranges,minimum,maxNodes=10000){
+ const q=l.affordability({pool,minimum,ranges,maxNodes}),seen=new Map();
+ for(const kind of ["affordable","unaffordable","unresolved"])for(const r of q[kind])for(let id=r.start;id<r.end;id++){
+  assert.ok(!seen.has(id));seen.set(id,kind);
+  if(kind!=="unresolved")assert.equal(l.account("pool:"+pool+":"+id).balance>=minimum,kind==="affordable");
+ }
+ for(const r of ranges)for(let id=r.start;id<r.end;id++)assert.ok(seen.has(id));
+ assert.ok(q.visited<=maxNodes);assert.equal(BigInt(seen.size),q.count);return q;
+}
+test("affordability partitions skewed individual and household allocations exactly or explicitly unresolved",()=>{
+ const {w,config}=poolFixture(),l=new EconomicLedger(w,config),before=l.stats(),revision=w.revision;
+ const rs=[{start:0n,end:7n},{start:9n,end:17n}];
+ for(const minimum of [0n,500n,800n,1000n,1200n,2000n,10000n])assert.equal(verifyAffordable(l,"small-deposits",rs,minimum).complete,true);
+ const c=correlatedFixture(),h=new EconomicLedger(c.w,c.config),hr=[{start:0n,end:3n},{start:6n,end:11n},{start:12n,end:16n}];
+ for(const minimum of [0n,1n,20n,50n,100n,500n,1000n])assert.equal(verifyAffordable(h,"family-cash",hr,minimum).complete,true);
+ const limited=verifyAffordable(l,"small-deposits",rs,1000n,1);assert.equal(limited.complete,false);assert.ok(limited.counts.unresolved>0n);
+ assert.deepEqual(l.stats(),before);assert.equal(w.revision,revision);
+ assert.throws(()=>l.affordability({pool:"small-deposits",minimum:1n,ranges:[{start:0n,end:18n}]}),/leave asset pool/);
+ assert.throws(()=>l.affordability({pool:"small-deposits",minimum:1n,ranges:[{start:0n,end:4n},{start:2n,end:5n}]}),/overlap/);
+});
+test("population-scale affordability uses compressed credits and sparse individual deviations without scanning people",()=>{
+ const {w,config}=distributionFixture(),l=new EconomicLedger(w,config);
+ const source=w.recordParticipation({expectedRevision:w.revision,region:"world",activityId:"reference.completed-service",template:"human",state:"susceptible",ranges:[{start:1n,end:30000001n}],reason:"reference service"});
+ l.distributeClaims({policy:"reference-credit",sourceEvent:source.id,actor:0n,assent:true},{expectedRevision:w.revision});
+ const initial=l.affordability({pool:"deposits",minimum:1005n,maxNodes:100});
+ assert.equal(initial.complete,true);assert.equal(initial.counts.affordable,30000000n);assert.equal(initial.counts.unaffordable,10000000n);assert.deepEqual(initial.affordable,[{start:1n,end:30000001n}]);assert.ok(initial.visited<=3);
+ const order={merchant:"shop",quantity:1n,buyerAssent:true,offer:{buyer:0n,seller:1n,purpose:"exact receipt",legs:[{from:"deposit.cent.a",to:"pool:deposits:1",amount:500n,terminal:"terminal",credential:"card"}],assessments:[{actor:1n,value:9000,basis:"accepts"}]}};
+ assert.equal(l.checkout(order,{expectedRevision:w.revision}).outcome,"settled");
+ const higher=l.affordability({pool:"deposits",minimum:1200n,maxNodes:100});
+ assert.deepEqual(higher.affordable,[{start:1n,end:2n}]);assert.equal(higher.counts.unaffordable,39999999n);assert.equal(higher.complete,true);assert.equal(l.stats().pools[0].materialized,1);
+ const snapshot=MacroWorld.fromCheckpoint(w.checkpoint()),restored=new EconomicLedger(snapshot,config);
+ assert.deepEqual(restored.affordability({pool:"deposits",minimum:1200n,maxNodes:100}),higher);
+});
+test("household-axis affordability accounts for zero-weight minors, credits and individual rounding",()=>{
+ const {w,config}=distributionFixture(true),l=new EconomicLedger(w,config);
+ const source=w.recordParticipation({expectedRevision:w.revision,region:"world",activityId:"reference.completed-service",template:"human",state:"susceptible",ranges:[{start:30000000n,end:30000003n}],reason:"reference service"});
+ l.distributeClaims({policy:"reference-credit",sourceEvent:source.id,actor:0n,assent:true},{expectedRevision:w.revision});
+ const q=l.affordability({pool:"deposits",minimum:1n,maxNodes:100});
+ assert.equal(q.complete,true);assert.equal(q.counts.affordable,30000003n);assert.equal(q.counts.unaffordable,9999997n);
+ assert.deepEqual(q.affordable,[{start:0n,end:30000003n}]);assert.ok(q.visited<=10);
+});
+test("affordability never assumes negative sparse deviations are affordable",()=>{
+ const {w,config}=poolFixture(),l=new EconomicLedger(w,config),id="pool:cash-cohort:0",opening=l.account(id).opening;
+ const q=merchantOrder(1n);q.offer.legs[0].from=id;assert.equal(l.checkout(q,{expectedRevision:w.revision}).outcome,"settled");
+ const result=verifyAffordable(l,"cash-cohort",[{start:0n,end:3n}],opening,1000);assert.ok(result.unaffordable.some(r=>r.start===0n));assert.equal(result.complete,true);
+});
