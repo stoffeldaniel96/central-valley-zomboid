@@ -22,7 +22,7 @@ const unique=xs=>[...new Set(xs)];
 // Stable dyadic disaggregation: every interval splits a conserved integer
 // total. A domain-separated hash chooses bounded imbalance, never query order.
 // No floating point, mutable random stream, or per-person baseline objects.
-const poolAlgorithm="he.asset-pool.dyadic.v1",householdAlgorithm="he.asset-pool.household.v1",poolPrefix="pool:";
+const poolAlgorithm="he.asset-pool.dyadic.v1",householdAlgorithm="he.asset-pool.household.v1",sparseAlgorithm="he.asset-pool.sparse-fixed.v1",poolPrefix="pool:";
 // Household coordinates use exactly the same quotient/remainder rank
 // partition as the immutable baseline household layout. No roster expansion.
 const rangeCount=rs=>rs.reduce((n,r)=>n+r.end-r.start,0n);
@@ -43,7 +43,12 @@ function normalizeLayout(raw,h){
  if(!validId(raw.home)||integer(raw.households)!==h||!validId(raw.correlation)||rangeCount(adults)<h||adultWeight<=0n||minorWeight<0n||adultWeight>1000000n||minorWeight>1000000n)throw Error("Invalid household asset layout");
  return {home:raw.home,households:h,adults,minors,adultWeight,minorWeight,correlation:raw.correlation};
 }
+function memberOf(rs,id){
+ let lo=0,hi=rs.length;while(lo<hi){const mid=(lo+hi)>>>1;if(rs[mid].end<=id)lo=mid+1;else hi=mid}
+ return lo<rs.length&&rs[lo].start<=id;
+}
 function poolCoordinate(p,actor){
+ if(p.members)return memberOf(p.members,actor)?{index:actor}:null;
  if(!p.layout)return actor>=p.start&&actor<p.end?{index:actor}:null;
  const l=p.layout,ar=rank(l.adults,actor),mr=ar===null?rank(l.minors,actor):null;if(ar===null&&mr===null)return null;
  const na=rangeCount(l.adults),nm=rangeCount(l.minors),h=l.households,index=ar!==null?bucket(na,h,ar):bucket(nm,h,mr);
@@ -55,10 +60,19 @@ function normalizePools(raw){
  if(!Array.isArray(raw)||!raw.length||raw.length>1024)throw Error("Invalid economic asset pools");
  const ids=new Set();
  return raw.map(p=>{
-  plain(p,["id","unit","start","end","total","seed","skew","source","algorithm","layout"]);
-  const start=integer(p.start),end=integer(p.end),total=integer(p.total),algorithm=p.layout===undefined?poolAlgorithm:householdAlgorithm;
+  plain(p,["id","unit","start","end","total","seed","skew","source","algorithm","layout","members","fixedOpening"]);
+  const start=integer(p.start),end=integer(p.end),total=integer(p.total),algorithm=p.members!==undefined?sparseAlgorithm:p.layout===undefined?poolAlgorithm:householdAlgorithm;
   if(typeof p.id!=="string"||!/^[A-Za-z0-9._-]{1,100}$/.test(p.id)||ids.has(p.id)||!validId(p.unit)||!validId(p.seed)||!validId(p.source)||start<0n||end<=start||end>18446744073709551616n||total<0n||!Number.isSafeInteger(p.skew)||p.skew<0||p.skew>5000||p.algorithm!==undefined&&p.algorithm!==algorithm||p.layout!==undefined&&start!==0n)throw Error("Invalid asset pool allocation");
-  ids.add(p.id);return {id:p.id,unit:p.unit,start,end,total,seed:p.seed,skew:p.skew,source:p.source,algorithm,...(p.layout===undefined?{}:{layout:normalizeLayout(p.layout,end)})};
+  let sparse={};
+  if(p.members!==undefined){
+   if(p.layout!==undefined||p.skew!==0||!Array.isArray(p.members)||!p.members.length||p.members.length>100000)throw Error("Invalid sparse asset pool");
+   const members=p.members.map(r=>{plain(r,["start","end"]);const start=integer(r.start),end=integer(r.end);if(start<0n||end<=start)throw Error("Invalid sparse asset range");return {start,end}}).sort((a,b)=>cmp(a.start,b.start));
+   if(members[0].start!==start||members.at(-1).end!==end||members.some((r,i)=>i>0&&r.start<members[i-1].end))throw Error("Invalid sparse asset coverage");
+   const fixedOpening=integer(p.fixedOpening);
+   if(fixedOpening<=0n||fixedOpening*rangeCount(members)!==total)throw Error("Sparse asset pool total mismatch");
+   sparse={members:mergeRanges(members),fixedOpening};
+  }else if(p.fixedOpening!==undefined)throw Error("Fixed opening requires sparse membership");
+  ids.add(p.id);return {id:p.id,unit:p.unit,start,end,total,seed:p.seed,skew:p.skew,source:p.source,algorithm,...sparse,...(p.layout===undefined?{}:{layout:normalizeLayout(p.layout,end)})};
  }).sort((a,b)=>cmp(a.id,b.id));
 }
 function hash64(parts){
@@ -74,6 +88,7 @@ function poolSplit(p,lo,hi,n){
 function poolAllocation(p,start,end){
  if(start<p.start||end>p.end||end<start)throw Error("Invalid asset pool range");
  if(start===end)return 0n;
+ if(p.members)return p.fixedOpening*overlapCount(p.members,[{start,end}]);
  function sum(lo,hi,n){
   if(end<=lo||start>=hi)return 0n;
   if(start<=lo&&hi<=end)return n;
@@ -86,7 +101,7 @@ function virtualAccount(pools,id){
  if(typeof id!=="string")return null;
  const m=/^pool:([A-Za-z0-9._-]{1,100}):(0|[1-9]\d{0,19})$/.exec(id);if(!m)return null;
  const p=pools.get(m[1]),actor=BigInt(m[2]),coordinate=p?poolCoordinate(p,actor):null;if(!coordinate)return null;
- const total=poolAllocation(p,coordinate.index,coordinate.index+1n),opening=p.layout?total*(coordinate.offset+coordinate.weight)/coordinate.totalWeight-total*coordinate.offset/coordinate.totalWeight:total;
+ const total=p.members?p.fixedOpening:poolAllocation(p,coordinate.index,coordinate.index+1n),opening=p.layout?total*(coordinate.offset+coordinate.weight)/coordinate.totalWeight-total*coordinate.offset/coordinate.totalWeight:total;
  return {id,owner:{kind:"individual",id:String(actor)},unit:p.unit,opening,signers:[actor],balance:opening,lastEvent:null,allocation:{pool:p.id,algorithm:p.algorithm,source:p.source,...(p.layout?{baselineHousehold:{home:p.layout.home,index:coordinate.index},baselineAge:coordinate.age}:{})}};
 }
 // Intersect compressed identity ranges without expanding recipients.
@@ -97,6 +112,7 @@ function rankSlice(rs,start,end){
  let offset=0n;const out=[];for(const r of rs){const next=offset+r.end-r.start,lo=start>offset?start:offset,hi=min(end,next);if(lo<hi)out.push({start:r.start+lo-offset,end:r.start+hi-offset});if(next>=end)break;offset=next}return out;
 }
 function poolIdentityRanges(p,start=p.start,end=p.end){
+ if(p.members)return start===end?[]:intersectRanges(p.members,[{start,end}]);
  if(!p.layout)return start===end?[]:[{start,end}];
  const l=p.layout,a=rangeCount(l.adults),m=rangeCount(l.minors),h=l.households;
  return [...rankSlice(l.adults,cut(a,h,start),cut(a,h,end)),...rankSlice(l.minors,cut(m,h,start),cut(m,h,end))].sort((a,b)=>cmp(a.start,b.start));
@@ -108,6 +124,7 @@ function poolIdentityRanges(p,start=p.start,end=p.end){
 // With zero skew, floor/ceil of the current average are sufficient.
 const ceilDiv=(a,b)=>(a+b-1n)/b;
 function openingBounds(p,lo,hi,total,age){
+ if(p.members)return {lower:p.fixedOpening,upper:p.fixedOpening};
  const length=hi-lo,skew=BigInt(p.skew);
  let lower=total/length,upper=ceilDiv(total,length);
  for(let n=length;n>1n;n=ceilDiv(n,2n)){
@@ -178,7 +195,7 @@ class EconomicLedger{
   // lookup per citizen. Baseline membership is by identity, not current site.
   const human=[...world.ranges(undefined,undefined,"human")].sort((a,b)=>cmp(a.start,b.start));
   for(const p of this.#pools.values()){
-   const ranges=p.layout?[...p.layout.adults,...p.layout.minors]:[{start:p.start,end:p.end}];
+   const ranges=p.members??(p.layout?[...p.layout.adults,...p.layout.minors]:[{start:p.start,end:p.end}]);
    for(const range of ranges){let next=range.start;for(const r of human){if(r.end<=next)continue;if(r.start>next)break;next=r.end;if(next>=range.end)break}
     if(next<range.end||range.end>world.total)throw Error("Asset pool must cover existing human identities");
    }
@@ -528,7 +545,7 @@ class EconomicLedger{
   this.#sync();const totals=new Map(),poolStats=new Map();
   for(const p of this.#pools.values()){
    const credited=this.#creditTotal(p),t=totals.get(p.unit)??{unit:p.unit,held:0n,boundary:0n};t.held+=p.total+credited;totals.set(p.unit,t);
-   poolStats.set(p.id,{id:p.id,unit:p.unit,identities:p.layout?rangeCount(p.layout.adults)+rangeCount(p.layout.minors):p.end-p.start,...(p.layout?{households:p.layout.households,home:p.layout.home}:{}),opening:p.total,unmaterialized:p.total,balance:p.total+credited,materialized:0,...(this.#config.distributions?{credited}: {})});
+   poolStats.set(p.id,{id:p.id,unit:p.unit,identities:p.members?rangeCount(p.members):p.layout?rangeCount(p.layout.adults)+rangeCount(p.layout.minors):p.end-p.start,...(p.layout?{households:p.layout.households,home:p.layout.home}:{}),opening:p.total,unmaterialized:p.total,balance:p.total+credited,materialized:0,...(this.#config.distributions?{credited}: {})});
   }
   for(const a of this.#accounts.values()){
    const t=totals.get(a.unit)??{unit:a.unit,held:0n,boundary:0n};

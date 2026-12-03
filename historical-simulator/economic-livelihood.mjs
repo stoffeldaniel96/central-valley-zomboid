@@ -60,6 +60,45 @@ class LivelihoodReference{
   const estimated=workers.reduce((n,w)=>n+w.estimatedAnnualEarningsCents,0n),income=profile.income.annualIncomeCents;
   return {kind:"generated-baseline-livelihood-reconciliation",dataset:this.#data.id,profile,workers,unresolved,estimatedAnnualEarningsCents:estimated,referenceHouseholdIncomeCents:income,unexplainedIncomeCents:income===null?null:income-estimated,liquidityReference:this.liquidity({tenure:profile.tenure.category}),note:"Baseline group assignments and authored hours are proxies, not actual historical earnings. Residual may be negative or unresolved; no balancing job or transfer is inferred."};
  }
+ // Explicit local authoring pass. This is a synthetic three-point positive
+ // balance distribution fitting incidence and conditional median, not a
+ // claim that SCF measured the total, joint household assets, or local tails.
+ compileLiquidityPools({households,profiles,year,unit,prefix,seed,lowerBasisPoints,upperBasisPoints,maxHouseholds=100000}){
+  require(year===this.#data.liquidity.year&&text(unit)&&typeof prefix==="string"&&/^[A-Za-z0-9._-]{1,70}$/.test(prefix)&&text(seed)&&Number.isSafeInteger(lowerBasisPoints)&&lowerBasisPoints>0&&lowerBasisPoints<10000&&Number.isSafeInteger(upperBasisPoints)&&upperBasisPoints>10000&&upperBasisPoints<=1000000&&Number.isSafeInteger(maxHouseholds)&&maxHouseholds>=1&&maxHouseholds<=100000,"Invalid liquidity authoring options");
+  const cfg=profiles.configuration;
+  require(households.referenceDate===cfg.referenceDate,"Liquidity profile date differs from authoritative baseline");
+  const total=cfg.homes.reduce((n,h)=>n+h.households,0n);
+  require(total<=BigInt(maxHouseholds),"Liquidity authoring exceeds local household budget");
+  const groups=new Map([["owner-occupied",[]],["renter-occupied",[]]]),owners=new Set();
+  for(const h of cfg.homes){
+   require(households.controls(h.home)?.households===h.households,"Liquidity household count differs from authoritative baseline");
+   for(let index=0n;index<h.households;index++){
+    const p=profiles.resolve({home:h.home,index}),members=households.baselineMembers(h.home,index),adult=members.find(m=>m.age==="adult");
+    require(adult&&!owners.has(adult.ordinal),"Invalid liquidity baseline ownership binding");owners.add(adult.ordinal);
+    const domain=["he.liquidity-fit.v1",this.#data.id,seed,h.home,String(index)];
+    groups.get(p.tenure.category).push({id:adult.ordinal,rank:hash([...domain,"holding"]),amountRank:hash([...domain,"amount"])});
+   }
+  }
+  const pools=[],strata=[];let openingTotal=0n;
+  for(const [tenure,rows] of groups){
+   const ref=this.liquidity({tenure}),n=BigInt(rows.length),holders=(n*BigInt(ref.holdingBasisPoints)+5000n)/10000n,median=ref.conditionalMedianCents;
+   const low=median*BigInt(lowerBasisPoints)/10000n,high=median*BigInt(upperBasisPoints)/10000n;
+   require(low>0n&&low<median&&high>median,"Invalid liquidity balance tiers");
+   const chosen=rows.sort((a,b)=>cmp(a.rank,b.rank)||cmp(a.id,b.id)).slice(0,Number(holders)).sort((a,b)=>cmp(a.amountRank,b.amountRank)||cmp(a.id,b.id));
+   const outer=holders*2n/5n,tiers=[{label:"low",count:outer,amount:low},{label:"median",count:holders-2n*outer,amount:median},{label:"high",count:outer,amount:high}];
+   let cursor=0,subtotal=0n;
+   for(const tier of tiers){
+    if(!tier.count)continue;
+    const ids=chosen.slice(cursor,cursor+Number(tier.count)).map(x=>x.id).sort(cmp);cursor+=ids.length;
+    const members=[];for(const id of ids){const last=members.at(-1);if(last&&last.end===id)last.end=id+1n;else members.push({start:id,end:id+1n})}
+    const amount=tier.count*tier.amount;subtotal+=amount;
+    pools.push({id:prefix+"."+(tenure==="owner-occupied"?"owner":"renter")+"."+tier.label,unit,start:members[0].start,end:members.at(-1).end,total:amount,seed,skew:0,source:this.#data.id+"; modeled "+tenure+" "+tier.label+"; 2001 USD cents",algorithm:"he.asset-pool.sparse-fixed.v1",members,fixedOpening:tier.amount});
+   }
+   openingTotal+=subtotal;
+   strata.push({tenure,households:n,holders,nonholders:n-holders,referenceHoldingBasisPoints:ref.holdingBasisPoints,referenceConditionalMedianCents:median,modeledConditionalMedianCents:holders?median:null,tiers,openingTotalCents:subtotal});
+  }
+  return {kind:"authored-local-liquidity-fit",algorithm:"he.liquidity-fit.v1",dataset:this.#data.id,year,baselineDate:cfg.referenceDate,unit,centsPerUnit:1n,seed,profiles:cfg,assumptions:{lowerBasisPoints,upperBasisPoints,holdingRounding:"nearest",ownerSelection:"first-baseline-adult",amountDistribution:"40/20/40 bounded three-point tiers with symmetric outer counts"},strata,pools,openingTotalCents:openingTotal,requiredBoundaryOpeningCents:-openingTotal,source:this.#data.liquidity.source,note:"Scenario author must bind unit to a nominal USD-cent claim, include the explicit matching boundary, and preserve this manifest. No payment credentials, joint title, or later account formation are inferred."};
+ }
  // Compare authoritative personally titled claims to a dated statistical
  // reference. The caller selects account units and observation year; no
  // automatic inference of full family liquidity or current spending access.

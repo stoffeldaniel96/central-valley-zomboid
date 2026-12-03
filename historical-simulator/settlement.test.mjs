@@ -698,3 +698,20 @@ test("calibrated merchant quote is an explicit authored price and retained as re
  assert.throws(()=>new EconomicLedger(MacroWorld.fromCheckpoint(bad),config).stats(),/Merchant checkout replay mismatch/);
  const invalid=structuredClone(config);invalid.settlement.merchants[0].prices[0].perLot=261n;assert.throws(()=>new EconomicLedger(w,invalid),/calibration arithmetic mismatch/);
 });
+
+test("sparse fixed opening pools admit only actual holder identities and compose with checkout and credits",()=>{
+ const {w,config}=merchantFixture(),p={id:"fitted",unit:"deposit.cent",start:0n,end:40000000n,total:3000n,seed:"reference",skew:0,source:"synthetic fitted fixture",members:[{start:0n,end:2n},{start:39999999n,end:40000000n}],fixedOpening:1000n};
+ config.pools=[p];config.accounts.find(a=>a.id==="deposit.cent.source").opening-=p.total;
+ config.settlement.credentials.push({id:"fitted-card",account:"pool:fitted:0",holder:0n});
+ config.distributions=[{id:"credit",pool:"fitted",account:"deposit.cent.a",kind:"activity",mechanism:"reference.service",region:"world",rate:10n,terminal:"terminal",credential:"card"}];
+ const l=new EconomicLedger(w,config),id="pool:fitted:0";
+ assert.equal(l.stats().pools[0].identities,3n);assert.equal(l.stats().pools[0].materialized,0);assert.equal(l.poolRange("fitted",2n,39999999n).balance,0n);assert.equal(l.citizenAssets(2n).accounts.some(a=>a.allocation?.pool==="fitted"),false);
+ assert.throws(()=>l.account("pool:fitted:2"),/Unknown economic account/);
+ const initial=l.affordability({pool:"fitted",minimum:1000n,maxNodes:5});assert.equal(initial.counts.affordable,3n);assert.equal(initial.complete,true);
+ const q=merchantOrder(1n,"deposit.cent");q.offer.legs[0].from=id;q.offer.legs[0].credential="fitted-card";assert.equal(l.checkout(q,{expectedRevision:w.revision}).outcome,"settled");assert.equal(l.account(id).balance,500n);
+ const event=w.recordParticipation({expectedRevision:w.revision,region:"world",activityId:"reference.service",template:"human",state:"susceptible",ranges:[{start:0n,end:2n}],reason:"actual service"});l.distributeClaims({policy:"credit",sourceEvent:event.id,actor:0n,assent:true},{expectedRevision:w.revision});
+ assert.equal(l.account(id).balance,510n);assert.equal(l.account("pool:fitted:1").balance,1010n);assert.equal(l.poolRange("fitted").balance,2520n);
+ assert.equal(l.affordability({pool:"fitted",minimum:1000n,maxNodes:10}).counts.affordable,2n);assert.ok(l.stats().units.every(x=>x.held+x.boundary===0n));
+ assert.deepEqual(new EconomicLedger(MacroWorld.fromCheckpoint(w.checkpoint()),config).stats(),l.stats());
+ const bad=structuredClone(config);bad.pools[0].fixedOpening=1001n;assert.throws(()=>new EconomicLedger(w,bad),/Sparse asset pool total mismatch/);
+});
