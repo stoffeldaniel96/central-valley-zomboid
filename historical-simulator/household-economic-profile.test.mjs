@@ -48,3 +48,10 @@ test("citizen baseline profile is shared and persists through household departur
  const wrong=new HouseholdIndex(w,{...data,referenceDate:"2020-04-01"});assert.throws(()=>p.forCitizen(wrong,actor),/date differs/);
  const mismatch=r.householdProfiles({...options,homes:[{home:"home",households:4n}]});assert.throws(()=>mismatch.forCitizen(h,actor),/count differs/);
 });
+
+test("baseline roster is stable even after household foundation",()=>{
+ const w=new MacroWorld({id:"profile-roster",count:12n,initialState:"susceptible"});
+ w.partition("world",[{id:"home",count:12n},{id:"else",count:0n}]);w.defineGroup({id:"local.city.home.home",members:[{start:0n,end:12n}]});w.defineGroup({id:"geography.adults",members:[{start:0n,end:8n}]});w.defineGroup({id:"geography.minors",members:[{start:8n,end:12n}]});
+ const data={referenceDate:"2000-04-01",localActivity:[{version:2,city:"city",source:"synthetic",homes:["home"]}],regions:[{id:"home",demographics:{groupQuarters:2n,occupiedHousing:3n}}]},h=new HouseholdIndex(w,data),members=h.baselineMembers("home",0n);
+ h.commit({action:"found",actor:members[0].ordinal},{expectedRevision:w.revision});assert.deepEqual(h.baselineMembers("home",0n),members);assert.deepEqual(new HouseholdIndex(MacroWorld.fromCheckpoint(w.checkpoint()),data).baselineMembers("home",0n),members);
+});
