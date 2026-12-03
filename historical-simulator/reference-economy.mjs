@@ -66,6 +66,22 @@ function referenceExperiencedPlan(ledger,experience,alternatives){
  }
  return {initial,metrics:{income:{quantity:"cash",unit:"ratio",scale:6n},goods:{quantity:"goods",unit:"ratio",scale:2n}},actions,roots};
 }
+// Synthetic independently scoped forecasts: retailer knows its own shelf
+// and offered terms; supplier knows own cash, stock and existing exposure.
+// Future demand and repayment likelihood are authored estimates, not facts.
+function referenceCreditAssessment({ledger,world,quantity,credit,state}){
+ const subject={template:"human",state:"susceptible",tags:[]};
+ const policy=(id,metric,weight)=>({version:1,id,forces:[{id:"benefit",metric,unit:"ratio",channel:"benefit",lower:1,scale:1},{id:"risk",metric:"risk",unit:"ratio",channel:"risk",upper:0,scale:1}],activation:[{force:"benefit",above:0}],tradeoff:{channelWeights:{benefit:2,risk:weight},maxPressure:{risk:1}}});
+ const ratio=(n,d)=>Number(n>=d?d:n)*1/Number(d);
+ const values=(name,value,risk)=>({[name]:{unit:"ratio",value},risk:{unit:"ratio",value:risk}});
+ const amount=quantity*state.quote.perLot;
+ const debtor={actor:retailer,subject,motivation:policy("reference-inventory","inventory",0.25),current:values("inventory",ratio(state.stock.amount,2n),ratio(credit.outstanding,credit.limit)),after:values("inventory",ratio(state.stock.amount+quantity,2n),ratio(credit.outstanding+amount,credit.limit))};
+ // No other person's balances consulted. A low own cash reserve makes
+ // further extension unattractive. Expected future receipts discounted.
+ const cash=ledger.account("producer").balance,benefit=ratio(amount,2n)*0.8,risk=ratio(credit.outstanding+amount,credit.limit),currentRisk=ratio(credit.outstanding,credit.limit);
+ const creditor={actor:producer,subject,motivation:policy("reference-future-receipts","receipts",cash<5n?4:0.5),current:values("receipts",0,currentRisk),after:values("receipts",benefit,risk)};
+ return evaluateBilateral({debtor,creditor});
+}
 function createReferenceEconomy({checkpoint=null,independent=false,competitive=null,financial=false,recovery=false}={}){
  if(checkpoint){independent=checkpoint.independent??false;competitive=checkpoint.competitive??null;financial=checkpoint.financial??false;recovery=checkpoint.recovery??false;}
  if(typeof recovery!=="boolean"||recovery&&!financial)throw Error("Recovery requires financial reference");
@@ -121,7 +137,7 @@ function referenceSummary(pilot){
  return {time:w.time,events:w.eventCount,stock,balances,produced,sold,procured,earned,paid,outstanding,consumed,unfulfilled,checks,...(recovery?{tradeCredit:{goods:creditGoods,issued:creditIssued,paid:creditPaid,outstanding:credit.outstanding,limit:credit.limit}}:{}),...(financial?{expenses:expenseRows,allOutstanding,householdBudget:recurringBudget({world:w,ledger:l},{actor:worker,account:"worker",agreements:[expenses[0]],through:w.time+day,buffer:1n,expectedRevision:w.revision}),retailBudget:recurringBudget({world:w,ledger:l},{actor:retailer,account:"retailer",agreements:[expenses[1]],through:w.time+day,expectedRevision:w.revision})}:{}),consumption:consumption.verify()};
 }
 function runReferenceEconomy({disruption=false,independent=false,competitive=null,financial=false,recovery=false}={}){
- const pilot=createReferenceEconomy({independent,competitive,financial,recovery}),weeks=[];
+ const pilot=createReferenceEconomy({independent,competitive,financial,recovery,adaptive}),weeks=[];
  for(let d=1;d<=28;d++){
   if(disruption&&(d===8||d===11))pilot.world.setCondition({region,id:"work-open",value:d===11,reason:d===8?"Reference workplace interruption":"Reference workplace reopens"});
   pilot.scheduler.advance(BigInt(d)*day);

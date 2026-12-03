@@ -6,7 +6,7 @@ const plain=(x,keys)=>{if(!x||typeof x!=="object"||Array.isArray(x)||Object.keys
 const cmp=(a,b)=>a<b?-1:a>b?1:0;
 const integer=x=>{if(typeof x==="bigint"&&x>=0n)return x;if(typeof x==="string"&&/^(0|[1-9]\d*)$/.test(x)||Number.isSafeInteger(x)&&x>=0)return BigInt(x);throw Error("Invalid deferred payment integer")};
 function normalizeDeferred(raw,{era,custody,terminals,credentials,units}){
- plain(raw,["version","rules","services","recurring"]);
+ plain(raw,["version","rules","services","recurring","extensions"]);
  if(raw.version!==1||!era||!custody||!Array.isArray(raw.rules)||(!raw.rules.length&&raw.services===undefined&&raw.recurring!==true)||raw.recurring!==undefined&&raw.recurring!==true||raw.rules.length>256)throw Error("Deferred payment requires calendar and physical custody");
  const seen=new Set(),methods=new Map(era.methods.map(m=>[m.id,m]));
  const rules=raw.rules.map(x=>{
@@ -18,11 +18,13 @@ function normalizeDeferred(raw,{era,custody,terminals,credentials,units}){
  }).sort((a,b)=>cmp(a.method,b.method));
  // A single-use document must not also act as a reusable immediate credential.
  for(const c of credentials)if(c.methods?.some(m=>seen.has(m))&&(c.methods.length!==1||!seen.has(c.methods[0])))throw Error("Deferred document must bind one exclusive method");
- return {version:1,rules,...(raw.services===undefined?{}:{services:normalizeServices(raw.services,units)}),...(raw.recurring===true?{recurring:true}:{})};
+ let extensions;
+ if(raw.extensions!==undefined){plain(raw.extensions,["maxExtraTicks","maxAmendments"]);const maxExtraTicks=integer(raw.extensions.maxExtraTicks),maxAmendments=raw.extensions.maxAmendments;if(maxExtraTicks<=0n||!Number.isSafeInteger(maxAmendments)||maxAmendments<1||maxAmendments>32)throw Error("Invalid obligation extension policy");extensions={maxExtraTicks,maxAmendments}}
+ return {version:1,rules,...(extensions?{extensions}:{}),...(raw.services===undefined?{}:{services:normalizeServices(raw.services,units)}),...(raw.recurring===true?{recurring:true}:{})};
 }
 class DeferredPayments{
- #rules;#records=new Map();#documents=new Map();#terminals;#counts={issued:0,cleared:0,failedPresentations:0,repayments:0};
- constructor(profile){this.#rules=new Map(profile.deferred.rules.map(x=>[x.method,x]));this.#terminals=new Map(profile.terminals.map(x=>[x.id,x]))}
+ #rules;#extensions;#records=new Map();#documents=new Map();#terminals;#counts={issued:0,cleared:0,failedPresentations:0,repayments:0};
+ constructor(profile){this.#extensions=profile.deferred.extensions;this.#rules=new Map(profile.deferred.rules.map(x=>[x.method,x]));this.#terminals=new Map(profile.terminals.map(x=>[x.id,x]))}
  rule(method){return this.#rules.get(method)}
  documentEvent(id){return this.#documents.get(id)??null}
  issue(leg,{id,at,account}){
@@ -59,6 +61,13 @@ class DeferredPayments{
   return {request:{id:o.id,actor,terminal:terminal.id},outcome,issues,checks,documentEvent:document.lastEvent,postings,causes};
  }
  applyPresentation(plan,event){const o=this.#records.get(plan.request.id);o.lastEvent=event;o.presentations++;if(plan.outcome==="cleared"){o.status="cleared";this.#counts.cleared++}else this.#counts.failedPresentations++}
+ extension(request,{at,event}){
+  plain(request,["id","debtor","creditor","dueAt","debtorAssent","creditorAssent"]);
+  const o=this.state(request.id),p=this.#extensions,original=o.origin?.dueAt,prior=o.effectiveDueAt??original,count=o.amendments??0;
+  if(!p||o.status!=="outstanding"||!["recurring","trade-credit"].includes(o.origin?.kind)||o.document!==null||typeof o.debtor!=="bigint"||request.debtor!==o.debtor||request.creditor!==o.creditor||request.debtorAssent!==true||request.creditorAssent!==true||typeof request.dueAt!=="bigint"||request.dueAt<=at||request.dueAt<=prior||request.dueAt>original+p.maxExtraTicks||count>=p.maxAmendments)throw Error("Invalid obligation extension terms or assent");
+  return {request:{id:o.id,debtor:o.debtor,creditor:o.creditor,dueAt:request.dueAt,debtorAssent:true,creditorAssent:true},change:{id:o.id,unit:o.unit,principal:o.remaining,originalDueAt:original,priorDueAt:prior,dueAt:request.dueAt,amendments:count+1,prior:o.lastEvent,event}};
+ }
+ applyExtension(change){const o=this.#records.get(change.id);o.effectiveDueAt=change.dueAt;o.amendments=change.amendments;o.lastEvent=change.event}
  repayment(id,reduction,plan,representative){
   const o=this.state(id),n=integer(reduction);
   if(o.status!=="outstanding"||!n||n>o.remaining||plan.buyer!==(typeof o.debtor==="bigint"?o.debtor:representative)||plan.seller!==o.creditor)throw Error("Invalid obligation reduction or parties");

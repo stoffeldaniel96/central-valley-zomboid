@@ -105,6 +105,7 @@ function projectOccurrence(e){
     if(e.evidence.obligation)effects.push({kind:"payment-obligation",action:"issue",...e.evidence.obligation});
     if(e.activityId==="economy.clearing.v1")effects.push({kind:"payment-obligation",action:e.evidence.plan.outcome,id:e.evidence.request.id});
   }
+  if(e.interactionId==="economy.obligation-extension.v1"&&e.evidence?.version===1)effects.push({kind:"payment-obligation",action:"extension",...e.evidence.change});
   const resources=e.opportunity?.resources??e.resources??[];
   for(const s of resources){
     anchor(s.region,"stock");

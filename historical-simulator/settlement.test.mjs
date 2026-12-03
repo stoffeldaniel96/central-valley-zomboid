@@ -1064,3 +1064,16 @@ test("trade credit transfers finite stock with bilateral assent and no cash crea
  const restored=new EconomicLedger(MacroWorld.fromCheckpoint(w.checkpoint()),config);assert.deepEqual(restored.creditPosition("wholesale"),l.creditPosition("wholesale"));
  const cp=w.checkpoint();cp.events[a.eventId-1].evidence.obligation.origin.dueAt=9n;assert.throws(()=>new EconomicLedger(MacroWorld.fromCheckpoint(cp),config).stats(),/Trade credit replay mismatch/);
 });
+
+test("bilateral extensions preserve original terms, remaining principal and credit capacity",()=>{
+ const {w,config,request,repay}=creditProcurementFixture();config.settlement.deferred.extensions={maxExtraTicks:6n,maxAmendments:2};
+ const l=new EconomicLedger(w,config),a=l.creditProcure(request(2n),{expectedRevision:w.revision}),id=a.obligation.id;
+ const amend=(dueAt,creditorAssent=true)=>l.extendObligation({id,debtor:1n,creditor:0n,dueAt,debtorAssent:true,creditorAssent},{expectedRevision:w.revision});
+ assert.throws(()=>amend(6n,false),/extension terms or assent/);assert.throws(()=>amend(10n),/extension terms or assent/);
+ const b=amend(6n);assert.equal(b.obligation.origin.dueAt,3n);assert.equal(b.obligation.effectiveDueAt,6n);assert.equal(b.obligation.remaining,2n);assert.equal(l.creditPosition("wholesale").available,0n);
+ assert.ok(projectOccurrence(w.events(b.eventId-1,1)[0]).effects.some(x=>x.action==="extension"));
+ const sale=merchantOrder(2n);sale.offer.legs[0].method="cash";l.checkout(sale,{expectedRevision:w.revision});l.repay(repay(id,1n),{expectedRevision:w.revision});
+ const c=amend(9n);assert.equal(c.obligation.remaining,1n);assert.equal(c.obligation.amendments,2);assert.throws(()=>amend(9n),/extension terms or assent/);
+ const replay=new EconomicLedger(MacroWorld.fromCheckpoint(w.checkpoint()),config);assert.deepEqual(replay.obligation(id),l.obligation(id));assert.deepEqual(replay.stats(),l.stats());
+ const cp=w.checkpoint();cp.events[c.eventId-1].evidence.change.principal=2n;assert.throws(()=>new EconomicLedger(MacroWorld.fromCheckpoint(cp),config).stats(),/Obligation extension replay mismatch/);
+});
