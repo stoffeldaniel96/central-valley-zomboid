@@ -10,6 +10,7 @@ import {installCompetingProcurement} from "./procurement.mjs";
 import {installActivityCommitments} from "./activity-commitments.mjs";
 import {installActivityCompetition} from "./activity-competition.mjs";
 import {ExperienceLedger} from "./experience-ledger.mjs";
+import {installSupplierFreight,supplierFreightMechanism} from "./supplier-freight.mjs";
 const day=24n,market="market",east="market-east",west="market-west",crossing="crossing",money="cash.unit",unit="lot";
 const min=(a,b)=>a<b?a:b,sum=(xs,f)=>xs.reduce((n,x)=>n+f(x),0n);
 const acct=a=>"cash."+a,stock=(id,amount,region=market)=>({region,id,unit,amount}),cond=(region,id)=>({region,id,value:true});
@@ -17,8 +18,8 @@ const offer=(buyer,seller,amount,purpose)=>({buyer,seller,purpose,legs:[{from:ac
 const requirements={version:1,source:"synthetic household food lots",unit,horizonPeriods:1n,periodTicks:day,rates:[{age:"adult",state:"susceptible",perPeriod:1n},{age:"minor",state:"susceptible",perPeriod:1n}]};
 const policy={tenderReserve:1n,bindings:{goods:"goodsReserve",money:"tenderReserve"},motivation:{version:1,id:"town-checkout",forces:[{id:"food",metric:"goods",unit:"ratio",channel:"need",lower:1,scale:1},{id:"retain",metric:"money",unit:"ratio",channel:"budget",lower:1,scale:1}],activation:[{force:"food",above:0}],tradeoff:{channelWeights:{need:2,budget:1}}}};
 const motivation={version:1,id:"town-activity",forces:[{id:"cash",metric:"cash",unit:"ratio",channel:"income",lower:1,scale:1},{id:"food",metric:"food",unit:"ratio",channel:"need",lower:1,scale:1}],activation:[{force:"cash",above:0},{force:"food",above:0}],tradeoff:{channelWeights:{income:1,need:2}}};
-function townLayout({households=8,days=14,connected=false}={}){
- if(typeof connected!=="boolean"||!Number.isSafeInteger(households)||households<2||households>128||!Number.isSafeInteger(days)||days<4||days>28)throw Error("Invalid bounded town controls");
+function townLayout({households=8,days=14,connected=false,freight=false}={}){
+ if(typeof freight!=="boolean"||freight&&!connected||typeof connected!=="boolean"||!Number.isSafeInteger(households)||households<2||households>128||!Number.isSafeInteger(days)||days<4||days>28)throw Error("Invalid bounded town controls");
  let cursor=0n;
  const homes=Array.from({length:households},(_,i)=>{const size=i%3===0?2n:1n,actor=cursor;cursor+=size;return {id:"home-"+String(i).padStart(3,"0"),actor,size,opening:BigInt(3+i%5*2),startAt:1n+BigInt(i%2),access:i%4===0?["grower"]:i%4===1?["packer"]:["grower","packer"]}});
  const n=BigInt(households),duration=BigInt(days)*day;
@@ -27,14 +28,15 @@ function townLayout({households=8,days=14,connected=false}={}){
  for(const [i,e] of employers.entries())e.region=connected?[east,west][i]:market;
  for(const [i,m] of merchants.entries())m.region=connected?[east,west][i]:market;
  for(const [i,h] of homes.entries())Object.assign(h,{home:h.id,index:0n,pantry:"pantry",area:connected?[east,west][i%2]:market});
- const operators=connected?[...employers,...merchants].map(p=>({id:"operator-"+p.id,actor:p.actor,size:1n,home:p.region,area:p.region,index:employers.some(e=>e.actor===p.actor)?0n:1n,pantry:"pantry."+p.id,startAt:p.region===east?16n:11n,access:[],operator:true})):[],residences=[...homes,...operators];
- return {controls:{households,days,...(connected?{connected:true}:{})},connected,homes,operators,residences,employers,merchants,population:cursor,duration,totalCash:sum([...homes,...employers,...merchants],x=>x.opening),rawOpening:sum(employers,x=>x.raw),goodsOpening:sum(merchants,x=>x.shelf)};
+ const operators=connected?[...employers,...merchants].map(p=>({id:"operator-"+p.id,actor:p.actor,size:1n,home:p.region,area:p.region,index:employers.some(e=>e.actor===p.actor)?0n:1n,pantry:"pantry."+p.id,startAt:freight&&p.id==="packer"?19n:p.region===east?16n:11n,access:[],operator:true})):[],residences=[...homes,...operators];
+ return {controls:{households,days,...(connected?{connected:true}:{}),...(freight?{freight:true}:{})},connected,freight,homes,operators,residences,employers,merchants,population:cursor,duration,totalCash:sum([...homes,...employers,...merchants],x=>x.opening),rawOpening:sum(employers,x=>x.raw),goodsOpening:sum(merchants,x=>x.shelf)};
 }
 const ranges=a=>[{start:a,end:a+1n}],binding=(h,m)=>({household:{home:h.home,index:h.index},buyer:h.actor,merchant:m.id,delivery:{region:h.home,stock:h.pantry}}),collection=(m,h)=>"collection."+m.id+"."+h.actor,cargoStock=(m,h)=>"cargo."+m.id+"."+h.actor,supplier=e=>"supply."+e.id,raw=e=>"raw."+e.id,shelf=m=>"shelf."+m.id;
 const routeCondition=(l,h)=>cond(h.home,l.connected?"route-"+h.id:"route-open");
 const crossCondition=()=>cond(crossing,"open");
 const destinations=(l,h)=>l.merchants.filter(m=>m.region!==h.home&&m.actor!==h.actor);
 const suppliersFor=(l,m)=>l.employers.filter(e=>e.region===m.region);
+const freightId="grocer-packer-freight",freightStock="freight.packer",remoteStock="remote.packer";
 function deliveryStops(l,h,m){
  const remote=l.connected&&h.area!==m.region;
  return [...(remote?[{region:crossing,stock:cargoStock(m,h),requires:[crossCondition()]}]:[]),{region:h.home,stock:h.pantry,requires:[routeCondition(l,h),...(remote?[crossCondition()]:[])]}];
@@ -49,7 +51,7 @@ function configuration(l){
  version:1,units:[{unit:money,form:"physical",denomination:"USD",issuer:"reference.us"}],terminals:[],credentials:[],acceptance:parties.map(x=>({actor:x.actor,minimum:5000})),
  era:{version:1,calendar:{startDate:"2000-04-01",minutesPerTick:60},source:"synthetic dated cash-only town fixture",methods:[{id:"cash",form:"physical",units:[money],introduced:"1900-01-01",deployment:"portable",senderAccess:"open",recipientAccess:"open",workflow:"immediate"}],deployments:[],enrollments:[]},custody:{version:1,sites:[],initial:[]},deferred:{version:1,rules:[],services:l.employers.map(e=>({id:e.id,kind:"resource-flow",mechanism:"town.production."+e.id,unit:money,rate:e.rate,maxTicks:l.duration,accrual:"automatic"}))},
  merchants:l.merchants.map(m=>({id:m.id,region:m.region,stock:shelf(m),unit,owner:{kind:"individual",id:String(m.actor)},prices:[{unit:money,perLot:m.price}],collection:l.residences.filter(h=>destinations(l,h).includes(m)).map(h=>({buyer:h.actor,stock:collection(m,h),delivery:{sharedFinal:true,carryLimit:2n,stops:deliveryStops(l,h,m)}}))})),
- procurement:l.merchants.flatMap(m=>suppliersFor(l,m).map(e=>({id:m.id+"-"+e.id,merchant:m.id,supplier:{stock:supplier(e),owner:{kind:"individual",id:String(e.actor)}},prices:[{unit:money,perLot:e.price}],requires:[cond(e.region,"supply-"+e.id)]}))) }};
+ procurement:[...l.merchants.flatMap(m=>suppliersFor(l,m).map(e=>({id:m.id+"-"+e.id,merchant:m.id,supplier:{stock:supplier(e),owner:{kind:"individual",id:String(e.actor)}},prices:[{unit:money,perLot:e.price}],requires:[cond(e.region,"supply-"+e.id)]}))),...(l.freight?[{id:freightId,merchant:"grocer",supplier:{stock:remoteStock,owner:{kind:"individual",id:String(l.employers[1].actor)}},prices:[{unit:money,perLot:1n}],requires:[cond(east,"freight-sale-open")]}]:[])] }};
 }
 function createTown({controls={},checkpoint=null}={}){
  const l=townLayout(checkpoint?.controls??controls),seed=!checkpoint,world=checkpoint?MacroWorld.fromCheckpoint(checkpoint.world):new MacroWorld({id:"heterogeneous-town-v1",count:l.population,initialState:"susceptible"}),config=configuration(l);
@@ -66,6 +68,7 @@ function createTown({controls={},checkpoint=null}={}){
  }
  for(const e of l.employers){world.defineResource(stock(raw(e),e.raw,e.region));world.defineResource(stock(supplier(e),0n,e.region));world.defineCondition(cond(e.region,"work-"+e.id));world.defineCondition(cond(e.region,"supply-"+e.id))}
  for(const m of l.merchants){world.defineResource(stock(shelf(m),m.shelf,m.region));for(const h of l.residences.filter(h=>destinations(l,h).includes(m))){world.defineResource(stock(collection(m,h),0n,m.region));if(l.connected&&h.area!==m.region)world.defineResource(stock(cargoStock(m,h),0n,crossing))}}
+ if(l.freight){world.defineResource(stock(freightStock,0n,crossing));world.defineResource(stock(remoteStock,0n,east));world.defineCondition(cond(east,"freight-sale-open"))}
  if(l.connected){
   for(const p of [...l.employers,...l.merchants])world.transferRanges({expectedRevision:world.revision,from:"business-start",to:p.region,template:"human",state:"susceptible",ranges:ranges(p.actor),reason:"Authored business operator residence and workplace placement"});
  }
@@ -91,6 +94,10 @@ function createTown({controls={},checkpoint=null}={}){
  installEmployment(scheduler,{ledger,commitments,competition,jobs:contracts.map(c=>{const h=homes.get(c.actor),e=employers.get(c.employer),route=commuteRoute(l,h,e);return {id:String(c.actor)+"-"+e.id,contract:c.id,firstAt:h.startAt+BigInt(route.length-1)+e.shift,workEvery:day,competitive:true,commute:{route,edgeTicks:1n,shiftTicks:e.shift},inputs:[stock(raw(e),2n,e.region)],outputs:[stock(supplier(e),2n,e.region)],requires:[cond(e.region,"work-"+e.id)],payDelay:1n,retryEvery:day,maxPayAttempts:4}}),payment:({contract,obligation})=>{const amount=min(obligation.remaining,ledger.account(acct(contract.debtor)).balance);return amount>0n?{id:obligation.id,reduction:amount,debtorAssent:true,offer:offer(contract.debtor,contract.worker,amount,"town earned compensation")}:null}},{seed});
  installCompetingProcurement(scheduler,{ledger,policies:l.merchants.map(m=>({id:m.id,buyer:m.actor,account:acct(m.actor),target:BigInt(l.controls.households)*2n,maxQuantity:BigInt(l.controls.households)*2n,firstAt:10n,every:day,suppliers:suppliersFor(l,m).map(e=>({procurement:m.id+"-"+e.id,seller:e.actor}))})),offer:({policy,supplier,state,quantity})=>({procurement:supplier.procurement,quantity,buyerAssent:true,offer:offer(policy.buyer,supplier.seller,quantity*state.quote.perLot,"town wholesale")}),score:({state,quantity})=>Number(quantity)/Number(state.quote.perLot)},{seed});
  installProvisioningJourneys(scheduler,{households,ledger,commitments,competition,observeArrival:({world,buyer,merchant})=>experience.observe(buyer,merchant,{expectedRevision:world.revision}),journeys:l.residences.flatMap(h=>destinations(l,h).map(m=>({id:String(h.actor)+"-"+m.id,binding:binding(h,m),requirements,policy,tenderAccount:acct(h.actor),firstAt:h.startAt,idleTicks:20n,stepTicks:1n,maxQuantity:2n,departureEvery:day,departureOffsets:h.operator?[0n]:[0n,10n,16n]}))),offers:({journey,maximum})=>{const m=merchants.get(journey.binding.merchant);return Array.from({length:Number(maximum)},(_,i)=>{const quantity=BigInt(i+1);return {id:String(quantity),request:{merchant:m.id,quantity,buyerAssent:true,offer:offer(journey.binding.buyer,m.actor,quantity*m.price,"town household supplies")}}})}},{seed});
+ if(l.freight)installSupplierFreight(scheduler,{ledger,commitments,routes:[{id:"packer-east",carrier:l.employers[1].actor,buyer:l.merchants[0].actor,account:acct(l.merchants[0].actor),procurement:freightId,firstAt:11n,every:day,stepTicks:1n,capacity:BigInt(l.controls.households),reserve:0n,stops:[{region:west,stock:supplier(l.employers[1]),requires:[]},{region:crossing,stock:freightStock,requires:[crossCondition()]},{region:east,stock:remoteStock,requires:[crossCondition()]}]}],dispatch:({maximum})=>maximum,offer:({route,state,maximum})=>{
+  const target=BigInt(l.controls.households)*2n,quantity=state.stock.amount<target?min(maximum,target-state.stock.amount):0n;
+  return quantity>0n?{procurement:route.procurement,quantity,buyerAssent:true,offer:offer(route.buyer,route.carrier,quantity*state.quote.perLot,"local settlement of transported wholesale stock")}:null;
+ }},{seed});
  if(checkpoint)scheduler.restoreCheckpoint(checkpoint.scheduler);
  return {world,ledger,scheduler,households,commitments,competition,experience,consumption,layout:l,contracts,checkpoint:()=>({version:1,controls:l.controls,contracts:structuredClone(contracts),world:world.checkpoint(),scheduler:scheduler.checkpoint()})};
 }
@@ -100,11 +107,12 @@ function townSummary(p){
  const employers=x.employers.map(e=>({id:e.id,balance:l.account(acct(e.actor)).balance,raw:w.resource(e.region,raw(e)).amount,stock:w.resource(e.region,supplier(e)).amount,earned:sum(contracts.filter(c=>c.employer===e.id),c=>BigInt(l.serviceContract(c.id).credited)*e.rate)}));
  const merchants=x.merchants.map(m=>({id:m.id,balance:l.account(acct(m.actor)).balance,stock:w.resource(m.region,shelf(m)).amount,sold:sum(sales.filter(e=>e.evidence.request.merchant===m.id),e=>e.evidence.request.quantity)}));
  const consumed=sum(households,h=>h.consumed),produced=x.rawOpening-sum(employers,e=>e.raw),cargo=sum(x.residences,h=>sum(destinations(x,h),m=>sum(l.deliveryState(m.id,h.actor).stocks.slice(0,-1),s=>s.amount))),earned=sum(employers,e=>e.earned),outstanding=sum(l.stats().obligations.units,u=>u.payable),paid=earned-outstanding;
- const cash=sum([...x.homes,...x.employers,...x.merchants],e=>l.account(acct(e.actor)).balance),goods=sum(households,h=>h.pantry)+sum(employers,e=>e.stock)+sum(merchants,m=>m.stock)+cargo+consumed;
+ const freightCargo=x.freight?w.resource(crossing,freightStock).amount+w.resource(east,remoteStock).amount:0n;
+ const cash=sum([...x.homes,...x.employers,...x.merchants],e=>l.account(acct(e.actor)).balance),goods=sum(households,h=>h.pantry)+sum(employers,e=>e.stock)+sum(merchants,m=>m.stock)+cargo+freightCargo+consumed;
  const actualPaid=sum(events.filter(e=>e.interactionId==="economy.repayment.v1"&&e.evidence.outcome==="settled"),e=>e.evidence.change.applied);
  const checks={cash:cash===x.totalCash&&l.account("boundary").balance===-cash,goods:goods===x.goodsOpening+produced,production:produced===2n*sum(contracts,c=>BigInt(l.serviceContract(c.id).credited)),wages:paid===actualPaid&&earned===paid+outstanding,population:w.total===x.population,households:households.every(h=>BigInt(p.households.household(h.home??h.id,h.index??0n).members.length)===h.size)};
  if(Object.values(checks).some(v=>!v))throw Error("Town conservation failure: "+Object.keys(checks).filter(k=>!checks[k]).join(","));
- return {time:w.time,population:x.population,events:w.eventCount,households,employers,merchants,produced,consumed,earned,paid,outstanding,wholesale:sum(wholesale,e=>e.evidence.request.quantity),checks};
+ return {time:w.time,population:x.population,events:w.eventCount,households,employers,merchants,produced,consumed,earned,paid,outstanding,wholesale:sum(wholesale,e=>e.evidence.request.quantity),...(x.freight?{freight:{cargo:freightCargo,movements:events.filter(e=>e.movementId===supplierFreightMechanism).length,sold:sum(wholesale.filter(e=>e.evidence.request.procurement===freightId),e=>e.evidence.request.quantity)}}:{}),checks};
 }
 function runTown({controls={},disruption=false,corridorDisruption=false}={}){const p=createTown({controls}),days=[];for(let d=1;d<=p.layout.controls.days;d++){if(disruption&&(d===2||d===4))p.world.setCondition({region:p.layout.employers[0].region,id:"work-grower",value:d===4,reason:d===2?"Authored local workplace interruption":"Workplace restored"});if(corridorDisruption&&p.layout.connected&&(d===2||d===4))p.world.setCondition({region:crossing,id:"open",value:d===4,reason:"Authored corridor availability change"});p.scheduler.advance(BigInt(d)*day);days.push(townSummary(p))}return {days,final:days.at(-1)}}
 export {townLayout,createTown,townSummary,runTown};
