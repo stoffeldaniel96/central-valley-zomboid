@@ -1,0 +1,103 @@
+// Detailed-household reference provider: recurring provisioning journeys.
+// Only authored routes, quotes, and independent seller assessments are used.
+import {normalizeRequirements} from "./provisioning-target.mjs";
+import {planHouseholdPurchase} from "./household-provisioning.mjs";
+const eligible=new Set(["susceptible","resistant","incubating"]);
+const plain=(x,keys)=>{if(!x||typeof x!=="object"||Array.isArray(x)||Object.keys(x).some(k=>!keys.includes(k)))throw Error("Invalid provisioning journey contract")};
+const token=x=>typeof x==="string"&&x.length>0&&x.length<=200&&x.trim()===x;
+const pos=x=>typeof x==="bigint"&&x>0n;
+const cmp=(a,b)=>a<b?-1:a>b?1:0,min=(a,b)=>a<b?a:b;
+const links=xs=>[...new Set(xs.filter(Number.isSafeInteger))].sort((a,b)=>a-b);
+const same=(a,b)=>JSON.stringify(a,(_,v)=>typeof v==="bigint"?String(v)+"n":v)===JSON.stringify(b,(_,v)=>typeof v==="bigint"?String(v)+"n":v);
+function normalizeJourney(raw){
+ plain(raw,["id","binding","requirements","policy","tenderAccount","firstAt","idleTicks","stepTicks","maxQuantity"]);
+ const b=raw.binding;plain(b,["household","buyer","merchant","delivery"]);plain(b.household,["home","index"]);plain(b.delivery,["region","stock"]);
+ plain(raw.policy,["motivation","bindings","tenderReserve"]);
+ if(!token(raw.id)||!token(b.household.home)||typeof b.household.index!=="bigint"||b.household.index<0n||typeof b.buyer!=="bigint"||b.buyer<0n||!token(b.merchant)||!token(b.delivery.region)||!token(b.delivery.stock)||!token(raw.tenderAccount)||typeof raw.firstAt!=="bigint"||raw.firstAt<0n||!pos(raw.idleTicks)||!pos(raw.stepTicks)||!pos(raw.maxQuantity)||raw.maxQuantity>64n)throw Error("Invalid provisioning journey binding");
+ return structuredClone({...raw,requirements:normalizeRequirements(raw.requirements)});
+}
+function installProvisioningJourneys(scheduler,{households,ledger,journeys,offers},{rule="household.provision",priority=10,seed=true}={}){
+ if(!Array.isArray(journeys)||!journeys.length||journeys.length>4096||typeof offers!=="function"||!token(rule)||!Number.isSafeInteger(priority)||typeof seed!=="boolean")throw Error("Invalid provisioning journey provider");
+ const specs=new Map(),buyers=new Set(),stocks=new Set();
+ for(const raw of journeys){
+  const c=normalizeJourney(raw),b=c.binding,k=JSON.stringify([b.delivery.region,b.delivery.stock]),buyer=String(b.buyer);
+  if(specs.has(c.id)||buyers.has(buyer)||stocks.has(k)||seed&&c.firstAt<scheduler.time)throw Error("Duplicate or past provisioning journey");
+  buyers.add(buyer);stocks.add(k);specs.set(c.id,c);
+  const route=ledger.purchaseRoute(b.merchant,b.buyer,c.tenderAccount);
+  if(route.unit!==c.requirements.unit||route.stops.at(-1).region!==b.delivery.region||route.stops.at(-1).stock!==b.delivery.stock)throw Error("Journey does not match bound delivery route");
+ }
+ function step(world,c,p){
+  const b=c.binding,person=world.locate(b.buyer),route=ledger.purchaseRoute(b.merchant,b.buyer,c.tenderAccount),state=ledger.deliveryState(b.merchant,b.buyer),index=route.stops.findIndex(s=>s.region===person.region),home=route.stops.length-1;
+  const idle=()=>({mode:"home",last:null,delay:c.idleTicks});
+  const next=(mode,last=p.last)=>({mode,last,delay:c.stepTicks});
+  if(person.template!=="human"||!eligible.has(person.state)||index<0)return idle();
+  const hh=households.household(b.household.home,b.household.index);
+  const member=hh.members.find(m=>m.ordinal===b.buyer&&m.age==="adult");
+  if(!member)return idle(); // no implied authority after a membership change
+  if(p.mode==="home"&&index!==home)return idle(); // do not commandeer an externally moved individual
+  const current=state.stocks[index];
+  const edge=(a,z)=>{
+   const checks=route.stops[Math.max(a,z)].requires.map(q=>{
+    const v=world.condition(q.region,q.id);
+    return {...q,actual:v?.value??null,lastEvent:v?.lastEvent??null};
+   });
+   return checks.every(q=>q.actual===q.value)?checks:null;
+  };
+  function move(to,mode,amount=0n){
+   const checks=edge(index,to);if(!checks)return next(mode);
+   let eventId;
+   if(amount){
+    eventId=ledger.carryPurchase({merchant:b.merchant,buyer:b.buyer,to:route.stops[to].region,quantity:amount},{expectedRevision:world.revision}).eventId;
+   }else{
+    eventId=world.transferRanges({expectedRevision:world.revision,from:person.region,to:route.stops[to].region,template:"human",state:person.state,ranges:[{start:b.buyer,end:b.buyer+1n}],movementId:"household.provisioning-travel.v1",reason:mode==="out"?"Travel toward configured household supplier":"Return along configured provisioning route",causes:links([p.last,hh.lastMembershipEvent,...checks.map(x=>x.lastEvent)]),evidence:{version:1,journey:c.id,merchant:b.merchant,buyer:b.buyer,household:b.household,mode,checks}}).id;
+   }
+   return to===home?idle():next(mode,eventId);
+  }
+  if(p.mode==="home"){
+   const q=planHouseholdPurchase({world,households,ledger},{binding:b,requirements:c.requirements,expectedRevision:world.revision});
+   // Recover upstream purchased stock even if the household has no need
+   // to buy more; no claim about actual merchant stock is used at home.
+   const pending=q.outstanding>0n;
+   if(!pending&&(!q.complete||!q.shortfall||ledger.account(c.tenderAccount).balance<route.quote.perLot))return idle();
+   return move(index-1,"out");
+  }
+  if(p.mode==="out"){
+   if(index===home)return idle();
+   if(current.amount>0n)return move(index+1,"back",min(current.amount,route.carryLimit));
+   if(index>0)return move(index-1,"out");
+   const q=planHouseholdPurchase({world,households,ledger},{binding:b,requirements:c.requirements,expectedRevision:world.revision});
+   if(q.complete&&q.shortfall>0n){
+    const maximum=min(q.shortfall,min(route.carryLimit,c.maxQuantity)),revision=world.revision;
+    const candidates=offers({world,journey:structuredClone(c),route:structuredClone(route),maximum});
+    if(world.revision!==revision)throw Error("Provisioning offer provider mutated world");
+    if(!Array.isArray(candidates)||candidates.length>64)throw Error("Invalid provisioning offers");
+    const actual=candidates.filter(x=>{
+     const req=x?.request;
+     if(req?.buyerAssent===false)return false;
+     if(req?.merchant!==b.merchant||req?.offer?.buyer!==b.buyer||req?.offer?.legs?.[0]?.from!==c.tenderAccount||typeof req.quantity!=="bigint"||req.quantity<=0n||req.quantity>maximum)throw Error("Provisioning offer does not match journey");
+     const seller=world.locate(req.offer.seller);
+     return seller.template==="human"&&eligible.has(seller.state)&&seller.region===person.region&&seller.ordinal!==b.buyer;
+    }).map(x=>({...x,request:{...x.request,...(p.last===null?{}:{journeyEvent:p.last})}}));
+    if(actual.length){
+     const selected=planHouseholdPurchase({world,households,ledger},{binding:b,requirements:c.requirements,policy:c.policy,candidates:actual,expectedRevision:revision,commit:true}).selection;
+     if(selected?.checkout)return next("back",selected.checkout.eventId);
+    }
+   }
+   return next("back");
+  }
+  if(p.mode==="back"){
+   if(index===home)return idle();
+   return move(index+1,"back",min(current.amount,route.carryLimit));
+  }
+  throw Error("Invalid provisioning journey phase");
+ }
+ scheduler.register({id:rule,execute:({world,time,activation,schedule})=>{
+  const c=specs.get(activation.key),p=activation.payload;
+  if(!c||!same(p?.config,c)||!["home","out","back"].includes(p.mode)||!(p.last===null||Number.isSafeInteger(p.last)&&p.last>0&&p.last<=world.eventCount))throw Error("Invalid provisioning activation payload");
+  const result=step(world,c,p);
+  schedule(rule,{key:c.id,at:time+result.delay,priority,payload:{config:c,mode:result.mode,last:result.last}});
+ }});
+ if(seed)for(const c of [...specs.values()].sort((a,b)=>cmp(a.id,b.id)))scheduler.schedule(rule,{key:c.id,at:c.firstAt,priority,payload:{config:c,mode:"home",last:null}});
+ return rule;
+}
+export {normalizeJourney,installProvisioningJourneys};

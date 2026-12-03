@@ -6,6 +6,9 @@ import {selectPurchase} from "./purchase-opportunities.mjs";
 import {HouseholdIndex} from "./households.mjs";
 import {planHouseholdPurchase} from "./household-provisioning.mjs";
 import {deriveProvisionTarget} from "./provisioning-target.mjs";
+import {ActivationScheduler} from "./activation.mjs";
+import {HouseholdConsumption,installHouseholdConsumption} from "./household-consumption.mjs";
+import {installProvisioningJourneys} from "./household-journeys.mjs";
 import {projectOccurrence} from "./history-model.mjs";
 const unit=(unit,form,denomination,issuer)=>({unit,form,denomination,issuer});
 const account=(id,owner,unit,opening)=>({id,owner:owner===null?{kind:"boundary",id:"opening"}:{kind:"individual",id:String(owner)},unit,opening,signers:owner===null?[]:[owner]});
@@ -840,4 +843,48 @@ test("explicit buyer refusal is not overwritten by modeled motivation",()=>{
  const {w,ledger}=provisioningFixture(),before=w.eventCount;
  assert.throws(()=>selectPurchase(ledger,{candidates:[{id:"no",request:{...merchantOrder(1n),buyerAssent:false,intent:purchasePolicy}}],expectedRevision:w.revision,commit:true}),/Explicit buyer refusal/);
  assert.equal(w.eventCount,before);
+});
+
+function journeyFixture(){
+ const {w,config}=deliveryFixture(),s=config.settlement;
+ // Buyer and seller begin at the shop; move buyer and minor home
+ // before the first scheduled trip. Opening cash and stock are finite.
+ s.merchants[0].collection[0].delivery.carryLimit=2n;
+ w.defineGroup({id:"local.city.home.home-site",members:[{start:0n,end:1n},{start:2n,end:3n}]});
+ w.defineGroup({id:"geography.adults",members:[{start:0n,end:2n}]});
+ w.defineGroup({id:"geography.minors",members:[{start:2n,end:3n}]});
+ w.transferRanges({expectedRevision:w.revision,from:"shop-site",to:"home-site",template:"human",state:"susceptible",ranges:[{start:0n,end:1n},{start:2n,end:3n}],reason:"fixture initial household location"});
+ const data={localActivity:[{version:2,city:"city",source:"synthetic",homes:["home-site"]}],regions:[{id:"home-site",demographics:{groupQuarters:0n,occupiedHousing:1n}}]};
+ const binding={household:{home:"home-site",index:0n},buyer:0n,merchant:"shop",delivery:{region:"home-site",stock:"pantry.0"}};
+ const requirements={version:1,source:"synthetic recurring resource needs",unit:"lot",horizonPeriods:1n,periodTicks:8n,rates:[{age:"adult",state:"susceptible",perPeriod:1n},{age:"minor",state:"susceptible",perPeriod:1n}]};
+ const {motivation,bindings,tenderReserve}=purchasePolicy,policy={motivation,bindings,tenderReserve};
+ const journey={id:"food",binding,requirements,policy,tenderAccount:"note.5.a",firstAt:1n,idleTicks:4n,stepTicks:1n,maxQuantity:2n};
+ const make=(world=w,seed=true)=>{
+  const households=new HouseholdIndex(world,data),ledger=new EconomicLedger(world,config),scheduler=new ActivationScheduler({world});
+  const consumption=new HouseholdConsumption({world,households,bindings:[{id:"food",household:binding.household,delivery:binding.delivery,requirements,firstAt:8n}]});
+  installHouseholdConsumption(scheduler,consumption,{seed});
+  installProvisioningJourneys(scheduler,{households,ledger,journeys:[journey],offers:({maximum})=>Array.from({length:Number(maximum)},(_,i)=>({id:String(i+1),request:merchantOrder(BigInt(i+1))}))},{seed});
+  return {ledger,scheduler,consumption};
+ };
+ return {w,config,make};
+}
+test("scheduled household purchase, delivery and consumption conserve finite resources over multiple periods",()=>{
+ const {w,make}=journeyFixture(),a=make();
+ a.scheduler.advance(8n);
+ assert.equal(w.resource("home-site","pantry.0").amount,0n);assert.equal(a.ledger.account("note.5.a").balance,2n);
+ const cp=w.checkpoint(),sc=a.scheduler.checkpoint(),child=MacroWorld.fromCheckpoint(cp),b=make(child,false);b.scheduler.restoreCheckpoint(sc);
+ a.scheduler.advance(24n);while(!b.scheduler.advance(24n,{budget:2}).complete){}
+ assert.deepEqual(child.checkpoint(),w.checkpoint());assert.deepEqual(b.ledger.stats(),a.ledger.stats());assert.deepEqual(b.consumption.verify(),a.consumption.verify());
+ assert.equal(w.resource("shop-site","shelf").amount,0n);assert.equal(a.ledger.account("note.5.a").balance,1n);assert.equal(a.ledger.account("note.5.b").balance,3n);
+ const sales=w.events().filter(e=>e.interactionId==="economy.merchant-checkout.v1");assert.equal(sales.length,2);
+ for(const e of sales)assert.ok(e.causes.includes(e.evidence.request.journeyEvent));
+ const consumed=w.events().filter(e=>e.interactionId==="household.consumption.v1").reduce((n,e)=>n+e.resources[0].debit,0n);
+ assert.equal(consumed,3n);assert.ok(w.events().some(e=>e.activityId==="household.provisioning-shortfall.v1"));
+});
+test("blocked configured edge defers travel without creating a sale",()=>{
+ const {w,make}=journeyFixture(),a=make();
+ w.setCondition({region:"road",id:"passable",value:false,reason:"blocked route"});
+ a.scheduler.advance(5n);assert.equal(w.locate(0n).region,"home-site");assert.equal(a.ledger.account("note.5.a").balance,4n);
+ w.setCondition({region:"road",id:"passable",value:true,reason:"reopened route"});
+ a.scheduler.advance(13n);assert.ok(w.events().some(e=>e.interactionId==="economy.merchant-checkout.v1"));
 });

@@ -438,7 +438,7 @@ class EconomicLedger{
   this.#services.applyEarn(plan);this.#deferred.applyIssue(plan.obligation);
  }
  #merchantPlan(request,region,tick,before,subjectFor){
-  plain(request,["merchant","quantity","offer","buyerAssent","grant","intent"]);
+  plain(request,["merchant","quantity","offer","buyerAssent","grant","intent","journeyEvent"]);
   const s=this.#config.settlement,m=s?.merchants?.find(x=>x.id===request.merchant),amount=integer(request.quantity);
   if(!m||m.region!==region||amount<=0n||request.buyerAssent!==true||request.offer?.legs?.length!==1)throw Error("Invalid merchant checkout or buyer assent");
   const buyer=integer(request.offer.buyer),seller=integer(request.offer.seller),slot=m.collection.find(x=>x.buyer===buyer);
@@ -453,6 +453,14 @@ class EconomicLedger{
   if(!stock||!collection||stock.unit!==m.unit||collection.unit!==m.unit)throw Error("Missing authoritative merchant stock binding");
   const intention=request.intent===undefined?null:evaluatePurchaseIntent(request.intent,{quantity:amount,price:price.perLot,balance:from.balance,subject:subjectFor(buyer),stocks:[collection,...(slot.delivery?.stops??[]).map(s=>{const v=this.#world.resourceBefore(s.region,s.stock,before);if(!v||v.unit!==m.unit)throw Error("Missing purchase reserve stock");return v})]});
   const provisioning=intention?.policy.provisioning;
+  let journeyCause=null;
+  if(request.journeyEvent!==undefined){
+   const id=request.journeyEvent;
+   if(!Number.isSafeInteger(id)||id<1||id>=before)throw Error("Invalid purchase journey predecessor");
+   const e=this.#world.events(id-1,1)[0];
+   if(e?.kind!=="transfer"||e.movementId!=="household.provisioning-travel.v1"||e.to!==region||e.template!=="human"||e.count!==1n||e.ranges.length!==1||e.ranges[0].start!==buyer||e.ranges[0].end!==buyer+1n||e.evidence?.merchant!==m.id||e.evidence?.mode!=="out")throw Error("Invalid purchase journey predecessor");
+   journeyCause=id;
+  }
   let membershipCause=null;
   if(provisioning){
    const destination=intention.stocks.at(-1);
@@ -470,8 +478,8 @@ class EconomicLedger{
   const transfers=settled?[{from:stock.id,to:collection.id,unit:m.unit,amount}]:[];
   const resources=settled?[{region,id:stock.id,unit:m.unit,before:stock.amount,after:stock.amount-amount,debit:amount,credit:0n},{region,id:collection.id,unit:m.unit,before:collection.amount,after:collection.amount+amount,debit:0n,credit:amount}]:[];
   const offer={buyer,seller,purpose:plan.purpose,legs:plan.legs,assessments:plan.assessments,...(plan.bundleAssessments.length?{bundleAssessments:plan.bundleAssessments}:{})};
-  const evidence={version:1,source:this.#config.source,actors:plan.actors,request:{merchant:m.id,quantity:amount,offer,buyerAssent:true,...(authority?{grant:authority.grant}:{}),...(intention?{intent:intention.policy}:{})},...(authority?{authority}:{}),...(price.calibration?{quote:price}:{}),...(intention?{intention}:{}),stock,collection,outcome,issues,decisions:plan.decisions,checks:plan.checks,methodEvidence:plan.methodEvidence,custodyEvidence:plan.custodyEvidence,postings};
-  const causes=unique([...this.#tradeCauses(plan),stock.lastEvent,collection.lastEvent,...(intention?.stocks.map(s=>s.lastEvent)??[]),membershipCause,...(authority?.causes??[])].filter(Number.isSafeInteger)).sort((a,b)=>a-b);
+  const evidence={version:1,source:this.#config.source,actors:plan.actors,request:{merchant:m.id,quantity:amount,offer,buyerAssent:true,...(authority?{grant:authority.grant}:{}),...(intention?{intent:intention.policy}:{}),...(journeyCause===null?{}:{journeyEvent:journeyCause})},...(authority?{authority}:{}),...(price.calibration?{quote:price}:{}),...(intention?{intention}:{}),stock,collection,outcome,issues,decisions:plan.decisions,checks:plan.checks,methodEvidence:plan.methodEvidence,custodyEvidence:plan.custodyEvidence,postings};
+  const causes=unique([...this.#tradeCauses(plan),stock.lastEvent,collection.lastEvent,...(intention?.stocks.map(s=>s.lastEvent)??[]),membershipCause,journeyCause,...(authority?.causes??[])].filter(Number.isSafeInteger)).sort((a,b)=>a-b);
   return {evidence,causes,transfers,resources,custodyChanges};
  }
  #applyMerchant(e){
@@ -524,6 +532,12 @@ class EconomicLedger{
   const plan=this.#deliveryPlan(p.request,e.from,e.id);
   const equal=(a,b)=>JSON.stringify(a,(_,v)=>typeof v==="bigint"?String(v)+"n":v)===JSON.stringify(b,(_,v)=>typeof v==="bigint"?String(v)+"n":v);
   if(!equal(p,plan.evidence)||!equal(e.resources,plan.resources)||plan.causes.some(c=>!e.causes.includes(c)))throw Error("Purchased cargo replay mismatch");
+ }
+ // Read only: declared route and quote, not actual merchant availability.
+ purchaseRoute(merchant,buyer,tenderAccount){
+  this.#sync();const id=integer(buyer),{m,slot,route}=this.#deliveryRoute(merchant,id),a=this.#lookup(tenderAccount),quote=m.prices.find(x=>x.unit===a.unit);
+  if(a.owner.kind!=="individual"||a.owner.id!==String(id)||!quote)throw Error("Invalid purchase route tender account");
+  return structuredClone({merchant:m.id,buyer:id,unit:m.unit,carryLimit:slot.delivery.carryLimit,stops:route,quote});
  }
  deliveryState(merchant,buyer){
   this.#sync();const {m,slot,route}=this.#deliveryRoute(merchant,integer(buyer));
