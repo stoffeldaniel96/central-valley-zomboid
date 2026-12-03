@@ -9,6 +9,9 @@ import {deriveProvisionTarget} from "./provisioning-target.mjs";
 import {ActivationScheduler} from "./activation.mjs";
 import {installEmployment} from "./employment.mjs";
 import {installProcurement} from "./procurement.mjs";
+import {installActivityCommitments} from "./activity-commitments.mjs";
+import {installActivityCompetition} from "./activity-competition.mjs";
+import {ExperienceLedger} from "./experience-ledger.mjs";
 import {HouseholdConsumption,installHouseholdConsumption} from "./household-consumption.mjs";
 import {installProvisioningJourneys} from "./household-journeys.mjs";
 import {projectOccurrence} from "./history-model.mjs";
@@ -962,4 +965,43 @@ test("procurement rejects overlapping inventory and wrong buyer authority",()=>{
  assert.throws(()=>l.procure({...request(1n),offer:{...request(1n).offer,buyer:2n}},{expectedRevision:w.revision}),/individual procurement authority/);
  config.settlement.procurement[0].supplier.stock="shelf";
  assert.throws(()=>new EconomicLedger(w,config),/Conflicting supplier inventory/);
+});
+
+function competingMerchantFixture(){
+ const {w,config}=deliveryFixture(),m=config.settlement.merchants[0];
+ m.collection[0].delivery.sharedFinal=true;
+ const alt=structuredClone(m);alt.id="alternative";alt.stock="shelf.alt";alt.owner={kind:"individual",id:"1"};alt.collection[0].stock="collection.alt";alt.collection[0].delivery.stops[0].stock="cargo.alt";
+ config.settlement.merchants.push(alt);
+ for(const [region,id,amount] of [["shop-site","shelf.alt",3n],["shop-site","collection.alt",0n],["road","cargo.alt",0n]])w.defineResource({region,id,unit:"lot",amount});
+ w.defineGroup({id:"local.city.home.home-site",members:[{start:0n,end:1n},{start:2n,end:3n}]});w.defineGroup({id:"geography.adults",members:[{start:0n,end:2n}]});w.defineGroup({id:"geography.minors",members:[{start:2n,end:3n}]});
+ const data={localActivity:[{version:2,city:"city",source:"synthetic",homes:["home-site"]}],regions:[{id:"home-site",demographics:{groupQuarters:0n,occupiedHousing:1n}}]};
+ const binding={household:{home:"home-site",index:0n},buyer:0n,merchant:"shop",delivery:{region:"home-site",stock:"pantry.0"}};
+ const requirements={version:1,source:"synthetic",unit:"lot",horizonPeriods:1n,periodTicks:8n,rates:[{age:"adult",state:"susceptible",perPeriod:1n},{age:"minor",state:"susceptible",perPeriod:1n}]};
+ const {motivation,bindings,tenderReserve}=purchasePolicy,policy={motivation,bindings,tenderReserve};
+ return {w,config,data,binding,requirements,policy};
+}
+test("shared final pantry counts other merchant cargo before checkout and prevents duplicate provisioning",()=>{
+ const {w,config,data,binding,requirements,policy}=competingMerchantFixture(),l=new EconomicLedger(w,config),h=new HouseholdIndex(w,data);
+ l.checkout(merchantOrder(2n),{expectedRevision:w.revision});
+ const q=planHouseholdPurchase({world:w,households:h,ledger:l},{binding:{...binding,merchant:"alternative"},requirements,expectedRevision:w.revision});
+ assert.equal(q.available,2n);assert.equal(q.outstanding,2n);assert.equal(q.routeOutstanding,0n);assert.equal(q.shortfall,0n);
+ const alternate={...merchantOrder(1n),merchant:"alternative",intent:{...purchasePolicy,target:2n}};
+ assert.equal(l.previewCheckout(alternate,{expectedRevision:w.revision}).intention.eligible,false);
+ assert.throws(()=>l.checkout(alternate,{expectedRevision:w.revision}),/intent does not authorize/);
+ l.carryPurchase({merchant:"shop",buyer:0n,to:"road",quantity:2n},{expectedRevision:w.revision});l.carryPurchase({merchant:"shop",buyer:0n,to:"home-site",quantity:2n},{expectedRevision:w.revision});
+ assert.equal(l.deliveryState("alternative",0n).reserveStocks.reduce((n,s)=>n+s.amount,0n),2n);
+ assert.deepEqual(new EconomicLedger(MacroWorld.fromCheckpoint(w.checkpoint()),config).stats(),l.stats());
+ config.settlement.merchants[1].collection[0].delivery.sharedFinal=false;assert.throws(()=>new EconomicLedger(w,config),/Invalid delivery stop/);
+});
+test("sourced stock report changes actual competing merchant departure and settlement",()=>{
+ const {w,config,data,binding,requirements,policy}=competingMerchantFixture();
+ // Seller reports the alternative shelf to the buyer during a real local encounter before departure.
+ const experienceConfig={version:1,actors:[0n,1n],topics:[{id:"shop",region:"shop-site",stock:"shelf",unit:"lot",quantity:2n,source:"public shelf"},{id:"alternative",region:"shop-site",stock:"shelf.alt",unit:"lot",quantity:2n,source:"public shelf"}],samples:4,maxAgeTicks:40n,priorSuccess:1,priorFailure:1,reports:{weightBps:5000,maxHops:2}};
+ const experience=new ExperienceLedger(w,experienceConfig),observed=experience.observe(1n,"alternative",{expectedRevision:w.revision});experience.share({from:1n,to:0n,topic:"alternative",sourceEvent:observed.event},{expectedRevision:w.revision});
+ w.transferRanges({expectedRevision:w.revision,from:"shop-site",to:"home-site",template:"human",state:"susceptible",ranges:[{start:0n,end:1n},{start:2n,end:3n}],reason:"return to home"});
+ const ledger=new EconomicLedger(w,config),households=new HouseholdIndex(w,data),scheduler=new ActivationScheduler({world:w}),commitments=installActivityCommitments(scheduler);
+ const competition=installActivityCompetition(scheduler,{commitments,motivation:{version:1,id:"expected-availability",forces:[{id:"goods",metric:"goods",unit:"ratio",channel:"need",lower:1,scale:1}],activation:[{force:"goods",above:0}],tradeoff:{channelWeights:{need:1}}},measure:({opportunity})=>({current:{goods:{unit:"ratio",value:0}},after:{goods:{unit:"ratio",value:experience.expectation(0n,opportunity.context.merchant).probabilityBps/10000}}})});
+ installProvisioningJourneys(scheduler,{ledger,households,commitments,competition,journeys:["shop","alternative"].map((merchant,i)=>({id:i?"z-alternative":"a-shop",binding:{...binding,merchant},requirements,policy,tenderAccount:"note.5.a",firstAt:1n,idleTicks:8n,stepTicks:1n,maxQuantity:2n})),offers:({journey,maximum})=>Array.from({length:Number(maximum)},(_,i)=>({id:String(i+1),request:{...merchantOrder(BigInt(i+1)),merchant:journey.binding.merchant}}))});
+ scheduler.advance(1n);assert.equal(competition.decision(0n).selected,"household.provision:z-alternative");
+ scheduler.advance(8n);assert.equal(w.resource("home-site","pantry.0").amount,2n);assert.equal(w.resource("shop-site","shelf.alt").amount,1n);assert.equal(w.resource("shop-site","shelf").amount,3n);assert.equal(w.events().filter(e=>e.interactionId==="economy.merchant-checkout.v1").length,1);
 });

@@ -65,7 +65,7 @@ function normalizeQuoteCalibration(raw,perLot){
 }
 function normalizeMerchants(raw,accounts,units,authority,custody){
  if(!custody||!Array.isArray(raw)||!raw.length||raw.length>1024)throw Error("Invalid merchant profile or missing custody");
- const ids=new Set(),sources=new Set(),slots=new Set(),byUnit=new Map(units.map(u=>[u.unit,u]));
+ const ids=new Set(),sources=new Set(),slots=new Set(),shared=new Map(),byUnit=new Map(units.map(u=>[u.unit,u]));
  const result=raw.map(x=>{
   plain(x,["id","region","stock","unit","owner","prices","collection"]);plain(x.owner,["kind","id"]);
   const key=JSON.stringify([x.region,x.stock]);
@@ -75,18 +75,20 @@ function normalizeMerchants(raw,accounts,units,authority,custody){
   const collection=x.collection.map(c=>{
    plain(c,["buyer","stock","delivery"]);const buyer=integer(c.buyer),k=JSON.stringify([x.region,c.stock]);if(buyer<0n||buyers.has(buyer)||!valid(c.stock)||slots.has(k)||c.stock===x.stock)throw Error("Invalid merchant collection slot");buyers.add(buyer);slots.add(k);
    if(c.delivery===undefined)return {buyer,stock:c.stock};
-   plain(c.delivery,["carryLimit","stops"]);const carryLimit=integer(c.delivery.carryLimit),regions=new Set([x.region]);
+   plain(c.delivery,["carryLimit","stops","sharedFinal"]);if(c.delivery.sharedFinal!==undefined&&typeof c.delivery.sharedFinal!=="boolean")throw Error("Invalid shared final delivery flag");const carryLimit=integer(c.delivery.carryLimit),regions=new Set([x.region]);
    if(carryLimit<=0n||!Array.isArray(c.delivery.stops)||!c.delivery.stops.length||c.delivery.stops.length>32)throw Error("Invalid delivery route");
-   const stops=c.delivery.stops.map(s=>{
+   const stops=c.delivery.stops.map((s,i)=>{
     plain(s,["region","stock","requires"]);const k=JSON.stringify([s.region,s.stock]);
-    if(!valid(s.region)||regions.has(s.region)||!valid(s.stock)||slots.has(k)||!Array.isArray(s.requires)||s.requires.length>32)throw Error("Invalid delivery stop");
+    const final=c.delivery.sharedFinal===true&&i===c.delivery.stops.length-1,prior=shared.get(k);
+    if(!valid(s.region)||regions.has(s.region)||!valid(s.stock)||slots.has(k)&&!(final&&prior?.buyer===buyer&&prior.unit===x.unit)||!Array.isArray(s.requires)||s.requires.length>32)throw Error("Invalid delivery stop");
+    if(final)shared.set(k,{buyer,unit:x.unit});
     regions.add(s.region);slots.add(k);const seen=new Set(),requires=s.requires.map(c=>{
      plain(c,["region","id","value"]);const key=JSON.stringify([c.region,c.id]);
      if(!valid(c.region)||!valid(c.id)||typeof c.value!=="boolean"||seen.has(key))throw Error("Invalid delivery condition");seen.add(key);return {...c};
     }).sort((a,b)=>cmp(JSON.stringify([a.region,a.id]),JSON.stringify([b.region,b.id])));
     return {region:s.region,stock:s.stock,requires};
    });
-   return {buyer,stock:c.stock,delivery:{carryLimit,stops}};
+   return {buyer,stock:c.stock,delivery:{carryLimit,stops,...(c.delivery.sharedFinal===true?{sharedFinal:true}:{})}};
   }).sort((a,b)=>cmp(a.buyer,b.buyer));
   return {id:x.id,region:x.region,stock:x.stock,unit:x.unit,owner:{...x.owner},prices,collection};
  }).sort((a,b)=>cmp(a.id,b.id));

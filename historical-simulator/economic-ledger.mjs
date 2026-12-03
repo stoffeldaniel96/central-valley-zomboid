@@ -451,7 +451,7 @@ class EconomicLedger{
   const plan=planSettlement(s,request.offer,id=>this.#lookup(id),region,readCondition,subjectFor,tick,x=>this.#custody.check(x,id=>this.#lookup(id)),undefined,"merchant",organization);
   const stock=this.#world.resourceBefore(region,m.stock,before),collection=this.#world.resourceBefore(region,slot.stock,before);
   if(!stock||!collection||stock.unit!==m.unit||collection.unit!==m.unit)throw Error("Missing authoritative merchant stock binding");
-  const intention=request.intent===undefined?null:evaluatePurchaseIntent(request.intent,{quantity:amount,price:price.perLot,balance:from.balance,subject:subjectFor(buyer),stocks:[collection,...(slot.delivery?.stops??[]).map(s=>{const v=this.#world.resourceBefore(s.region,s.stock,before);if(!v||v.unit!==m.unit)throw Error("Missing purchase reserve stock");return v})]});
+  const intention=request.intent===undefined?null:evaluatePurchaseIntent(request.intent,{quantity:amount,price:price.perLot,balance:from.balance,subject:subjectFor(buyer),stocks:this.#purchaseReserveStocks(m,slot,before)});
   const provisioning=intention?.policy.provisioning;
   let journeyCause=null;
   if(request.journeyEvent!==undefined){
@@ -563,6 +563,15 @@ class EconomicLedger{
   const e=w.commitInteraction({expectedRevision,region,interactionId:procurementMechanism,batches:1n,observation:true,roles:people.map((p,i)=>({id:"party."+i,template:"human",state:p.state,count:1n,ranges:[{start:actors[i],end:actors[i]+1n}]})),localTransfers:result.transfers,reason:result.evidence.outcome==="settled"?"Individuals settle procurement and replenish finite merchant inventory":"Proposed procurement does not settle",causes:result.causes,evidence:result.evidence});
   this.#sync();return {eventId:e.id,outcome:result.evidence.outcome,issues:structuredClone(result.evidence.issues),postings:structuredClone(result.evidence.postings),resources:structuredClone(e.resources)};
  }
+ #purchaseReserveStocks(m,slot,before){
+  const stops=slot.delivery?.stops??[],final=stops.at(-1),route=[{region:m.region,stock:slot.stock},...stops],others=[];
+  if(slot.delivery?.sharedFinal)for(const other of this.#config.settlement.merchants){
+   if(other.id===m.id||other.unit!==m.unit)continue;
+   const c=other.collection.find(x=>x.buyer===slot.buyer&&x.delivery?.sharedFinal),end=c?.delivery.stops.at(-1);
+   if(end?.region===final.region&&end.stock===final.stock)others.push({region:other.region,stock:c.stock},...c.delivery.stops.slice(0,-1));
+  }
+  return [...others,...route].map(s=>{const v=this.#world.resourceBefore(s.region,s.stock,before);if(!v||v.unit!==m.unit)throw Error("Missing purchase reserve stock");return v});
+ }
  #deliveryRoute(merchant,buyer){
   const m=this.#config.settlement?.merchants?.find(x=>x.id===merchant),slot=m?.collection.find(x=>x.buyer===buyer);
   if(!m||!slot?.delivery)throw Error("No exact buyer delivery binding");
@@ -590,11 +599,11 @@ class EconomicLedger{
  purchaseRoute(merchant,buyer,tenderAccount){
   this.#sync();const id=integer(buyer),{m,slot,route}=this.#deliveryRoute(merchant,id),a=this.#lookup(tenderAccount),quote=m.prices.find(x=>x.unit===a.unit);
   if(a.owner.kind!=="individual"||a.owner.id!==String(id)||!quote)throw Error("Invalid purchase route tender account");
-  return structuredClone({merchant:m.id,buyer:id,unit:m.unit,carryLimit:slot.delivery.carryLimit,stops:route,quote});
+  return structuredClone({merchant:m.id,buyer:id,unit:m.unit,carryLimit:slot.delivery.carryLimit,stops:route,quote,...(slot.delivery.sharedFinal?{sharedFinal:true}:{})});
  }
  deliveryState(merchant,buyer){
   this.#sync();const {m,slot,route}=this.#deliveryRoute(merchant,integer(buyer));
-  return {merchant:m.id,buyer:slot.buyer,unit:m.unit,carryLimit:slot.delivery.carryLimit,location:this.#world.locate(slot.buyer).region,stocks:route.map(s=>{const v=this.#world.resourceBefore(s.region,s.stock);if(!v||v.unit!==m.unit)throw Error("Missing delivery stock");return v})};
+  return {merchant:m.id,buyer:slot.buyer,unit:m.unit,carryLimit:slot.delivery.carryLimit,location:this.#world.locate(slot.buyer).region,stocks:route.map(s=>{const v=this.#world.resourceBefore(s.region,s.stock);if(!v||v.unit!==m.unit)throw Error("Missing delivery stock");return v}),...(slot.delivery.sharedFinal?{reserveStocks:this.#purchaseReserveStocks(m,slot,this.#world.eventCount+1)}:{})};
  }
  carryPurchase(request,{expectedRevision}={}){
   const w=this.#world;if(expectedRevision!==w.revision)throw Error("Stale purchased cargo transfer");

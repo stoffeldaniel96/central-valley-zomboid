@@ -20,12 +20,12 @@ function installProvisioningJourneys(scheduler,{households,ledger,journeys,offer
  if(observeArrival!==null&&typeof observeArrival!=="function")throw Error("Invalid arrival observation provider");
  if(competition&&!commitments)throw Error("Activity competition requires commitments");
  if(!Array.isArray(journeys)||!journeys.length||journeys.length>4096||typeof offers!=="function"||!token(rule)||!Number.isSafeInteger(priority)||typeof seed!=="boolean")throw Error("Invalid provisioning journey provider");
- const specs=new Map(),buyers=new Set(),stocks=new Set();
+ const specs=new Map(),buyers=new Map(),stocks=new Map();
  for(const raw of journeys){
   const c=normalizeJourney(raw),b=c.binding,k=JSON.stringify([b.delivery.region,b.delivery.stock]),buyer=String(b.buyer);
-  if(specs.has(c.id)||buyers.has(buyer)||stocks.has(k)||seed&&c.firstAt<scheduler.time)throw Error("Duplicate or past provisioning journey");
-  buyers.add(buyer);stocks.add(k);specs.set(c.id,c);
-  const route=ledger.purchaseRoute(b.merchant,b.buyer,c.tenderAccount);
+  const route=ledger.purchaseRoute(b.merchant,b.buyer,c.tenderAccount),prior=buyers.get(buyer),signature=JSON.stringify({household:b.household,delivery:b.delivery,requirements:c.requirements},(_,v)=>typeof v==="bigint"?String(v)+"n":v);
+  if(specs.has(c.id)||seed&&c.firstAt<scheduler.time||prior&&(!competition||!route.sharedFinal||!prior.sharedFinal||prior.signature!==signature||prior.merchants.has(b.merchant))||stocks.has(k)&&stocks.get(k)!==buyer)throw Error("Duplicate or past provisioning journey");
+  if(!prior)buyers.set(buyer,{sharedFinal:route.sharedFinal===true,signature,merchants:new Set([b.merchant])});else prior.merchants.add(b.merchant);stocks.set(k,buyer);specs.set(c.id,c);
   if(route.unit!==c.requirements.unit||route.stops.at(-1).region!==b.delivery.region||route.stops.at(-1).stock!==b.delivery.stock)throw Error("Journey does not match bound delivery route");
  }
  function step(world,c,p,activation){
@@ -60,7 +60,7 @@ function installProvisioningJourneys(scheduler,{households,ledger,journeys,offer
    const q=planHouseholdPurchase({world,households,ledger},{binding:b,requirements:c.requirements,expectedRevision:world.revision});
    // Recover upstream purchased stock even if the household has no need
    // to buy more; no claim about actual merchant stock is used at home.
-   const pending=q.outstanding>0n;
+   const pending=(q.routeOutstanding??q.outstanding)>0n;
    if(!pending&&(!q.complete||!q.shortfall||ledger.account(c.tenderAccount).balance<route.quote.perLot))return idle();
    if(!edge(index,index-1))return idle();
    if(competition&&!competition.authorize(activation,b.buyer,owner))return idle();
@@ -104,8 +104,8 @@ function installProvisioningJourneys(scheduler,{households,ledger,journeys,offer
   if(person.template!=="human"||!eligible.has(person.state)||person.region!==b.delivery.region||!route.stops[home].requires.every(q=>world.condition(q.region,q.id)?.value===q.value))return null;
   const hh=households.household(b.household.home,b.household.index);if(!hh.members.some(m=>m.ordinal===actor&&m.age==="adult"))return null;
   const q=planHouseholdPurchase({world,households,ledger},{binding:b,requirements:c.requirements,expectedRevision:world.revision}),balance=ledger.account(c.tenderAccount).balance;
-  if(q.outstanding===0n&&(!q.complete||!q.shortfall||balance<route.quote.perLot))return null;
-  return {actor,owner:rule+":"+c.id,duration:BigInt(2*home+1)*c.stepTicks,weight:1,context:{kind:"provisioning",target:q.target,available:q.available,outstanding:q.outstanding,shortfall:q.shortfall,balance,price:route.quote.perLot}};
+  if((q.routeOutstanding??q.outstanding)===0n&&(!q.complete||!q.shortfall||balance<route.quote.perLot))return null;
+  return {actor,owner:rule+":"+c.id,duration:BigInt(2*home+1)*c.stepTicks,weight:1,context:{kind:"provisioning",merchant:b.merchant,routeOutstanding:q.routeOutstanding??q.outstanding,target:q.target,available:q.available,outstanding:q.outstanding,shortfall:q.shortfall,balance,price:route.quote.perLot}};
  });
  scheduler.register({id:rule,execute:({world,time,activation,schedule})=>{
   const c=specs.get(activation.key),p=activation.payload;

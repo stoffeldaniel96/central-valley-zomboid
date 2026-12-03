@@ -12,8 +12,8 @@ function planHouseholdPurchase({world,households,ledger},{binding,requirements,p
  const result=deriveProvisionTarget({version:1,...binding,requirements,members:hh.members.map(({ordinal,age,state,region})=>({ordinal,age,state,region})),membershipEvent:hh.lastMembershipEvent});
  const route=ledger.deliveryState(binding.merchant,binding.buyer),destination=route.stocks.at(-1);
  if(route.stocks.length<2||route.unit!==result.snapshot.requirements.unit||destination.region!==binding.delivery.region||destination.id!==binding.delivery.stock)throw Error("Provisioning requires exact bound household delivery stock");
- const available=route.stocks.reduce((n,s)=>n+s.amount,0n),shortfall=result.target===null?null:result.target>available?result.target-available:0n;
- const plan={revision:expectedRevision,...result,available,delivered:destination.amount,outstanding:available-destination.amount,shortfall,selection:null};
+ const available=(route.reserveStocks??route.stocks).reduce((n,s)=>n+s.amount,0n),shortfall=result.target===null?null:result.target>available?result.target-available:0n;
+ const plan={revision:expectedRevision,...result,available,delivered:destination.amount,outstanding:available-destination.amount,...(route.reserveStocks?{routeOutstanding:route.stocks.reduce((n,s)=>n+s.amount,0n)-destination.amount}:{}),shortfall,selection:null};
  if(!result.complete||!shortfall||!candidates.length)return plan;
  plain(policy,["motivation","bindings","tenderReserve"]);
  const intent={version:1,...policy,target:result.target,provisioning:result.snapshot};
