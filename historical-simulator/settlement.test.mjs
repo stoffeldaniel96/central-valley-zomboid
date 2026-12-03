@@ -687,3 +687,14 @@ test("affordability never assumes negative sparse deviations are affordable",()=
  const q=merchantOrder(1n);q.offer.legs[0].from=id;assert.equal(l.checkout(q,{expectedRevision:w.revision}).outcome,"settled");
  const result=verifyAffordable(l,"cash-cohort",[{start:0n,end:3n}],opening,1000);assert.ok(result.unaffordable.some(r=>r.start===0n));assert.equal(result.complete,true);
 });
+
+test("calibrated merchant quote is an explicit authored price and retained as replay evidence",()=>{
+ const {w,config}=merchantFixture(),price={unit:"deposit.cent",perLot:260n,calibration:{dataset:"us-turlock-reference-1993-2023",item:"white-bread",referenceUnit:"pound",year:2003,month:1,observedCents:104n,quantityPerLot:2n,priceBasisPoints:12500,centsPerUnit:1n,source:"https://www.bls.gov/spotlight/2013/statistics/",rounding:"ceil"}};
+ config.settlement.merchants[0].prices=[price];const l=new EconomicLedger(w,config),order=merchantOrder(1n,"deposit.cent");order.offer.legs[0].amount=260n;
+ const result=l.checkout(order,{expectedRevision:w.revision});assert.equal(result.outcome,"settled");assert.equal(l.account("deposit.cent.a").balance,1740n);assert.equal(w.resource("world","shelf").amount,2n);
+ assert.deepEqual(w.events(result.eventId-1,1)[0].evidence.quote,price);
+ assert.deepEqual(new EconomicLedger(MacroWorld.fromCheckpoint(w.checkpoint()),config).stats(),l.stats());
+ const bad=w.checkpoint();bad.events[result.eventId-1].evidence.quote.calibration.observedCents=105n;
+ assert.throws(()=>new EconomicLedger(MacroWorld.fromCheckpoint(bad),config).stats(),/Merchant checkout replay mismatch/);
+ const invalid=structuredClone(config);invalid.settlement.merchants[0].prices[0].perLot=261n;assert.throws(()=>new EconomicLedger(w,invalid),/calibration arithmetic mismatch/);
+});

@@ -423,7 +423,7 @@ class EconomicLedger{
   const transfers=settled?[{from:stock.id,to:collection.id,unit:m.unit,amount}]:[];
   const resources=settled?[{region,id:stock.id,unit:m.unit,before:stock.amount,after:stock.amount-amount,debit:amount,credit:0n},{region,id:collection.id,unit:m.unit,before:collection.amount,after:collection.amount+amount,debit:0n,credit:amount}]:[];
   const offer={buyer,seller,purpose:plan.purpose,legs:plan.legs,assessments:plan.assessments,...(plan.bundleAssessments.length?{bundleAssessments:plan.bundleAssessments}:{})};
-  const evidence={version:1,source:this.#config.source,actors:plan.actors,request:{merchant:m.id,quantity:amount,offer,buyerAssent:true,...(authority?{grant:authority.grant}:{})},...(authority?{authority}:{}),stock,collection,outcome,issues,decisions:plan.decisions,checks:plan.checks,methodEvidence:plan.methodEvidence,custodyEvidence:plan.custodyEvidence,postings};
+  const evidence={version:1,source:this.#config.source,actors:plan.actors,request:{merchant:m.id,quantity:amount,offer,buyerAssent:true,...(authority?{grant:authority.grant}:{})},...(authority?{authority}:{}),...(price.calibration?{quote:price}:{}),stock,collection,outcome,issues,decisions:plan.decisions,checks:plan.checks,methodEvidence:plan.methodEvidence,custodyEvidence:plan.custodyEvidence,postings};
   const causes=unique([...this.#tradeCauses(plan),stock.lastEvent,collection.lastEvent,...(authority?.causes??[])].filter(Number.isSafeInteger)).sort((a,b)=>a-b);
   return {evidence,causes,transfers,resources,custodyChanges};
  }

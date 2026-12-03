@@ -33,3 +33,22 @@ test("observed basket anchors actual compressed affordability without changing w
  assert.throws(()=>r.qualifyBasket(l,{...q,unit:"cash"}),/unit mismatch/);
  assert.throws(()=>r.qualifyBasket(l,{...q,centsPerUnit:0}),/positive USD-cent mapping/);
 });
+
+test("calibrated opening quotes preserve observed price, explicit variation and denomination rounding",()=>{
+ const r=new EconomicReference(reference);
+ const q=r.merchantQuote({item:"white-bread",year:2003,unit:"deposit.cent",centsPerUnit:1n,quantityPerLot:2n,priceBasisPoints:12500});
+ assert.equal(q.perLot,260n);assert.equal(q.calibration.observedCents,104n);assert.equal(q.calibration.quantityPerLot,2n);
+ const coarse=r.merchantQuote({item:"white-bread",year:2003,unit:"note.5",centsPerUnit:500n});assert.equal(coarse.perLot,1n);
+ assert.throws(()=>r.merchantQuote({item:"white-bread",year:2023,unit:"deposit.cent",centsPerUnit:1n}),/Missing direct price/);
+ assert.throws(()=>r.merchantQuote({item:"white-bread",year:2003,unit:"deposit.cent",centsPerUnit:0n}),/Invalid calibrated/);
+});
+test("monthly household plan and actual personal title balance independently constrain reference spending",()=>{
+ const r=new EconomicReference(reference),w=new MacroWorld({id:"budget",count:1n,initialState:"susceptible"});
+ const l=new EconomicLedger(w,{version:1,source:"synthetic balance",accounts:[{id:"boundary",owner:{kind:"boundary",id:"opening"},unit:"deposit.cent",opening:-500n,signers:[]},{id:"personal",owner:{kind:"individual",id:"0"},unit:"deposit.cent",opening:500n,signers:[0n]}]});
+ const budget={year:2003,annualIncomeCents:1200000n,commitments:[{id:"housing",monthlyCents:59000n}],reserveCents:10000n,items:[{item:"whole-milk",quantity:1n},{item:"white-bread",quantity:2n},{item:"eggs-grade-a",quantity:1n}]};
+ const before=l.stats(),revision=w.revision,q=r.qualifyBudget(l,{account:"personal",unit:"deposit.cent",centsPerUnit:1n,budget});
+ assert.equal(q.plan.monthlyIncomeCents,100000n);assert.equal(q.plan.remainingAfterBasketCents,30405n);assert.equal(q.plan.plannedAffordable,true);assert.equal(q.balanceAffordable,false);assert.equal(q.financiallyQualified,false);
+ const negative=r.monthlyBudget({...budget,annualIncomeCents:-1n});assert.equal(negative.monthlyIncomeCents,-1n);assert.equal(negative.plannedAffordable,false);
+ assert.throws(()=>r.monthlyBudget({...budget,commitments:[...budget.commitments,...budget.commitments]}),/duplicate budget commitment/);
+ assert.equal(w.revision,revision);assert.deepEqual(l.stats(),before);
+});

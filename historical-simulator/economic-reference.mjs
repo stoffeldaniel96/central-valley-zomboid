@@ -48,6 +48,36 @@ class EconomicReference{
   let cumulative=0n,last=0n;const bands=i.bands.map(b=>{cumulative+=BigInt(b.count);const next=n*cumulative/BigInt(i.households),modeledCount=next-last;last=next;return {...b,modeledCount}});
   return {kind:"derived-apportionment",dataset:this.id,region:this.#data.census.region,incomeYear:i.year,observedSampleEstimate:i.households,modeledHouseholds:n,medianUSD:i.medianUSD,bands,source:structuredClone(this.#data.sources.census)};
  }
+ // Compile an authored opening quote from an actual observed price.
+ // Variation and tender denomination are explicit scenario assumptions.
+ merchantQuote({item,year,unit,centsPerUnit,quantityPerLot=1n,priceBasisPoints=10000}){
+  const observed=this.price({item,year}),mapping=integer(centsPerUnit),quantity=integer(quantityPerLot);
+  require(typeof unit==="string"&&unit.length&&unit.trim()===unit&&mapping>0n&&quantity>0n&&Number.isSafeInteger(priceBasisPoints)&&priceBasisPoints>0&&priceBasisPoints<=1000000,"Invalid calibrated merchant quote");
+  const numerator=observed.cents*quantity*BigInt(priceBasisPoints),denominator=10000n*mapping,perLot=(numerator+denominator-1n)/denominator;
+  return {unit,perLot,calibration:{dataset:this.id,item,referenceUnit:observed.unit,year:observed.year,month:observed.month,observedCents:observed.cents,quantityPerLot:quantity,priceBasisPoints,centsPerUnit:mapping,source:observed.source.url,rounding:"ceil"}};
+ }
+ // A planning constraint, not an account, an inferred cashflow, or authority
+ // to spend another member's assets. Income is supplied in nominal cents.
+ monthlyBudget({year,annualIncomeCents,commitments=[],reserveCents=0n,items}){
+  const y=year,annual=integer(annualIncomeCents),reserve=integer(reserveCents);
+  require(reserve>=0n&&Array.isArray(commitments)&&commitments.length<=256,"Invalid budget commitments");
+  const seen=new Set(),lines=commitments.map(x=>{
+   require(x&&typeof x.id==="string"&&x.id.trim()===x.id&&x.id.length&&!seen.has(x.id),"Invalid or duplicate budget commitment");
+   seen.add(x.id);const cents=integer(x.monthlyCents);require(cents>=0n,"Negative budget commitment");return {id:x.id,monthlyCents:cents};
+  });
+  // Negative incomes are possible in Census income universes. Floor division
+  // avoids silently rounding a negative monthly income toward zero.
+  const income=annual>=0n?annual/12n:-((-annual+11n)/12n),fixed=lines.reduce((n,x)=>n+x.monthlyCents,0n),basket=this.basket({year:y,items}),remaining=income-fixed-reserve,after=remaining-basket.totalCents;
+  return {kind:"derived-monthly-budget",dataset:this.id,year:y,annualIncomeCents:annual,monthlyIncomeCents:income,commitments:lines,committedCents:fixed,reserveCents:reserve,basket,remainingBeforeBasketCents:remaining,remainingAfterBasketCents:after,plannedAffordable:after>=0n,planningCapacityCents:remaining>0n?remaining:0n};
+ }
+ // An actual account balance is an independent upper bound, not evidence
+ // of custody, legal access, shared title, or present payment feasibility.
+ qualifyBudget(ledger,{account,unit,centsPerUnit,budget}){
+  const plan=this.monthlyBudget(budget),mapping=integer(centsPerUnit),a=ledger.account(account);
+  require(mapping>0n&&a.unit===unit&&a.owner.kind==="individual","Invalid budget account mapping");
+  const available=a.balance*mapping,cost=plan.basket.totalCents;
+  return {kind:"reference-budget-qualification",plan,account:a.id,owner:a.owner,unit,centsPerUnit:mapping,titleBalanceCents:available,balanceAffordable:available>=cost,financiallyQualified:plan.plannedAffordable&&available>=cost};
+ }
  // Explicit unit mapping, not automatic dollar denomination inference.
  // This tests accounting sufficiency only, not acceptance or physical access.
  qualifyBasket(ledger,{pool,year,items,unit,centsPerUnit,ranges,maxNodes}){

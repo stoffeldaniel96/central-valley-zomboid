@@ -53,6 +53,14 @@ function normalizeSettlement(raw,accounts,{poolUnits=[],resolveAccount=()=>null}
  return {version:1,units,terminals,credentials,acceptance,...(authority?{authority}:{}),...(merchants?{merchants}:{}),...(era?{era}:{}),...(custody?{custody}:{}),...(raw.deferred===undefined?{}:{deferred:normalizeDeferred(raw.deferred,{era,custody,terminals,credentials,units})})};
 }
 // Bind existing world stock, not a second inventory.
+function normalizeQuoteCalibration(raw,perLot){
+ plain(raw,["dataset","item","referenceUnit","year","month","observedCents","quantityPerLot","priceBasisPoints","centsPerUnit","source","rounding"]);
+ const observedCents=integer(raw.observedCents),quantityPerLot=integer(raw.quantityPerLot),centsPerUnit=integer(raw.centsPerUnit),priceBasisPoints=raw.priceBasisPoints;
+ if(![raw.dataset,raw.item,raw.referenceUnit,raw.source].every(valid)||!Number.isSafeInteger(raw.year)||raw.year<1||raw.year>9999||!Number.isSafeInteger(raw.month)||raw.month<1||raw.month>12||observedCents<=0n||quantityPerLot<=0n||centsPerUnit<=0n||!Number.isSafeInteger(priceBasisPoints)||priceBasisPoints<=0||priceBasisPoints>1000000||raw.rounding!=="ceil")throw Error("Invalid merchant quote calibration");
+ const d=10000n*centsPerUnit,n=observedCents*quantityPerLot*BigInt(priceBasisPoints);
+ if((n+d-1n)/d!==perLot)throw Error("Merchant quote calibration arithmetic mismatch");
+ return {dataset:raw.dataset,item:raw.item,referenceUnit:raw.referenceUnit,year:raw.year,month:raw.month,observedCents,quantityPerLot,priceBasisPoints,centsPerUnit,source:raw.source,rounding:raw.rounding};
+}
 function normalizeMerchants(raw,accounts,units,authority,custody){
  if(!custody||!Array.isArray(raw)||!raw.length||raw.length>1024)throw Error("Invalid merchant profile or missing custody");
  const ids=new Set(),sources=new Set(),slots=new Set(),byUnit=new Map(units.map(u=>[u.unit,u]));
@@ -61,7 +69,7 @@ function normalizeMerchants(raw,accounts,units,authority,custody){
   const key=JSON.stringify([x.region,x.stock]);
   if(!valid(x.id)||ids.has(x.id)||sources.has(key)||!valid(x.region)||!valid(x.stock)||!valid(x.unit)||!["individual","organization"].includes(x.owner.kind)||!valid(x.owner.id)||!accounts.some(a=>a.owner.kind===x.owner.kind&&a.owner.id===x.owner.id)||x.owner.kind==="organization"&&!authority?.some(g=>g.organization===x.owner.id&&g.region===x.region&&g.permissions.includes("sale"))||!Array.isArray(x.prices)||!x.prices.length||x.prices.length>32||!Array.isArray(x.collection)||!x.collection.length||x.collection.length>100000)throw Error("Invalid merchant binding");
   ids.add(x.id);sources.add(key);const priced=new Set(),buyers=new Set();
-  const prices=x.prices.map(p=>{plain(p,["unit","perLot"]);const perLot=integer(p.perLot);if(!byUnit.has(p.unit)||priced.has(p.unit)||perLot<=0n||x.owner.kind==="organization"&&byUnit.get(p.unit).form!=="claim")throw Error("Invalid merchant price");priced.add(p.unit);return {unit:p.unit,perLot}}).sort((a,b)=>cmp(a.unit,b.unit));
+  const prices=x.prices.map(p=>{plain(p,["unit","perLot","calibration"]);const perLot=integer(p.perLot);if(!byUnit.has(p.unit)||priced.has(p.unit)||perLot<=0n||x.owner.kind==="organization"&&byUnit.get(p.unit).form!=="claim")throw Error("Invalid merchant price");priced.add(p.unit);return {unit:p.unit,perLot,...(p.calibration===undefined?{}:{calibration:normalizeQuoteCalibration(p.calibration,perLot)})}}).sort((a,b)=>cmp(a.unit,b.unit));
   const collection=x.collection.map(c=>{
    plain(c,["buyer","stock","delivery"]);const buyer=integer(c.buyer),k=JSON.stringify([x.region,c.stock]);if(buyer<0n||buyers.has(buyer)||!valid(c.stock)||slots.has(k)||c.stock===x.stock)throw Error("Invalid merchant collection slot");buyers.add(buyer);slots.add(k);
    if(c.delivery===undefined)return {buyer,stock:c.stock};
