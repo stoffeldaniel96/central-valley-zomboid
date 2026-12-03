@@ -17,7 +17,8 @@ function normalizeJourney(raw){
  if(raw.departureEvery!==undefined&&(!pos(raw.departureEvery)||raw.departureEvery<raw.stepTicks))throw Error("Invalid recurring departure cadence");
  return structuredClone({...raw,requirements:normalizeRequirements(raw.requirements)});
 }
-function installProvisioningJourneys(scheduler,{households,ledger,journeys,offers,commitments=null,competition=null,observeArrival=null},{rule="household.provision",priority=10,seed=true}={}){
+function installProvisioningJourneys(scheduler,{households,ledger,journeys,offers,commitments=null,competition=null,observeArrival=null,reserveFor=null},{rule="household.provision",priority=10,seed=true}={}){
+ if(reserveFor!==null&&typeof reserveFor!=="function")throw Error("Invalid purchase reserve provider");
  if(observeArrival!==null&&typeof observeArrival!=="function")throw Error("Invalid arrival observation provider");
  if(competition&&!commitments)throw Error("Activity competition requires commitments");
  if(!Array.isArray(journeys)||!journeys.length||journeys.length>4096||typeof offers!=="function"||!token(rule)||!Number.isSafeInteger(priority)||typeof seed!=="boolean")throw Error("Invalid provisioning journey provider");
@@ -87,7 +88,9 @@ function installProvisioningJourneys(scheduler,{households,ledger,journeys,offer
      return seller.template==="human"&&eligible.has(seller.state)&&seller.region===person.region&&seller.ordinal!==b.buyer;
     }).map(x=>({...x,request:{...x.request,...(p.last===null?{}:{journeyEvent:p.last})}}));
     if(actual.length){
-     const selected=planHouseholdPurchase({world,households,ledger},{binding:b,requirements:c.requirements,policy:c.policy,candidates:actual,expectedRevision:revision,commit:true}).selection;
+     const reserve=reserveFor?reserveFor({world,journey:structuredClone(c),route:structuredClone(route)}):c.policy.tenderReserve;
+     if(world.revision!==revision||reserveFor&&!pos(reserve))throw Error("Invalid dynamic purchase reserve");
+     const selected=planHouseholdPurchase({world,households,ledger},{binding:b,requirements:c.requirements,policy:{...c.policy,tenderReserve:reserve},candidates:actual,expectedRevision:revision,commit:true}).selection;
      if(selected?.checkout)return next("back",selected.checkout.eventId);
     }
    }
