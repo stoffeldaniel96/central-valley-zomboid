@@ -8,7 +8,7 @@ const plain=(x,keys)=>{if(!x||typeof x!=="object"||Array.isArray(x)||Object.keys
 const same=(a,b)=>JSON.stringify(a,(_,v)=>typeof v==="bigint"?String(v)+"n":v)===JSON.stringify(b,(_,v)=>typeof v==="bigint"?String(v)+"n":v);
 const links=xs=>[...new Set(xs.filter(Number.isSafeInteger))].sort((a,b)=>a-b);
 function normalizeEmployment(raw){
- plain(raw,["id","contract","firstAt","workEvery","group","inputs","outputs","requires","payDelay","retryEvery","maxPayAttempts"]);
+ plain(raw,["id","contract","firstAt","workEvery","group","inputs","outputs","requires","payDelay","retryEvery","maxPayAttempts","commute"]);
  if(!token(raw.id)||!Number.isSafeInteger(raw.contract)||raw.contract<1||typeof raw.firstAt!=="bigint"||raw.firstAt<0n||!positive(raw.workEvery)||!positive(raw.payDelay)||!positive(raw.retryEvery)||!Number.isSafeInteger(raw.maxPayAttempts)||raw.maxPayAttempts<1||raw.maxPayAttempts>64||raw.group!==undefined&&!token(raw.group))throw Error("Invalid employment schedule");
  const lines=(xs)=>{
   if(!Array.isArray(xs)||!xs.length||xs.length>32)throw Error("Employment production requires finite inputs and outputs");
@@ -18,9 +18,19 @@ function normalizeEmployment(raw){
  const requires=raw.requires.map(q=>{plain(q,["region","id","value"]);if(!token(q.region)||!token(q.id)||typeof q.value!=="boolean")throw Error("Invalid employment condition");return {...q}});
  const inputs=lines(raw.inputs),outputs=lines(raw.outputs);
  if(outputs.some(o=>inputs.some(i=>i.region===o.region&&i.id===o.id)))throw Error("Employment requires distinct input and output stocks");
- return structuredClone({...raw,inputs,outputs,requires});
+ let commute;
+ if(raw.commute!==undefined){
+  const c=raw.commute;plain(c,["route","edgeTicks","shiftTicks"]);
+  if(!positive(c.edgeTicks)||!positive(c.shiftTicks)||!Array.isArray(c.route)||c.route.length<2||c.route.length>32)throw Error("Invalid employment commute");
+  const regions=new Set(),route=c.route.map((s,i)=>{
+   plain(s,["region","requires"]);if(!token(s.region)||regions.has(s.region)||!Array.isArray(s.requires)||s.requires.length>32||i===0&&s.requires.length)throw Error("Invalid commute stop");
+   regions.add(s.region);const requires=s.requires.map(q=>{plain(q,["region","id","value"]);if(!token(q.region)||!token(q.id)||typeof q.value!=="boolean")throw Error("Invalid commute condition");return {...q}});return {region:s.region,requires};
+  });
+  commute={route,edgeTicks:c.edgeTicks,shiftTicks:c.shiftTicks};
+ }
+ return structuredClone({...raw,inputs,outputs,requires,...(commute?{commute}:{})});
 }
-function installEmployment(scheduler,{ledger,jobs,payment},{rule="employment",workPriority=5,payPriority=6,seed=true}={}){
+function installEmployment(scheduler,{ledger,jobs,payment,commitments=null},{rule="employment",workPriority=5,payPriority=6,seed=true}={}){
  if(!token(rule)||!Array.isArray(jobs)||!jobs.length||jobs.length>4096||typeof payment!=="function"||!Number.isSafeInteger(workPriority)||!Number.isSafeInteger(payPriority)||typeof seed!=="boolean")throw Error("Invalid bounded employment provider");
  const world=scheduler.world,specs=new Map(),workers=new Set(),policies=ledger.configuration.settlement?.deferred?.services??[];
  for(const raw of jobs){
@@ -29,26 +39,71 @@ function installEmployment(scheduler,{ledger,jobs,payment},{rule="employment",wo
   for(const x of [...c.inputs,...c.outputs])if(x.region!==contract.region||world.resource(x.region,x.id)?.unit!==x.unit)throw Error("Employment requires bound workplace stocks");
   for(const q of c.requires)if(!world.condition(q.region,q.id))throw Error("Unknown employment condition");
   if(c.group!==undefined)world.groupMembers(c.group);
-  workers.add(contract.worker);specs.set(c.id,{c,worker:contract.worker,region:contract.region,mechanism:terms.mechanism,until:contract.until});
+  const s={c,worker:contract.worker,region:contract.region,mechanism:terms.mechanism,until:contract.until,owner:rule+":"+c.id};
+  if(c.commute){
+   const q=c.commute,travel=BigInt(q.route.length-1)*q.edgeTicks,first=c.firstAt-travel-q.shiftTicks,duration=2n*travel+q.shiftTicks+c.payDelay+1n;
+   if(!commitments||q.route.at(-1).region!==contract.region||first<contract.openedAt||seed&&first<world.time||duration>c.workEvery)throw Error("Invalid commute work window");
+   for(const stop of q.route){world.summary(stop.region);for(const req of stop.requires)if(!world.condition(req.region,req.id))throw Error("Unknown commute condition")}
+   s.firstDeparture=first;s.duration=duration;s.travel=travel;
+   // Last work occurrence can complete before expiry; return can finish later.
+   const last=c.firstAt+((contract.until-1n-c.firstAt)/c.workEvery)*c.workEvery;
+   commitments.protect({actor:s.worker,owner:s.owner,first,every:c.workEvery,duration,until:last-travel-q.shiftTicks+duration});
+  }
+  workers.add(contract.worker);specs.set(c.id,s);
  }
  const workKey=id=>"work:"+id,payKey=(id,event)=>"pay:"+id+":"+event;
  const workTask=(s,at)=>({key:workKey(s.c.id),at,priority:workPriority,payload:{kind:"work",config:s.c}});
+ const commuteTask=(s,at,phase,workAt,last=null)=>({key:"commute:"+s.c.id,at,priority:phase==="return"?payPriority+1:workPriority,payload:{kind:"commute",config:s.c,phase,workAt,last}});
+ const edgeTask=(s,at,phase,workAt,last)=>({...commuteTask(s,at,phase,workAt,last),key:"edge:"+s.c.id});
  const payTask=(s,event,at,attempt)=>({key:payKey(s.c.id,event),at,priority:payPriority,payload:{kind:"pay",config:s.c,event,attempt}});
  scheduler.register({id:rule,execute:({world,time,activation,schedule})=>{
   const p=activation.payload,s=specs.get(p?.config?.id);
   if(!s||!same(p.config,s.c))throw Error("Invalid employment activation binding");
   const c=s.c,contract=ledger.serviceContract(c.contract);
+  if(p.kind==="commute"){
+   const q=c.commute;
+   if(!q||activation.key!==(p.phase==="depart"?"commute:":"edge:")+c.id||!["depart","out","return"].includes(p.phase)||typeof p.workAt!=="bigint"||p.workAt<c.firstAt||(p.workAt-c.firstAt)%c.workEvery!==0n||p.workAt>=s.until||!(p.last===null||Number.isSafeInteger(p.last)&&p.last>0&&p.last<=world.eventCount))throw Error("Invalid commute activation");
+   const person=world.locate(s.worker),index=q.route.findIndex(x=>x.region===person.region),end=q.route.length-1;
+   const finish=()=>commitments.release(s.worker,s.owner);
+   const valid=person.template==="human"&&eligible.has(person.state)&&index>=0;
+   if(p.phase==="depart"){
+    if(time!==p.workAt-s.travel-q.shiftTicks)throw Error("Invalid commute departure boundary");
+    const next=p.workAt+c.workEvery;
+    if(next<s.until)schedule(rule,commuteTask(s,next-s.travel-q.shiftTicks,"depart",next));
+    // The next departure is a distinct key while a current commute is active.
+    if(commitments.owner(s.worker)!==null||!valid||index!==0||!c.requires.every(q=>world.condition(q.region,q.id)?.value===q.value)||!commitments.acquire(s.worker,s.owner,s.duration))return;
+    schedule(rule,edgeTask(s,time+q.edgeTicks,"out",p.workAt,null));return;
+   }
+   if(commitments.owner(s.worker)!==s.owner)return;
+   if(!valid){finish();return}
+   if(p.phase==="return"&&index===0){finish();return}
+   if(p.phase==="out"&&time>p.workAt-q.shiftTicks){schedule(rule,edgeTask(s,time+q.edgeTicks,"return",p.workAt,p.last));return}
+   const to=p.phase==="out"?index+1:index-1;
+   if(to<0||to>end){finish();return}
+   const checks=q.route[Math.max(index,to)].requires.map(r=>({...r,actual:world.condition(r.region,r.id)}));
+   if(checks.some(r=>r.actual?.value!==r.value)){
+    if(p.phase==="out"&&index===0){finish();return}
+    schedule(rule,edgeTask(s,time+q.edgeTicks,"return",p.workAt,p.last));return;
+   }
+   const event=world.transferRanges({expectedRevision:world.revision,from:person.region,to:q.route[to].region,template:"human",state:person.state,ranges:[{start:s.worker,end:s.worker+1n}],movementId:"employment.commute.v1",reason:p.phase==="out"?"Travel to contracted workplace":"Return from contracted workplace",causes:links([contract.id,p.last,...checks.map(x=>x.actual?.lastEvent)]),evidence:{version:1,employment:c.id,contract:c.contract,phase:p.phase,workAt:p.workAt,checks}}).id;
+   if(p.phase==="out"&&to===end){
+    schedule(rule,{...workTask(s,p.workAt),payload:{kind:"work",config:c,commuteEvent:event}});
+   }else if(p.phase==="return"&&to===0)finish();
+   else schedule(rule,edgeTask(s,time+q.edgeTicks,p.phase,p.workAt,event));
+   return;
+  }
   if(p.kind==="work"){
    if(activation.key!==workKey(c.id)||time<c.firstAt||(time-c.firstAt)%c.workEvery!==0n||time>=s.until)throw Error("Invalid employment work boundary");
    const person=world.locate(s.worker),member=c.group===undefined?true:world.groupMembershipBefore(c.group,s.worker).member;
-   const ready=person.template==="human"&&eligible.has(person.state)&&person.region===s.region&&member&&c.requires.every(q=>world.condition(q.region,q.id)?.value===q.value)&&c.inputs.every(x=>world.resource(x.region,x.id)?.amount>=x.amount);
+   const ready=(!commitments||c.commute?(!c.commute||commitments.owner(s.worker)===s.owner):commitments.owner(s.worker)===null)&&person.template==="human"&&eligible.has(person.state)&&person.region===s.region&&member&&c.requires.every(q=>world.condition(q.region,q.id)?.value===q.value)&&c.inputs.every(x=>world.resource(x.region,x.id)?.amount>=x.amount);
    if(ready){
-    const e=world.commitResourceFlow({expectedRevision:world.revision,flowId:s.mechanism,kind:"production",inputs:c.inputs,outputs:c.outputs,requirements:c.requires,workers:{region:s.region,template:"human",state:person.state,count:1n,ranges:[{start:s.worker,end:s.worker+1n}],...(c.group===undefined?{}:{group:c.group})},reason:"Contracted individual performs finite productive work",causes:links([contract.id,contract.lastEvent]),evidence:{version:1,employment:c.id,contract:c.contract,workBoundary:time}});
+    const e=world.commitResourceFlow({expectedRevision:world.revision,flowId:s.mechanism,kind:"production",inputs:c.inputs,outputs:c.outputs,requirements:c.requires,workers:{region:s.region,template:"human",state:person.state,count:1n,ranges:[{start:s.worker,end:s.worker+1n}],...(c.group===undefined?{}:{group:c.group})},reason:"Contracted individual performs finite productive work",causes:links([contract.id,contract.lastEvent,p.commuteEvent]),evidence:{version:1,employment:c.id,contract:c.contract,workBoundary:time}});
     const after=ledger.serviceContract(c.contract);
     if(after.credited===contract.credited+1)schedule(rule,payTask(s,e.id,time+c.payDelay,1));
     else if(after.credited!==contract.credited)throw Error("Unexpected employment accrual count");
    }
-   if(time+c.workEvery<s.until)schedule(rule,workTask(s,time+c.workEvery));
+   if(c.commute){if(commitments.owner(s.worker)===s.owner)schedule(rule,edgeTask(s,time+c.payDelay+c.commute.edgeTicks,"return",time,p.commuteEvent??null));}
+   else if(time+c.workEvery<s.until)schedule(rule,workTask(s,time+c.workEvery));
    return;
   }
   if(p.kind!=="pay"||!Number.isSafeInteger(p.event)||p.event<1||p.event>world.eventCount||activation.key!==payKey(c.id,p.event)||!Number.isSafeInteger(p.attempt)||p.attempt<1||p.attempt>c.maxPayAttempts)throw Error("Invalid payroll activation");
@@ -69,7 +124,7 @@ function installEmployment(scheduler,{ledger,jobs,payment},{rule="employment",wo
   }
   if(ledger.obligation(id).status==="outstanding"&&p.attempt<c.maxPayAttempts)schedule(rule,payTask(s,p.event,time+c.retryEvery,p.attempt+1));
  }});
- if(seed)for(const s of specs.values())scheduler.schedule(rule,workTask(s,s.c.firstAt));
+ if(seed)for(const s of specs.values())scheduler.schedule(rule,s.c.commute?commuteTask(s,s.firstDeparture,"depart",s.c.firstAt):workTask(s,s.c.firstAt));
  return rule;
 }
 export {normalizeEmployment,installEmployment};

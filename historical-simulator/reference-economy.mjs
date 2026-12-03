@@ -8,6 +8,7 @@ import {HouseholdConsumption,installHouseholdConsumption} from "./household-cons
 import {installProvisioningJourneys} from "./household-journeys.mjs";
 import {installEmployment} from "./employment.mjs";
 import {installProcurement} from "./procurement.mjs";
+import {installActivityCommitments} from "./activity-commitments.mjs";
 const day=24n,rawOpening=56n,retailOpening=2n,cashOpening=6n;
 const region="market",home="home",road="road",unit="lot",money="cash.unit";
 const worker=0n,retailer=1n,producer=2n,minor=3n;
@@ -28,7 +29,8 @@ function configuration(){
   procurement:[{id:"wholesale",merchant:"retail",supplier:{stock:"supplier",owner:{kind:"individual",id:String(producer)}},prices:[{unit:money,perLot:1n}],requires:[condition(region,"supplier-open")]}]
  }};
 }
-function createReferenceEconomy({checkpoint=null}={}){
+function createReferenceEconomy({checkpoint=null,independent=false}={}){
+ if(checkpoint)independent=checkpoint.independent??false;
  const config=configuration(),world=checkpoint?MacroWorld.fromCheckpoint(checkpoint.world):new MacroWorld({id:"reference-circular-economy",count:4n,initialState:"susceptible"});
  let contract;
  if(!checkpoint){
@@ -42,13 +44,14 @@ function createReferenceEconomy({checkpoint=null}={}){
   world.transferRanges({expectedRevision:world.revision,from:region,to:home,template:"human",state:"susceptible",ranges:[{start:worker,end:worker+1n},{start:minor,end:minor+1n}],reason:"Initial reference household placement"});
  }else contract=checkpoint.contract;
  const ledger=new EconomicLedger(world,config),households=new HouseholdIndex(world,data),scheduler=new ActivationScheduler({world}),seed=!checkpoint;
+ const commitments=independent?installActivityCommitments(scheduler):null;
  const consumption=new HouseholdConsumption({world,households,bindings:[{id:"household-food",household:binding.household,delivery:binding.delivery,requirements,firstAt:day}]});
  installHouseholdConsumption(scheduler,consumption,{seed});
- installEmployment(scheduler,{ledger,jobs:[{id:"work",contract,firstAt:3n,workEvery:day,inputs:[line(region,"raw",2n)],outputs:[line(region,"supplier",2n)],requires:[condition(region,"work-open")],payDelay:1n,retryEvery:day,maxPayAttempts:2}],payment:({obligation})=>({id:obligation.id,reduction:obligation.remaining,debtorAssent:true,offer:offer(producer,worker,"producer","worker",obligation.remaining,"pay earned compensation")})},{seed});
- installProcurement(scheduler,{ledger,policies:[{id:"restock",procurement:"wholesale",buyer:retailer,seller:producer,account:"retailer",target:2n,maxQuantity:2n,firstAt:4n,every:day}],offer:({quantity})=>({procurement:"wholesale",quantity,buyerAssent:true,offer:offer(retailer,producer,"retailer","producer",quantity,"wholesale replenishment")})},{seed});
- installProvisioningJourneys(scheduler,{ledger,households,journeys:[{id:"shop",binding,requirements,policy,tenderAccount:"worker",firstAt:1n,idleTicks:20n,stepTicks:1n,maxQuantity:2n}],offers:({maximum})=>Array.from({length:Number(maximum)},(_,i)=>{const quantity=BigInt(i+1);return {id:String(quantity),request:{merchant:"retail",quantity,buyerAssent:true,offer:offer(worker,retailer,"worker","retailer",quantity,"household supplies")}}})},{seed});
+ installEmployment(scheduler,{ledger,commitments,jobs:[{id:"work",contract,firstAt:independent?6n:3n,workEvery:day,...(independent?{commute:{route:[{region:home,requires:[]},{region:road,requires:[condition(road,"passable")]},{region,requires:[condition(road,"passable")]}],edgeTicks:1n,shiftTicks:3n}}:{}),inputs:[line(region,"raw",2n)],outputs:[line(region,"supplier",2n)],requires:[condition(region,"work-open")],payDelay:1n,retryEvery:day,maxPayAttempts:2}],payment:({obligation})=>({id:obligation.id,reduction:obligation.remaining,debtorAssent:true,offer:offer(producer,worker,"producer","worker",obligation.remaining,"pay earned compensation")})},{seed});
+ installProcurement(scheduler,{ledger,policies:[{id:"restock",procurement:"wholesale",buyer:retailer,seller:producer,account:"retailer",target:2n,maxQuantity:2n,firstAt:independent?17n:4n,every:day}],offer:({quantity})=>({procurement:"wholesale",quantity,buyerAssent:true,offer:offer(retailer,producer,"retailer","producer",quantity,"wholesale replenishment")})},{seed});
+ installProvisioningJourneys(scheduler,{ledger,households,commitments,journeys:[{id:"shop",binding,requirements,policy,tenderAccount:"worker",firstAt:independent?11n:1n,idleTicks:20n,stepTicks:1n,maxQuantity:2n}],offers:({maximum})=>Array.from({length:Number(maximum)},(_,i)=>{const quantity=BigInt(i+1);return {id:String(quantity),request:{merchant:"retail",quantity,buyerAssent:true,offer:offer(worker,retailer,"worker","retailer",quantity,"household supplies")}}})},{seed});
  if(checkpoint)scheduler.restoreCheckpoint(checkpoint.scheduler);
- return {world,ledger,households,scheduler,consumption,contract,checkpoint:()=>({world:world.checkpoint(),scheduler:scheduler.checkpoint(),contract})};
+ return {world,ledger,households,scheduler,consumption,contract,commitments,checkpoint:()=>({world:world.checkpoint(),scheduler:scheduler.checkpoint(),contract,independent})};
 }
 function referenceSummary(pilot){
  const {world:w,ledger:l,consumption,contract}=pilot,events=w.events(),sum=(xs,fn)=>xs.reduce((n,e)=>n+fn(e),0n);
@@ -61,8 +64,8 @@ function referenceSummary(pilot){
  if(Object.values(checks).some(x=>!x))throw Error("Reference economy conservation failure");
  return {time:w.time,events:w.eventCount,stock,balances,produced,sold,procured,earned,paid,outstanding,consumed,unfulfilled,checks,consumption:consumption.verify()};
 }
-function runReferenceEconomy({disruption=false}={}){
- const pilot=createReferenceEconomy(),weeks=[];
+function runReferenceEconomy({disruption=false,independent=false}={}){
+ const pilot=createReferenceEconomy({independent}),weeks=[];
  for(let d=1;d<=28;d++){
   if(disruption&&(d===8||d===11))pilot.world.setCondition({region,id:"work-open",value:d===11,reason:d===8?"Reference workplace interruption":"Reference workplace reopens"});
   pilot.scheduler.advance(BigInt(d)*day);
