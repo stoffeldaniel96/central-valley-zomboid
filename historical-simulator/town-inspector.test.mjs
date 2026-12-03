@@ -7,12 +7,12 @@ test("town inspector matches direct execution and bounded continuation",()=>{
  let s=a.advance({target:168,budget:1});assert.equal(s.advance.complete,false);
  if(!s.settled)assert.throws(()=>a.household({id:"home-000"}),/Unsettled/);
  for(let i=0;!s.advance.complete&&i<10000;i++)s=a.advance({target:168,budget:17});
- assert.equal(s.advance.complete,true);b.scheduler.advance(168n);assert.deepEqual(s.summary,townSummary(b));
+ assert.equal(s.advance.complete,true);b.scheduler.advance(168n);const {food,...summary}=s.summary;assert.deepEqual(summary,townSummary(b));assert.equal(food.consumed,summary.consumed);assert.equal(food.demand,food.consumed+food.shortfall);assert.ok(food.shortfall>0n);assert.equal(food.households.reduce((n,h)=>n+h.shortfall,0n),food.shortfall);
  assert.ok(Object.values(s.summary.checks).every(Boolean));assert.throws(()=>a.advance({target:169}),/Invalid target/);
 });
 test("town household and citizen evidence use actual identities and revision pins",()=>{
  const a=new TownInspector(),s=a.advance({target:168,budget:100000}),h=a.household({id:"home-000",revision:s.revision});
- assert.equal(h.household.members.length,2);assert.equal(h.economic.actor,0n);
+ assert.equal(h.household.members.length,2);assert.equal(h.economic.actor,0n);assert.equal(h.food.id,"home-000");assert.equal(h.food.demand,h.food.consumed+h.food.shortfall);
  const p=a.citizenHistory({id:"0",limit:1,indexBudget:10000,scan:10000});assert.equal(p.profile.identity.ordinal,0n);
  assert.equal(a.occurrence({eventId:p.page.rows[0].eventId}).occurrence.eventId,p.page.rows[0].eventId);
  assert.throws(()=>a.household({id:"home-000",revision:s.revision+1}),/Stale/);
