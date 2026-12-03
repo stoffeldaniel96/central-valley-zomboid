@@ -14,9 +14,9 @@ const refEqual=(a,b)=>a===null||b===null?a===b:a.home===b.home&&a.index===b.inde
 const key=r=>JSON.stringify([r.home,String(r.index)]);
 const single=(rs,id)=>Array.isArray(rs)&&rs.length===1&&rs[0].start===id&&rs[0].end===id+1n;
 class HouseholdIndex{
- #world;#homes=new Map();#cursor=0;#changes=new Map();#deltas=new Map();#founded=new Map();
+ #world;#referenceDate;#homes=new Map();#cursor=0;#changes=new Map();#deltas=new Map();#founded=new Map();
  constructor(world,data){
-  this.#world=world;
+  this.#world=world;this.#referenceDate=data.referenceDate??null;
   for(const c of data.localActivity??[])if(c.version===2)for(const id of c.homes){
    const d=data.regions.find(r=>r.id===id).demographics,members=world.groupMembers(homeGroup(c,id)),adults=intersect(members,world.groupMembers("geography.adults")),minors=intersect(members,world.groupMembers("geography.minors")),a=size(adults),m=size(minors),gq=d.groupQuarters,h=d.occupiedHousing;
    if(a+m!==size(members)||gq>a+m||h>a+m-gq||!h)throw Error("Invalid household controls");
@@ -25,6 +25,8 @@ class HouseholdIndex{
    this.#homes.set(id,{id,city:c.city,source:c.source,h,ga,gm,na,nm,adults,minors});
   }
  }
+ get referenceDate(){return this.#referenceDate}
+ baselineMembership(id){const b=this.#base(id);if(!b)return null;return {...b,kind:b.groupQuarters?"group-quarters":"household"}}
  baselineAssetLayout(home){const h=this.#homes.get(home);if(!h)throw Error("Unknown household asset home");return {home,households:h.h,adults:slice(h.adults,h.ga,h.ga+h.na),minors:slice(h.minors,h.gm,h.gm+h.nm)}}
  controls(home){const h=this.#homes.get(home);return h?{households:h.h,householdPopulation:h.na+h.nm,groupQuarters:h.ga+h.gm,source:h.source}:null}
  #valid(ref){const h=ref&&this.#homes.get(ref.home);if(!h||typeof ref.index!=="bigint"||ref.index<0n||ref.index>=h.h&&!this.#founded.has(key(ref)))throw Error("Unknown household");return {home:ref.home,index:ref.index}}
