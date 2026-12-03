@@ -157,6 +157,10 @@ class SimulatorInspector{
   return {...this.#token(r),...result};
  }
  householdAssetLayout({branch="ordinary",home,...q}={}){const r=this.#read(branch);this.#pin(r,q);return {...this.#token(r),layout:this.#households(r.world).baselineAssetLayout(home)}}
+ authorizedClaimCollection({branch="ordinary",generation,revision,request}={}){
+  const r=this.#read(branch);if(generation===undefined||revision===undefined||r.status().complete)throw Error("Claim collection requires a pinned settled snapshot");this.#pin(r,{generation,revision});
+  const result=this.#ledger(r.world).collectClaims(request,{expectedRevision:r.world.revision});return {...this.#token(r),...result};
+ }
  authorizedClaimDistribution({branch="ordinary",generation,revision,request}={}){
   const r=this.#read(branch);if(generation===undefined||revision===undefined||r.status().complete)throw Error("Claim distribution requires a pinned settled snapshot");this.#pin(r,{generation,revision});
   const result=this.#ledger(r.world).distributeClaims(request,{expectedRevision:r.world.revision});return {...this.#token(r),...result};

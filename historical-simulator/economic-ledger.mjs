@@ -7,7 +7,7 @@ import {DeferredPayments} from "./deferred-payment.mjs";
 import {ServiceContracts} from "./service-contracts.mjs";
 import {proveEconomicAuthority} from "./economic-authority.mjs";
 import {assessMethod} from "./transaction-era.mjs";
-const mechanism="economy.exchange.v1",tradeMechanism="economy.settlement.v1",custodyMechanism="economy.custody.v1",clearingMechanism="economy.clearing.v1",repaymentMechanism="economy.repayment.v1",agreementMechanism="economy.service-agreement.v1",earnMechanism="economy.service-earned.v1",merchantMechanism="economy.merchant-checkout.v1",deliveryMechanism="economy.merchant-delivery.v1",distributionMechanism="economy.claim-distribution.v1",eligible=["susceptible","resistant","incubating"];
+const mechanism="economy.exchange.v1",tradeMechanism="economy.settlement.v1",custodyMechanism="economy.custody.v1",clearingMechanism="economy.clearing.v1",repaymentMechanism="economy.repayment.v1",agreementMechanism="economy.service-agreement.v1",earnMechanism="economy.service-earned.v1",merchantMechanism="economy.merchant-checkout.v1",deliveryMechanism="economy.merchant-delivery.v1",distributionMechanism="economy.claim-distribution.v1",debitMechanism="economy.claim-collection.v1",eligible=["susceptible","resistant","incubating"];
 const kinds=["individual","household","organization","public","boundary"];
 const validId=x=>typeof x==="string"&&x.trim()===x&&x.length>0&&x.length<=200;
 const plain=(x,keys)=>{if(!x||typeof x!=="object"||Array.isArray(x)||Object.keys(x).some(k=>!keys.includes(k)))throw Error("Invalid economic contract")};
@@ -159,8 +159,22 @@ function normalizeDistributions(raw,pools,accounts,s){
   ids.add(x.id);return {id:x.id,pool:p.id,account:a.id,kind:x.kind,mechanism:x.mechanism,region:x.region,rate,terminal:t.id,credential:c.id,...(m?{method:m.id}:{}),...(x.grant===undefined?{}:{grant:x.grant})};
  }).sort((a,b)=>cmp(a.id,b.id));
 }
+// Standing mandates are explicit trusted scenario/adapter facts, not
+// inferred from account ownership, attendance, or affordability.
+function normalizeCollections(raw,pools,accounts,s){
+ if(!s?.custody||!Array.isArray(raw)||!raw.length||raw.length>256)throw Error("Invalid claim collection profile");
+ const ids=new Set(),groups=new Set();
+ return raw.map(x=>{
+  plain(x,["id","pool","account","mechanism","region","rate","terminal","credential","method","grant","mandateGroup","mandateStock","mandateUnit","mandateSource","maxNodes"]);
+  const p=pools.get(x.pool),a=accounts.find(a=>a.id===x.account),t=s.terminals.find(t=>t.id===x.terminal),c=s.credentials.find(c=>c.id===x.credential),rate=integer(x.rate),m=s.era?.methods.find(m=>m.id===x.method),maxNodes=x.maxNodes??10000;
+  if(!validId(x.id)||ids.has(x.id)||!p||!a||!["individual","organization"].includes(a.owner.kind)||a.unit!==p.unit||s.units.find(u=>u.unit===p.unit)?.form!=="claim"||!validId(x.mechanism)||x.mechanism.startsWith("economy.")||!validId(x.region)||rate<=0n||!t||t.region!==x.region||!t.units.includes(p.unit)||!c||c.account!==a.id||!a.signers.includes(c.holder)||![x.mandateGroup,x.mandateStock,x.mandateUnit,x.mandateSource].every(validId)||groups.has(x.mandateGroup)||!Number.isSafeInteger(maxNodes)||maxNodes<1||maxNodes>1000000)throw Error("Invalid claim collection binding");
+  if(s.era?(!m||m.form!=="claim"||m.workflow!=="immediate"||m.senderAccess!=="open"||!m.units.includes(p.unit)||!t.methods.includes(m.id)||!c.methods.includes(m.id)):x.method!==undefined)throw Error("Invalid collection rail method");
+  if(a.owner.kind==="organization"?(!s.authority?.some(g=>g.id===x.grant&&g.organization===a.owner.id&&g.region===x.region&&g.permissions.includes("collection"))):x.grant!==undefined)throw Error("Invalid collection authority binding");
+  ids.add(x.id);groups.add(x.mandateGroup);return {id:x.id,pool:p.id,account:a.id,mechanism:x.mechanism,region:x.region,rate,terminal:t.id,credential:c.id,mandateGroup:x.mandateGroup,mandateStock:x.mandateStock,mandateUnit:x.mandateUnit,mandateSource:x.mandateSource,maxNodes,...(m?{method:m.id}:{}),...(x.grant===undefined?{}:{grant:x.grant})};
+ }).sort((a,b)=>cmp(a.id,b.id));
+}
 function normalizeEconomy(raw){
- plain(raw,["version","source","accounts","settlement","pools","distributions"]);
+ plain(raw,["version","source","accounts","settlement","pools","distributions","collections"]);
  if(raw.version!==1||!validId(raw.source)||!Array.isArray(raw.accounts)||!raw.accounts.length||raw.accounts.length>100000)throw Error("Invalid economy baseline");
  const ids=new Set(),totals=new Map();
  const accounts=raw.accounts.map(x=>{
@@ -184,10 +198,10 @@ function normalizeEconomy(raw){
  }
  if([...totals.values()].some(n=>n!==0n))throw Error("Opening balances require explicit balanced boundary accounts per unit");
  const settlement=raw.settlement===undefined?null:normalizeSettlement(raw.settlement,accounts,{poolUnits:pools.map(p=>p.unit),resolveAccount:id=>virtualAccount(poolMap,id)});
- return {version:1,source:raw.source,accounts,...(pools.length?{pools}:{}),...(settlement?{settlement}:{}),...(raw.distributions===undefined?{}:{distributions:normalizeDistributions(raw.distributions,poolMap,accounts,settlement)})};
+ return {version:1,source:raw.source,accounts,...(pools.length?{pools}:{}),...(settlement?{settlement}:{}),...(raw.distributions===undefined?{}:{distributions:normalizeDistributions(raw.distributions,poolMap,accounts,settlement)}),...(raw.collections===undefined?{}:{collections:normalizeCollections(raw.collections,poolMap,accounts,settlement)})};
 }
 class EconomicLedger{
- #world;#config;#accounts=new Map();#pools=new Map();#credits=new Map();#distributed=new Set();#cursor=0;#transactions=0;#attempts=0;#refused=0;#infeasible=0;#custody=null;#deferred=null;#services=null;
+ #world;#config;#accounts=new Map();#pools=new Map();#credits=new Map();#distributed=new Set();#collected=new Set();#cursor=0;#transactions=0;#attempts=0;#refused=0;#infeasible=0;#custody=null;#deferred=null;#services=null;
  constructor(world,raw){this.#world=world;this.#config=normalizeEconomy(raw);
  for(const p of this.#config.pools??[])this.#pools.set(p.id,p);
  if(this.#pools.size){
@@ -265,9 +279,9 @@ class EconomicLedger{
  #creditInfo(pool,actor){
   let amount=0n,lastEvent=null;for(const b of this.#credits.get(pool)??[])if(b.ranges.some(r=>r.start<=actor&&actor<r.end)){amount+=b.rate;lastEvent=b.event}return {amount,lastEvent};
  }
- #creditTotal(p,start=p.start,end=p.end){
+ #creditTotal(p,start=p.start,end=p.end,sign=0){
   const ranges=poolIdentityRanges(p,start,end);let total=0n;
-  for(const b of this.#credits.get(p.id)??[])total+=b.rate*overlapCount(ranges,b.ranges);
+  for(const b of this.#credits.get(p.id)??[])if(!sign||sign>0&&b.rate>0n||sign<0&&b.rate<0n)total+=b.rate*overlapCount(ranges,b.ranges);
   return total;
  }
  #resolve(id){
@@ -286,9 +300,10 @@ class EconomicLedger{
  }
  // Financial qualification only: no assumption of assent, spendable
  // custody, payment rail access, current location, or permission to debit.
- affordability(request){
+ affordability(request){this.#sync();return this.#affordability(request)}
+ #affordability(request){
   plain(request,["pool","minimum","ranges","maxNodes"]);
-  this.#sync();const p=this.#pools.get(request.pool),minimum=integer(request.minimum),maxNodes=request.maxNodes??10000;
+  const p=this.#pools.get(request.pool),minimum=integer(request.minimum),maxNodes=request.maxNodes??10000;
   if(!p||minimum<0n||!Number.isSafeInteger(maxNodes)||maxNodes<1||maxNodes>1000000)throw Error("Invalid affordability query");
   const coverage=poolIdentityRanges(p),raw=request.ranges??coverage;
   if(!Array.isArray(raw)||raw.length>100000)throw Error("Invalid affordability ranges");
@@ -536,7 +551,55 @@ class EconomicLedger{
   const e=w.recordParticipation({expectedRevision,region:person.region,activityId:distributionMechanism,template:"human",state:person.state,ranges:[{start:actor,end:actor+1n}],reason:"Authorized individual transfers funded claims to eligible prior participants",causes:plan.causes,evidence:plan.evidence});
   this.#sync();return {eventId:e.id,posting:structuredClone(plan.evidence.posting),credit:structuredClone(plan.evidence.credit)};
  }
- #sync(){const r=this.#world.mechanismEvents(this.#cursor,[mechanism,tradeMechanism,custodyMechanism,clearingMechanism,repaymentMechanism,agreementMechanism,earnMechanism,merchantMechanism,deliveryMechanism,distributionMechanism,...(this.#services?.automaticMechanisms??[])]);for(const e of r.events){if(e.interactionId===tradeMechanism)this.#applyTrade(e);else if((e.activityId??e.interactionId)===custodyMechanism)this.#applyCustody(e);else if(e.activityId===clearingMechanism)this.#applyClearing(e);else if(e.interactionId===repaymentMechanism)this.#applyRepayment(e);else if(e.interactionId===agreementMechanism)this.#applyAgreement(e);else if(e.activityId===earnMechanism)this.#applyEarned(e);else if(e.interactionId===merchantMechanism)this.#applyMerchant(e);else if(e.movementId===deliveryMechanism)this.#applyDelivery(e);else if(e.activityId===distributionMechanism)this.#applyDistribution(e);else if(this.#services?.automaticMechanisms.includes(e.activityId??e.interactionId??e.flowId??e.opportunity?.id)){for(const plan of this.#services.accrue(e))this.#deferred.applyIssue(plan.obligation)}else {if(this.#config.settlement)throw Error("Abstract exchange cannot bypass settlement");this.#apply(e)}this.#cursor=e.id}this.#cursor=r.next}
+ #collectionPlan(request,region,tick,before){
+  plain(request,["policy","sourceEvent","actor","assent"]);
+  const rule=this.#config.collections?.find(x=>x.id===request.policy),actor=integer(request.actor),id=request.sourceEvent;
+  if(!rule||request.assent!==true||region!==rule.region||!Number.isSafeInteger(id)||id<1||id>=before)throw Error("Invalid claim collection request");
+  const key=JSON.stringify([rule.id,id]);if(this.#collected.has(key))throw Error("Source occurrence already collected by policy");
+  const e=this.#world.events(id-1,1)[0],p=this.#pools.get(rule.pool);
+  if(!e||e.kind!=="activity"||e.assessment||e.activityId!==rule.mechanism||e.region!==region||e.template!=="human"||!eligible.includes(e.state)||!e.ranges?.length||e.at>tick)throw Error("Collection source occurrence does not qualify");
+  const source=mergeRanges(e.ranges.map(r=>({start:r.start,end:r.end}))),sourceCount=rangeCount(source);
+  if(!sourceCount||sourceCount!==e.count)throw Error("Invalid collection source ranges");
+  const mandates=this.#world.groupMembersBefore(rule.mandateGroup,before),mandateCount=rangeCount(mandates.ranges),archive=this.#world.resourceBefore(region,rule.mandateStock,before);
+  if(!archive||archive.unit!==rule.mandateUnit||archive.amount<mandateCount)throw Error("Physical mandate archive unavailable or incomplete");
+  const candidates=intersectRanges(intersectRanges(source,mandates.ranges),poolIdentityRanges(p));
+  const count=rangeCount(candidates);if(!count)throw Error("No authorized collection candidates");
+  const a=this.#lookup(rule.account),s=this.#config.settlement,t=s.terminals.find(t=>t.id===rule.terminal),c=s.credentials.find(c=>c.id===rule.credential);
+  if(!a.signers.includes(actor)||c.holder!==actor)throw Error("Collection signer lacks account authorization");
+  const readCondition=(r,id)=>this.#world.conditionBefore(r,id,before),authority=a.owner.kind==="organization"?this.#authority(rule.grant,a.owner.id,actor,region,"collection",before,readCondition):null;
+  const checks=t.requires.map(req=>{const v=readCondition(req.region,req.id);if(!v||v.value!==req.value)throw Error("Collection rail unavailable");return v});
+  const credential=this.#custody.state({kind:"credential",id:c.id},id=>this.#lookup(id));
+  if(!credential.lots.some(l=>l.holder.kind==="person"&&l.holder.id===actor&&l.amount===1n))throw Error("Collection credential not held");
+  const method=s.era?assessMethod(s.era,{method:rule.method,unit:s.units.find(u=>u.unit===p.unit),sender:null,recipient:actor,region,tick}):null;
+  if(method?.issues.length)throw Error("Collection method unavailable");
+  const {revision,...qualification}=this.#affordability({pool:p.id,minimum:rule.rate,ranges:candidates,maxNodes:rule.maxNodes});
+  if(!qualification.complete)throw Error("Collection affordability unresolved");
+  if(!qualification.counts.affordable)throw Error("No affordable authorized collection candidates");
+  const total=qualification.counts.affordable*rule.rate,posting={account:a.id,unit:a.unit,signer:actor,delta:total,before:a.balance,after:a.balance+total};
+  const debit={pool:p.id,unit:p.unit,ranges:qualification.affordable,count:qualification.counts.affordable,rate:rule.rate,total};
+  const dependencies=[];
+  for(const b of this.#credits.get(p.id)??[])if(overlapCount(candidates,b.ranges)>0n)dependencies.push(b.event);
+  for(const a of this.#accounts.values())if(a.allocation?.pool===p.id&&memberOf(candidates,BigInt(a.owner.id)))dependencies.push(a.lastEvent);
+  const causes=unique([id,a.lastEvent,credential.lastEvent,mandates.lastEvent,archive.lastEvent,...dependencies,...checks.map(c=>c.lastEvent),...(authority?.causes??[])].filter(Number.isSafeInteger)).sort((a,b)=>a-b);
+  return {key,causes,evidence:{version:1,source:this.#config.source,request:{policy:rule.id,sourceEvent:id,actor,assent:true},mandate:{group:rule.mandateGroup,source:rule.mandateSource,count:mandateCount,lastEvent:mandates.lastEvent,archive},sourceCount,excludedCount:sourceCount-count,qualification,posting,debit,checks,credential,...(authority?{authority}:{}),...(method?{method}:{})}};
+ }
+ #applyCollection(e){
+  const p=e.evidence;
+  if(p?.version!==1||p.source!==this.#config.source||e.kind!=="activity"||e.assessment)throw Error("Invalid claim collection journal");
+  this.#participants(e,[p.request.actor]);const plan=this.#collectionPlan(p.request,e.region,e.at,e.id);
+  const equal=(a,b)=>JSON.stringify(a,(_,v)=>typeof v==="bigint"?String(v)+"n":v)===JSON.stringify(b,(_,v)=>typeof v==="bigint"?String(v)+"n":v);
+  if(!equal(p,plan.evidence)||plan.causes.some(c=>!e.causes.includes(c)))throw Error("Claim collection replay mismatch");
+  this.#writePosting(p.posting,e.id);const list=this.#credits.get(p.debit.pool)??[];list.push({...p.debit,rate:-p.debit.rate,event:e.id});this.#credits.set(p.debit.pool,list);this.#collected.add(plan.key);this.#transactions++;
+ }
+ collectClaims(request,{expectedRevision}={}){
+  const w=this.#world;if(expectedRevision!==w.revision)throw Error("Stale claim collection");
+  this.#sync();const actor=integer(request?.actor),person=w.locate(actor);
+  if(person.template!=="human"||!eligible.includes(person.state))throw Error("Invalid collection signer");
+  const plan=this.#collectionPlan(request,person.region,w.time,w.eventCount+1);
+  const e=w.recordParticipation({expectedRevision,region:person.region,activityId:debitMechanism,template:"human",state:person.state,ranges:[{start:actor,end:actor+1n}],reason:"Authorized individual collects standing mandated claims from financially qualified prior participants",causes:plan.causes,evidence:plan.evidence});
+  this.#sync();return {eventId:e.id,posting:structuredClone(plan.evidence.posting),debit:structuredClone(plan.evidence.debit),excludedCount:plan.evidence.excludedCount,unaffordableCount:plan.evidence.qualification.counts.unaffordable};
+ }
+ #sync(){const r=this.#world.mechanismEvents(this.#cursor,[mechanism,tradeMechanism,custodyMechanism,clearingMechanism,repaymentMechanism,agreementMechanism,earnMechanism,merchantMechanism,deliveryMechanism,distributionMechanism,debitMechanism,...(this.#services?.automaticMechanisms??[])]);for(const e of r.events){if(e.interactionId===tradeMechanism)this.#applyTrade(e);else if((e.activityId??e.interactionId)===custodyMechanism)this.#applyCustody(e);else if(e.activityId===clearingMechanism)this.#applyClearing(e);else if(e.interactionId===repaymentMechanism)this.#applyRepayment(e);else if(e.interactionId===agreementMechanism)this.#applyAgreement(e);else if(e.activityId===earnMechanism)this.#applyEarned(e);else if(e.interactionId===merchantMechanism)this.#applyMerchant(e);else if(e.movementId===deliveryMechanism)this.#applyDelivery(e);else if(e.activityId===distributionMechanism)this.#applyDistribution(e);else if(e.activityId===debitMechanism)this.#applyCollection(e);else if(this.#services?.automaticMechanisms.includes(e.activityId??e.interactionId??e.flowId??e.opportunity?.id)){for(const plan of this.#services.accrue(e))this.#deferred.applyIssue(plan.obligation)}else {if(this.#config.settlement)throw Error("Abstract exchange cannot bypass settlement");this.#apply(e)}this.#cursor=e.id}this.#cursor=r.next}
  serviceContract(id){this.#sync();if(!this.#services)throw Error("Service contracts not enabled");return this.#services.state(id)}
  obligation(id){this.#sync();if(!this.#deferred)throw Error("Deferred payment profile not enabled");return this.#deferred.state(id)}
  custodyState(asset){this.#sync();if(!this.#custody)throw Error("Custody profile not enabled");return this.#custody.state(asset,id=>this.#lookup(id))}
@@ -545,7 +608,7 @@ class EconomicLedger{
   this.#sync();const totals=new Map(),poolStats=new Map();
   for(const p of this.#pools.values()){
    const credited=this.#creditTotal(p),t=totals.get(p.unit)??{unit:p.unit,held:0n,boundary:0n};t.held+=p.total+credited;totals.set(p.unit,t);
-   poolStats.set(p.id,{id:p.id,unit:p.unit,identities:p.members?rangeCount(p.members):p.layout?rangeCount(p.layout.adults)+rangeCount(p.layout.minors):p.end-p.start,...(p.layout?{households:p.layout.households,home:p.layout.home}:{}),opening:p.total,unmaterialized:p.total,balance:p.total+credited,materialized:0,...(this.#config.distributions?{credited}: {})});
+   poolStats.set(p.id,{id:p.id,unit:p.unit,identities:p.members?rangeCount(p.members):p.layout?rangeCount(p.layout.adults)+rangeCount(p.layout.minors):p.end-p.start,...(p.layout?{households:p.layout.households,home:p.layout.home}:{}),opening:p.total,unmaterialized:p.total,balance:p.total+credited,materialized:0,...(this.#config.distributions?{credited:this.#creditTotal(p,p.start,p.end,1)}: {}),...(this.#config.collections?{debited:-this.#creditTotal(p,p.start,p.end,-1)}:{})});
   }
   for(const a of this.#accounts.values()){
    const t=totals.get(a.unit)??{unit:a.unit,held:0n,boundary:0n};

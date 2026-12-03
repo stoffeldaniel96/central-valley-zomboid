@@ -715,3 +715,42 @@ test("sparse fixed opening pools admit only actual holder identities and compose
  assert.deepEqual(new EconomicLedger(MacroWorld.fromCheckpoint(w.checkpoint()),config).stats(),l.stats());
  const bad=structuredClone(config);bad.pools[0].fixedOpening=1001n;assert.throws(()=>new EconomicLedger(w,bad),/Sparse asset pool total mismatch/);
 });
+
+function collectionFixture(){
+ const {w,config}=distributionFixture();
+ w.defineGroup({id:"signed-standing-mandates",kind:"reference-mandates",members:[{start:1n,end:30000001n}]});
+ w.defineResource({region:"world",id:"mandate-archive",unit:"signed-paper",amount:30000000n});
+ config.collections=[{id:"reference-collection",pool:"deposits",account:"deposit.cent.a",mechanism:"reference.completed-service",region:"world",rate:600n,terminal:"terminal",credential:"card",mandateGroup:"signed-standing-mandates",mandateStock:"mandate-archive",mandateUnit:"signed-paper",mandateSource:"explicit prior signed standing mandates in reference archive"}];
+ return {w,config};
+}
+test("compressed claim collection debits only mandated affordable participants and composes with credits and exact postings",()=>{
+ const {w,config}=collectionFixture(),l=new EconomicLedger(w,config);
+ const service=(start,end)=>w.recordParticipation({expectedRevision:w.revision,region:"world",activityId:"reference.completed-service",template:"human",state:"susceptible",ranges:[{start,end}],reason:"actual reference service"});
+ const collect=e=>l.collectClaims({policy:"reference-collection",sourceEvent:e.id,actor:0n,assent:true},{expectedRevision:w.revision});
+ const source=service(1n,30000002n),before=l.account("deposit.cent.a").balance;
+ const revocation=w.commitGroupChange({expectedRevision:w.revision,region:"world",template:"human",states:["susceptible"],ranges:[{start:2n,end:3n}],kind:"reference-mandates",fromGroup:"signed-standing-mandates",reason:"Individual revokes signed mandate"});
+ assert.equal(w.groupMembersBefore("signed-standing-mandates",source.id).ranges[0].end,30000001n);
+ w.setCondition({region:"world",id:"network",value:false,reason:"rail outage"});
+ const rev=w.revision;assert.throws(()=>collect(source),/rail unavailable/);assert.equal(w.revision,rev);
+ w.setCondition({region:"world",id:"network",value:true,reason:"rail restored"});
+ const result=collect(source);assert.equal(result.debit.count,29999999n);assert.equal(result.debit.total,17999999400n);assert.equal(result.excludedCount,2n);assert.equal(l.account("deposit.cent.a").balance,before+result.debit.total);
+ assert.equal(l.account("pool:deposits:1").balance,400n);assert.equal(l.account("pool:deposits:2").balance,1000n);assert.equal(l.account("pool:deposits:30000001").balance,1000n);assert.equal(l.stats().pools[0].materialized,0);
+ assert.ok(w.events(result.eventId-1,1)[0].causes.includes(revocation.id));assert.ok(projectOccurrence(w.events(result.eventId-1,1)[0]).effects.some(x=>x.kind==="pool-debit"&&x.count===29999999n));
+ assert.throws(()=>collect(source),/already collected/);
+ const next=service(1n,3n);assert.throws(()=>collect(next),/No affordable/);
+ const credit=l.distributeClaims({policy:"reference-credit",sourceEvent:next.id,actor:0n,assent:true},{expectedRevision:w.revision});assert.equal(l.account("pool:deposits:1").balance,410n);assert.equal(l.account("pool:deposits:1").lastEvent,credit.eventId);
+ const order={merchant:"shop",quantity:1n,buyerAssent:true,offer:{buyer:0n,seller:1n,purpose:"exact receipt",legs:[{from:"deposit.cent.a",to:"pool:deposits:1",amount:500n,terminal:"terminal",credential:"card"}],assessments:[{actor:1n,value:9000,basis:"accepts"}]}};
+ assert.equal(l.checkout(order,{expectedRevision:w.revision}).outcome,"settled");assert.equal(l.account("pool:deposits:1").balance,910n);
+ const fork=new EconomicLedger(MacroWorld.fromCheckpoint(w.checkpoint()),config),later=collect(next);assert.equal(later.debit.count,1n);assert.equal(l.account("pool:deposits:1").balance,310n);assert.equal(fork.account("pool:deposits:1").balance,910n);
+ assert.equal(l.stats().pools[0].debited,result.debit.total+600n);assert.equal(l.stats().pools[0].credited,20n);assert.ok(l.stats().units.every(x=>x.held+x.boundary===0n));
+ const restored=new EconomicLedger(MacroWorld.fromCheckpoint(w.checkpoint()),config);assert.deepEqual(restored.stats(),l.stats());assert.deepEqual(restored.account("pool:deposits:1"),l.account("pool:deposits:1"));
+ const bad=w.checkpoint();bad.events[result.eventId-1].evidence.debit.total+=1n;assert.throws(()=>new EconomicLedger(MacroWorld.fromCheckpoint(bad),config).stats(),/Claim collection replay mismatch/);
+});
+test("claim collection fails closed for incomplete physical mandate archive or unavailable credential",()=>{
+ const {w,config}=collectionFixture(),l=new EconomicLedger(w,config);
+ const e=w.recordParticipation({expectedRevision:w.revision,region:"world",activityId:"reference.completed-service",template:"human",state:"susceptible",ranges:[{start:1n,end:2n}],reason:"reference service"}),request={policy:"reference-collection",sourceEvent:e.id,actor:0n,assent:true};
+ l.moveCustody({action:"handoff",asset:{kind:"credential",id:"card"},actor:0n,recipient:1n,amount:1n},{expectedRevision:w.revision});
+ assert.throws(()=>l.collectClaims(request,{expectedRevision:w.revision}),/credential not held/);
+ const bad=structuredClone(config);bad.collections[0].mandateStock="missing";const other=new EconomicLedger(w,bad);
+ assert.throws(()=>other.collectClaims(request,{expectedRevision:w.revision}),/Physical mandate archive/);
+});

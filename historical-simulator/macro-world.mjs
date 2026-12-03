@@ -1037,6 +1037,16 @@ class MacroWorld {
     let i=rows.length-1;for(;i>=0&&rows[i].id>=before;i--){const e=rows[i];if(contains(e.ranges)){if(e.toGroup===id)member=false;if(e.fromGroup===id)member=true}}
     return {member,lastEvent:rows[i]?.id??null};
   }
+  groupMembersBefore(id,before=this.#events.length+1){
+    const g=this.#groups.get(id);if(!g||!Number.isSafeInteger(before)||before<1||before>this.#events.length+1||g.foundingEvent!==undefined&&g.foundingEvent>=before)throw Error("Invalid historical group boundary");
+    let ranges=g.ranges.map(r=>({...r})),lastEvent=g.lastEvent??null;
+    if(lastEvent===null||lastEvent<before)return {ranges,lastEvent};
+    if(this.#groupJournal===null){this.#groupJournal=new Map();for(const e of this.#events)if(e.kind==="group-change")for(const k of new Set([e.fromGroup,e.toGroup].filter(x=>x!==null))){const rows=this.#groupJournal.get(k)??[];rows.push(e);this.#groupJournal.set(k,rows)}}
+    const rows=this.#groupJournal.get(id)??[];
+    if(rows.at(-1)?.id!==lastEvent)throw Error("Invalid historical group journal");
+    let i=rows.length-1;for(;i>=0&&rows[i].id>=before;i--){const e=rows[i];if(e.toGroup===id)ranges=selectExact(ranges,e.ranges).rest;if(e.fromGroup===id)ranges=groupUnion([...ranges,...e.ranges])}
+    return {ranges:groupUnion(ranges),lastEvent:rows[i]?.id??null};
+  }
   groupLastEvent(id){const g=this.#groups.get(id);if(!g)throw Error("Unknown group");return g.lastEvent??null}
   groupMembers(id){const g=this.#groups.get(id);if(!g)throw Error("Unknown group");return g.ranges.map(r=>({...r}))}
   group(id){

@@ -8,7 +8,7 @@ function normalizeEconomicAuthority(raw,accounts){
  const orgs=new Set(accounts.filter(a=>a.owner.kind==="organization").map(a=>a.owner.id)),ids=new Set();
  return raw.map(x=>{
   plain(x,["id","organization","region","group","staffGroup","permissions","requires"]);
-  if(!token(x.id)||ids.has(x.id)||!orgs.has(x.organization)||!token(x.region)||!token(x.group)||!token(x.staffGroup)||x.group===x.staffGroup||!Array.isArray(x.permissions)||!x.permissions.length||new Set(x.permissions).size!==x.permissions.length||x.permissions.some(p=>!["service-agreement","repayment","sale","distribution"].includes(p))||!Array.isArray(x.requires)||x.requires.length>32)throw Error("Invalid economic authority grant");
+  if(!token(x.id)||ids.has(x.id)||!orgs.has(x.organization)||!token(x.region)||!token(x.group)||!token(x.staffGroup)||x.group===x.staffGroup||!Array.isArray(x.permissions)||!x.permissions.length||new Set(x.permissions).size!==x.permissions.length||x.permissions.some(p=>!["service-agreement","repayment","sale","distribution","collection"].includes(p))||!Array.isArray(x.requires)||x.requires.length>32)throw Error("Invalid economic authority grant");
   ids.add(x.id);const seen=new Set(),requires=x.requires.map(c=>{plain(c,["region","id","value"]);const k=JSON.stringify([c.region,c.id]);if(!token(c.region)||!token(c.id)||typeof c.value!=="boolean"||seen.has(k))throw Error("Invalid economic authority condition");seen.add(k);return {...c}}).sort((a,b)=>cmp(JSON.stringify([a.region,a.id]),JSON.stringify([b.region,b.id])));
   return {id:x.id,organization:x.organization,region:x.region,group:x.group,staffGroup:x.staffGroup,permissions:[...x.permissions].sort(),requires};
  }).sort((a,b)=>cmp(a.id,b.id));
