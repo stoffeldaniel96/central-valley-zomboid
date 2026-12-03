@@ -1,3 +1,4 @@
+import {repaymentBase,repaymentTiming} from "./temporal-liquidity.mjs";
 // Fixed, explicitly accepted obligations; not evidence of service delivery,
 // access, occupancy, or an automatic right to seize assets.
 const token=x=>typeof x==="string"&&x.length>0&&x.length<=200&&x.trim()===x;
@@ -38,13 +39,13 @@ function installRecurringExpenses(scheduler,{ledger,agreements,payment},{rule="f
  if(!token(rule)||!Array.isArray(agreements)||!agreements.length||agreements.length>4096||typeof payment!=="function"||!Number.isSafeInteger(duePriority)||!Number.isSafeInteger(payPriority)||typeof seed!=="boolean")throw Error("Invalid recurring expense provider");
  const configs=new Map();
  for(const p of agreements){
-  plain(p,["agreement","retryEvery","payDelay","maxPayAttempts"]);
+  plain(p,["agreement","retryEvery","payDelay","maxPayAttempts","dueAware"]);
   const c=ledger.recurringAgreement(p.agreement);
-  if(configs.has(c.id)||!pos(p.retryEvery)||!pos(p.payDelay)||!Number.isSafeInteger(p.maxPayAttempts)||p.maxPayAttempts<1||p.maxPayAttempts>64)throw Error("Invalid recurring expense activation binding");
+  if(configs.has(c.id)||(p.dueAware!==undefined&&typeof p.dueAware!=="boolean")||!pos(p.retryEvery)||!pos(p.payDelay)||!Number.isSafeInteger(p.maxPayAttempts)||p.maxPayAttempts<1||p.maxPayAttempts>64)throw Error("Invalid recurring expense activation binding");
   configs.set(c.id,structuredClone(p));
  }
  const dueTask=(p,at)=>({key:"due:"+p.agreement,at,priority:duePriority,payload:{kind:"due",config:p}});
- const payTask=(p,index,at,attempt)=>({key:"pay:"+p.agreement+":"+index,at,priority:payPriority,payload:{kind:"pay",config:p,index,attempt}});
+ const payTask=(p,index,at,attempt,slot)=>({key:"pay:"+p.agreement+":"+index,at,priority:payPriority,payload:{kind:"pay",config:p,index,attempt,...(slot===undefined?{}:{slot})}});
  scheduler.register({id:rule,execute:({world,time,activation,schedule})=>{
   const x=activation.payload,p=configs.get(x?.config?.agreement);if(!p||!same(p,x.config))throw Error("Invalid recurring expense activation");
   const c=ledger.recurringAgreement(p.agreement);
@@ -60,8 +61,9 @@ function installRecurringExpenses(scheduler,{ledger,agreements,payment},{rule="f
   }
   if(x.kind!=="pay"||!Number.isSafeInteger(x.index)||x.index<1||x.index>c.recognized||activation.key!=="pay:"+c.id+":"+x.index||!Number.isSafeInteger(x.attempt)||x.attempt<1||x.attempt>p.maxPayAttempts)throw Error("Invalid recurring payment activation");
   const o=ledger.obligation("recurring:"+c.id+":"+x.index);
-  if(time!==o.issuedAt+p.payDelay+BigInt(x.attempt-1)*p.retryEvery)throw Error("Invalid recurring payment boundary");
+  const timing=repaymentTiming({obligation:o,base:repaymentBase(o,p.payDelay,p.dueAware),interval:p.retryEvery,attempt:x.attempt,slot:x.slot,time,dueAware:p.dueAware});
   if(o.status!=="outstanding")return;
+  if(timing.deferAt!==null){schedule(rule,payTask(p,x.index,timing.deferAt,x.attempt,timing.deferSlot));return}
   const a=world.locate(c.debtor),b=world.locate(c.creditor);
   if(eligible(a)&&eligible(b)&&a.region===b.region){
    const rev=world.revision,request=payment({world,agreement:c,obligation:o,attempt:x.attempt});
@@ -71,7 +73,7 @@ function installRecurringExpenses(scheduler,{ledger,agreements,payment},{rule="f
     ledger.repay(request,{expectedRevision:rev});
    }
   }
-  if(ledger.obligation(o.id).status==="outstanding"&&x.attempt<p.maxPayAttempts)schedule(rule,payTask(p,x.index,time+p.retryEvery,x.attempt+1));
+  if(ledger.obligation(o.id).status==="outstanding"&&x.attempt<p.maxPayAttempts)schedule(rule,payTask(p,x.index,timing.nextAt,x.attempt+1,timing.nextSlot));
  }});
  if(seed)for(const p of configs.values()){const c=ledger.recurringAgreement(p.agreement);if(c.recognized!==0)throw Error("Use checkpoint restoration for recognized recurring expenses");scheduler.schedule(rule,dueTask(p,c.firstDue<scheduler.time?scheduler.time:c.firstDue))}
  return rule;
