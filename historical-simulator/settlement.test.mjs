@@ -411,3 +411,47 @@ test("automatic clause-based production accrual respects output and credit limit
  assert.equal(l.serviceContract(c.eventId).credited,2);assert.deepEqual(l.stats().obligations.units,[{unit:"deposit.cent",payable:800n,receivable:800n}]);
  assert.deepEqual(new EconomicLedger(MacroWorld.fromCheckpoint(w.checkpoint()),config).stats(),l.stats());
 });
+
+function merchantFixture(){
+ const {w,config}=custodyFixture(),s=config.settlement;
+ w.defineResource({region:"world",id:"shelf",unit:"lot",amount:3n});
+ w.defineResource({region:"world",id:"collection.0",unit:"lot",amount:0n});
+ w.defineResource({region:"world",id:"supplier",unit:"lot",amount:4n});
+ s.merchants=[{id:"shop",region:"world",stock:"shelf",unit:"lot",owner:{kind:"individual",id:"1"},prices:[{unit:"note.5",perLot:1n},{unit:"deposit.cent",perLot:500n}],collection:[{buyer:0n,stock:"collection.0"}]}];
+ return {w,config};
+}
+function merchantOrder(quantity,unit="note.5",value=9000){
+ return {merchant:"shop",quantity,buyerAssent:true,offer:{buyer:0n,seller:1n,purpose:"purchase for collection",legs:[{from:unit+".a",to:unit+".b",amount:quantity*(unit==="note.5"?1n:500n),...(unit==="deposit.cent"?{terminal:"terminal",credential:"card"}:{})}],assessments:[{actor:1n,value,basis:"seller accepts quoted tender"}]}};
+}
+test("merchant uses existing finite world stock and actual money in one atomic local occurrence",()=>{
+ const {w,config}=merchantFixture(),l=new EconomicLedger(w,config),buy=q=>l.checkout(q,{expectedRevision:w.revision});
+ const before=w.eventCount;assert.throws(()=>buy({...merchantOrder(1n),buyerAssent:false}),/buyer assent/);assert.equal(w.eventCount,before);
+ assert.equal(buy(merchantOrder(4n)).outcome,"infeasible");assert.equal(w.resource("world","shelf").amount,3n);
+ assert.equal(buy(merchantOrder(1n,"note.5",0)).outcome,"refused");assert.equal(l.account("note.5.a").balance,4n);
+ const first=buy(merchantOrder(2n));assert.equal(first.outcome,"settled");assert.equal(w.resource("world","shelf").amount,1n);assert.equal(w.resource("world","collection.0").amount,2n);assert.equal(l.account("note.5.a").balance,2n);assert.equal(l.account("food.lot.a").balance,0n);
+ assert.equal(projectOccurrence(w.events(first.eventId-1,1)[0]).effects.filter(x=>x.kind==="account-posting").length,2);
+ w.setCondition({region:"world",id:"power",value:false,reason:"outage"});
+ assert.equal(buy(merchantOrder(1n,"deposit.cent")).outcome,"infeasible");assert.equal(w.resource("world","shelf").amount,1n);
+ const ref=w.commitResourceFlow({expectedRevision:w.revision,flowId:"reference.restock",kind:"production",inputs:[{region:"world",id:"supplier",unit:"lot",amount:2n}],outputs:[{region:"world",id:"shelf",unit:"lot",amount:2n}],reason:"finite stock replenishment"});
+ const last=buy(merchantOrder(2n));assert.equal(last.outcome,"settled");assert.ok(w.events(last.eventId-1,1)[0].causes.includes(ref.id));
+ assert.equal(l.account("note.5.a").balance,0n);assert.equal(w.resource("world","collection.0").amount,4n);
+ assert.equal(buy(merchantOrder(1n)).outcome,"infeasible");assert.equal(w.resource("world","shelf").amount,1n);
+ assert.equal(["shelf","collection.0","supplier"].reduce((n,id)=>n+w.resource("world",id).amount,0n),7n);
+ assert.deepEqual(new EconomicLedger(MacroWorld.fromCheckpoint(w.checkpoint()),config).stats(),l.stats());
+ const corrupt=w.checkpoint();corrupt.events[first.eventId-1].evidence.stock.amount=999n;
+ assert.throws(()=>new EconomicLedger(MacroWorld.fromCheckpoint(corrupt),config).stats(),/Merchant checkout replay mismatch/);
+});
+test("organizational merchant sale requires current delegated authority and pays organization not representative",()=>{
+ const {w,config}=merchantFixture(),s=config.settlement,org="shop-org";
+ w.defineGroup({id:"staff",kind:"staff",members:[{start:1n,end:3n}]});w.defineGroup({id:"sales",kind:"sales",members:[{start:1n,end:2n}]});
+ config.accounts.push({id:"shop-deposit",owner:{kind:"organization",id:org},unit:"deposit.cent",opening:0n,signers:[1n]});
+ s.authority=[{id:"sales-grant",organization:org,region:"world",group:"sales",staffGroup:"staff",permissions:["sale"],requires:[{region:"world",id:"power",value:true}]}];
+ s.merchants[0].owner={kind:"organization",id:org};s.merchants[0].prices=[{unit:"deposit.cent",perLot:500n}];
+ const l=new EconomicLedger(w,config),q=merchantOrder(1n,"deposit.cent");q.grant="sales-grant";q.offer.legs[0].to="shop-deposit";
+ const buy=()=>l.checkout(q,{expectedRevision:w.revision});
+ w.setCondition({region:"world",id:"power",value:false,reason:"closed"});assert.throws(buy,/Economic authority unavailable/);
+ w.setCondition({region:"world",id:"power",value:true,reason:"reopened"});
+ const sale=buy();assert.equal(sale.outcome,"settled");assert.equal(l.account("shop-deposit").balance,500n);assert.equal(l.account("deposit.cent.b").balance,0n);assert.equal(w.resource("world","shelf").amount,2n);
+ w.commitGroupChange({expectedRevision:w.revision,region:"world",template:"human",states:["susceptible"],ranges:[{start:1n,end:2n}],kind:"sales",fromGroup:"sales",toGroup:null,reason:"resigns"});
+ assert.throws(buy,/lacks economic authority membership/);assert.deepEqual(new EconomicLedger(MacroWorld.fromCheckpoint(w.checkpoint()),config).stats(),l.stats());
+});

@@ -67,7 +67,7 @@ function groupPlan(groups,{kind,fromGroup,toGroup,ranges}){
 
 class MacroWorld {
   #id; #root; #nodes=new Map(); #owners=new OwnershipIndex(); #deadlines=new DeadlineIndex(); #lifecycleStats={leafReindexes:0,leafMaterializations:0,deadlineLeaves:0}; #changes=[]; #events=[]; #total=0n;
-  #templates=new Map(); #groups=new Map(); #details=new Map(); #detailProfiles=new Map(); #resources=new Map(); #conditions=new Map(); #revision=0; #effectRevision=0; #time=0n; #historyContract=null; #residueStates=new Map(); #conditionJournal=null; #groupJournal=null;
+  #templates=new Map(); #groups=new Map(); #details=new Map(); #detailProfiles=new Map(); #resources=new Map(); #conditions=new Map(); #revision=0; #effectRevision=0; #time=0n; #historyContract=null; #residueStates=new Map(); #conditionJournal=null; #groupJournal=null; #resourceJournal=null;
 
   constructor({id,root="world",count,initialState="living",templates,populations}){
     this.#id=name(id,"world id"); this.#root=name(root,"root");
@@ -359,6 +359,7 @@ class MacroWorld {
     this.#events.push(event);this.#revision++;
     if(kind==="group-change"&&this.#groupJournal!==null)for(const id of new Set([event.fromGroup,event.toGroup].filter(x=>x!==null))){const rows=this.#groupJournal.get(id)??[];rows.push(event);this.#groupJournal.set(id,rows)}
     if(kind==="condition"&&this.#conditionJournal!==null){const k=JSON.stringify([event.region,event.condition]),rows=this.#conditionJournal.get(k)??[];rows.push(event);this.#conditionJournal.set(k,rows)}
+    if(this.#resourceJournal!==null)for(const s of [...(event.resources??[]),...(event.opportunity?.resources??[])]){const k=JSON.stringify([s.region,s.id]),rows=this.#resourceJournal.get(k)??[];rows.push({event:event.id,...s});this.#resourceJournal.set(k,rows)}
     const regions=[];
     if(typeof event.region==="string")regions.push(event.region);
     if(kind==="transfer")regions.push(event.from,event.to);
@@ -626,6 +627,18 @@ class MacroWorld {
     return s?{region,id,unit:s.unit,amount:s.amount}:null;
   }
 
+  resourceBefore(region,id,before=this.#events.length+1){
+    if(!Number.isSafeInteger(before)||before<1||before>this.#events.length+1)throw Error("Invalid historical stock boundary");
+    const current=this.resource(region,id);if(!current)return null;
+    const lastEvent=this.resourceLastEvent(region,id);if(lastEvent===null||lastEvent<before)return {...current,lastEvent};
+    if(this.#resourceJournal===null){this.#resourceJournal=new Map();for(const e of this.#events)for(const s of [...(e.resources??[]),...(e.opportunity?.resources??[])]){const k=JSON.stringify([s.region,s.id]),rows=this.#resourceJournal.get(k)??[];rows.push({event:e.id,...s});this.#resourceJournal.set(k,rows)}}
+    const rows=this.#resourceJournal.get(JSON.stringify([region,id]))??[];
+    if(!rows.length||rows.at(-1).event!==lastEvent||rows.at(-1).after!==current.amount)throw Error("Invalid stock history");
+    let lo=0,hi=rows.length;while(lo<hi){const mid=(lo+hi)>>>1;if(rows[mid].event<before)lo=mid+1;else hi=mid}
+    const prior=rows[lo-1],amount=prior?prior.after:rows[0].before;
+    if(typeof amount!=="bigint"||amount<0n||rows[lo]&&rows[lo].before!==amount)throw Error("Invalid historical stock continuity");
+    return {...current,amount,lastEvent:prior?.event??null};
+  }
   resourceLastEvent(region,id){this.#node(region);return this.#resources.get(region)?.get(id)?.lastEvent??null}
   defineCondition({region,id,value}){
     this.#node(region);name(id,"condition id");
@@ -799,8 +812,9 @@ class MacroWorld {
 
   // A co-located multi-party occurrence. Each role gets a disjoint identity
   // selection from the pre-event state, and all effects are prepared first.
-  commitInteraction({expectedRevision,region,interactionId,batches,roles,creation=[],costs=[],requirements=[],reason,causes=[],evidence,observation=false}){
+  commitInteraction({expectedRevision,region,interactionId,batches,roles,creation=[],costs=[],localTransfers=[],requirements=[],reason,causes=[],evidence,observation=false}){
     if(expectedRevision!==this.#revision)throw new Error("Stale interaction");
+    if(!Array.isArray(localTransfers)||localTransfers.length>64||localTransfers.length&&!observation)throw Error("Local stock transfers require an observed encounter");
     if(typeof observation!=="boolean"||observation&&(roles?.length<2||creation.length||costs.length||roles.some(r=>r.to!==undefined)))throw Error("Invalid non-consumptive encounter");
     name(interactionId,"interaction id");name(reason,"reason");const n=quantity(batches);
     const node=this.#node(region);
@@ -843,9 +857,18 @@ class MacroWorld {
       combined.get(key).debit+=amount;
       const last=this.resourceLastEvent(cost.region,cost.id);if(last!==null)links.add(last);
     }
+    // Local stock transfers preserve quantity without population effects.
+    for(const t of localTransfers){
+      const amount=quantity(t.amount),a=this.resource(region,t.from),b=this.resource(region,t.to);
+      if(!amount||!a||!b||a.id===b.id||a.unit!==t.unit||b.unit!==t.unit)throw Error("Invalid local stock transfer");
+      for(const [stock,side] of [[a,"debit"],[b,"credit"]]){
+        const key=JSON.stringify([region,stock.id]);if(!combined.has(key))combined.set(key,{...stock,debit:0n,credit:0n});combined.get(key)[side]+=amount;
+        const last=this.resourceLastEvent(region,stock.id);if(last!==null)links.add(last);
+      }
+    }
     const resources=[...combined.values()].map(s=>{
       if(s.amount<s.debit)throw new Error("Insufficient interaction stock");
-      return {region:s.region,id:s.id,unit:s.unit,before:s.amount,after:s.amount-s.debit,debit:s.debit};
+      return {region:s.region,id:s.id,unit:s.unit,before:s.amount,after:s.amount-s.debit+(s.credit??0n),debit:s.debit,...(s.credit===undefined?{}:{credit:s.credit})};
     });
     if(!effects.length&&!created.length&&!resources.length&&!observation)throw new Error("Interaction has no committed effect");
     const runs=normalize([...rest,...participants.flatMap(p=>p.result),...created]);

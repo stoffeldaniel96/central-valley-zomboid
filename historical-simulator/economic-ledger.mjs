@@ -6,7 +6,7 @@ import {AssetCustody} from "./asset-custody.mjs";
 import {DeferredPayments} from "./deferred-payment.mjs";
 import {ServiceContracts} from "./service-contracts.mjs";
 import {proveEconomicAuthority} from "./economic-authority.mjs";
-const mechanism="economy.exchange.v1",tradeMechanism="economy.settlement.v1",custodyMechanism="economy.custody.v1",clearingMechanism="economy.clearing.v1",repaymentMechanism="economy.repayment.v1",agreementMechanism="economy.service-agreement.v1",earnMechanism="economy.service-earned.v1",eligible=["susceptible","resistant","incubating"];
+const mechanism="economy.exchange.v1",tradeMechanism="economy.settlement.v1",custodyMechanism="economy.custody.v1",clearingMechanism="economy.clearing.v1",repaymentMechanism="economy.repayment.v1",agreementMechanism="economy.service-agreement.v1",earnMechanism="economy.service-earned.v1",merchantMechanism="economy.merchant-checkout.v1",eligible=["susceptible","resistant","incubating"];
 const kinds=["individual","household","organization","public","boundary"];
 const validId=x=>typeof x==="string"&&x.trim()===x&&x.length>0&&x.length<=200;
 const plain=(x,keys)=>{if(!x||typeof x!=="object"||Array.isArray(x)||Object.keys(x).some(k=>!keys.includes(k)))throw Error("Invalid economic contract")};
@@ -162,7 +162,48 @@ class EconomicLedger{
   if(!equal(p.actors,[plan.request.worker])||!equal(p.obligation,plan.obligation)||plan.causes.some(c=>!e.causes.includes(c)))throw Error("Earned obligation replay mismatch");
   this.#services.applyEarn(plan);this.#deferred.applyIssue(plan.obligation);
  }
- #sync(){const r=this.#world.mechanismEvents(this.#cursor,[mechanism,tradeMechanism,custodyMechanism,clearingMechanism,repaymentMechanism,agreementMechanism,earnMechanism,...(this.#services?.automaticMechanisms??[])]);for(const e of r.events){if(e.interactionId===tradeMechanism)this.#applyTrade(e);else if((e.activityId??e.interactionId)===custodyMechanism)this.#applyCustody(e);else if(e.activityId===clearingMechanism)this.#applyClearing(e);else if(e.interactionId===repaymentMechanism)this.#applyRepayment(e);else if(e.interactionId===agreementMechanism)this.#applyAgreement(e);else if(e.activityId===earnMechanism)this.#applyEarned(e);else if(this.#services?.automaticMechanisms.includes(e.activityId??e.interactionId??e.flowId??e.opportunity?.id)){for(const plan of this.#services.accrue(e))this.#deferred.applyIssue(plan.obligation)}else {if(this.#config.settlement)throw Error("Abstract exchange cannot bypass settlement");this.#apply(e)}this.#cursor=e.id}this.#cursor=r.next}
+ #merchantPlan(request,region,tick,before,subjectFor){
+  plain(request,["merchant","quantity","offer","buyerAssent","grant"]);
+  const s=this.#config.settlement,m=s?.merchants?.find(x=>x.id===request.merchant),amount=integer(request.quantity);
+  if(!m||m.region!==region||amount<=0n||request.buyerAssent!==true||request.offer?.legs?.length!==1)throw Error("Invalid merchant checkout or buyer assent");
+  const buyer=integer(request.offer.buyer),seller=integer(request.offer.seller),slot=m.collection.find(x=>x.buyer===buyer);
+  if(!slot)throw Error("No exact buyer collection binding");
+  const organization=m.owner.kind==="organization"?m.owner.id:null,readCondition=(r,id)=>this.#world.conditionBefore(r,id,before);
+  if(organization===null&&(m.owner.id!==String(seller)||request.grant!==undefined))throw Error("Invalid individual merchant authority");
+  const authority=organization===null?null:this.#authority(request.grant,organization,seller,region,"sale",before,readCondition);
+  const pay=request.offer.legs[0],from=this.#lookup(pay.from),to=this.#lookup(pay.to),price=m.prices.find(x=>x.unit===from.unit);
+  if(!price||integer(pay.amount)!==price.perLot*amount||to.owner.kind!==m.owner.kind||to.owner.id!==m.owner.id)throw Error("Tender does not match merchant quote or owner");
+  const plan=planSettlement(s,request.offer,id=>this.#lookup(id),region,readCondition,subjectFor,tick,x=>this.#custody.check(x,id=>this.#lookup(id)),undefined,"merchant",organization);
+  const stock=this.#world.resourceBefore(region,m.stock,before),collection=this.#world.resourceBefore(region,slot.stock,before);
+  if(!stock||!collection||stock.unit!==m.unit||collection.unit!==m.unit)throw Error("Missing authoritative merchant stock binding");
+  const issues=[...plan.issues,...(stock.amount<amount?[{reason:"insufficient-merchant-stock"}]:[])],outcome=issues.length?"infeasible":plan.outcome,settled=outcome==="settled";
+  const postings=settled?this.#plan(plan.postings,plan.actors).postings:[],custodyChanges=settled?this.#custody.trade(plan.legs,id=>this.#lookup(id)):[];
+  const transfers=settled?[{from:stock.id,to:collection.id,unit:m.unit,amount}]:[];
+  const resources=settled?[{region,id:stock.id,unit:m.unit,before:stock.amount,after:stock.amount-amount,debit:amount,credit:0n},{region,id:collection.id,unit:m.unit,before:collection.amount,after:collection.amount+amount,debit:0n,credit:amount}]:[];
+  const offer={buyer,seller,purpose:plan.purpose,legs:plan.legs,assessments:plan.assessments,...(plan.bundleAssessments.length?{bundleAssessments:plan.bundleAssessments}:{})};
+  const evidence={version:1,source:this.#config.source,actors:plan.actors,request:{merchant:m.id,quantity:amount,offer,buyerAssent:true,...(authority?{grant:authority.grant}:{})},...(authority?{authority}:{}),stock,collection,outcome,issues,decisions:plan.decisions,checks:plan.checks,methodEvidence:plan.methodEvidence,custodyEvidence:plan.custodyEvidence,postings};
+  const causes=unique([...this.#tradeCauses(plan),stock.lastEvent,collection.lastEvent,...(authority?.causes??[])].filter(Number.isSafeInteger)).sort((a,b)=>a-b);
+  return {evidence,causes,transfers,resources,custodyChanges};
+ }
+ #applyMerchant(e){
+  const p=e.evidence;if(p?.version!==1||p.source!==this.#config.source||e.kind!=="interaction"||!e.observation||!Array.isArray(p.actors))throw Error("Invalid merchant journal");
+  this.#participants(e,p.actors);
+  const result=this.#merchantPlan(p.request,e.region,e.at,e.id,actor=>{const role=e.participants.find(r=>r.ranges[0].start===actor);return this.#subject(role.template,role.state)});
+  const equal=(a,b)=>JSON.stringify(a,(_,v)=>typeof v==="bigint"?String(v)+"n":v)===JSON.stringify(b,(_,v)=>typeof v==="bigint"?String(v)+"n":v);
+  if(!equal(p,result.evidence)||!equal(e.resources,result.resources)||result.causes.some(c=>!e.causes.includes(c)))throw Error("Merchant checkout replay mismatch");
+  for(const x of p.postings){const a=this.#lookup(x.account);a.balance=x.after;a.lastEvent=e.id}
+  this.#custody.applyTrade(result.custodyChanges,e.id);
+  this.#attempts++;if(p.outcome==="settled")this.#transactions++;else if(p.outcome==="refused")this.#refused++;else this.#infeasible++;
+ }
+ checkout(request,{expectedRevision}={}){
+  const w=this.#world;if(expectedRevision!==w.revision)throw Error("Stale merchant checkout");
+  this.#sync();const buyer=integer(request?.offer?.buyer),seller=integer(request?.offer?.seller),actors=[buyer,seller].sort(cmp),people=actors.map(id=>w.locate(id)),region=people[0].region;
+  if(buyer===seller||people.some(e=>e.template!=="human"||!eligible.includes(e.state)||e.region!==region))throw Error("Checkout actors must be distinct eligible and co-located");
+  const result=this.#merchantPlan(request,region,w.time,w.eventCount+1,actor=>{const e=people[actors.indexOf(actor)];return this.#subject(e.template,e.state)});
+  const e=w.commitInteraction({expectedRevision,region,interactionId:merchantMechanism,batches:1n,observation:true,roles:people.map((p,i)=>({id:"party."+i,template:"human",state:p.state,count:1n,ranges:[{start:actors[i],end:actors[i]+1n}]})),localTransfers:result.transfers,reason:result.evidence.outcome==="settled"?"Individuals settle tender and allocate finite merchandise for collection":"Merchant checkout does not settle",causes:result.causes,evidence:result.evidence});
+  this.#sync();return {eventId:e.id,outcome:result.evidence.outcome,issues:structuredClone(result.evidence.issues),postings:structuredClone(result.evidence.postings),resources:structuredClone(e.resources)};
+ }
+ #sync(){const r=this.#world.mechanismEvents(this.#cursor,[mechanism,tradeMechanism,custodyMechanism,clearingMechanism,repaymentMechanism,agreementMechanism,earnMechanism,merchantMechanism,...(this.#services?.automaticMechanisms??[])]);for(const e of r.events){if(e.interactionId===tradeMechanism)this.#applyTrade(e);else if((e.activityId??e.interactionId)===custodyMechanism)this.#applyCustody(e);else if(e.activityId===clearingMechanism)this.#applyClearing(e);else if(e.interactionId===repaymentMechanism)this.#applyRepayment(e);else if(e.interactionId===agreementMechanism)this.#applyAgreement(e);else if(e.activityId===earnMechanism)this.#applyEarned(e);else if(e.interactionId===merchantMechanism)this.#applyMerchant(e);else if(this.#services?.automaticMechanisms.includes(e.activityId??e.interactionId??e.flowId??e.opportunity?.id)){for(const plan of this.#services.accrue(e))this.#deferred.applyIssue(plan.obligation)}else {if(this.#config.settlement)throw Error("Abstract exchange cannot bypass settlement");this.#apply(e)}this.#cursor=e.id}this.#cursor=r.next}
  serviceContract(id){this.#sync();if(!this.#services)throw Error("Service contracts not enabled");return this.#services.state(id)}
  obligation(id){this.#sync();if(!this.#deferred)throw Error("Deferred payment profile not enabled");return this.#deferred.state(id)}
  custodyState(asset){this.#sync();if(!this.#custody)throw Error("Custody profile not enabled");return this.#custody.state(asset,id=>this.#lookup(id))}

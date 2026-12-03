@@ -94,7 +94,7 @@ function projectOccurrence(e){
   if((e.activityId??e.interactionId)==="economy.custody.v1"&&e.evidence?.version===1){const p=e.evidence.plan;effects.push({kind:"custody",region:e.region,asset:p.request.asset,from:p.from,to:p.to,amount:p.amount,titleOwner:p.titleOwner});}
   if(e.interactionId==="economy.service-agreement.v1"&&e.evidence?.version===1)effects.push({kind:"service-agreement",...e.evidence.contract});
   if(e.activityId==="economy.service-earned.v1"&&e.evidence?.version===1)effects.push({kind:"payment-obligation",action:"issue",...e.evidence.obligation});
-  if(["economy.exchange.v1","economy.settlement.v1","economy.clearing.v1","economy.repayment.v1"].includes(e.activityId??e.interactionId)&&e.evidence?.version===1){
+  if(["economy.exchange.v1","economy.settlement.v1","economy.clearing.v1","economy.repayment.v1","economy.merchant-checkout.v1"].includes(e.activityId??e.interactionId)&&e.evidence?.version===1){
     for(const p of e.evidence.postings)effects.push({kind:"account-posting",region:e.region,...p});
     if(e.interactionId==="economy.repayment.v1"&&e.evidence.change.applied)effects.push({kind:"payment-obligation",action:"repayment",...e.evidence.change});
     if(e.evidence.obligation)effects.push({kind:"payment-obligation",action:"issue",...e.evidence.obligation});
