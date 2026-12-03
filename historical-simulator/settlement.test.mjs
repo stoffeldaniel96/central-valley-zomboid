@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {MacroWorld} from "./macro-world.mjs";
 import {EconomicLedger} from "./economic-ledger.mjs";
+import {selectPurchase} from "./purchase-opportunities.mjs";
 import {projectOccurrence} from "./history-model.mjs";
 const unit=(unit,form,denomination,issuer)=>({unit,form,denomination,issuer});
 const account=(id,owner,unit,opening)=>({id,owner:owner===null?{kind:"boundary",id:"opening"}:{kind:"individual",id:String(owner)},unit,opening,signers:owner===null?[]:[owner]});
@@ -753,4 +754,45 @@ test("claim collection fails closed for incomplete physical mandate archive or u
  assert.throws(()=>l.collectClaims(request,{expectedRevision:w.revision}),/credential not held/);
  const bad=structuredClone(config);bad.collections[0].mandateStock="missing";const other=new EconomicLedger(w,bad);
  assert.throws(()=>other.collectClaims(request,{expectedRevision:w.revision}),/Physical mandate archive/);
+});
+
+const purchasePolicy={version:1,target:3n,tenderReserve:1n,bindings:{goods:"goodsReserve",money:"tenderReserve"},motivation:{version:1,id:"reference-purchase",forces:[
+ {id:"provision",metric:"goods",unit:"ratio",channel:"need",lower:1,scale:1},
+ {id:"retain-tender",metric:"money",unit:"ratio",channel:"budget",lower:1,scale:1}
+],activation:[{force:"provision",above:0}],tradeoff:{channelWeights:{need:1,budget:1}}}};
+test("bounded motivated purchase preview and selection conserve real stock and tender",()=>{
+ const {w,config}=merchantFixture(),l=new EconomicLedger(w,config);
+ const candidates=[1n,2n,3n].map(q=>({id:String(q),request:{...merchantOrder(q),intent:purchasePolicy}}));
+ const revision=w.revision,events=w.eventCount,p=selectPurchase(l,{candidates,expectedRevision:revision});
+ assert.equal(p.selected,"3");assert.equal(w.eventCount,events);assert.equal(w.revision,revision);assert.equal(l.account("note.5.a").balance,4n);
+ const result=selectPurchase(l,{candidates,expectedRevision:revision,commit:true});
+ assert.equal(result.checkout.outcome,"settled");assert.equal(w.resource("world","shelf").amount,0n);assert.equal(w.resource("world","collection.0").amount,3n);assert.equal(l.account("note.5.a").balance,1n);
+ assert.throws(()=>selectPurchase(l,{candidates,expectedRevision:revision}),/Stale/);
+ const next=selectPurchase(l,{candidates,expectedRevision:w.revision,commit:true});
+ assert.equal(next.selected,null);assert.equal(next.checkout,null);assert.equal(w.eventCount,events+1);
+ const e=w.events(result.checkout.eventId-1,1)[0];assert.equal(e.evidence.intention.available,0n);assert.equal(e.evidence.intention.cost,3n);
+ assert.deepEqual(new EconomicLedger(MacroWorld.fromCheckpoint(w.checkpoint()),config).stats(),l.stats());
+ const cp=w.checkpoint();cp.events[result.checkout.eventId-1].evidence.intention.available=2n;
+ assert.throws(()=>new EconomicLedger(MacroWorld.fromCheckpoint(cp),config).stats(),/Merchant checkout replay mismatch/);
+});
+test("purchase opportunities cannot bypass actual custody, seller refusal or rail conditions",()=>{
+ const {w,config}=merchantFixture(),l=new EconomicLedger(w,config);
+ const preview=(request)=>selectPurchase(l,{candidates:[{id:"offer",request:{...request,intent:purchasePolicy}}],expectedRevision:w.revision,commit:true});
+ const before=w.eventCount,refused=preview(merchantOrder(1n,"note.5",0));
+ assert.equal(refused.selected,null);assert.equal(refused.candidates[0].outcome,"refused");assert.equal(w.eventCount,before);
+ l.moveCustody({action:"store",asset:{kind:"account",id:"note.5.a"},actor:0n,amount:4n,site:"locker"},{expectedRevision:w.revision});
+ w.setCondition({region:"world",id:"power",value:false,reason:"outage"});
+ const checkpoint=w.eventCount,cash=preview(merchantOrder(1n)),card=preview(merchantOrder(1n,"deposit.cent"));
+ assert.equal(cash.selected,null);assert.equal(card.selected,null);assert.equal(w.eventCount,checkpoint);
+ assert.ok(cash.candidates[0].issues.some(x=>x.reason==="physical-tender-not-held"));
+ assert.ok(card.candidates[0].issues.some(x=>x.reason==="infrastructure-unavailable"));
+ assert.throws(()=>l.checkout({...merchantOrder(4n),intent:purchasePolicy},{expectedRevision:w.revision}),/Purchase intent does not authorize checkout/);
+ assert.equal(w.resource("world","shelf").amount,3n);
+});
+test("outstanding purchased delivery stocks reduce replenishment need across route",()=>{
+ const {w,config}=deliveryFixture(),l=new EconomicLedger(w,config);
+ const first=l.checkout(merchantOrder(1n),{expectedRevision:w.revision});
+ assert.equal(first.outcome,"settled");
+ const p=l.previewCheckout({...merchantOrder(3n),intent:purchasePolicy},{expectedRevision:w.revision});
+ assert.equal(p.intention.available,1n);assert.equal(p.intention.eligible,false);
 });

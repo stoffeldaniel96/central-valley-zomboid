@@ -7,6 +7,7 @@ import {DeferredPayments} from "./deferred-payment.mjs";
 import {ServiceContracts} from "./service-contracts.mjs";
 import {proveEconomicAuthority} from "./economic-authority.mjs";
 import {assessMethod} from "./transaction-era.mjs";
+import {evaluatePurchaseIntent} from "./purchase-opportunities.mjs";
 const mechanism="economy.exchange.v1",tradeMechanism="economy.settlement.v1",custodyMechanism="economy.custody.v1",clearingMechanism="economy.clearing.v1",repaymentMechanism="economy.repayment.v1",agreementMechanism="economy.service-agreement.v1",earnMechanism="economy.service-earned.v1",merchantMechanism="economy.merchant-checkout.v1",deliveryMechanism="economy.merchant-delivery.v1",distributionMechanism="economy.claim-distribution.v1",debitMechanism="economy.claim-collection.v1",eligible=["susceptible","resistant","incubating"];
 const kinds=["individual","household","organization","public","boundary"];
 const validId=x=>typeof x==="string"&&x.trim()===x&&x.length>0&&x.length<=200;
@@ -437,7 +438,7 @@ class EconomicLedger{
   this.#services.applyEarn(plan);this.#deferred.applyIssue(plan.obligation);
  }
  #merchantPlan(request,region,tick,before,subjectFor){
-  plain(request,["merchant","quantity","offer","buyerAssent","grant"]);
+  plain(request,["merchant","quantity","offer","buyerAssent","grant","intent"]);
   const s=this.#config.settlement,m=s?.merchants?.find(x=>x.id===request.merchant),amount=integer(request.quantity);
   if(!m||m.region!==region||amount<=0n||request.buyerAssent!==true||request.offer?.legs?.length!==1)throw Error("Invalid merchant checkout or buyer assent");
   const buyer=integer(request.offer.buyer),seller=integer(request.offer.seller),slot=m.collection.find(x=>x.buyer===buyer);
@@ -450,30 +451,41 @@ class EconomicLedger{
   const plan=planSettlement(s,request.offer,id=>this.#lookup(id),region,readCondition,subjectFor,tick,x=>this.#custody.check(x,id=>this.#lookup(id)),undefined,"merchant",organization);
   const stock=this.#world.resourceBefore(region,m.stock,before),collection=this.#world.resourceBefore(region,slot.stock,before);
   if(!stock||!collection||stock.unit!==m.unit||collection.unit!==m.unit)throw Error("Missing authoritative merchant stock binding");
+  const intention=request.intent===undefined?null:evaluatePurchaseIntent(request.intent,{quantity:amount,price:price.perLot,balance:from.balance,subject:subjectFor(buyer),stocks:[collection,...(slot.delivery?.stops??[]).map(s=>{const v=this.#world.resourceBefore(s.region,s.stock,before);if(!v||v.unit!==m.unit)throw Error("Missing purchase reserve stock");return v})]});
   const issues=[...plan.issues,...(stock.amount<amount?[{reason:"insufficient-merchant-stock"}]:[])],outcome=issues.length?"infeasible":plan.outcome,settled=outcome==="settled";
   const postings=settled?this.#plan(plan.postings,plan.actors).postings:[],custodyChanges=settled?this.#custody.trade(plan.legs,id=>this.#lookup(id)):[];
   const transfers=settled?[{from:stock.id,to:collection.id,unit:m.unit,amount}]:[];
   const resources=settled?[{region,id:stock.id,unit:m.unit,before:stock.amount,after:stock.amount-amount,debit:amount,credit:0n},{region,id:collection.id,unit:m.unit,before:collection.amount,after:collection.amount+amount,debit:0n,credit:amount}]:[];
   const offer={buyer,seller,purpose:plan.purpose,legs:plan.legs,assessments:plan.assessments,...(plan.bundleAssessments.length?{bundleAssessments:plan.bundleAssessments}:{})};
-  const evidence={version:1,source:this.#config.source,actors:plan.actors,request:{merchant:m.id,quantity:amount,offer,buyerAssent:true,...(authority?{grant:authority.grant}:{})},...(authority?{authority}:{}),...(price.calibration?{quote:price}:{}),stock,collection,outcome,issues,decisions:plan.decisions,checks:plan.checks,methodEvidence:plan.methodEvidence,custodyEvidence:plan.custodyEvidence,postings};
-  const causes=unique([...this.#tradeCauses(plan),stock.lastEvent,collection.lastEvent,...(authority?.causes??[])].filter(Number.isSafeInteger)).sort((a,b)=>a-b);
+  const evidence={version:1,source:this.#config.source,actors:plan.actors,request:{merchant:m.id,quantity:amount,offer,buyerAssent:true,...(authority?{grant:authority.grant}:{}),...(intention?{intent:intention.policy}:{})},...(authority?{authority}:{}),...(price.calibration?{quote:price}:{}),...(intention?{intention}:{}),stock,collection,outcome,issues,decisions:plan.decisions,checks:plan.checks,methodEvidence:plan.methodEvidence,custodyEvidence:plan.custodyEvidence,postings};
+  const causes=unique([...this.#tradeCauses(plan),stock.lastEvent,collection.lastEvent,...(intention?.stocks.map(s=>s.lastEvent)??[]),...(authority?.causes??[])].filter(Number.isSafeInteger)).sort((a,b)=>a-b);
   return {evidence,causes,transfers,resources,custodyChanges};
  }
  #applyMerchant(e){
   const p=e.evidence;if(p?.version!==1||p.source!==this.#config.source||e.kind!=="interaction"||!e.observation||!Array.isArray(p.actors))throw Error("Invalid merchant journal");
   this.#participants(e,p.actors);
   const result=this.#merchantPlan(p.request,e.region,e.at,e.id,actor=>{const role=e.participants.find(r=>r.ranges[0].start===actor);return this.#subject(role.template,role.state)});
+  if(result.evidence.intention&&!result.evidence.intention.eligible)throw Error("Unmotivated purchase journal");
   const equal=(a,b)=>JSON.stringify(a,(_,v)=>typeof v==="bigint"?String(v)+"n":v)===JSON.stringify(b,(_,v)=>typeof v==="bigint"?String(v)+"n":v);
   if(!equal(p,result.evidence)||!equal(e.resources,result.resources)||result.causes.some(c=>!e.causes.includes(c)))throw Error("Merchant checkout replay mismatch");
   for(const x of p.postings)this.#writePosting(x,e.id)
   this.#custody.applyTrade(result.custodyChanges,e.id);
   this.#attempts++;if(p.outcome==="settled")this.#transactions++;else if(p.outcome==="refused")this.#refused++;else this.#infeasible++;
  }
- checkout(request,{expectedRevision}={}){
+ #checkoutPlan(request,expectedRevision){
   const w=this.#world;if(expectedRevision!==w.revision)throw Error("Stale merchant checkout");
   this.#sync();const buyer=integer(request?.offer?.buyer),seller=integer(request?.offer?.seller),actors=[buyer,seller].sort(cmp),people=actors.map(id=>w.locate(id)),region=people[0].region;
   if(buyer===seller||people.some(e=>e.template!=="human"||!eligible.includes(e.state)||e.region!==region))throw Error("Checkout actors must be distinct eligible and co-located");
   const result=this.#merchantPlan(request,region,w.time,w.eventCount+1,actor=>{const e=people[actors.indexOf(actor)];return this.#subject(e.template,e.state)});
+  return {result,region,actors,people};
+ }
+ previewCheckout(request,{expectedRevision}={}){
+  const {result}=this.#checkoutPlan(request,expectedRevision),p=result.evidence;
+  return structuredClone({revision:expectedRevision,outcome:p.outcome,issues:p.issues,intention:p.intention??null,decisions:p.decisions});
+ }
+ checkout(request,{expectedRevision}={}){
+  const w=this.#world,{result,region,actors,people}=this.#checkoutPlan(request,expectedRevision);
+  if(result.evidence.intention&&!result.evidence.intention.eligible)throw Error("Purchase intent does not authorize checkout");
   const e=w.commitInteraction({expectedRevision,region,interactionId:merchantMechanism,batches:1n,observation:true,roles:people.map((p,i)=>({id:"party."+i,template:"human",state:p.state,count:1n,ranges:[{start:actors[i],end:actors[i]+1n}]})),localTransfers:result.transfers,reason:result.evidence.outcome==="settled"?"Individuals settle tender and allocate finite merchandise for collection":"Merchant checkout does not settle",causes:result.causes,evidence:result.evidence});
   this.#sync();return {eventId:e.id,outcome:result.evidence.outcome,issues:structuredClone(result.evidence.issues),postings:structuredClone(result.evidence.postings),resources:structuredClone(e.resources)};
  }
