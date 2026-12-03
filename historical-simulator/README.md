@@ -1349,3 +1349,17 @@ household-journeys.mjs installs explicit recurring household provisioning tasks 
 At the merchant the trusted offer provider supplies independent seller assessments and exact candidate payment instruments; only co-located eligible sellers are considered. C6b/C6c select actual feasible purchases within configured quantity and carry capacity, with explicit refusal excluded. No purchase is recorded for hypothetical alternatives. Successful checkout can carry a verified exact outbound journey event as a causal predecessor; replay validates its movement mechanism, buyer, destination, and merchant. Existing checkout callers remain compatible. Actual purchased cargo is moved only through ledger carryPurchase; when a shelf or personal tender runs out, no new stock or money appears. Pending cargo can trigger recovery trips. Blocked edges defer movement, preserving the actual current location. Empty-handed movement remains a real committed transfer.
 
 This is a bounded reference provider, not a general human scheduling model: no cross-merchant search, individual travel opportunity arbitration, empirical travel duration, independent seller decision generation, wage generation, or autonomous restocking. A trip can repeat after idle delay until household demand is satisfied or actual funds are exhausted; no failed hypothetical checkout event. The same authored offer provider and configuration must be rebound on restore with seed:false. Native tests exercise an explicitly finite multi-period purchase/delivery/consumption fixture, route closure and replay, and are pending full Node regression execution. Next: consolidate native regression validation, broaden the pilot with earned income and finite merchant replenishment, then scale via local cohort opportunity scheduling.
+
+
+### H6I-C7a — Direct economic regression gate
+
+Remote CI is optional and is not a prerequisite for historical simulator development or verification. Run the native, dependency-free Node regression suites from the repository root:
+
+```sh
+node --test historical-simulator/settlement.test.mjs historical-simulator/household-consumption.test.mjs
+node --test historical-simulator/*.test.mjs
+```
+
+The second command uses shell glob expansion; on shells that do not expand globs, pass the test file paths explicitly. Use the same Node version as the project's existing local verification instructions. No remote services or workflow dispatch are needed for these commands.
+
+Verification at 04261155ccde6bcfcc78be9e3ba2f1b0dd384a6d: all 49 settlement and all 3 household-consumption test bodies passed in a direct JavaScript execution harness using the actual repository MacroWorld, EconomicLedger, HouseholdIndex, ActivationScheduler, motivation, provisioning and journey implementations. The harness loaded the exact homeGroup helper from local-activity.mjs without initializing unrelated local-activity modules, adapted ESM imports/exports, and supplied synchronous test/assert and structured-clone equivalents. This is a direct integration regression result (52/52), not a native Node test runner result or full repository regression. No remote CI was dispatched. The wider suite remains pending native local execution. Next: earned income and finite merchant replenishment, preserving the same local testability.
