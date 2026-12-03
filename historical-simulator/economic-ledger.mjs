@@ -452,13 +452,26 @@ class EconomicLedger{
   const stock=this.#world.resourceBefore(region,m.stock,before),collection=this.#world.resourceBefore(region,slot.stock,before);
   if(!stock||!collection||stock.unit!==m.unit||collection.unit!==m.unit)throw Error("Missing authoritative merchant stock binding");
   const intention=request.intent===undefined?null:evaluatePurchaseIntent(request.intent,{quantity:amount,price:price.perLot,balance:from.balance,subject:subjectFor(buyer),stocks:[collection,...(slot.delivery?.stops??[]).map(s=>{const v=this.#world.resourceBefore(s.region,s.stock,before);if(!v||v.unit!==m.unit)throw Error("Missing purchase reserve stock");return v})]});
+  const provisioning=intention?.policy.provisioning;
+  let membershipCause=null;
+  if(provisioning){
+   const destination=intention.stocks.at(-1);
+   if(provisioning.buyer!==buyer||provisioning.merchant!==m.id||provisioning.requirements.unit!==m.unit||!slot.delivery||destination.region!==provisioning.delivery.region||destination.id!==provisioning.delivery.stock)throw Error("Provisioning snapshot does not match buyer delivery");
+   membershipCause=provisioning.membershipEvent;
+   if(membershipCause!==null){
+    if(membershipCause>=before)throw Error("Invalid household membership predecessor");
+    const event=this.#world.events(membershipCause-1,1)[0],p=event?.evidence;
+    const matches=x=>x?.home===provisioning.household.home&&x.index===provisioning.household.index;
+    if(!(event?.activityId==="household.membership.v1"||event?.interactionId==="household.membership.v1")||!(matches(p?.from)||matches(p?.to)))throw Error("Invalid household membership predecessor");
+   }
+  }
   const issues=[...plan.issues,...(stock.amount<amount?[{reason:"insufficient-merchant-stock"}]:[])],outcome=issues.length?"infeasible":plan.outcome,settled=outcome==="settled";
   const postings=settled?this.#plan(plan.postings,plan.actors).postings:[],custodyChanges=settled?this.#custody.trade(plan.legs,id=>this.#lookup(id)):[];
   const transfers=settled?[{from:stock.id,to:collection.id,unit:m.unit,amount}]:[];
   const resources=settled?[{region,id:stock.id,unit:m.unit,before:stock.amount,after:stock.amount-amount,debit:amount,credit:0n},{region,id:collection.id,unit:m.unit,before:collection.amount,after:collection.amount+amount,debit:0n,credit:amount}]:[];
   const offer={buyer,seller,purpose:plan.purpose,legs:plan.legs,assessments:plan.assessments,...(plan.bundleAssessments.length?{bundleAssessments:plan.bundleAssessments}:{})};
   const evidence={version:1,source:this.#config.source,actors:plan.actors,request:{merchant:m.id,quantity:amount,offer,buyerAssent:true,...(authority?{grant:authority.grant}:{}),...(intention?{intent:intention.policy}:{})},...(authority?{authority}:{}),...(price.calibration?{quote:price}:{}),...(intention?{intention}:{}),stock,collection,outcome,issues,decisions:plan.decisions,checks:plan.checks,methodEvidence:plan.methodEvidence,custodyEvidence:plan.custodyEvidence,postings};
-  const causes=unique([...this.#tradeCauses(plan),stock.lastEvent,collection.lastEvent,...(intention?.stocks.map(s=>s.lastEvent)??[]),...(authority?.causes??[])].filter(Number.isSafeInteger)).sort((a,b)=>a-b);
+  const causes=unique([...this.#tradeCauses(plan),stock.lastEvent,collection.lastEvent,...(intention?.stocks.map(s=>s.lastEvent)??[]),membershipCause,...(authority?.causes??[])].filter(Number.isSafeInteger)).sort((a,b)=>a-b);
   return {evidence,causes,transfers,resources,custodyChanges};
  }
  #applyMerchant(e){

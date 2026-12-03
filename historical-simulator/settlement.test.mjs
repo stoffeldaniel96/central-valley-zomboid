@@ -3,6 +3,9 @@ import assert from "node:assert/strict";
 import {MacroWorld} from "./macro-world.mjs";
 import {EconomicLedger} from "./economic-ledger.mjs";
 import {selectPurchase} from "./purchase-opportunities.mjs";
+import {HouseholdIndex} from "./households.mjs";
+import {planHouseholdPurchase} from "./household-provisioning.mjs";
+import {deriveProvisionTarget} from "./provisioning-target.mjs";
 import {projectOccurrence} from "./history-model.mjs";
 const unit=(unit,form,denomination,issuer)=>({unit,form,denomination,issuer});
 const account=(id,owner,unit,opening)=>({id,owner:owner===null?{kind:"boundary",id:"opening"}:{kind:"individual",id:String(owner)},unit,opening,signers:owner===null?[]:[owner]});
@@ -795,4 +798,46 @@ test("outstanding purchased delivery stocks reduce replenishment need across rou
  assert.equal(first.outcome,"settled");
  const p=l.previewCheckout({...merchantOrder(3n),intent:purchasePolicy},{expectedRevision:w.revision});
  assert.equal(p.intention.available,1n);assert.equal(p.intention.eligible,false);
+});
+
+function provisioningFixture(){
+ const {w,config}=deliveryFixture();
+ w.defineGroup({id:"local.city.home.home-site",members:[{start:0n,end:1n},{start:2n,end:3n}]});
+ w.defineGroup({id:"geography.adults",members:[{start:0n,end:2n}]});
+ w.defineGroup({id:"geography.minors",members:[{start:2n,end:3n}]});
+ const data={localActivity:[{version:2,city:"city",source:"synthetic",homes:["home-site"]}],regions:[{id:"home-site",demographics:{groupQuarters:0n,occupiedHousing:1n}}]};
+ const h=new HouseholdIndex(w,data),ledger=new EconomicLedger(w,config);
+ const binding={household:{home:"home-site",index:0n},buyer:0n,merchant:"shop",delivery:{region:"home-site",stock:"pantry.0"}};
+ const requirements={version:1,source:"illustrative household requirements",unit:"lot",horizonPeriods:1n,periodTicks:24n,rates:[{age:"adult",state:"susceptible",perPeriod:2n},{age:"minor",state:"susceptible",perPeriod:1n}]};
+ const {motivation,bindings,tenderReserve}=purchasePolicy,policy={motivation,bindings,tenderReserve};
+ const candidates=[1n,2n,3n].map(q=>({id:String(q),request:merchantOrder(q)}));
+ const plan=(overrides={})=>planHouseholdPurchase({world:w,households:h,ledger},{binding,requirements,policy,candidates,expectedRevision:w.revision,...overrides});
+ return {w,config,data,h,ledger,plan,binding,requirements};
+}
+test("current household requirements derive from actual members and explicit delivery stock",()=>{
+ const {w,config,h,ledger,plan}=provisioningFixture();
+ const before=w.eventCount,rev=w.revision,p=plan();
+ assert.equal(p.target,3n);assert.equal(p.shortfall,3n);assert.equal(p.rows.filter(m=>m.present).length,0);
+ assert.equal(p.selection.selected,"3");assert.equal(w.eventCount,before);assert.equal(w.revision,rev);
+ const completed=plan({commit:true});
+ assert.equal(completed.selection.checkout.outcome,"settled");
+ assert.equal(plan().shortfall,0n);assert.equal(plan().outstanding,3n);assert.equal(plan().delivered,0n);
+ const event=w.events(completed.selection.checkout.eventId-1,1)[0];assert.equal(event.evidence.intention.policy.provisioning.household.index,0n);
+ assert.deepEqual(new EconomicLedger(MacroWorld.fromCheckpoint(w.checkpoint()),config).stats(),ledger.stats());
+ h.commit({action:"leave",actor:0n},{expectedRevision:w.revision});
+ assert.throws(()=>plan(),/current adult household member/);
+});
+test("household provisioning fails closed for unknown rates and wrong stock bindings",()=>{
+ const {w,plan,binding,requirements}=provisioningFixture(),before=w.eventCount;
+ const unknown=plan({requirements:{...requirements,rates:requirements.rates.slice(0,1)},commit:true});
+ assert.equal(unknown.complete,false);assert.equal(unknown.target,null);assert.equal(unknown.knownTarget,2n);assert.deepEqual(unknown.unresolved,[2n]);assert.equal(unknown.selection,null);assert.equal(w.eventCount,before);
+ assert.throws(()=>plan({binding:{...binding,delivery:{...binding.delivery,stock:"unrelated"}}}),/exact bound household delivery stock/);
+ assert.throws(()=>plan({expectedRevision:w.revision+1}),/Stale/);
+ const p=plan(),bad={...p.snapshot,requirements:{...requirements,rates:[...requirements.rates,requirements.rates[0]]}};
+ assert.throws(()=>deriveProvisionTarget(bad),/Invalid household requirement rate/);
+});
+test("explicit buyer refusal is not overwritten by modeled motivation",()=>{
+ const {w,ledger}=provisioningFixture(),before=w.eventCount;
+ assert.throws(()=>selectPurchase(ledger,{candidates:[{id:"no",request:{...merchantOrder(1n),buyerAssent:false,intent:purchasePolicy}}],expectedRevision:w.revision,commit:true}),/Explicit buyer refusal/);
+ assert.equal(w.eventCount,before);
 });
