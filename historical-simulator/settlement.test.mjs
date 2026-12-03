@@ -8,6 +8,7 @@ import {planHouseholdPurchase} from "./household-provisioning.mjs";
 import {deriveProvisionTarget} from "./provisioning-target.mjs";
 import {ActivationScheduler} from "./activation.mjs";
 import {installEmployment} from "./employment.mjs";
+import {installRecurringExpenses} from "./recurring-expenses.mjs";
 import {installProcurement} from "./procurement.mjs";
 import {installActivityCommitments} from "./activity-commitments.mjs";
 import {installActivityCompetition} from "./activity-competition.mjs";
@@ -1004,4 +1005,39 @@ test("sourced stock report changes actual competing merchant departure and settl
  installProvisioningJourneys(scheduler,{ledger,households,commitments,competition,journeys:["shop","alternative"].map((merchant,i)=>({id:i?"z-alternative":"a-shop",binding:{...binding,merchant},requirements,policy,tenderAccount:"note.5.a",firstAt:1n,idleTicks:8n,stepTicks:1n,maxQuantity:2n})),offers:({journey,maximum})=>Array.from({length:Number(maximum)},(_,i)=>({id:String(i+1),request:{...merchantOrder(BigInt(i+1)),merchant:journey.binding.merchant}}))});
  scheduler.advance(1n);assert.equal(competition.decision(0n).selected,"household.provision:z-alternative");
  scheduler.advance(8n);assert.equal(w.resource("home-site","pantry.0").amount,2n);assert.equal(w.resource("shop-site","shelf.alt").amount,1n);assert.equal(w.resource("shop-site","shelf").amount,3n);assert.equal(w.events().filter(e=>e.interactionId==="economy.merchant-checkout.v1").length,1);
+});
+
+function recurringFixture(){
+ const {w,config}=merchantFixture();config.settlement.deferred={version:1,rules:[],recurring:true};
+ return {w,config};
+}
+const recurringTerms={debtor:0n,creditor:1n,unit:"note.5",amount:2n,firstDelay:2n,every:3n,installments:3,purpose:"reference fixed expense",debtorAssent:true,creditorAssent:true};
+test("recurring agreement forecasts scheduled commitments without issuing phantom debt; late claim retains original due date",()=>{
+ const {w,config}=recurringFixture(),l=new EconomicLedger(w,config),agree=q=>l.agreeRecurring(q,{expectedRevision:w.revision});
+ assert.throws(()=>agree({...recurringTerms,debtorAssent:false}),/agreement or assent/);
+ const id=agree(recurringTerms).eventId,claim=i=>l.recognizeRecurring({agreement:id,installment:i,creditor:1n},{expectedRevision:w.revision});
+ assert.equal(l.recurringExposure(id,8n).exposure,6n);assert.equal(l.stats().obligations.outstanding,0);assert.throws(()=>claim(1),/not due/);
+ w.advanceLifecycle(6n);assert.throws(()=>claim(2),/next recurring installment/);
+ const a=claim(1);assert.equal(a.obligation.origin.dueAt,2n);assert.equal(a.obligation.issuedAt,6n);assert.throws(()=>claim(1),/next recurring installment/);
+ const b=claim(2);assert.equal(b.obligation.origin.dueAt,5n);
+ const pay=l.repay(repayment(a.obligation.id,1n),{expectedRevision:w.revision});assert.equal(pay.change.applied,1n);
+ assert.deepEqual(l.recurringExposure(id,8n),{agreement:id,unit:"note.5",through:8n,recognized:2,accrued:4n,outstanding:3n,unrecognizedDue:2n,scheduledThrough:6n,exposure:5n});
+ assert.ok(projectOccurrence(w.events(a.eventId-1,1)[0]).effects.some(x=>x.kind==="payment-obligation"));
+ assert.deepEqual(new EconomicLedger(MacroWorld.fromCheckpoint(w.checkpoint()),config).recurringExposure(id,8n),l.recurringExposure(id,8n));
+ const cp=w.checkpoint();cp.events[a.eventId-1].evidence.obligation.origin.dueAt=3n;assert.throws(()=>new EconomicLedger(MacroWorld.fromCheckpoint(cp),config).stats(),/Recurring installment replay mismatch/);
+});
+test("recurring expenses draw actual cash and leave unpaid installments; checkpoint replay preserves debts",()=>{
+ const {w,config}=recurringFixture(),l=new EconomicLedger(w,config),id=l.agreeRecurring(recurringTerms,{expectedRevision:w.revision}).eventId;
+ const make=(world,seed)=>{const ledger=new EconomicLedger(world,config),scheduler=new ActivationScheduler({world});installRecurringExpenses(scheduler,{ledger,agreements:[{agreement:id,retryEvery:1n,payDelay:1n,maxPayAttempts:2}],payment:({obligation})=>repayment(obligation.id,obligation.remaining,"note.5",obligation.remaining)},{seed});return {ledger,scheduler}};
+ const a=make(w,true);a.scheduler.advance(5n);const child=MacroWorld.fromCheckpoint(w.checkpoint()),b=make(child,false);b.scheduler.restoreCheckpoint(a.scheduler.checkpoint());
+ a.scheduler.advance(12n);while(!b.scheduler.advance(12n,{budget:1}).complete){}
+ assert.deepEqual(child.checkpoint(),w.checkpoint());assert.deepEqual(a.ledger.stats(),b.ledger.stats());assert.equal(a.ledger.account("note.5.a").balance,0n);assert.equal(a.ledger.account("note.5.b").balance,4n);assert.equal(a.ledger.recurringExposure(id,12n).outstanding,2n);assert.equal(a.ledger.obligation("recurring:"+id+":3").status,"outstanding");
+});
+test("retailer revenue can fund a genuine fixed expense without treating an unpaid claim as cash",()=>{
+ const {w,config}=recurringFixture(),l=new EconomicLedger(w,config),id=l.agreeRecurring({...recurringTerms,debtor:1n,creditor:0n,installments:1},{expectedRevision:w.revision}).eventId;
+ w.advanceLifecycle(2n);const o=l.recognizeRecurring({agreement:id,installment:1,creditor:0n},{expectedRevision:w.revision}).obligation;
+ const payment={id:o.id,reduction:2n,debtorAssent:true,offer:{buyer:1n,seller:0n,purpose:"fixed expense",legs:[{from:"note.5.b",to:"note.5.a",amount:2n,method:"cash"}],assessments:[{actor:0n,value:9000,basis:"creditor accepts payment"}]}};
+ assert.equal(l.repay(payment,{expectedRevision:w.revision}).outcome,"infeasible");assert.equal(l.account("note.5.b").balance,0n);
+ l.checkout(merchantOrder(2n),{expectedRevision:w.revision});assert.equal(l.account("note.5.b").balance,2n);assert.equal(l.repay(payment,{expectedRevision:w.revision}).outcome,"settled");
+ assert.equal(l.account("note.5.b").balance,0n);assert.equal(l.recurringExposure(id,8n).exposure,0n);assert.equal(w.resource("world","shelf").amount,1n);
 });

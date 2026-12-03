@@ -6,8 +6,8 @@ const plain=(x,keys)=>{if(!x||typeof x!=="object"||Array.isArray(x)||Object.keys
 const cmp=(a,b)=>a<b?-1:a>b?1:0;
 const integer=x=>{if(typeof x==="bigint"&&x>=0n)return x;if(typeof x==="string"&&/^(0|[1-9]\d*)$/.test(x)||Number.isSafeInteger(x)&&x>=0)return BigInt(x);throw Error("Invalid deferred payment integer")};
 function normalizeDeferred(raw,{era,custody,terminals,credentials,units}){
- plain(raw,["version","rules","services"]);
- if(raw.version!==1||!era||!custody||!Array.isArray(raw.rules)||(!raw.rules.length&&raw.services===undefined)||raw.rules.length>256)throw Error("Deferred payment requires calendar and physical custody");
+ plain(raw,["version","rules","services","recurring"]);
+ if(raw.version!==1||!era||!custody||!Array.isArray(raw.rules)||(!raw.rules.length&&raw.services===undefined&&raw.recurring!==true)||raw.recurring!==undefined&&raw.recurring!==true||raw.rules.length>256)throw Error("Deferred payment requires calendar and physical custody");
  const seen=new Set(),methods=new Map(era.methods.map(m=>[m.id,m]));
  const rules=raw.rules.map(x=>{
   plain(x,["method","minimumDelay","presentationWindow"]);
@@ -18,7 +18,7 @@ function normalizeDeferred(raw,{era,custody,terminals,credentials,units}){
  }).sort((a,b)=>cmp(a.method,b.method));
  // A single-use document must not also act as a reusable immediate credential.
  for(const c of credentials)if(c.methods?.some(m=>seen.has(m))&&(c.methods.length!==1||!seen.has(c.methods[0])))throw Error("Deferred document must bind one exclusive method");
- return {version:1,rules,...(raw.services===undefined?{}:{services:normalizeServices(raw.services,units)})};
+ return {version:1,rules,...(raw.services===undefined?{}:{services:normalizeServices(raw.services,units)}),...(raw.recurring===true?{recurring:true}:{})};
 }
 class DeferredPayments{
  #rules;#records=new Map();#documents=new Map();#terminals;#counts={issued:0,cleared:0,failedPresentations:0,repayments:0};

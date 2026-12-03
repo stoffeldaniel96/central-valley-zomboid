@@ -93,6 +93,8 @@ function projectOccurrence(e){
     const p=e.evidence;effects.push({kind:"membership",region:e.region,role:e.kind==="interaction"?"participant:member":"actor",family:"household",from:p.from,to:p.to,...(p.action==="found"?{foundation:true}:{}),ranges:[{start:p.actor,end:p.actor+1n}]});
   }
   if((e.activityId??e.interactionId)==="economy.custody.v1"&&e.evidence?.version===1){const p=e.evidence.plan;effects.push({kind:"custody",region:e.region,asset:p.request.asset,from:p.from,to:p.to,amount:p.amount,titleOwner:p.titleOwner});}
+  if(e.interactionId==="economy.recurring-agreement.v1"&&e.evidence?.version===1)effects.push({kind:"recurring-agreement",...e.evidence.agreement});
+  if(e.activityId==="economy.recurring-due.v1"&&e.evidence?.version===1)effects.push({kind:"payment-obligation",action:"issue",...e.evidence.obligation});
   if(e.interactionId==="economy.service-agreement.v1"&&e.evidence?.version===1)effects.push({kind:"service-agreement",...e.evidence.contract});
   if(e.activityId==="economy.service-earned.v1"&&e.evidence?.version===1)effects.push({kind:"payment-obligation",action:"issue",...e.evidence.obligation});
   if(e.activityId==="economy.claim-collection.v1"&&e.evidence?.version===1){effects.push({kind:"account-posting",region:e.region,...e.evidence.posting});effects.push({kind:"pool-debit",...e.evidence.debit});}
