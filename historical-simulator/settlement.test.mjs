@@ -8,6 +8,7 @@ import {planHouseholdPurchase} from "./household-provisioning.mjs";
 import {deriveProvisionTarget} from "./provisioning-target.mjs";
 import {ActivationScheduler} from "./activation.mjs";
 import {installEmployment} from "./employment.mjs";
+import {installProcurement} from "./procurement.mjs";
 import {HouseholdConsumption,installHouseholdConsumption} from "./household-consumption.mjs";
 import {installProvisioningJourneys} from "./household-journeys.mjs";
 import {projectOccurrence} from "./history-model.mjs";
@@ -925,4 +926,40 @@ test("actual insufficient wage tender leaves debt outstanding after bounded retr
  const {w,make}=employmentFixture(),a=make(w,true,({obligation})=>repayment(obligation.id,obligation.remaining,"note.5",5n));
  a.scheduler.advance(12n);assert.equal(a.ledger.stats().obligations.outstanding,3);assert.equal(a.ledger.account("note.5.a").balance,4n);assert.equal(a.ledger.account("note.5.b").balance,0n);
  assert.equal(w.events().filter(e=>e.interactionId==="economy.repayment.v1").length,6);
+});
+
+function procurementFixture(){
+ const {w,config}=merchantFixture(),s=config.settlement;
+ w.defineCondition({region:"world",id:"supplier-open",value:true});
+ s.procurement=[{id:"wholesale",merchant:"shop",supplier:{stock:"supplier",owner:{kind:"individual",id:"0"}},prices:[{unit:"note.5",perLot:1n}],requires:[{region:"world",id:"supplier-open",value:true}]}];
+ const request=(q,value=9000)=>({procurement:"wholesale",quantity:q,buyerAssent:true,offer:{buyer:1n,seller:0n,purpose:"finite wholesale stock",legs:[{from:"note.5.b",to:"note.5.a",amount:q}],assessments:[{actor:0n,value,basis:"supplier evaluates offered tender"}]}});
+ return {w,config,request};
+}
+test("actual merchant revenue funds finite wholesale inventory; no phantom stock",()=>{
+ const {w,config,request}=procurementFixture(),l=new EconomicLedger(w,config),cmd=q=>l.procure(q,{expectedRevision:w.revision});
+ assert.equal(cmd(request(1n)).outcome,"infeasible");assert.equal(w.resource("world","shelf").amount,3n);
+ const sale=l.checkout(merchantOrder(2n),{expectedRevision:w.revision});
+ assert.equal(cmd(request(2n,0)).outcome,"refused");assert.equal(w.resource("world","supplier").amount,4n);
+ w.setCondition({region:"world",id:"supplier-open",value:false,reason:"closed supplier"});
+ assert.equal(cmd(request(2n)).outcome,"infeasible");
+ const reopen=w.setCondition({region:"world",id:"supplier-open",value:true,reason:"reopened supplier"});
+ const p=cmd(request(2n));assert.equal(p.outcome,"settled");assert.equal(w.resource("world","shelf").amount,3n);assert.equal(w.resource("world","supplier").amount,2n);
+ assert.equal(l.account("note.5.b").balance,0n);assert.equal(l.account("note.5.a").balance,4n);
+ const event=w.events(p.eventId-1,1)[0];assert.ok(event.causes.includes(sale.eventId));assert.ok(event.causes.includes(reopen.id));assert.ok(projectOccurrence(event).effects.some(e=>e.kind==="account-posting"));
+ assert.deepEqual(new EconomicLedger(MacroWorld.fromCheckpoint(w.checkpoint()),config).stats(),l.stats());
+ const bad=w.checkpoint();bad.events[p.eventId-1].evidence.supplier.amount=99n;assert.throws(()=>new EconomicLedger(MacroWorld.fromCheckpoint(bad),config).stats(),/Procurement replay mismatch/);
+});
+test("recurring procurement uses exact reserve, available revenue and finite supply across checkpoints",()=>{
+ const {w,config,request}=procurementFixture();
+ const make=(world,seed=true)=>{const ledger=new EconomicLedger(world,config),scheduler=new ActivationScheduler({world});installProcurement(scheduler,{ledger,policies:[{id:"restock",procurement:"wholesale",buyer:1n,seller:0n,account:"note.5.b",target:3n,maxQuantity:2n,firstAt:1n,every:2n}],offer:({quantity})=>request(quantity)},{seed});return {ledger,scheduler}};
+ const a=make(w);a.ledger.checkout(merchantOrder(2n),{expectedRevision:w.revision});a.scheduler.advance(1n);assert.equal(w.resource("world","shelf").amount,3n);
+ const child=MacroWorld.fromCheckpoint(w.checkpoint()),b=make(child,false);b.scheduler.restoreCheckpoint(a.scheduler.checkpoint());
+ for(const [world,z] of [[w,a],[child,b]]){z.ledger.checkout(merchantOrder(3n),{expectedRevision:world.revision});z.scheduler.advance(7n)}
+ assert.deepEqual(child.checkpoint(),w.checkpoint());assert.equal(w.resource("world","supplier").amount,0n);assert.equal(w.resource("world","shelf").amount,2n);assert.equal(a.ledger.account("note.5.b").balance,1n);
+});
+test("procurement rejects overlapping inventory and wrong buyer authority",()=>{
+ const {w,config,request}=procurementFixture(),l=new EconomicLedger(w,config);
+ assert.throws(()=>l.procure({...request(1n),offer:{...request(1n).offer,buyer:2n}},{expectedRevision:w.revision}),/individual procurement authority/);
+ config.settlement.procurement[0].supplier.stock="shelf";
+ assert.throws(()=>new EconomicLedger(w,config),/Conflicting supplier inventory/);
 });

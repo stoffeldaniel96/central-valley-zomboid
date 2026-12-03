@@ -8,13 +8,14 @@ import {normalizeEra,assessMethod} from "./transaction-era.mjs";
 import {normalizeCustody} from "./asset-custody.mjs";
 import {normalizeDeferred} from "./deferred-payment.mjs";
 import {normalizeEconomicAuthority} from "./economic-authority.mjs";
+import {normalizeProcurement} from "./procurement.mjs";
 const valid=x=>typeof x==="string"&&x.length>0&&x.length<=200&&x.trim()===x;
 const plain=(x,keys)=>{if(!x||typeof x!=="object"||Array.isArray(x)||Object.keys(x).some(k=>!keys.includes(k)))throw Error("Invalid settlement contract")};
 const cmp=(a,b)=>a<b?-1:a>b?1:0;
 const integer=x=>{if(typeof x==="bigint")return x;if(typeof x==="string"&&/^(0|[1-9]\d*)$/.test(x)||Number.isSafeInteger(x)&&x>=0)return BigInt(x);throw Error("Invalid tender integer")};
 const rating=x=>{if(!Number.isSafeInteger(x)||x<0||x>10000)throw Error("Invalid personal acceptance assessment");return x};
 function normalizeSettlement(raw,accounts,{poolUnits=[],resolveAccount=()=>null}={}){
- plain(raw,["version","units","terminals","credentials","acceptance","era","custody","deferred","authority","merchants"]);
+ plain(raw,["version","units","terminals","credentials","acceptance","era","custody","deferred","authority","merchants","procurement"]);
  if(raw.version!==1||!Array.isArray(raw.units)||!raw.units.length||raw.units.length>256||!Array.isArray(raw.terminals)||raw.terminals.length>1024||!Array.isArray(raw.credentials)||raw.credentials.length>100000||!Array.isArray(raw.acceptance)||raw.acceptance.length>100000)throw Error("Invalid settlement profile");
  const ids=new Set(),units=raw.units.map(x=>{
   plain(x,["unit","form","denomination","issuer"]);
@@ -50,7 +51,8 @@ function normalizeSettlement(raw,accounts,{poolUnits=[],resolveAccount=()=>null}
  }).sort((a,b)=>cmp(a.actor,b.actor));
  const custody=raw.custody===undefined?null:normalizeCustody(raw.custody,accounts,units,credentials);
  const merchants=raw.merchants===undefined?null:normalizeMerchants(raw.merchants,accounts,units,authority,custody);
- return {version:1,units,terminals,credentials,acceptance,...(authority?{authority}:{}),...(merchants?{merchants}:{}),...(era?{era}:{}),...(custody?{custody}:{}),...(raw.deferred===undefined?{}:{deferred:normalizeDeferred(raw.deferred,{era,custody,terminals,credentials,units})})};
+ const procurement=raw.procurement===undefined?null:normalizeProcurement(raw.procurement,{merchants,accounts,units,authority,custody});
+ return {version:1,units,terminals,credentials,acceptance,...(authority?{authority}:{}),...(merchants?{merchants}:{}),...(procurement?{procurement}:{}),...(era?{era}:{}),...(custody?{custody}:{}),...(raw.deferred===undefined?{}:{deferred:normalizeDeferred(raw.deferred,{era,custody,terminals,credentials,units})})};
 }
 // Bind existing world stock, not a second inventory.
 function normalizeQuoteCalibration(raw,perLot){
@@ -119,11 +121,15 @@ function planSettlement(profile,request,account,region,readCondition,subjectFor,
  }
  for(let i=0;i<request.legs.length;i++){
   const x=request.legs[i];plain(x,["from","to","amount","terminal","credential","method"]);
-  const a=account(x.from),b=account(x.to),amount=integer(x.amount),sender=a.owner.kind==="organization"&&organization===a.owner.id&&mode==="repayment"?buyer:integer(a.owner.id),recipient=b.owner.kind==="organization"&&mode==="merchant"&&organization===b.owner.id?seller:integer(b.owner.id),unit=profile.units.find(u=>u.unit===a.unit);
-  if(amount<=0n||!(a.owner.kind==="individual"&&(organization===null||mode==="merchant")||a.owner.kind==="organization"&&organization===a.owner.id&&mode==="repayment")||!(b.owner.kind==="individual"&&(mode!=="merchant"||organization===null)||mode==="merchant"&&b.owner.kind==="organization"&&b.owner.id===organization)||sender===recipient||!actors.includes(sender)||!actors.includes(recipient)||a.unit!==b.unit||!unit||used.has(a.id)||used.has(b.id))throw Error("Invalid exact tender leg");
+  const a=account(x.from),b=account(x.to),amount=integer(x.amount),unit=profile.units.find(u=>u.unit===a.unit);
+  const sourceOrg=mode==="procurement"?organization?.buyer??null:mode==="repayment"?organization:null,targetOrg=mode==="procurement"?organization?.seller??null:mode==="merchant"?organization:null;
+  const ownerMatches=(owner,org)=>org===null?owner.kind==="individual":owner.kind==="organization"&&owner.id===org;
+  if(!ownerMatches(a.owner,sourceOrg)||!ownerMatches(b.owner,targetOrg))throw Error("Invalid exact tender leg");
+  const sender=sourceOrg===null?integer(a.owner.id):buyer,recipient=targetOrg===null?integer(b.owner.id):seller;
+  if(amount<=0n||sender===recipient||!actors.includes(sender)||!actors.includes(recipient)||a.unit!==b.unit||!unit||used.has(a.id)||used.has(b.id))throw Error("Invalid exact tender leg");
   used.add(a.id);used.add(b.id);directions.add(sender);
   const deferred=profile.deferred?.rules.some(r=>r.method===x.method)??false;
-  if((mode==="repayment"||mode==="merchant")&&(sender!==buyer||recipient!==seller||deferred))throw Error("Repayment requires immediate debtor-to-creditor tender");
+  if((mode==="repayment"||mode==="merchant"||mode==="procurement")&&(sender!==buyer||recipient!==seller||deferred))throw Error("Repayment requires immediate debtor-to-creditor tender");
   if(!deferred&&a.balance<amount)issues.push({leg:i,reason:"insufficient-tender"});
   const leg={from:a.id,to:b.id,amount};
   if(profile.era){const evaluation=assessMethod(profile.era,{method:x.method,unit,sender,recipient,region,tick,allowDeferred:deferred});leg.method=x.method;methodEvidence.push({leg:i,...evaluation});for(const reason of evaluation.issues)issues.push({leg:i,reason})}else if(x.method!==undefined)throw Error("Tender method requires transaction era");
