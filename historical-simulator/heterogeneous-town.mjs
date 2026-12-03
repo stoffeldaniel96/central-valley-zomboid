@@ -14,6 +14,7 @@ import {installSupplierFreight,supplierFreightMechanism} from "./supplier-freigh
 import {installRecurringExpenses} from "./recurring-expenses.mjs";
 import {liquidityBudget} from "./temporal-liquidity.mjs";
 import {installTownCapital,installEncounterRepayment} from "./town-capital.mjs";
+import {CitizenHistory} from "./citizen-history.mjs";
 const day=24n,market="market",east="market-east",west="market-west",crossing="crossing",money="cash.unit",unit="lot";
 const maxFood=(need,stock)=>need>stock?need-stock:0n;
 const min=(a,b)=>a<b?a:b,sum=(xs,f)=>xs.reduce((n,x)=>n+f(x),0n);
@@ -117,7 +118,8 @@ function createTown({controls={},checkpoint=null}={}){
   return quantity>0n?{procurement:route.procurement,quantity,buyerAssent:true,offer:offer(route.buyer,route.carrier,quantity*state.quote.perLot,"local settlement of transported wholesale stock")}:null;
  }},{seed});
  if(checkpoint)scheduler.restoreCheckpoint(checkpoint.scheduler);
- return {world,ledger,scheduler,households,commitments,competition,experience,consumption,layout:l,contracts,expenses,checkpoint:()=>({version:1,controls:l.controls,contracts:structuredClone(contracts),...(l.financial?{expenses:structuredClone(expenses)}:{}),world:world.checkpoint(),scheduler:scheduler.checkpoint()})};
+ const citizenHistory=new CitizenHistory({world,ledger,households,branch:"town"});
+ return {world,ledger,scheduler,households,commitments,competition,experience,consumption,citizenHistory,layout:l,contracts,expenses,checkpoint:()=>({version:1,controls:l.controls,contracts:structuredClone(contracts),...(l.financial?{expenses:structuredClone(expenses)}:{}),world:world.checkpoint(),scheduler:scheduler.checkpoint()})};
 }
 function townSummary(p){
  const {world:w,ledger:l,layout:x,contracts}=p,events=w.events(),sales=events.filter(e=>e.interactionId==="economy.merchant-checkout.v1"&&e.evidence.outcome==="settled"),wholesale=events.filter(e=>e.interactionId==="economy.procurement.v1"&&e.evidence.outcome==="settled"),meals=events.filter(e=>e.interactionId==="household.consumption.v1");
