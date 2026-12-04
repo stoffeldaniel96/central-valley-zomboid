@@ -1,5 +1,6 @@
 // Citizen-facing historical projection. No new events, inferred presence,
 // population enumeration, or division of aggregate quantities.
+import {explainDecision} from "./decision-explanation.mjs";
 import {projectOccurrence} from "./history-model.mjs";
 import {CitizenOccurrenceIndex} from "./citizen-index.mjs";
 import {normalizeContextPolicy,elaborateCitizenContext} from "./citizen-context.mjs";
@@ -70,7 +71,7 @@ class CitizenHistory{
   const d=e.decision;
   if(d?.version===1&&d.actor===actor&&roles.length){
    if(d.at!==o.at||d.complete!==true||typeof d.policy!=="string"||!Array.isArray(d.candidates)||d.candidates.length>64||d.selected!==null&&!d.candidates.some(c=>c.id===d.selected&&c.eligible===true)||d.observation?.actor!==actor||d.observation.at!==o.at||d.observation.anchor?.event!==null&&!o.causes.includes(d.observation.anchor?.event))throw Error("Invalid committed decision evidence");
-   facts.push({kind:"decision",classification:"committed-evaluation",policy:d.policy,selected:d.selected,outcome:d.selected===null?"no-eligible-selection":"executed",observation:structuredClone(d.observation),alternatives:{classification:"hypothetical-at-decision-boundary",candidates:structuredClone(d.candidates)}});
+   facts.push({kind:"decision",classification:"committed-evaluation",policy:d.policy,selected:d.selected,outcome:d.selected===null?"no-eligible-selection":"executed",...(d.replay?{replayAvailable:true}:{}),observation:structuredClone(d.observation),alternatives:{classification:"hypothetical-at-decision-boundary",candidates:structuredClone(d.candidates)}});
   }
   if(roles.length){
    for(const p of o.effects){
@@ -103,6 +104,8 @@ class CitizenHistory{
   }
   return {world:this.#world.id,branch:this.#branch,actor,through,after,next,examined,complete:next===through,rows};
  }
+ // Explicit expensive query; ordinary history paging never reruns choices.
+ explainDecision(query){this.#actor(query?.actor);return explainDecision(this.#world,query)}
  indexStats(){return this.#index.stats()}
  // Scoped continuation includes the pinned actor and branch. Indexing and
  // exact candidate projection each have their own bounded work budget.
