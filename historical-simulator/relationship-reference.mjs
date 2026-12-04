@@ -1,0 +1,125 @@
+// Reference directed relationship projection. Only explicit recipient
+// interpretation of a committed contact supplies an update. No implicit
+// reciprocity, inferred friendship, or all-pairs population allocation.
+import {compileTemporal,reinforce} from "./model-temporal.mjs";
+import {projectOccurrence} from "./history-model.mjs";
+const U=1000000n, H=U/2n, mul=(a,b)=>a*b/U;
+const cmp=(a,b)=>a<b?-1:a>b?1:0;
+const dims=["familiarity","affection","trust","respect","resentment","fear","obligation"];
+const signed=new Set(["affection","trust","respect"]);
+const axes=["warmth","reliability","competence","harm","threat","benefit"];
+const traits=["openness","conscientiousness","extraversion","agreeableness","neuroticism"];
+const key=(actor,other)=>String(actor)+":"+String(other);
+const shape=(x,ks,label)=>{if(!x||typeof x!=="object"||Array.isArray(x)||Object.keys(x).length!==ks.length||ks.some(k=>!Object.hasOwn(x,k)))throw Error("Invalid "+label);return x};
+const ratio=(x,lo=0n)=>{if(typeof x!=="bigint"||x<lo||x>U)throw Error("Invalid relationship ratio");return x};
+const clamp=(x,lo=0n)=>x<lo?lo:x>U?U:x;
+const textId=x=>typeof x==="string"&&/^[a-zA-Z][a-zA-Z0-9._:-]{0,127}$/.test(x)&&!["constructor","prototype","__proto__"].includes(x);
+const human=(w,a)=>{if(typeof a!=="bigint"||a<0n||a>=w.total||w.locate(a).template!=="human")throw Error("Invalid relationship actor");return a};
+const range=a=>[{start:a,end:a+1n}];
+const eventAt=(w,id)=>w.events(id-1,1)[0];
+const canonical=x=>JSON.stringify(x,(_,v)=>typeof v==="bigint"?String(v)+"n":v);
+function referenceRelationshipProfile(){
+ return {version:1,id:"reference.relationship",halfLives:{familiarity:"720",affection:"1440",trust:"1440",respect:"1440",resentment:"360",fear:"120",obligation:"720"},strength:"300000"};
+}
+function compileRelationship(raw){
+ shape(raw,["version","id","halfLives","strength"],"relationship profile");if(raw.version!==1||!textId(raw.id))throw Error("Invalid relationship model");
+ shape(raw.halfLives,dims,"relationship half-lives");
+ if(typeof raw.strength!=="string"||!/^(0|[1-9][0-9]{0,6})$/.test(raw.strength))throw Error("Invalid relationship strength");
+ const strength=ratio(BigInt(raw.strength)),ops=new Map();
+ for(const d of dims)ops.set(d,compileTemporal({version:1,id:"relationship."+d,unit:"micro-ratio",timeUnit:"tick",min:signed.has(d)?"-1000000":"0",max:"1000000",kind:"relax",baseline:"0",halfLife:raw.halfLives[d]}));
+ const definition={version:1,id:raw.id,halfLives:Object.fromEntries(dims.map(d=>[d,raw.halfLives[d]])),strength:String(strength)};
+ function evaluate(before,input){
+  shape(before,dims,"prior relationship");for(const d of dims)ratio(before[d],signed.has(d)?-U:0n);
+  shape(input,["intensity","disposition","interpretation"],"recipient appraisal");const intensity=ratio(input.intensity);
+  shape(input.disposition,traits,"recipient disposition");for(const d of traits)ratio(input.disposition[d]);
+  shape(input.interpretation,axes,"recipient interpretation");for(const d of axes)ratio(input.interpretation[d],["warmth","reliability","competence"].includes(d)?-U:0n);
+  const p=input.disposition,i=input.interpretation;
+  // Repetition increases familiarity via bounded headroom. Familiarity
+  // modulates other changes; repeated harm is not equivalent to friendship.
+  const base=mul(intensity,strength),familiarityGain=mul(base,(U+p.extraversion)/2n);
+  const familiarity=reinforce(before.familiarity,familiarityGain,0n,U);
+  const impact=mul(base,(U+familiarity)/2n);
+  const signals={
+   familiarity:familiarityGain,
+   affection:mul(impact,clamp(i.warmth-i.harm,-U)),
+   trust:mul(impact,clamp(i.reliability-i.harm,-U)),
+   respect:mul(impact,i.competence),
+   resentment:mul(impact,clamp(mul(i.harm,(U+p.neuroticism)/2n)-mul(i.warmth>0n?i.warmth:0n,p.agreeableness),-U)),
+   fear:mul(impact,clamp(mul(i.threat,(U+p.neuroticism)/2n)-mul(i.reliability>0n?i.reliability:0n,H),-U)),
+   obligation:mul(impact,i.benefit)
+  };
+  const after=Object.fromEntries(dims.map(d=>[d,reinforce(before[d],signals[d],signed.has(d)?-U:0n,U)]));
+  return {signals,after};
+ }
+ return {definition:()=>structuredClone(definition),evaluate,at(d,anchor,time){return ops.get(d).at(anchor,time)}};
+}
+// Single semantic event contract. A sender's intended content does not
+// establish understanding; only explicit recipient awareness/interpretation
+// is used. No natural-language wording is asserted.
+function semanticContact(world,event){
+ if(event.kind!=="interaction"||event.interactionId!=="reference.semantic-contact")return null;
+ const e=event.evidence?.semanticContact;
+ shape(e,["version","sender","recipient","intention","received"],"semantic contact");
+ if(e.version!==1||!textId(e.intention))throw Error("Invalid semantic contact version or intention");
+ const sender=human(world,e.sender),recipient=human(world,e.recipient);
+ if(sender===recipient)throw Error("Invalid self-contact");
+ const roles=projectOccurrence(event).roles;
+ if(roles.length!==2||![[sender,"participant:sender"],[recipient,"participant:recipient"]].every(([a,k])=>roles.some(r=>r.key===k&&r.ranges.length===1&&r.ranges[0].start===a&&r.ranges[0].end===a+1n)))throw Error("Invalid semantic contact roles");
+ if(e.received!==null){shape(e.received,["meaning","appraisal"],"recipient awareness");if(!textId(e.received.meaning))throw Error("Invalid received meaning")}
+ return e;
+}
+class DirectedRelationshipState{
+ #world;#model;#cursor=0;#pairs=new Map();#byActor=new Map();#history=new Map();#digest=14695981039346656037n;
+ constructor(world,profile=referenceRelationshipProfile()){this.#world=world;this.#model=compileRelationship(profile)}
+ #ready(){if(this.#cursor!==this.#world.eventCount)throw Error("Relationship projection requires synchronized boundary")}
+ #values(row,at){return Object.fromEntries(dims.map(d=>[d,row?this.#model.at(d,row.anchors[d],at):0n]))}
+ sync({budget=2048}={}){
+  if(!Number.isSafeInteger(budget)||budget<0||budget>100000)throw Error("Invalid relationship sync budget");
+  const events=this.#world.events(this.#cursor,Math.min(budget,this.#world.eventCount-this.#cursor));let changes=0;
+  for(const event of events){
+   if(event.id!==this.#cursor+1)throw Error("Relationship history gap");
+   const e=semanticContact(this.#world,event);
+   if(e&&e.received!==null){
+    const actor=e.recipient,other=e.sender,k=key(actor,other),old=this.#pairs.get(k),before=this.#values(old,event.at);
+    const update=this.#model.evaluate(before,e.received.appraisal);
+    // Each dimension keeps its own original anchor on a no-op.
+    const anchors=Object.fromEntries(dims.map(d=>[d,old&&before[d]===update.after[d]?old.anchors[d]:{value:update.after[d],at:event.at}]));
+    const row={actor,other,anchors,contacts:(old?.contacts??0)+1,firstEvent:old?.firstEvent??event.id,lastEvent:event.id};
+    const trace={event:event.id,at:event.at,actor,other,priorEvent:old?.lastEvent??null,contacts:row.contacts,model:this.#model.definition().id,interpretation:structuredClone(e.received),before,...update};
+    for(const c of canonical(trace))this.#digest=BigInt.asUintN(64,(this.#digest^BigInt(c.charCodeAt(0)))*1099511628211n);
+    this.#pairs.set(k,row);const peers=this.#byActor.get(actor)??new Set();peers.add(other);this.#byActor.set(actor,peers);
+    const h=this.#history.get(actor)??[];h.push(trace);this.#history.set(actor,h);changes++;
+   }
+   this.#cursor=event.id;
+  }
+  return {cursor:this.#cursor,complete:this.#cursor===this.#world.eventCount,scanned:events.length,changes};
+ }
+ measure(actor,other){
+  this.#ready();human(this.#world,actor);human(this.#world,other);if(actor===other)throw Error("Invalid self-relationship");
+  const row=this.#pairs.get(key(actor,other));if(!row)return null;
+  return {...structuredClone(row),asOf:this.#world.time,values:this.#values(row,this.#world.time),classification:"modeled-directed-relationship"};
+ }
+ person(actor,{after=null,limit=50}={}){
+  this.#ready();human(this.#world,actor);if(after!==null)human(this.#world,after);
+  if(!Number.isSafeInteger(limit)||limit<1||limit>200)throw Error("Invalid relationship page limit");
+  const peers=[...(this.#byActor.get(actor)??[])].filter(x=>after===null||x>after).sort(cmp),page=peers.slice(0,limit);
+  return {actor,rows:page.map(other=>this.measure(actor,other)),next:peers.length>limit?page.at(-1):null};
+ }
+ history(actor,{after=0,limit=50}={}){
+  this.#ready();human(this.#world,actor);if(!Number.isSafeInteger(after)||after<0||after>this.#cursor||!Number.isSafeInteger(limit)||limit<1||limit>200)throw Error("Invalid relationship history page");
+  const h=this.#history.get(actor)??[];let a=0,b=h.length;while(a<b){const m=(a+b)>>1;if(h[m].event<=after)a=m+1;else b=m}
+  const rows=h.slice(a,a+limit);return {actor,boundary:this.#cursor,rows:structuredClone(rows),next:a+rows.length<h.length?rows.at(-1).event:null};
+ }
+ checkpoint(){this.#ready();return {version:1,world:this.#world.id,time:this.#world.time,through:this.#cursor,profile:this.#model.definition(),digest:this.#digest.toString(16)}}
+ verifyCheckpoint(s){if(canonical(s)!==canonical(this.checkpoint()))throw Error("Incompatible relationship checkpoint");return this}
+ stats(){return {cursor:this.#cursor,pairs:this.#pairs.size,actors:this.#byActor.size,interpretations:[...this.#history.values()].reduce((n,h)=>n+h.length,0)}}
+}
+// Only direct contact is admitted here. A null received field explicitly
+// means no modeled reception; silence does not imply agreement or dislike.
+function commitSemanticContact(world,{sender,recipient,intention,received,causes=[]}){
+ human(world,sender);human(world,recipient);if(sender===recipient||!textId(intention))throw Error("Invalid contact");
+ const a=world.locate(sender),b=world.locate(recipient);if(a.region!==b.region)throw Error("Contact requires common region");
+ if(received!==null){shape(received,["meaning","appraisal"],"recipient awareness");if(!textId(received.meaning))throw Error("Invalid received meaning");compileRelationship(referenceRelationshipProfile()).evaluate(Object.fromEntries(dims.map(d=>[d,0n])),received.appraisal)}
+ return world.commitInteraction({expectedRevision:world.revision,region:a.region,interactionId:"reference.semantic-contact",batches:1n,observation:true,roles:[{id:"sender",template:"human",state:a.state,count:1n,ranges:range(sender)},{id:"recipient",template:"human",state:b.state,count:1n,ranges:range(recipient)}],reason:"Explicit semantic interpersonal contact",causes,evidence:{semanticContact:{version:1,sender,recipient,intention,received:structuredClone(received)}}});
+}
+export {referenceRelationshipProfile,compileRelationship,DirectedRelationshipState,commitSemanticContact,semanticContact};
