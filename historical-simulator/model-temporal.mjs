@@ -82,11 +82,11 @@ function compileTemporal(raw){
   let start=from+1n;while(start<end){const mid=start+(end-start)/2n;if(meets(at(a,mid)))end=mid;else start=mid+1n}
   return start;
  }
- function impulse(a,time,delta){return {value:boundedAdd(at(a,time),delta,lo,hi),at:time}}
- function reinforcement(a,time,intensity){return {value:reinforce(at(a,time),intensity,lo,hi),at:time}}
+ function impulse(a,time,delta){const before=at(a,time),value=boundedAdd(before,delta,lo,hi);return value===before?{...a}:{value,at:time}}
+ function reinforcement(a,time,intensity){const before=at(a,time),value=reinforce(before,intensity,lo,hi);return value===before?{...a}:{value,at:time}}
  return {definition:()=>({...definition}),at,firstCrossing,impulse,reinforcement};
 }
-// Keyed deterministic variation: FNV-1a over explicit length-delimited
+// Keyed deterministic variation: FNV-1a over explicit JSON-array-framed
 // UTF-16 code units, then a 64-bit avalanche. Not cryptographic or an
 // empirical distribution; no hidden PRNG state and no query-order effects.
 function keyedVariation({seed,world,model,version,subject,channel,occurrence=null,magnitude}){
