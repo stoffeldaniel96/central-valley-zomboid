@@ -72,10 +72,11 @@ class DirectedRelationshipState{
  #world;#model;#cursor=0;#pairs=new Map();#byActor=new Map();#history=new Map();#digest=14695981039346656037n;
  constructor(world,profile=referenceRelationshipProfile()){this.#world=world;this.#model=compileRelationship(profile)}
  #ready(){if(this.#cursor!==this.#world.eventCount)throw Error("Relationship projection requires synchronized boundary")}
- #values(row,at){return Object.fromEntries(dims.map(d=>[d,row?this.#model.at(d,row.anchors[d],at):0n]))}
- sync({budget=2048}={}){
+ #values(row,at){return Object.fromEntries(dims.map(d=>[d,row?this.#model.at(d,{value:row.anchors[d].value,at:row.anchors[d].at},at):0n]))}
+ sync({budget=2048,through=this.#world.eventCount}={}){
+  if(!Number.isSafeInteger(through)||through<this.#cursor||through>this.#world.eventCount)throw Error("Invalid relationship frontier");
   if(!Number.isSafeInteger(budget)||budget<0||budget>100000)throw Error("Invalid relationship sync budget");
-  const events=this.#world.events(this.#cursor,Math.min(budget,this.#world.eventCount-this.#cursor));let changes=0;
+  const events=this.#world.events(this.#cursor,Math.min(budget,through-this.#cursor));let changes=0;
   for(const event of events){
    if(event.id!==this.#cursor+1)throw Error("Relationship history gap");
    const e=semanticContact(this.#world,event);
@@ -83,7 +84,7 @@ class DirectedRelationshipState{
     const actor=e.recipient,other=e.sender,k=key(actor,other),old=this.#pairs.get(k),before=this.#values(old,event.at);
     const update=this.#model.evaluate(before,e.received.appraisal);
     // Each dimension keeps its own original anchor on a no-op.
-    const anchors=Object.fromEntries(dims.map(d=>[d,old&&before[d]===update.after[d]?old.anchors[d]:{value:update.after[d],at:event.at}]));
+    const anchors=Object.fromEntries(dims.map(d=>[d,old&&before[d]===update.after[d]?old.anchors[d]:{value:update.after[d],at:event.at,event:before[d]===update.after[d]?null:event.id}]));
     const row={actor,other,anchors,contacts:(old?.contacts??0)+1,firstEvent:old?.firstEvent??event.id,lastEvent:event.id};
     const trace={event:event.id,at:event.at,actor,other,priorEvent:old?.lastEvent??null,contacts:row.contacts,model:this.#model.definition().id,interpretation:structuredClone(e.received),before,...update};
     for(const c of canonical(trace))this.#digest=BigInt.asUintN(64,(this.#digest^BigInt(c.charCodeAt(0)))*1099511628211n);
@@ -92,12 +93,20 @@ class DirectedRelationshipState{
    }
    this.#cursor=event.id;
   }
-  return {cursor:this.#cursor,complete:this.#cursor===this.#world.eventCount,scanned:events.length,changes};
+  return {cursor:this.#cursor,complete:this.#cursor===through,scanned:events.length,changes};
  }
  measure(actor,other){
-  this.#ready();human(this.#world,actor);human(this.#world,other);if(actor===other)throw Error("Invalid self-relationship");
+  this.#ready();return this.#measure(actor,other,this.#world.time);
+ }
+ measureBefore(actor,other,eventId){
+  if(!Number.isSafeInteger(eventId)||eventId<1||eventId>this.#world.eventCount||this.#cursor!==eventId-1)throw Error("Relationship reconstruction requires exact pre-event frontier");
+  const event=eventAt(this.#world,eventId);if(event?.id!==eventId)throw Error("Missing relationship boundary");
+  const row=this.#measure(actor,other,event.at);return {actor,other,asOf:event.at,through:this.#cursor,classification:"reconstructed-from-prior-contacts",relationship:row};
+ }
+ #measure(actor,other,at){
+  human(this.#world,actor);human(this.#world,other);if(actor===other)throw Error("Invalid self-relationship");
   const row=this.#pairs.get(key(actor,other));if(!row)return null;
-  return {...structuredClone(row),asOf:this.#world.time,values:this.#values(row,this.#world.time),classification:"modeled-directed-relationship"};
+  return {...structuredClone(row),asOf:at,values:this.#values(row,at),classification:"modeled-directed-relationship"};
  }
  person(actor,{after=null,limit=50}={}){
   this.#ready();human(this.#world,actor);if(after!==null)human(this.#world,after);
