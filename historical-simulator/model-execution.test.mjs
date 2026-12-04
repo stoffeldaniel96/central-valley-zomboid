@@ -126,3 +126,16 @@ test("temporal predicates validate units, scope and data-only operator definitio
   x=>x.models[0].rules[0].when[0].relation="unknown"
  ]){const p=timedProfile();change(p);assert.throws(()=>compileModels(p))}
 });
+
+test("mixed force and relaxing temporal predicates deactivate at an analytic deadline",()=>{
+ const p=timedProfile(),route=p.external[0],stock=cap("economy.food","food",route.regions,"resource","lot");
+ p.external.push(stock);p.models[0].requires.push(req(stock));
+ const rule=p.models[0].rules[0],t=rule.when[0];t.relation="gte";t.threshold="400000";
+ t.onFalse={initial:"800000",operator:{version:1,id:"recovery",unit:"micro-ratio",timeUnit:"tick",min:"0",max:"1000000",kind:"relax",baseline:"0",halfLife:"4"}};
+ rule.when.push(pred("stock-deficit",stock,{reference:"10",above:0.5}));
+ const a=attach(fixture(),p);a.scheduler.advance(0n);useFood(a.w,"east",6n);close(a.w,"east");a.scheduler.advance(0n);
+ assert.equal(a.w.condition("east","alert").value,true);assert.equal(a.scheduler.next().at,5n);
+ a.scheduler.advance(4n);assert.equal(a.w.condition("east","alert").value,true);a.scheduler.advance(5n);assert.equal(a.w.condition("east","alert").value,false);
+ assert.equal(a.scheduler.next(),null);assert.equal(a.runtime.stats().commits,2);
+ const events=a.w.events();assert.deepEqual(events.at(-1).causes,[1,2,3]);assert.equal(events.at(-1).evidence.temporal[0].value,"350000");
+});
