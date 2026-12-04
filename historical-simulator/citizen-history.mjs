@@ -1,6 +1,7 @@
 // Citizen-facing historical projection. No new events, inferred presence,
 // population enumeration, or division of aggregate quantities.
 import {explainDecision} from "./decision-explanation.mjs";
+import {projectPsychologicalAppraisal} from "./psychological-evidence.mjs";
 import {projectOccurrence} from "./history-model.mjs";
 import {CitizenOccurrenceIndex} from "./citizen-index.mjs";
 import {normalizeContextPolicy,elaborateCitizenContext} from "./citizen-context.mjs";
@@ -68,6 +69,7 @@ class CitizenHistory{
   }
   // Decisions are recorded at execution/evaluation, not reconstructed from
   // actions. Alternative projections remain hypothetical; no inferred beliefs.
+  const appraisal=projectPsychologicalAppraisal(this.#world,event,actor);if(appraisal)facts.push(appraisal);
   const d=e.decision;
   if(d?.version===1&&d.actor===actor&&roles.length){
    if(d.at!==o.at||d.complete!==true||typeof d.policy!=="string"||!Array.isArray(d.candidates)||d.candidates.length>64||d.selected!==null&&!d.candidates.some(c=>c.id===d.selected&&c.eligible===true)||d.observation?.actor!==actor||d.observation.at!==o.at||d.observation.anchor?.event!==null&&!o.causes.includes(d.observation.anchor?.event))throw Error("Invalid committed decision evidence");
