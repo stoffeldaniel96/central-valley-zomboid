@@ -1,6 +1,7 @@
 // Bounded household resource consumption. No money, stock creation, inferred
 // dwelling, or consumption of goods which have not arrived.
 import {normalizeRequirements} from "./provisioning-target.mjs";
+import {createBindingRegistry,compileBoundSchedule} from "./model-bindings.mjs";
 const consumeId="household.consumption.v1",shortfallId="household.provisioning-shortfall.v1";
 const plain=(x,keys)=>{if(!x||typeof x!=="object"||Array.isArray(x)||Object.keys(x).some(k=>!keys.includes(k)))throw Error("Invalid consumption contract")};
 const token=x=>typeof x==="string"&&x.length>0&&x.length<=200&&x.trim()===x;
@@ -119,11 +120,17 @@ class HouseholdConsumption{
  }
 }
 // Rebind with seed:false before restoring a scheduler checkpoint.
-function installHouseholdConsumption(scheduler,provider,{rule="household.consume",priority=0,seed=true}={}){
- if(!token(rule)||!Number.isSafeInteger(priority)||typeof seed!=="boolean")throw Error("Invalid consumption activation configuration");
+function installHouseholdConsumption(scheduler,provider,{rule="household.consume",priority=0,seed=true,execution="legacy"}={}){
+ if(!token(rule)||!Number.isSafeInteger(priority)||typeof seed!=="boolean"||!["legacy","compiled"].includes(execution))throw Error("Invalid consumption activation configuration");
  const config=provider.configuration(),bindings=new Map(config.map(b=>[b.id,b]));
  if(seed&&config.some(b=>b.firstAt<scheduler.time))throw Error("Cannot seed consumption in the past");
  provider.verify();
+ if(execution==="compiled"){
+  const registry=createBindingRegistry(),binding={id:"household.consume",version:1};
+  registry.register({...binding,kind:"effect",authority:"HouseholdConsumption",inputs:{household:"id"},run:({household},{expectedRevision})=>provider.consume(household,{expectedRevision})});registry.seal();
+  compileBoundSchedule({version:1,id:rule,inputs:{household:"id"},operators:[],effect:{binding,args:{household:"household"}},configuration:config,tasks:config.map(b=>({key:b.id,firstAt:b.firstAt,every:b.requirements.periodTicks,priority,inputs:{household:b.id}}))},registry).install(scheduler,{seed});
+  return rule;
+ }
  scheduler.register({id:rule,execute:({world,time,activation,schedule})=>{
   const b=bindings.get(activation.key);
   if(!b||activation.at!==time||!equal(activation.payload,b))throw Error("Invalid household consumption activation");
