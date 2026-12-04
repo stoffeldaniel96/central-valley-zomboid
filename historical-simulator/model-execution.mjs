@@ -35,7 +35,7 @@ function compileModels(raw){
  rec(raw,["version","external","models"],"model profile");if(raw.version!==1)throw Error("Unsupported model profile version");
  const caps=new Map(),owners=new Map(),bindings=new Set();
  const add=(c,owner)=>{const d=capability(c,owner);if(caps.has(d.id))throw Error("Duplicate capability: "+d.id);
-  for(const r of d.regions){const k=JSON.stringify([d.kind,r,d.binding]);if(bindings.has(k))throw Error("Duplicate capability binding: "+k);bindings.add(k)}
+  for(const r of d.regions){const k=JSON.stringify([d.kind,r,d.binding]);if(bindings.has(k))throw Error("Duplicate capability binding: "+k);if(bindings.size>=200000)throw Error("Model capability binding limit exceeded");bindings.add(k)}
   caps.set(d.id,d);owners.set(d.id,owner);return d};
  const external=list(raw.external,0,256,"external capabilities").map(c=>add(c,null)).sort((a,b)=>cmp(a.id,b.id));
  const models=distinct(list(raw.models,1,128,"models").map(m=>{rec(m,["id","version","requires","provides","rules"],"model");const id=token(m.id,"model id"),version=ver(m.version);return {id,version,requires:distinct(list(m.requires,1,128,"requirements").map(requirement),x=>x.id,"requirement").sort((a,b)=>cmp(a.id,b.id)),provides:list(m.provides,1,128,"provided capabilities").map(c=>add(c,id)).sort((a,b)=>cmp(a.id,b.id)),rawRules:list(m.rules,1,128,"rules")}}),m=>m.id,"model");
@@ -75,7 +75,7 @@ function compileModels(raw){
  function read(world,c,region){
   if(c.kind==="condition"){const s=world.condition(region,c.binding);if(!s||typeof s.value!=="boolean")throw Error("Missing condition capability: "+c.id);return {value:s.value,lastEvent:s.lastEvent}}
   const s=world.resource(region,c.binding);if(!s||s.unit!==c.unit||typeof s.amount!=="bigint"||s.amount<0n)throw Error("Missing or incompatible resource capability: "+c.id);
-  return {amount:String(s.amount),lastEvent:s.lastEvent};
+  return {amount:String(s.amount),lastEvent:world.resourceLastEvent(region,c.binding)};
  }
  function evaluate(world,slot){
   const measurements={},inputs=[];
@@ -99,7 +99,7 @@ function compileModels(raw){
   let cursor=null;const stats={plannerCalls:0,regionalEvaluations:0,executionEvaluations:0,commits:0};
   scheduler.register({id:ruleId,
    saveState:()=>({profile,cursor}),
-   loadState:s=>{if(!s||s.profile!==profile||s.cursor!==null&&(!Number.isSafeInteger(s.cursor)||s.cursor<0||s.cursor>world.effectRevision))throw Error("Incompatible compiled model checkpoint");cursor=s.cursor},
+   loadState:s=>{if(!s||s.profile!==profile||s.cursor!==world.effectRevision)throw Error("Incompatible compiled model checkpoint");cursor=s.cursor},
    planDelta({world,time,revisit}){
     const changes=world.changesSince(cursor??0),dirty=new Set(cursor===null||changes.global?regional.keys():changes.regions.filter(r=>regional.has(r))),remove=new Set(),upsert=[];
     // Static capability regions are explicit; topology alone cannot add a binding.
@@ -112,7 +112,7 @@ function compileModels(raw){
     cursor=changes.cursor;return {upsert,remove:[...remove]};
    },
    execute({world,activation}){
-    const slot=slots.get(activation.key);if(!slot||activation.priority!==slot.priority||activation.payload!==null)throw Error("Invalid compiled model activation");
+    const slot=slots.get(activation.key);if(!slot||activation.priority!==slot.priority||activation.payload!==null||activation.source!=="planned")throw Error("Invalid compiled model activation");
     stats.executionEvaluations++;const p=evaluate(world,slot);
     if(p.current.value===p.desired)return;
     const causes=[...new Set(p.inputs.map(x=>x.lastEvent).filter(x=>x!==null))].sort((a,b)=>a-b);
