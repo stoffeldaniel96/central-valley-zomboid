@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {createAgencyReference} from "./persistent-agency-reference.mjs";
 import {persistentObservation,registerPersistentReader,installPersistentDecision} from "./persistent-decision.mjs";
 import {createBindingRegistry} from "./model-bindings.mjs";
+import {CitizenHistory} from "./citizen-history.mjs";
 import {MacroWorld} from "./macro-world.mjs";
 import {ActivationScheduler} from "./activation.mjs";
 const decisions=w=>w.events().filter(e=>e.evidence?.decision).map(e=>({event:e.id,kind:e.kind,causes:e.causes,...e.evidence.decision}));
@@ -41,4 +42,17 @@ test("typed read is pinned to world, time and revision; never implicitly synchro
  const stats=a.state.stats(),cp=w.checkpoint();reader.run({actor:0n},ctx);assert.deepEqual(a.state.stats(),stats);assert.deepEqual(w.checkpoint(),cp);
  assert.throws(()=>reader.run({actor:0n},{...ctx,expectedRevision:w.revision+1}),/boundary/);
  assert.throws(()=>persistentObservation({world:MacroWorld.fromCheckpoint(cp),state:a.state,field:"strain",actor:0n,...ctx}),/boundary/);
+});
+
+test("citizen history exposes only the actor's committed decisions, with alternative projections explicitly hypothetical",()=>{
+ const a=createAgencyReference();a.scheduler.advance(13n);const h=new CitizenHistory({world:a.world,branch:"reference"});
+ const before=a.world.checkpoint();
+ for(const actor of [0n,1n]){
+  const direct=h.page({actor}),indexed=h.indexedPage({actor});assert.deepEqual(direct.rows,indexed.rows);
+  const rows=direct.rows.flatMap(r=>r.facts.filter(f=>f.kind==="decision").map(f=>({event:r.eventId,...f})));
+  assert.equal(rows.length,4);assert.deepEqual(rows.map(r=>r.selected),decisions(a.world).filter(d=>d.actor===actor).map(d=>d.selected));
+  assert.ok(rows.every(r=>r.observation.actor===actor&&r.alternatives.classification==="hypothetical-at-decision-boundary"));
+  if(actor===1n)assert.equal(rows[2].outcome,"no-eligible-selection");
+ }
+ assert.deepEqual(a.world.checkpoint(),before);
 });
