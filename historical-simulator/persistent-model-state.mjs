@@ -83,14 +83,14 @@ class PersistentModelState{
    if(entries){
     const o=projectOccurrence(e),staged=new Map(),trace=[];
     for(const {field:f,r,amount:constant} of entries){
-     const selected=intersect(union(o.roles.filter(p=>p.key.startsWith(r.rolePrefix)).flatMap(p=>p.ranges)),this.#model.scope);
+     const participants=union(o.roles.filter(p=>p.key.startsWith(r.rolePrefix)).flatMap(p=>p.ranges)),selected=intersect(participants,this.#model.scope);
      if(!selected.length)continue;
      let amount=constant;
      if(amount===null){
       // An evidence-bound quantity applies to exactly one identified actor,
       // never to a group through broadcast or inferred participation.
       const feedback=o.evidence?.temporalFeedback;
-      if(feedback?.version!==1||feedback.model!==this.#model.id||typeof feedback.actor!=="bigint"||count(selected)!==1n||selected[0].start!==feedback.actor||!feedback.values||!Object.hasOwn(feedback.values,r.amountField)||typeof feedback.values[r.amountField]!=="bigint")throw Error("Invalid actor-scoped temporal feedback");
+      if(feedback?.version!==1||feedback.model!==this.#model.id||typeof feedback.actor!=="bigint"||count(participants)!==1n||count(selected)!==1n||selected[0].start!==feedback.actor||!feedback.values||!Object.hasOwn(feedback.values,r.amountField)||typeof feedback.values[r.amountField]!=="bigint")throw Error("Invalid actor-scoped temporal feedback");
       amount=feedback.values[r.amountField];
       if(amount< -(10n**64n-1n)||amount>10n**64n-1n||r.operation==="reinforcement"&&(amount< -1000000n||amount>1000000n))throw Error("Temporal feedback amount out of bounds");
      }
