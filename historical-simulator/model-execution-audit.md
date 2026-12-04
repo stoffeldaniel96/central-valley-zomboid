@@ -33,3 +33,7 @@ Separate model declaration, compiled plan, operator execution, committed effect 
 
 For every migration: old/new reference comparison, deterministic restore and budget partition parity, no new silent authority, conservation, causal history, bounded sparse work, query-order invariance and explicit provenance. Distinguish actual native local tests from adapted JS source tests. H6 native HTTP/browser/full-regression acceptance remains outstanding; this audit prepares subsequent work without declaring acceptance or changing the runtime.
 
+
+## Implementation continuation
+
+The first compiler slice is now implemented in `model-execution.mjs` with a standalone data-only example and actual-module regression coverage; see the README model execution v1 increment for scope, tests and limitations. Keep this narrow contract opt-in. Next generalize reusable temporal operators and typed trusted effect admission, then migrate existing behavior with reference parity. H6 native acceptance remains pending.
