@@ -26,7 +26,7 @@ function createAgencyReference({checkpoint=null,adverse=true,syncBudget=2}={}){
  function proof(actor,time,decision,expectedRevision){
   const p=observe(actor,time,expectedRevision);
   const stockEvents=["raw","finished"].map(id=>world.resourceLastEvent("world",id));
-  return {causes:[...new Set([p.anchor.event,...stockEvents].filter(Number.isSafeInteger))].sort((a,b)=>a-b),evidence:{version:1,decision:{actor,at:time,policy:"reference.work-recovery.v1",selected:decision.selected,complete:decision.complete,observation:p,stock:{raw:world.resource("world","raw").amount,output:world.resource("world","finished").amount},candidates:decision.candidates.map(c=>({id:c.id,eligible:c.eligible,score:c.score,reason:c.reason??null,path:c.path,after:c.after??null}))}}};
+  return {causes:[...new Set([p.anchor.event,...stockEvents].filter(Number.isSafeInteger))].sort((a,b)=>a-b),evidence:{version:1,decision:{version:1,actor,at:time,policy:"reference.work-recovery.v1",selected:decision.selected,complete:decision.complete,observation:p,stock:{raw:world.resource("world","raw").amount,output:world.resource("world","finished").amount},candidates:decision.candidates.map(c=>({id:c.id,eligible:c.eligible,score:c.score,reason:c.reason??null,path:c.path,after:c.after??null}))}}};
  }
  for(const actor of [0n,1n]){
   const apply=({time,decision,expectedRevision,choice})=>{
