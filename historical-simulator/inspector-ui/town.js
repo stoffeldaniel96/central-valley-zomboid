@@ -25,7 +25,7 @@ async function household(id){const d=await api("town-household",{...pin(),id}),h
 async function occurrence(eventId){const d=await api("town-occurrence",{...pin(),eventId}),e=d.occurrence;$("occurrenceView").replaceChildren(node("h3","#"+e.eventId+" · "+e.reason),...e.causes.map(id=>btn("Cause #"+id,()=>occurrence(id))),details(e))}
 async function explain(id,eventId){
  const d=await api("town-decision-explanation",{...pin(),id,eventId}),e=d.explanation,v=$("occurrenceView");
- v.replaceChildren(node("h3","Explanation · citizen "+id+" · #"+eventId),node("p",e.classification),node("p",e.selected===null?"No recorded selected choice":"Selected: "+e.selected),node("p",e.limitations.join(" · ")),...e.context.sources.map(s=>btn("Source #"+s.eventId+" · "+s.mechanism,()=>occurrence(s.eventId))),details(e));
+ v.replaceChildren(node("h3","Explanation · citizen "+id+" · #"+eventId),node("p",e.classification),node("p",e.selected===null?(e.policy?"Completed evaluation: no eligible selection":"No recorded selected choice"):"Selected: "+e.selected),node("p",e.limitations.join(" · ")),...e.context.sources.map(s=>btn("Source #"+s.eventId+" · "+s.mechanism,()=>occurrence(s.eventId))),details(e));
 }
 async function inspect(id,more=false){
  if(!more){cursor=null;activeActor=id;$("actor").value=id;$("citizenView").replaceChildren()}
