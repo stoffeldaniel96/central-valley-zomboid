@@ -1,6 +1,6 @@
 // H6I-E2: bounded independent town inspector; no synthetic geographic coordinates.
 import {createTown,townSummary} from "./heterogeneous-town.mjs";
-import {inspectCitizenHistory} from "./citizen-inspection.mjs";
+import {inspectCitizenHistory,inspectDecisionExplanation} from "./citizen-inspection.mjs";
 import {projectOccurrence} from "./history-model.mjs";
 const int=(v,k,min,max)=>{if(typeof v==="string"&&/^\d+$/.test(v))v=Number(v);if(!Number.isSafeInteger(v)||v<min||v>max)throw Error("Invalid "+k);return v};
 // Count each committed consumption plan once, including shortfall-only plans.
@@ -24,6 +24,7 @@ class TownInspector{
  corridor({open,...q}={}){const p=this.#read(q);if(typeof open!=="boolean")throw Error("Invalid corridor state");if(p.world.condition("crossing","open").value!==open)p.world.setCondition({region:"crossing",id:"open",value:open,reason:open?"Inspector corridor reopening":"Inspector corridor closure"});return this.status()}
  household({id,...q}={}){const p=this.#read(q),h=p.layout.residences.find(h=>h.id===id);if(!h)throw Error("Unknown town household");const summary=this.#summary(),economic=summary.households.find(x=>x.id===id);return {...this.#token(),household:p.households.household(h.home,h.index),economic,food:summary.food.households.find(x=>x.id===id)}}
  citizenHistory(q={}){const p=this.#read(q);return inspectCitizenHistory(p.citizenHistory,this.#token(),q)}
+ decisionExplanation(q={}){const p=this.#read(q);return inspectDecisionExplanation(p.citizenHistory,this.#token(),q)}
  occurrence({eventId,...q}={}){const p=this.#read(q),id=int(eventId,"event",1,p.world.eventCount);return {...this.#token(),occurrence:projectOccurrence(p.world.events(id-1,1)[0])}}
 }
 export {TownInspector};
