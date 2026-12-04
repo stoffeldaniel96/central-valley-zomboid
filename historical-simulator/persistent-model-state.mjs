@@ -9,6 +9,9 @@ const record=(x,keys,k)=>{if(!x||typeof x!=="object"||Array.isArray(x)||Object.k
 const exact=(x,k)=>{if(typeof x!=="string"||!(/^(0|-?[1-9][0-9]{0,63})$/).test(x))throw Error("Invalid "+k);return BigInt(x)};
 const bounded=(x,min,max,k)=>{if(!Number.isSafeInteger(x)||x<min||x>max)throw Error("Invalid "+k);return x};
 const count=rs=>rs.reduce((n,r)=>n+r.end-r.start,0n);
+// Deterministic diagnostic digest of the projected changes, not a signature
+// of world history or a substitute for authoritative world restoration.
+function digestTrace(h,row){const data=JSON.stringify(row,(_,v)=>typeof v==="bigint"?String(v)+"n":v)+"\n";for(let i=0;i<data.length;i++)h=BigInt.asUintN(64,(h^BigInt(data.charCodeAt(i)))*1099511628211n);return h}
 function union(rs){
  const out=[];for(const r of [...rs].sort((a,b)=>cmp(a.start,b.start))){
   if(typeof r.start!=="bigint"||typeof r.end!=="bigint"||r.start<0n||r.end<=r.start)throw Error("Invalid persistent identity range");
@@ -59,7 +62,7 @@ function compileProfile(raw,world){
  return {id,scope,fields,selectors,profile};
 }
 class PersistentModelState{
- #world;#model;#rows=new Map();#cursor=0;#trace=[];#work=0;
+ #world;#model;#rows=new Map();#cursor=0;#trace=[];#work=0;#digest=14695981039346656037n;
  constructor(world,raw){this.#world=world;this.#model=compileProfile(raw,world);for(const id of this.#model.fields.keys())this.#rows.set(id,[])}
  #field(id){const f=this.#model.fields.get(id);if(!f)throw Error("Unknown persistent field");return f}
  #selected(rs){if(!Array.isArray(rs)||rs.length>10000)throw Error("Invalid model query ranges");const u=union(rs);if(count(u)!==count(rs)||count(intersect(u,this.#model.scope))!==count(u))throw Error("Query outside baseline scope or overlapping ranges");return u}
@@ -89,7 +92,7 @@ class PersistentModelState{
     }
     // All effects for the occurrence validated before any cache mutation.
     for(const [id,rows] of staged)this.#rows.set(id,rows);
-    if(trace.length){this.#trace.push({event:e.id,at:e.at,kind:o.kind,mechanism:o.mechanism.id,changes:trace});changes+=trace.length}
+    if(trace.length){const row={event:e.id,at:e.at,kind:o.kind,mechanism:o.mechanism.id,changes:trace};this.#digest=digestTrace(this.#digest,row);this.#trace.push(row);changes+=trace.length}
     matched++;
    }
    this.#cursor=e.id;this.#work++;
@@ -127,8 +130,8 @@ class PersistentModelState{
  }
  // Persist the profile/boundary, not a second authoritative state. Rebuild
  // against a restored world and verify the exact configuration on rebind.
- checkpoint(){this.#ready();return {version:1,world:this.#world.id,profile:this.#model.profile,eventCount:this.#cursor}}
- verifyCheckpoint(s){this.#ready();if(!s||s.version!==1||s.world!==this.#world.id||s.profile!==this.#model.profile||s.eventCount!==this.#cursor)throw Error("Incompatible persistent model checkpoint");return this}
+ checkpoint(){this.#ready();return {version:1,world:this.#world.id,profile:this.#model.profile,eventCount:this.#cursor,time:this.#world.time,projectionDigest:this.#digest.toString(16).padStart(16,"0")}}
+ verifyCheckpoint(s){this.#ready();if(!s||s.version!==1||s.world!==this.#world.id||s.profile!==this.#model.profile||s.eventCount!==this.#cursor||s.time!==this.#world.time||s.projectionDigest!==this.#digest.toString(16).padStart(16,"0"))throw Error("Incompatible persistent model checkpoint");return this}
  stats(){return {cursor:this.#cursor,scanned:this.#work,traceEvents:this.#trace.length,fields:[...this.#rows].sort(([a],[b])=>cmp(a,b)).map(([id,rs])=>({id,segments:rs.length,explicitIdentities:count(rs)}))}}
 }
 export {PersistentModelState};
