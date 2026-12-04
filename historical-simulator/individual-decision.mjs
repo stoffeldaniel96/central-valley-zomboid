@@ -62,7 +62,7 @@ function installDecisionBoundary(scheduler,{actor,firstAt,every,preview,execute,
     const decision=rank(rankInput);fresh();
     // Capture only data consumed by the generic ranker; never callbacks or
     // mutable provider internals. Opt-in to avoid changing legacy evidence.
-    const replay=captureReplay?structuredClone({version:1,actor,subject:rankInput.subject,opening:state,resources:input.resources,motivation:input.motivation,graph:input.graph,limits:input.limits,choices:input.choices.map(({id,costs})=>({id,costs})),blocked}):undefined;
+    const replay=captureReplay?structuredClone({version:1,actor,subject:rankInput.subject,opening:state,resources:input.resources,motivation:input.motivation??null,graph:input.graph,limits:input.limits??null,choices:input.choices.map(({id,costs})=>({id,costs})),blocked}):undefined;
     if(decision.selected!==null){
      const choice=input.choices.find(x=>x.id===decision.selected);
      if(execute)execute({world,actor,time,choice:structuredClone(choice),decision:structuredClone(decision),expectedRevision:rev,...(captureReplay?{replay}:{})});
