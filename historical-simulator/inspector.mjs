@@ -21,7 +21,7 @@ import {HouseholdIndex} from "./households.mjs";
 import {EconomicLedger,normalizeEconomy} from "./economic-ledger.mjs";
 import {CitizenHistory} from "./citizen-history.mjs";
 import {normalizeContextPolicy} from "./citizen-context.mjs";
-import {inspectCitizenHistory} from "./citizen-inspection.mjs";
+import {inspectCitizenHistory,inspectDecisionExplanation} from "./citizen-inspection.mjs";
 
 const LIVING=["susceptible","resistant","incubating","ill"];
 const size=rs=>rs.reduce((n,r)=>n+r.end-r.start,0n);
@@ -278,6 +278,12 @@ class SimulatorInspector{
   let h=this.#citizenHistory.get(r.world);
   if(!h){h=new CitizenHistory({world:r.world,ledger:this.#economyConfig?this.#ledger(r.world):null,households:this.#households(r.world),branch,contextPolicy:this.#contextPolicy});this.#citizenHistory.set(r.world,h)}
   return inspectCitizenHistory(h,this.#token(r),q);
+ }
+ decisionExplanation({branch="ordinary",...q}={}){
+  const r=this.#read(branch);this.#pin(r,q);
+  let h=this.#citizenHistory.get(r.world);
+  if(!h){h=new CitizenHistory({world:r.world,ledger:this.#economyConfig?this.#ledger(r.world):null,households:this.#households(r.world),branch,contextPolicy:this.#contextPolicy});this.#citizenHistory.set(r.world,h)}
+  return inspectDecisionExplanation(h,this.#token(r),q);
  }
  citizen({branch="ordinary",id,...q}){
   const r=this.#read(branch);this.#pin(r,q);const n=ordinal(id),entity=r.world.locate(n),{after,limit}=this.#page(q);if(after>r.world.eventCount)throw Error("Invalid citizen cursor");
