@@ -48,14 +48,16 @@ function compileProfile(raw,world){
   operator.at({value:initial,at:0n},0n);
   const rules=[],seen=new Set();
   for(const r of f.feedback){
-   record(r,["id","kind","mechanism","rolePrefix","operation","amount"],"persistent feedback");
-   const rid=token(r.id,"feedback id"),mechanism=token(r.mechanism,"feedback mechanism"),rolePrefix=token(r.rolePrefix,"role prefix"),amount=exact(r.amount,"feedback amount");
-   if(seen.has(rid)||!["activity","interaction","transfer","resource-flow","transition"].includes(r.kind)||!["impulse","reinforcement"].includes(r.operation)||r.operation==="reinforcement"&&(amount< -1000000n||amount>1000000n))throw Error("Invalid persistent feedback");
-   seen.add(rid);rules.push({id:rid,kind:r.kind,mechanism,rolePrefix,operation:r.operation,amount:String(amount)});
+   record(r,["id","kind","mechanism","rolePrefix","operation","amount","amountField"],"persistent feedback");
+   const rid=token(r.id,"feedback id"),mechanism=token(r.mechanism,"feedback mechanism"),rolePrefix=token(r.rolePrefix,"role prefix");
+   if((r.amount===undefined)===(r.amountField===undefined))throw Error("Specify exactly one feedback amount source");
+   const amount=r.amount===undefined?null:exact(r.amount,"feedback amount"),amountField=r.amountField===undefined?null:token(r.amountField,"feedback amount field");
+   if(seen.has(rid)||!["activity","interaction","transfer","resource-flow","transition"].includes(r.kind)||!["impulse","reinforcement"].includes(r.operation)||r.operation==="reinforcement"&&amount!==null&&(amount< -1000000n||amount>1000000n))throw Error("Invalid persistent feedback");
+   seen.add(rid);rules.push({id:rid,kind:r.kind,mechanism,rolePrefix,operation:r.operation,...(amount===null?{amountField}:{amount:String(amount)})});
   }
   // Explicit authored order is meaningful for multiple matching effects.
   const field={id:name,operator,definition,initial:{value:initial,at:0n,event:null},rules};fields.set(name,field);
-  for(const r of rules){const key=JSON.stringify([r.kind,r.mechanism]),bucket=selectors.get(key)??[];bucket.push({field,r,amount:BigInt(r.amount)});selectors.set(key,bucket)}
+  for(const r of rules){const key=JSON.stringify([r.kind,r.mechanism]),bucket=selectors.get(key)??[];bucket.push({field,r,amount:r.amount===undefined?null:BigInt(r.amount)});selectors.set(key,bucket)}
  }
  const profile=JSON.stringify({version:1,id,template,scope:scope.map(r=>({start:String(r.start),end:String(r.end)})),fields:[...fields.values()].sort((a,b)=>cmp(a.id,b.id)).map(f=>({id:f.id,operator:f.definition,initial:String(f.initial.value),feedback:f.rules}))});
  for(const bucket of selectors.values())bucket.sort((a,b)=>cmp(a.field.id,b.field.id)||a.field.rules.indexOf(a.r)-b.field.rules.indexOf(b.r));
@@ -80,9 +82,18 @@ class PersistentModelState{
    const entries=this.#model.selectors.get(JSON.stringify([e.kind,mechanism]));
    if(entries){
     const o=projectOccurrence(e),staged=new Map(),trace=[];
-    for(const {field:f,r,amount} of entries){
+    for(const {field:f,r,amount:constant} of entries){
      const selected=intersect(union(o.roles.filter(p=>p.key.startsWith(r.rolePrefix)).flatMap(p=>p.ranges)),this.#model.scope);
      if(!selected.length)continue;
+     let amount=constant;
+     if(amount===null){
+      // An evidence-bound quantity applies to exactly one identified actor,
+      // never to a group through broadcast or inferred participation.
+      const feedback=o.evidence?.temporalFeedback;
+      if(feedback?.version!==1||feedback.model!==this.#model.id||typeof feedback.actor!=="bigint"||count(selected)!==1n||selected[0].start!==feedback.actor||!feedback.values||!Object.hasOwn(feedback.values,r.amountField)||typeof feedback.values[r.amountField]!=="bigint")throw Error("Invalid actor-scoped temporal feedback");
+      amount=feedback.values[r.amountField];
+      if(amount< -(10n**64n-1n)||amount>10n**64n-1n||r.operation==="reinforcement"&&(amount< -1000000n||amount>1000000n))throw Error("Temporal feedback amount out of bounds");
+     }
      const rows=staged.get(f.id)??this.#rows.get(f.id),updates=[];
      for(const p of pieces(rows,selected,f.initial)){
       const anchor={value:p.value,at:p.at},before=f.operator.at(anchor,e.at),next=r.operation==="impulse"?f.operator.impulse(anchor,e.at,amount):f.operator.reinforcement(anchor,e.at,amount);
