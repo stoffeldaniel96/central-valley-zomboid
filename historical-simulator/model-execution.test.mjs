@@ -87,3 +87,42 @@ test("boolean combinations and exact bounded quantity normalization",()=>{
  assert.equal(a.runtime.inspect({model:"economy",rule:"shortage",region:"east"}).inputs[0].ratio,1);
  close(a.w,"east");a.scheduler.advance(0n);assert.equal(a.w.condition("east","alert").value,true);assert.equal(a.w.condition("east","shortage").value,false);
 });
+
+const temporalOperator=(id,rate)=>({version:1,id,unit:"micro-ratio",timeUnit:"tick",min:"0",max:"1000000",kind:"linear",rate:String(rate)});
+function temporalPredicate(id,source,rate,threshold,{relation="gte",trueInitial="0",falseInitial="0",falseRate=0}={}){
+ return {kind:"temporal",id,capability:source,onTrue:{operator:temporalOperator(id+"-true",rate),initial:trueInitial},onFalse:{operator:temporalOperator(id+"-false",falseRate),initial:falseInitial},threshold:String(threshold),relation};
+}
+function timedProfile(){
+ const regions=["east","west"],route=cap("transport.open","route-open",regions),alert=cap("health.access-pressure","alert",regions);
+ return {version:1,external:[route],models:[{id:"health",version:1,requires:[req(route)],provides:[alert],rules:[{id:"duration",output:alert.id,combine:"all",when:[temporalPredicate("closure-duration",route.id,0,600000,{falseRate:120000})]}]}]};
+}
+test("condition-anchored trajectory schedules exact wakeup without tick polling and records causal source",()=>{
+ const {w,scheduler,runtime}=attach(fixture(),timedProfile());scheduler.advance(0n);
+ scheduler.advance(1000000000n);assert.equal(runtime.stats().regionalEvaluations,2);
+ const c=close(w,"east"),next=scheduler.next();assert.equal(next.at,1000000005n);assert.equal(runtime.stats().regionalEvaluations,3);
+ scheduler.advance(1000000004n);assert.equal(w.condition("east","alert").value,false);
+ scheduler.advance(1000000005n);assert.equal(w.condition("east","alert").value,true);assert.equal(w.condition("west","alert").value,false);
+ const e=w.events().at(-1);assert.deepEqual(e.causes,[c.id]);assert.equal(e.evidence.temporal[0].value,"600000");assert.equal(e.evidence.temporal[0].anchor.at,"1000000000");assert.equal(runtime.stats().commits,1);
+});
+test("future temporal deadline cancels on source reversal and survives exact checkpoint continuation",()=>{
+ const a=attach(fixture(),timedProfile());a.scheduler.advance(0n);close(a.w,"east");a.scheduler.advance(2n);
+ const saved=a.scheduler.checkpoint(),world=a.w.checkpoint();assert.equal(saved.rules.find(x=>x.id===ruleId).planned[0].at,5n);
+ const b=attach(MacroWorld.fromCheckpoint(world),timedProfile());b.scheduler.restoreCheckpoint(saved);a.scheduler.advance(10n);b.scheduler.advance(10n,{budget:100});assert.deepEqual(b.w.checkpoint(),a.w.checkpoint());assert.deepEqual(b.scheduler.checkpoint(),a.scheduler.checkpoint());
+ const c=attach(MacroWorld.fromCheckpoint(world),timedProfile());c.scheduler.restoreCheckpoint(saved);
+ c.w.setCondition({region:"east",id:"route-open",value:true,reason:"Early reopening"});assert.equal(c.scheduler.next(),null);c.scheduler.advance(10n);assert.equal(c.w.condition("east","alert").value,false);assert.equal(c.w.events().length,2);
+});
+test("combined temporal predicates skip irrelevant crossings and batch simultaneous flips",()=>{
+ const p=timedProfile(),r=p.models[0].rules[0];r.when.push(temporalPredicate("second",p.external[0].id,0,800000,{falseRate:100000}));
+ const a=attach(fixture(),p);a.scheduler.advance(0n);close(a.w,"east");assert.equal(a.scheduler.next().at,8n);a.scheduler.advance(7n);assert.equal(a.runtime.stats().executionEvaluations,0);a.scheduler.advance(8n);assert.equal(a.w.condition("east","alert").value,true);
+ const q=timedProfile(),rule=q.models[0].rules[0];rule.combine="any";rule.when.push(temporalPredicate("inverse",q.external[0].id,0,600000,{relation:"lt",falseRate:120000}));
+ const b=attach(fixture(),q);b.scheduler.advance(0n);assert.equal(b.w.condition("east","alert").value,true);close(b.w,"east");assert.equal(b.scheduler.next(),null);b.scheduler.advance(100n);assert.equal(b.w.condition("east","alert").value,true);assert.equal(b.runtime.stats().commits,2);
+});
+test("temporal predicates validate units, scope and data-only operator definitions",()=>{
+ for(const change of [
+  x=>x.models[0].rules[0].when[0].onFalse.operator.timeUnit="hour",
+  x=>x.models[0].rules[0].when[0].onTrue.operator.unit="other",
+  x=>x.models[0].rules[0].when[0].onFalse.initial="1000001",
+  x=>x.models[0].rules[0].when[0].threshold="1.5",
+  x=>x.models[0].rules[0].when[0].relation="unknown"
+ ]){const p=timedProfile();change(p);assert.throws(()=>compileModels(p))}
+});
