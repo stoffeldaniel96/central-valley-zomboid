@@ -82,9 +82,19 @@ function compileTemporal(raw){
   let start=from+1n;while(start<end){const mid=start+(end-start)/2n;if(meets(at(a,mid)))end=mid;else start=mid+1n}
   return start;
  }
+ // First future tick at which the comparison changes, or null if stable.
+ function nextTransition(a,{threshold,relation="gte",from=a.at,through}={}){
+  anchor(a);integer(threshold,"threshold");tick(from);if(from<a.at)throw Error("Search before anchor");
+  if(through!==undefined&&tick(through)<from)throw Error("Invalid search interval");
+  const inverse={gte:"lt",gt:"lte",lte:"gt",lt:"gte"};
+  if(!Object.hasOwn(inverse,relation))throw Error("Invalid threshold relation");
+  const v=at(a,from),met=relation==="gte"?v>=threshold:relation==="gt"?v>threshold:relation==="lte"?v<=threshold:v<threshold;
+  if(through===from)return null;
+  return firstCrossing(a,{threshold,relation:met?inverse[relation]:relation,from:from+1n,through});
+ }
  function impulse(a,time,delta){const before=at(a,time),value=boundedAdd(before,delta,lo,hi);return value===before?{...a}:{value,at:time}}
  function reinforcement(a,time,intensity){const before=at(a,time),value=reinforce(before,intensity,lo,hi);return value===before?{...a}:{value,at:time}}
- return {definition:()=>({...definition}),at,firstCrossing,impulse,reinforcement};
+ return {definition:()=>({...definition}),at,firstCrossing,nextTransition,impulse,reinforcement};
 }
 // Keyed deterministic variation: FNV-1a over explicit JSON-array-framed
 // UTF-16 code units, then a 64-bit avalanche. Not cryptographic or an
