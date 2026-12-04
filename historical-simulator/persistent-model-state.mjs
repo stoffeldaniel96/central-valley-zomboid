@@ -64,6 +64,8 @@ function compileProfile(raw,world){
 class PersistentModelState{
  #world;#model;#rows=new Map();#cursor=0;#trace=[];#work=0;#digest=14695981039346656037n;
  constructor(world,raw){this.#world=world;this.#model=compileProfile(raw,world);for(const id of this.#model.fields.keys())this.#rows.set(id,[])}
+ configurationKey(){return this.#model.profile}
+ boundTo(world){return this.#world===world}
  #field(id){const f=this.#model.fields.get(id);if(!f)throw Error("Unknown persistent field");return f}
  #selected(rs){if(!Array.isArray(rs)||rs.length>10000)throw Error("Invalid model query ranges");const u=union(rs);if(count(u)!==count(rs)||count(intersect(u,this.#model.scope))!==count(u))throw Error("Query outside baseline scope or overlapping ranges");return u}
  #ready(){if(this.#cursor!==this.#world.eventCount)throw Error("Persistent model requires synchronized event boundary")}
