@@ -2,6 +2,7 @@
 // No second state store, arbitrary code expressions, or independent clock.
 // Existing MacroWorld and ActivationScheduler remain authoritative.
 import {ForceRegistry} from "./forces.mjs";
+import {compileTemporal} from "./model-temporal.mjs";
 const token=(x,k)=>{if(typeof x!=="string"||!/^[a-zA-Z][a-zA-Z0-9._:-]{0,127}$/.test(x)||["__proto__","constructor","prototype"].includes(x))throw Error("Invalid "+k);return x};
 const cmp=(a,b)=>a<b?-1:a>b?1:0;
 const rec=(x,keys,k)=>{if(!x||typeof x!=="object"||Array.isArray(x)||Object.keys(x).some(p=>!keys.includes(p)))throw Error("Invalid "+k);return x};
@@ -21,7 +22,24 @@ function capability(c,owner){
  return {id,version,kind,unit,binding,regions};
 }
 function requirement(x){rec(x,["id","version","kind","unit"],"capability requirement");return {id:token(x.id,"required capability"),version:ver(x.version),kind:token(x.kind,"required kind"),unit:token(x.unit,"required unit")}}
+function temporalBranch(raw){
+ rec(raw,["operator","initial"],"temporal branch");
+ if(typeof raw.initial!=="string"||!(/^(0|-?[1-9][0-9]{0,63})$/).test(raw.initial))throw Error("Invalid temporal initial quantity");
+ const operator=compileTemporal(raw.operator),definition=operator.definition();
+ if(definition.timeUnit!=="tick")throw Error("Compiler temporal binding requires tick time units");
+ operator.at({value:BigInt(raw.initial),at:0n},0n);
+ return {operator:definition,initial:raw.initial};
+}
 function predicate(p,caps,required){
+ if(p?.kind==="temporal"){
+  rec(p,["kind","id","capability","onTrue","onFalse","threshold","relation"],"temporal predicate");
+  const id=token(p.id,"temporal predicate id"),ref=token(p.capability,"temporal capability"),c=caps.get(ref);
+  if(!c||!required.has(ref)||c.kind!=="condition")throw Error("Temporal predicate requires declared condition capability");
+  const onTrue=temporalBranch(p.onTrue),onFalse=temporalBranch(p.onFalse);
+  if(onTrue.operator.unit!==onFalse.operator.unit||onTrue.operator.min!==onFalse.operator.min||onTrue.operator.max!==onFalse.operator.max)throw Error("Incompatible temporal branch units or bounds");
+  if(typeof p.threshold!=="string"||!(/^(0|-?[1-9][0-9]{0,63})$/).test(p.threshold)||!["gte","gt","lte","lt"].includes(p.relation))throw Error("Invalid temporal threshold");
+  return {kind:"temporal",id,capability:ref,onTrue,onFalse,threshold:p.threshold,relation:p.relation};
+ }
  rec(p,["id","capability","reference","channel","lower","upper","scale","above"],"force predicate");
  const id=token(p.id,"force id"),ref=token(p.capability,"force capability"),channel=token(p.channel,"force channel"),c=caps.get(ref);
  if(!c||!required.has(ref))throw Error("Undeclared force capability: "+ref);
@@ -63,10 +81,15 @@ function compileModels(raw){
  for(const id of order){const model=byModel.get(id);
   for(const rule of model.rules){const output=caps.get(rule.output),registry=new ForceRegistry();
    // Different reference quantities for one resource would alias a metric.
-   const refs=new Map();for(const p of rule.when){if(refs.has(p.capability)&&refs.get(p.capability)!==p.reference)throw Error("Inconsistent capability normalization");refs.set(p.capability,p.reference);registry.register({id:p.id,channel:p.channel,metric:p.capability,unit:"ratio",scale:p.scale,...(p.lower===undefined?{}:{lower:p.lower}),...(p.upper===undefined?{}:{upper:p.upper})})}
+   const refs=new Map(),temporal=[];for(const p of rule.when){
+    if(p.kind==="temporal"){
+     temporal.push({predicate:p,onTrue:compileTemporal(p.onTrue.operator),onFalse:compileTemporal(p.onFalse.operator),trueInitial:BigInt(p.onTrue.initial),falseInitial:BigInt(p.onFalse.initial),threshold:BigInt(p.threshold)});continue;
+    }
+    if(refs.has(p.capability)&&refs.get(p.capability)!==p.reference)throw Error("Inconsistent capability normalization");refs.set(p.capability,p.reference);registry.register({id:p.id,channel:p.channel,metric:p.capability,unit:"ratio",scale:p.scale,...(p.lower===undefined?{}:{lower:p.lower}),...(p.upper===undefined?{}:{upper:p.upper})})
+   }
    const scope=new Set(output.regions);
    for(const region of scope){if(slots.size>=100000)throw Error("Model regional slot limit exceeded");
-    const key=JSON.stringify([id,rule.id,region]),slot={key,region,model,rule,output,registry,refs,priority};
+    const key=JSON.stringify([id,rule.id,region]),slot={key,region,model,rule,output,registry,refs,temporal,priority};
     slots.set(key,slot);const row=regional.get(region)??[];row.push(slot);regional.set(region,row);
    }priority++;
   }
@@ -77,8 +100,14 @@ function compileModels(raw){
   const s=world.resource(region,c.binding);if(!s||s.unit!==c.unit||typeof s.amount!=="bigint"||s.amount<0n)throw Error("Missing or incompatible resource capability: "+c.id);
   return {amount:String(s.amount),lastEvent:world.resourceLastEvent(region,c.binding)};
  }
+ function conditionAnchor(world,slot,c,s){
+  if(s.lastEvent===null)return 0n;
+  const e=world.events(s.lastEvent-1,1)[0];
+  if(!e||e.id!==s.lastEvent||e.kind!=="condition"||e.region!==slot.region||e.condition!==c.binding||e.after!==s.value||typeof e.at!=="bigint"||e.at>world.time)throw Error("Invalid temporal condition anchor");
+  return e.at;
+ }
  function evaluate(world,slot){
-  const measurements={},inputs=[];
+  const measurements={},inputs=[],temporal=[],flips=[];
   for(const [id,reference] of slot.refs){const c=caps.get(id),s=read(world,c,slot.region);
    // Deterministic saturated millionths of reference quantity; exact stock
    // remains BigInt in MacroWorld, never stored as a floating quantity.
@@ -89,8 +118,24 @@ function compileModels(raw){
   if(assessment.unknown.length)throw Error("Unresolved model measurement");
   const pressures=assessment.forces.map(f=>({id:f.forceId,pressure:f.pressure,above:slot.rule.when.find(p=>p.id===f.forceId).above}));
   const matches=pressures.map(p=>p.pressure>p.above);
-  const desired=slot.rule.combine==="all"?matches.every(Boolean):matches.some(Boolean),current=read(world,slot.output,slot.region);
-  return {desired,current,inputs,pressures};
+  for(const t of slot.temporal){
+   const p=t.predicate,c=caps.get(p.capability),s=read(world,c,slot.region),at=conditionAnchor(world,slot,c,s),operator=s.value?t.onTrue:t.onFalse,anchor={value:s.value?t.trueInitial:t.falseInitial,at};
+   const value=operator.at(anchor,world.time),threshold=t.threshold,relation=p.relation,met=relation==="gte"?value>=threshold:relation==="gt"?value>threshold:relation==="lte"?value<=threshold:value<threshold;
+   const transition=operator.nextTransition(anchor,{threshold,relation,from:world.time}),index=matches.length;matches.push(met);
+   if(transition!==null)flips.push({at:transition,index});
+   inputs.push({capability:c.id,version:c.version,kind:c.kind,unit:c.unit,binding:c.binding,...s});
+   temporal.push({id:p.id,capability:c.id,operator:operator.definition().id,operatorVersion:1,unit:operator.definition().unit,anchor:{value:String(anchor.value),at:String(at)},value:String(value),threshold:String(threshold),relation,met,nextTransition:transition===null?null:String(transition)});
+  }
+  const combine=xs=>slot.rule.combine==="all"?xs.every(Boolean):xs.some(Boolean);
+  const desired=combine(matches),current=read(world,slot.output,slot.region);
+  // Each anchored trajectory is monotonic. Examine simultaneous flips as a
+  // batch; schedule only a change in the combined predicate, not irrelevant
+  // individual crossings. A source change invalidates this forecast.
+  let deadline=null;flips.sort((a,b)=>a.at<b.at?-1:a.at>b.at?1:a.index-b.index);
+  for(let i=0;i<flips.length;){const at=flips[i].at;while(i<flips.length&&flips[i].at===at){const j=flips[i++].index;matches[j]=!matches[j]}
+   if(combine(matches)!==desired){deadline=at;break}
+  }
+  return {desired,current,inputs,pressures,...(slot.temporal.length?{temporal,deadline}:{})};
  }
  function install(scheduler){
   const world=scheduler.world;
@@ -107,7 +152,8 @@ function compileModels(raw){
     stats.plannerCalls++;
     for(const region of [...dirty].sort(cmp))for(const slot of regional.get(region)){
      stats.regionalEvaluations++;const p=evaluate(world,slot);
-     if(p.current.value!==p.desired)upsert.push({key:slot.key,at:time,priority:slot.priority});else remove.add(slot.key);
+     if(p.current.value!==p.desired)upsert.push({key:slot.key,at:time,priority:slot.priority});
+     else if(p.deadline!==undefined&&p.deadline!==null)upsert.push({key:slot.key,at:p.deadline,priority:slot.priority});else remove.add(slot.key);
     }
     cursor=changes.cursor;return {upsert,remove:[...remove]};
    },
@@ -116,7 +162,7 @@ function compileModels(raw){
     stats.executionEvaluations++;const p=evaluate(world,slot);
     if(p.current.value===p.desired)return;
     const causes=[...new Set(p.inputs.map(x=>x.lastEvent).filter(x=>x!==null))].sort((a,b)=>a-b);
-    world.setCondition({region:slot.region,id:slot.output.binding,value:p.desired,reason:"Compiled model "+slot.model.id+"/"+slot.rule.id,causes,evidence:{version:1,model:slot.model.id,modelVersion:slot.model.version,rule:slot.rule.id,output:slot.output.id,outputVersion:slot.output.version,inputs:p.inputs,pressures:p.pressures,combine:slot.rule.combine,desired:p.desired}});
+    world.setCondition({region:slot.region,id:slot.output.binding,value:p.desired,reason:"Compiled model "+slot.model.id+"/"+slot.rule.id,causes,evidence:{version:1,model:slot.model.id,modelVersion:slot.model.version,rule:slot.rule.id,output:slot.output.id,outputVersion:slot.output.version,inputs:p.inputs,pressures:p.pressures,combine:slot.rule.combine,desired:p.desired,...(p.temporal?{temporal:p.temporal}:{})}});
     stats.commits++;
    }
   });
