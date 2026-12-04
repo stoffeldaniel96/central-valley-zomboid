@@ -61,3 +61,21 @@ test("compiled town checkpoint restores exact continuation under partitioned sch
  let done=false;for(let i=0;i<10000&&!done;i++)done=b.scheduler.advance(96n,{budget:7}).complete;assert.ok(done);
  assert.deepEqual(a.checkpoint(),b.checkpoint());assert.deepEqual(townSummary(a),townSummary(b));
 });
+
+test("typed live measurement and pure arithmetic feed an existing conserved resource effect",()=>{
+ const world=new MacroWorld({id:"bound-stock",count:1n});world.defineResource({region:"world",id:"raw",unit:"lot",amount:5n});world.defineResource({region:"world",id:"finished",unit:"lot",amount:0n});
+ const scheduler=new ActivationScheduler({world}),r=createBindingRegistry();
+ r.register({id:"stock.read",version:1,kind:"reader",authority:"MacroWorld",inputs:{region:"id"},outputs:{available:"quantity"},run:({region},{expectedRevision})=>{
+  assert.equal(world.revision,expectedRevision);return {available:world.resource(region,"raw").amount};
+ }});
+ r.register({id:"stock.limit",version:1,kind:"operator",authority:"scalar.math",inputs:{available:"quantity",limit:"quantity"},outputs:{amount:"quantity",positive:"boolean"},run:({available,limit})=>({amount:available<limit?available:limit,positive:available>0n&&limit>0n})});
+ r.register({id:"stock.convert",version:1,kind:"effect",authority:"MacroWorld",inputs:{region:"id",amount:"quantity"},run:({region,amount},{expectedRevision})=>world.commitResourceFlow({expectedRevision,flowId:"bound-stock-conversion",kind:"production",inputs:[{region,id:"raw",unit:"lot",amount}],outputs:[{region,id:"finished",unit:"lot",amount}],reason:"Bound finite conversion"})});r.seal();
+ const raw={version:1,id:"stock",inputs:{region:"id",limit:"quantity"},operators:[{id:"read",kind:"reader",binding:{id:"stock.read",version:1},args:{region:"region"}},{id:"limit",binding:{id:"stock.limit",version:1},args:{available:"read.available",limit:"limit"}}],guard:"limit.positive",effect:{binding:{id:"stock.convert",version:1},args:{region:"region",amount:"limit.amount"}},tasks:[{key:"world",firstAt:1n,every:2n,priority:0,inputs:{region:"world",limit:3n}}]};
+ const runtime=compileBoundSchedule(raw,r).install(scheduler);scheduler.advance(5n);
+ assert.equal(world.resource("world","raw").amount,0n);assert.equal(world.resource("world","finished").amount,5n);assert.equal(world.eventCount,2);assert.deepEqual(world.events()[1].causes,[1]);assert.equal(runtime.stats().skipped,1);
+ const bad=structuredClone(raw);bad.operators[0].kind="operator";assert.throws(()=>compileBoundSchedule(bad,r),/incompatible operator/);
+});
+test("uninterrupted compiled consumption exactly preserves ordinary town outcomes",()=>{
+ const controls={households:8,days:4,connected:true,freight:true,financial:true},a=createTown({controls}),b=createTown({controls,consumptionExecution:"compiled"});
+ a.scheduler.advance(96n);b.scheduler.advance(96n);assert.deepEqual(a.world.checkpoint(),b.world.checkpoint());assert.deepEqual(townSummary(a),townSummary(b));assert.ok(Object.values(townSummary(b).checks).every(Boolean));
+});
