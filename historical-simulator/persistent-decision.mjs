@@ -16,7 +16,7 @@ function registerPersistentReader(registry,{id,world,state,field}){
 }
 function installPersistentDecision(scheduler,{state,syncBudget=2048,policyKey,...config},options={}){
  if(!state.boundTo(scheduler.world)||!Number.isSafeInteger(syncBudget)||syncBudget<1||syncBudget>100000||typeof policyKey!=="string"||!policyKey.length)throw Error("Invalid persistent decision binding");
- const checkpointProfile=JSON.stringify({version:1,projection:state.configurationKey(),policyKey,actor:String(config.actor),firstAt:String(config.firstAt),every:String(config.every),priority:options.priority??4,syncBudget});
+ const checkpointProfile=JSON.stringify({version:1,projection:state.configurationKey(),policyKey,actor:String(config.actor),firstAt:String(config.firstAt),every:String(config.every),priority:options.priority??4,syncBudget,...(config.captureReplay?{captureReplay:1}:{})});
  return installIndividualDecision(scheduler,{...config,checkpointProfile,prepare:()=>state.sync({budget:syncBudget}).complete},options);
 }
 export {persistentObservation,registerPersistentReader,installPersistentDecision};
