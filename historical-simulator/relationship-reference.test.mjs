@@ -56,3 +56,17 @@ test("invalid contact evidence fails before mutation, and unrelated contacts do 
  const bad=positive();bad.appraisal.interpretation.threat=U+1n;assert.throws(()=>say(w,0n,1n,bad),/ratio/);assert.equal(w.eventCount,0);
  say(w,0n,1n,positive());sync(s);const original=s.measure(1n,0n);say(w,0n,2n,negative());sync(s);assert.deepEqual(s.measure(1n,0n),original);
 });
+
+test("historical relationship reads honor same-tick order and retain independent dimension provenance",()=>{
+ const w=world();const first=say(w,0n,1n,positive());const second=say(w,0n,1n,received("competent",{competence:U}));const third=say(w,0n,1n,negative());
+ const s=new DirectedRelationshipState(w);
+ assert.throws(()=>s.measureBefore(1n,0n,second.id),/frontier/);
+ assert.equal(s.measureBefore(1n,0n,first.id).relationship,null);
+ s.sync({through:first.id});const a=s.measureBefore(1n,0n,second.id).relationship;
+ s.sync({through:second.id});const b=s.measureBefore(1n,0n,third.id).relationship;
+ assert.equal(a.asOf,b.asOf);assert.equal(b.anchors.trust.event,first.id);assert.deepEqual(a.anchors.trust,b.anchors.trust);assert.equal(b.anchors.respect.event,second.id);
+ assert.throws(()=>s.measure(1n,0n),/synchronized/);assert.throws(()=>s.sync({through:first.id}),/frontier/);
+ sync(s);assert.equal(s.measure(1n,0n).anchors.trust.event,third.id);
+ const other=world();say(other,0n,1n,negative());say(other,0n,1n,received("competent",{competence:U}));say(other,0n,1n,negative());const different=new DirectedRelationshipState(other);sync(different);
+ assert.throws(()=>different.verifyCheckpoint(s.checkpoint()),/Incompatible/);
+});
