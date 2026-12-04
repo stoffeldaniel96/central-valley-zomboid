@@ -65,3 +65,12 @@ test("profile rejects overlapping scope, unsupported types and invalid feedback;
  for(const change of [q=>q.scope.push(range(1,2)),q=>q.fields[0].operator.timeUnit="hour",q=>q.fields[0].feedback[0].operation="arbitrary",q=>q.fields[0].feedback[0].amount="0.1"]){const q=structuredClone(p);change(q);assert.throws(()=>new PersistentModelState(w,q))}
  const s=new PersistentModelState(w,p);act(w,0,"reference.unmatched",[range(0,8)]);sync(s);assert.equal(s.stats().traceEvents,0);assert.equal(s.stats().fields[0].segments,0);
 });
+
+test("same world id, time and occurrence count with divergent projected histories rejects checkpoint comparison",()=>{
+ const a=world(),b=world(),x=new PersistentModelState(a,profile(8)),y=new PersistentModelState(b,profile(8));
+ act(a,2,"reference.load",[range(0,2)]);act(b,2,"reference.load",[range(1,3)]);sync(x);sync(y);
+ assert.equal(a.id,b.id);assert.equal(a.time,b.time);assert.equal(a.eventCount,b.eventCount);
+ assert.throws(()=>y.verifyCheckpoint(x.checkpoint()),/Incompatible/);
+ const c=new PersistentModelState(MacroWorld.fromCheckpoint(a.checkpoint()),profile(8));sync(c);c.verifyCheckpoint(x.checkpoint());
+ a.advanceLifecycle(3n);assert.throws(()=>x.verifyCheckpoint(c.checkpoint()),/Incompatible/);
+});
