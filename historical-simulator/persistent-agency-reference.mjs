@@ -23,21 +23,21 @@ function createAgencyReference({checkpoint=null,adverse=true,syncBudget=2}={}){
   const p=observe(actor,time,world.revision),raw=world.resource("world","raw").amount,output=world.resource("world","finished").amount;
   return {p,quantities:{strain:p.value,raw,output}};
  }
- function proof(actor,time,decision,expectedRevision){
+ function proof(actor,time,decision,expectedRevision,replay){
   const p=observe(actor,time,expectedRevision);
   const stockEvents=["raw","finished"].map(id=>world.resourceLastEvent("world",id));
-  return {causes:[...new Set([p.anchor.event,...stockEvents].filter(Number.isSafeInteger))].sort((a,b)=>a-b),evidence:{version:1,decision:{version:1,actor,at:time,policy:"reference.work-recovery.v1",selected:decision.selected,complete:decision.complete,observation:p,stock:{raw:world.resource("world","raw").amount,output:world.resource("world","finished").amount},candidates:decision.candidates.map(c=>({id:c.id,eligible:c.eligible,score:c.score,reason:c.reason??null,path:c.path,after:c.after??null}))}}};
+  return {causes:[...new Set([p.anchor.event,...stockEvents].filter(Number.isSafeInteger))].sort((a,b)=>a-b),evidence:{version:1,decision:{version:1,actor,at:time,policy:"reference.work-recovery.v1",selected:decision.selected,complete:decision.complete,replay,observation:p,stock:{raw:world.resource("world","raw").amount,output:world.resource("world","finished").amount},candidates:decision.candidates.map(c=>({id:c.id,eligible:c.eligible,score:c.score,reason:c.reason??null,path:c.path,after:c.after??null}))}}};
  }
  for(const actor of [0n,1n]){
-  const apply=({time,decision,expectedRevision,choice})=>{
-   const p=world.locate(actor),common=proof(actor,time,decision,expectedRevision);
+  const apply=({time,decision,expectedRevision,choice,replay})=>{
+   const p=world.locate(actor),common=proof(actor,time,decision,expectedRevision,replay);
    if(choice?.id==="work"){
     world.commitResourceFlow({expectedRevision,flowId:"reference.work",kind:"production",inputs:[{region:p.region,id:"raw",unit:"lot",amount:1n}],outputs:[{region:p.region,id:"finished",unit:"lot",amount:1n}],workers:{region:p.region,template:p.template,state:p.state,count:1n,ranges:range(actor)},reason:"Individual selects and executes finite resource conversion",...common});
    }else{
     world.recordParticipation({expectedRevision,region:p.region,activityId:choice?.id==="recover"?"reference.recovery":"reference.no-selection",template:p.template,state:p.state,ranges:range(actor),reason:choice?"Individual selects recovery activity":"Completed decision evaluation finds no eligible improving choice",...common});
    }
   };
-  installPersistentDecision(scheduler,{state,syncBudget,policyKey,actor,firstAt:1n,every:4n,preview:({time})=>{
+  installPersistentDecision(scheduler,{state,syncBudget,policyKey,captureReplay:true,actor,firstAt:1n,every:4n,preview:({time})=>{
    const {p,quantities}=opening(actor,time),relief=quantities.strain<400000n?quantities.strain:400000n;
    const choices=[{id:"recover",costs:{}},{id:"work",costs:{raw:1n}}];
    return {opening:{actor,at:time,revision:p.revision,quantities},resources:["raw"],motivation,limits,choices,graph:{initial:quantities,metrics:{strain:{quantity:"strain",unit:"ratio",scale},output:{quantity:"output",unit:"ratio",scale:4n}},roots:{recover:"recover",work:"work"},actions:[{id:"recover",ticks:1,requires:[],minimum:{},delta:{strain:-relief}},{id:"work",ticks:1,requires:[],minimum:{raw:1n},delta:{raw:-1n,output:1n}}]}};
