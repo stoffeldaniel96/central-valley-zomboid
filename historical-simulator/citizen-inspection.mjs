@@ -28,4 +28,12 @@ function inspectCitizenHistory(history,{generation,branch,time,revision},q={}){
  const continuation=page.complete?null:JSON.stringify({...page.cursor,actor:String(actor),generation});
  return {generation,branch,time,revision,profile,context:history.context(actor),page:{...page,cursor:continuation},index:history.indexStats(),summary:page.complete&&page.after===0?summarizeCitizen([page]):null};
 }
-export {inspectCitizenHistory};
+// Explicit bounded explanation query; no user-supplied hypothesis via GET.
+function inspectDecisionExplanation(history,{generation,branch,time,revision},q={}){
+ if(q.generation!==undefined&&integer(q.generation,"generation")!==generation||q.revision!==undefined&&integer(q.revision,"revision")!==revision)throw Error("Stale decision explanation observation");
+ const actor=ordinal(q.id),profile=history.profile(actor);
+ if(profile.branch!==branch||profile.at!==time)throw Error("Decision explanation snapshot mismatch");
+ const eventId=integer(q.eventId,"event",1,profile.through),causalBudget=integer(q.causalBudget??32,"causal budget",0,256),workBudget=integer(q.workBudget??8192,"explanation work budget",0,65536);
+ return {generation,branch,time,revision,explanation:history.explainDecision({actor,eventId,causalBudget,workBudget})};
+}
+export {inspectCitizenHistory,inspectDecisionExplanation};
