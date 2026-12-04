@@ -23,11 +23,15 @@ function render(s){
 }
 async function household(id){const d=await api("town-household",{...pin(),id}),h=d.household;$("householdView").replaceChildren(node("h3",id),table(["Citizen","Location","Age class"],h.members.map(m=>[btn(String(m.ordinal),()=>inspect(String(m.ordinal))),m.region,m.age])),details({economic:d.economic,food:d.food}))}
 async function occurrence(eventId){const d=await api("town-occurrence",{...pin(),eventId}),e=d.occurrence;$("occurrenceView").replaceChildren(node("h3","#"+e.eventId+" · "+e.reason),...e.causes.map(id=>btn("Cause #"+id,()=>occurrence(id))),details(e))}
+async function explain(id,eventId){
+ const d=await api("town-decision-explanation",{...pin(),id,eventId}),e=d.explanation,v=$("occurrenceView");
+ v.replaceChildren(node("h3","Explanation · citizen "+id+" · #"+eventId),node("p",e.classification),node("p",e.selected===null?"No recorded selected choice":"Selected: "+e.selected),node("p",e.limitations.join(" · ")),...e.context.sources.map(s=>btn("Source #"+s.eventId+" · "+s.mechanism,()=>occurrence(s.eventId))),details(e));
+}
 async function inspect(id,more=false){
  if(!more){cursor=null;activeActor=id;$("actor").value=id;$("citizenView").replaceChildren()}
  const d=await api("town-citizen-history",{...pin(),id,cursor:more?cursor:null,limit:30,scan:2048,indexBudget:2048}),v=$("citizenView");
  if(!more)v.append(node("h3","Citizen "+id),details({profile:d.profile,context:d.context}));
- const p=d.page;v.append(node("p",p.complete?"History complete":"Bounded page; continue for additional evidence."),table(["Occurrence","Tick","Classification","Reason"],p.rows.map(r=>[btn("#"+r.eventId,()=>occurrence(r.eventId)),r.at,r.classification,r.reason])));
+ const p=d.page;v.append(node("p",p.complete?"History complete":"Bounded page; continue for additional evidence."),table(["Occurrence","Tick","Classification","Mechanism","Explanation"],p.rows.map(r=>[btn("#"+r.eventId,()=>occurrence(r.eventId)),r.at,r.classification,r.mechanism?.id??"—",r.roles?.length?btn("Explain",()=>explain(id,r.eventId)):"—"])));
  cursor=p.cursor;$("next").hidden=p.complete;
 }
 $("reset").addEventListener("click",()=>act(async()=>{render(await api("town-reset",{households:Number($("households").value),days:Number($("days").value)},true));$("target").value=Math.min(24,Number(state.horizon))}));
