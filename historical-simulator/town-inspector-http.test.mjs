@@ -15,6 +15,9 @@ test("connected town HTTP laboratory, session protection, bounded reads and inte
   const h=await get("/api/town-household?id=home-000");assert.equal(h.household.members[0].ordinal,"0");
   const p=await get("/api/town-citizen-history?id=0&limit=1");assert.equal(p.profile.identity.ordinal,"0");
   assert.equal((await get("/api/town-occurrence?eventId="+p.page.rows[0].eventId)).occurrence.eventId,p.page.rows[0].eventId);
+  const full=await get("/api/town-citizen-history?id=0&limit=100&indexBudget=10000&scan=10000"),direct=full.page.rows.find(row=>row.roles.length);
+  assert.ok(direct);const explanation=await get("/api/town-decision-explanation?id=0&eventId="+direct.eventId+"&revision="+advanced.revision);
+  assert.equal(explanation.explanation.classification,"recorded-occurrence-context-only");assert.equal(explanation.explanation.selected,null);
   r=await post("town-corridor",{open:false,generation:advanced.generation,revision:advanced.revision});assert.equal(r.status,200);assert.equal((await r.json()).corridorOpen,false);
   assert.equal((await fetch(url+"/api/town-household?id=home-000&revision="+advanced.revision)).status,400);
  }finally{await new Promise(resolve=>s.close(resolve))}
