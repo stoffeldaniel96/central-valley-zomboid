@@ -2,6 +2,7 @@
 // Exact replay verifies recorded ranking, not subjective consciousness.
 // Unrecorded reasoning remains a hypothesis; never retrofit world history.
 import {rankIndividualChoices} from "./individual-decision.mjs";
+import {projectPsychologicalAppraisal} from "./psychological-evidence.mjs";
 import {projectOccurrence} from "./history-model.mjs";
 const cmp=(a,b)=>a<b?-1:a>b?1:0;
 const integer=x=>Number.isSafeInteger(x);
@@ -22,7 +23,7 @@ function context(world,e,actor,budget){
  while(queue.length&&sources.length<budget){
   const id=queue.shift();if(seen.has(id))continue;seen.add(id);
   if(id>=e.id)throw Error("Invalid retrospective causal order");
-  const source=eventAt(world,id);sources.push({...describe(source),actorParticipation:involves(source,actor)});
+  const source=eventAt(world,id),appraisal=projectPsychologicalAppraisal(world,source,actor,{verify:true});sources.push({...describe(source),actorParticipation:involves(source,actor),...(appraisal?{appraisal}:{})});
   for(const parent of source.causes)if(!seen.has(parent))queue.push(parent);
  }
  return {sources:sources.sort((a,b)=>cmp(a.eventId,b.eventId)),complete:!queue.some(id=>!seen.has(id)),classification:"recorded-causal-predecessors-not-necessarily-known-to-actor"};
@@ -45,7 +46,8 @@ function reasons(candidates,selected){
 function explainDecision(world,{eventId,actor,causalBudget=32,workBudget=65536,hypotheses=[],observedChoice}={}){
  if(!nat(actor)||!integer(causalBudget)||causalBudget<0||causalBudget>256||!integer(workBudget)||workBudget<0||workBudget>524288||!Array.isArray(hypotheses)||hypotheses.length>8||observedChoice!==undefined&&observedChoice!==null&&!short(observedChoice))throw Error("Invalid explanation query");
  const event=eventAt(world,eventId);if(!involves(event,actor))throw Error("Actor did not participate in explanation event");
- const base={actor,event:describe(event),boundary:{at:event.at,through:event.id-1},context:context(world,event,actor,causalBudget)};
+ const appraisal=projectPsychologicalAppraisal(world,event,actor,{verify:true});
+ const base={actor,event:describe(event),...(appraisal?{appraisal}:{}),boundary:{at:event.at,through:event.id-1},context:context(world,event,actor,causalBudget)};
  const d=event.evidence?.decision;
  if(d?.version===1&&d.actor===actor){
   if(d.at!==event.at||d.complete!==true||!short(d.policy)||!Array.isArray(d.candidates)||d.candidates.length>64||new Set(d.candidates.map(c=>c.id)).size!==d.candidates.length||d.candidates.some(c=>!short(c.id)||typeof c.eligible!=="boolean"||!Number.isFinite(c.score)||!Array.isArray(c.path))||d.observation?.actor!==actor||d.observation.at!==event.at||d.observation.anchor?.event!==null&&!event.causes.includes(d.observation.anchor?.event))throw Error("Invalid recorded decision evidence");
