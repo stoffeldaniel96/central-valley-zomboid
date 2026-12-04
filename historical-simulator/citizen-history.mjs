@@ -65,6 +65,13 @@ class CitizenHistory{
    const row=e.plan?.rows?.find(r=>r.ordinal===actor);
    if(row)facts.push({kind:"household-allocation",classification:"committed-plan-row",household:structuredClone(e.binding.household),period:e.period,present:row.present,unit:e.stock.unit,required:row.present?row.required:null,allocated:row.allocated,shortfall:row.present&&row.required!==null?row.required-row.allocated:null});
   }
+  // Decisions are recorded at execution/evaluation, not reconstructed from
+  // actions. Alternative projections remain hypothetical; no inferred beliefs.
+  const d=e.decision;
+  if(d?.version===1&&d.actor===actor&&roles.length){
+   if(d.at!==o.at||d.complete!==true||typeof d.policy!=="string"||!Array.isArray(d.candidates)||d.candidates.length>64||d.selected!==null&&!d.candidates.some(c=>c.id===d.selected&&c.eligible===true)||d.observation?.actor!==actor||d.observation.at!==o.at||d.observation.anchor?.event!==null&&!o.causes.includes(d.observation.anchor?.event))throw Error("Invalid committed decision evidence");
+   facts.push({kind:"decision",classification:"committed-evaluation",policy:d.policy,selected:d.selected,outcome:d.selected===null?"no-eligible-selection":"executed",observation:structuredClone(d.observation),alternatives:{classification:"hypothetical-at-decision-boundary",candidates:structuredClone(d.candidates)}});
+  }
   if(roles.length){
    for(const p of o.effects){
     if(!p.role||!roles.some(r=>r.key===p.role))continue;
