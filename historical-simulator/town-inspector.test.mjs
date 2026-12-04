@@ -24,3 +24,12 @@ test("corridor intervention is an actual condition change and preserves conserva
  const end=a.advance({target:168,budget:100000});assert.ok(Object.values(end.summary.checks).every(Boolean));
  assert.throws(()=>a.corridor({open:"false"}),/Invalid/);assert.throws(()=>a.reset({households:129}),/Invalid/);
 });
+
+test("town decision explanation reports occurrence context without inventing missing agency",()=>{
+ const a=new TownInspector(),s=a.advance({target:48,budget:100000}),p=a.citizenHistory({id:"0",limit:100,indexBudget:10000,scan:10000});
+ const row=p.page.rows.find(r=>r.roles.length);assert.ok(row);
+ const q={id:"0",eventId:row.eventId,generation:s.generation,revision:s.revision},x=a.decisionExplanation(q);
+ assert.equal(x.explanation.event.eventId,row.eventId);assert.equal(x.explanation.classification,"recorded-occurrence-context-only");
+ assert.equal(x.explanation.selected,null);assert.equal(a.status().revision,s.revision);
+ assert.throws(()=>a.decisionExplanation({...q,revision:s.revision+1}),/Stale/);
+});
