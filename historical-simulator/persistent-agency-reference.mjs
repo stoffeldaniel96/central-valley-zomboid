@@ -11,7 +11,7 @@ const model={version:1,id:"reference.agency-strain",template:"human",scope:[{sta
 const motivation={version:1,id:"reference.work-recovery",forces:[{id:"strain",channel:"recovery",metric:"strain",unit:"ratio",upper:0,scale:1},{id:"output",channel:"production",metric:"output",unit:"ratio",lower:1,scale:1}],activation:[{force:"strain",above:0},{force:"output",above:0}],tradeoff:{channelWeights:{recovery:1,production:1}}};
 const limits={horizonTicks:1,discountTicks:1,maxDepth:1,maxNodes:8};
 const policyKey=JSON.stringify({version:1,motivation,limits,relief:"400000",target:"4",cadence:"4",first:"1"});
-function createAgencyReference({checkpoint=null,adverse=true,syncBudget=2}={}){
+function createAgencyReference({checkpoint=null,adverse=true,syncBudget=2,captureReplay=true}={}){
  const world=checkpoint?MacroWorld.fromCheckpoint(checkpoint.world):new MacroWorld({id:"persistent-agency-reference",count:2n,initialState:"susceptible"}),scheduler=new ActivationScheduler({world});
  if(!checkpoint){
   world.defineResource({region:"world",id:"raw",unit:"lot",amount:4n});world.defineResource({region:"world",id:"finished",unit:"lot",amount:0n});
@@ -26,7 +26,7 @@ function createAgencyReference({checkpoint=null,adverse=true,syncBudget=2}={}){
  function proof(actor,time,decision,expectedRevision,replay){
   const p=observe(actor,time,expectedRevision);
   const stockEvents=["raw","finished"].map(id=>world.resourceLastEvent("world",id));
-  return {causes:[...new Set([p.anchor.event,...stockEvents].filter(Number.isSafeInteger))].sort((a,b)=>a-b),evidence:{version:1,decision:{version:1,actor,at:time,policy:"reference.work-recovery.v1",selected:decision.selected,complete:decision.complete,replay,observation:p,stock:{raw:world.resource("world","raw").amount,output:world.resource("world","finished").amount},candidates:decision.candidates.map(c=>({id:c.id,eligible:c.eligible,score:c.score,reason:c.reason??null,path:c.path,after:c.after??null}))}}};
+  return {causes:[...new Set([p.anchor.event,...stockEvents].filter(Number.isSafeInteger))].sort((a,b)=>a-b),evidence:{version:1,decision:{version:1,actor,at:time,policy:"reference.work-recovery.v1",selected:decision.selected,complete:decision.complete,...(replay?{replay}:{}),observation:p,stock:{raw:world.resource("world","raw").amount,output:world.resource("world","finished").amount},candidates:decision.candidates.map(c=>({id:c.id,eligible:c.eligible,score:c.score,reason:c.reason??null,path:c.path,after:c.after??null}))}}};
  }
  for(const actor of [0n,1n]){
   const apply=({time,decision,expectedRevision,choice,replay})=>{
@@ -37,7 +37,7 @@ function createAgencyReference({checkpoint=null,adverse=true,syncBudget=2}={}){
     world.recordParticipation({expectedRevision,region:p.region,activityId:choice?.id==="recover"?"reference.recovery":"reference.no-selection",template:p.template,state:p.state,ranges:range(actor),reason:choice?"Individual selects recovery activity":"Completed decision evaluation finds no eligible improving choice",...common});
    }
   };
-  installPersistentDecision(scheduler,{state,syncBudget,policyKey,captureReplay:true,actor,firstAt:1n,every:4n,preview:({time})=>{
+  installPersistentDecision(scheduler,{state,syncBudget,policyKey,captureReplay,actor,firstAt:1n,every:4n,preview:({time})=>{
    const {p,quantities}=opening(actor,time),relief=quantities.strain<400000n?quantities.strain:400000n;
    const choices=[{id:"recover",costs:{}},{id:"work",costs:{raw:1n}}];
    return {opening:{actor,at:time,revision:p.revision,quantities},resources:["raw"],motivation,limits,choices,graph:{initial:quantities,metrics:{strain:{quantity:"strain",unit:"ratio",scale},output:{quantity:"output",unit:"ratio",scale:4n}},roots:{recover:"recover",work:"work"},actions:[{id:"recover",ticks:1,requires:[],minimum:{},delta:{strain:-relief}},{id:"work",ticks:1,requires:[],minimum:{raw:1n},delta:{raw:-1n,output:1n}}]}};
