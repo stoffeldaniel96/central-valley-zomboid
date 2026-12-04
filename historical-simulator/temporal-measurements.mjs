@@ -1,6 +1,7 @@
 // Generic sparse, exact-identity temporal measurement state. Values are
 // integer millionths of a ratio. Time is applied lazily, not tick-by-tick.
 // An implicit initial trajectory exists for every in-scope identity.
+import {linearValue} from "./model-temporal.mjs";
 const UNIT=1000000n;
 const size=rs=>rs.reduce((n,r)=>n+r.end-r.start,0n);
 const min=(a,b)=>a<b?a:b,max=(a,b)=>a>b?a:b;
@@ -31,7 +32,7 @@ class TemporalMeasurements{
   for(const f of this.#defs.fields)this.#rows.set(f.id,[]);
  }
  #def(id){const f=this.#defs.fields.find(f=>f.id===id);if(!f)throw Error("Unknown temporal measurement "+id);return f}
- #value(f,value,at,time){if(typeof time!=="bigint"||time<at)throw Error("Invalid temporal observation time");return clamp(value+BigInt(f.driftPerTick)*(time-at))}
+ #value(f,value,at,time){if(typeof time!=="bigint"||time<at)throw Error("Invalid temporal observation time");return linearValue(value,time-at,BigInt(f.driftPerTick),0n,UNIT)}
  #initial(f,time){return this.#value(f,BigInt(f.initial),0n,time)}
  #pieces(f,rs,time){
   const out=[],rows=this.#rows.get(f.id);let j=0;
