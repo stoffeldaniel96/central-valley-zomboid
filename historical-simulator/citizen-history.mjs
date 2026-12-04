@@ -1,6 +1,7 @@
 // Citizen-facing historical projection. No new events, inferred presence,
 // population enumeration, or division of aggregate quantities.
 import {explainDecision} from "./decision-explanation.mjs";
+import {semanticContact} from "./relationship-reference.mjs";
 import {projectPsychologicalAppraisal} from "./psychological-evidence.mjs";
 import {projectOccurrence} from "./history-model.mjs";
 import {CitizenOccurrenceIndex} from "./citizen-index.mjs";
@@ -69,6 +70,11 @@ class CitizenHistory{
   }
   // Decisions are recorded at execution/evaluation, not reconstructed from
   // actions. Alternative projections remain hypothetical; no inferred beliefs.
+  const contact=semanticContact(this.#world,event);
+  if(contact&&roles.length){
+   if(contact.sender===actor)facts.push({kind:"semantic-expression",classification:"committed-modeled-expression",recipient:contact.recipient,intention:contact.intention});
+   if(contact.recipient===actor&&contact.received!==null)facts.push({kind:"semantic-reception",classification:"committed-modeled-interpretation",sender:contact.sender,meaning:contact.received.meaning,appraisal:structuredClone(contact.received.appraisal)});
+  }
   const appraisal=projectPsychologicalAppraisal(this.#world,event,actor);if(appraisal)facts.push(appraisal);
   const d=e.decision;
   if(d?.version===1&&d.actor===actor&&roles.length){
