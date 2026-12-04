@@ -82,8 +82,8 @@ test("invalid dependencies, duplicate writers, unknown expressions and mismatche
  const w=fixture(),scheduler=new ActivationScheduler({world:w});assert.throws(()=>compileModels(p).install(scheduler),/incompatible resource capability/);assert.equal(scheduler.checkpoint().rules.length,0);
 });
 test("boolean combinations and exact bounded quantity normalization",()=>{
- const p=profile(["east"]),r=p.models[0].rules[0];r.combine="any";
- const a=attach(fixture(["east"],{amount:10n**30n}),p);a.scheduler.advance(0n);
+ const p=profile(),r=p.models[0].rules[0];r.combine="any";
+ const a=attach(fixture(["east","west"],{amount:10n**30n}),p);a.scheduler.advance(0n);
  assert.equal(a.runtime.inspect({model:"economy",rule:"shortage",region:"east"}).inputs[0].ratio,1);
  close(a.w,"east");a.scheduler.advance(0n);assert.equal(a.w.condition("east","alert").value,true);assert.equal(a.w.condition("east","shortage").value,false);
 });
