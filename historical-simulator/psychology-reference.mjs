@@ -61,8 +61,8 @@ function compilePsychology(raw){
 }
 // Narrow typed operator for the common stress composition step, with explicit
 // channels and configurable profile. Host registrations remain trusted.
-function registerStressOperator(registry,profile=referencePsychologyProfile()){
- const compiled=compilePsychology(profile),definition=compiled.definition(),weights=Object.fromEntries(stress.map(k=>[k,BigInt(definition.stressWeights[k])]));
+function registerStressOperator(registry){
+ const compiled=compilePsychology(referencePsychologyProfile()),definition=compiled.definition(),weights=Object.fromEntries(stress.map(k=>[k,BigInt(definition.stressWeights[k])]));
  registry.register({id:"psychology.stress-compose",version:1,kind:"operator",authority:"reference.psychology",inputs:Object.fromEntries(stress.map(k=>[k,"quantity"])),outputs:{stress:"quantity"},run:raw=>{
   const signals=vector(raw,stress,"stress signals");return {stress:clamp(stress.reduce((n,k)=>n+mul(signals[k],weights[k]),0n))};
  }});
