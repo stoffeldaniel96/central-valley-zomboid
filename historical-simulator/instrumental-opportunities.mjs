@@ -47,7 +47,7 @@ function compileInstrumental(raw,options){
   const after={...state};for(const [k,v] of Object.entries(a.delta)){after[k]+=v;if(after[k]<0n)return null}
   return after;
  }
- function evaluate({owner,model,subject}){
+ function evaluate({owner,model,subject,explain=false}){
   const root=byId.get(roots[owner]);if(!root)return {eligible:false,score:0,path:[],reason:"unbound-root",nodes:0,complete:true};
   const current=measurements(initial),active=model.evaluate({subject,current,after:current}).active;
   if(!active)return {eligible:false,score:0,path:[],reason:"no-active-motivation",nodes:0,complete:true};
@@ -64,7 +64,7 @@ function compileInstrumental(raw,options){
    // policy permits its tradeoff. Unknown facts and hard pressure limits
    // remain binding at every intermediate boundary.
    if(step.reasons.some(x=>!ignore.has(x))||!Number.isFinite(step.score))return;
-   const elapsed=ticks+a.ticks,reach=survival*a.successBps/10000,value=score+step.score*discount(elapsed)*reach,next=[...path,{id:a.id,elapsed,score:step.score,discount:discount(elapsed),successBps:a.successBps,reachProbability:reach}],used=new Set([...done,a.id]);
+   const elapsed=ticks+a.ticks,reach=survival*a.successBps/10000,value=score+step.score*discount(elapsed)*reach,next=[...path,{id:a.id,elapsed,score:step.score,discount:discount(elapsed),successBps:a.successBps,reachProbability:reach,...(explain?{reasoning:{forces:step.comparison.forces,channelScores:step.comparison.channelScores,policyWeights:model.definition.tradeoff.channelWeights??null,weightedScore:step.score*discount(elapsed)*reach}}:{})}],used=new Set([...done,a.id]);
    const key=next.map(x=>x.id).join("|");
    if(value>1e-12&&(!best||value>best.score+1e-12||Math.abs(value-best.score)<=1e-12&&(elapsed<best.elapsed||elapsed===best.elapsed&&key<best.key)))best={score:value,path:next,elapsed,key,after};
    if(next.length>=limits.maxDepth)return;
