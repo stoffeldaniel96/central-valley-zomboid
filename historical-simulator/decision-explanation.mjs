@@ -28,8 +28,8 @@ function context(world,e,actor,budget){
  return {sources:sources.sort((a,b)=>cmp(a.eventId,b.eventId)),complete:!queue.some(id=>!seen.has(id)),classification:"recorded-causal-predecessors-not-necessarily-known-to-actor"};
 }
 function validateInput(input,actor,e){
- if(input?.version!==1||input.actor!==actor||input.opening?.actor!==actor||input.opening.at!==e.at||!integer(input.opening.revision)||input.opening.revision<0||!Array.isArray(input.choices)||input.choices.length>64||!input.limits||!integer(input.limits.maxNodes)||input.limits.maxNodes<1||input.limits.maxNodes>8192)throw Error("Invalid retrospective ranking boundary");
- return Math.max(1,input.choices.length)*input.limits.maxNodes;
+ if(input?.version!==1||input.actor!==actor||input.opening?.actor!==actor||input.opening.at!==e.at||!integer(input.opening.revision)||input.opening.revision<0||!Array.isArray(input.choices)||input.choices.length>64||input.choices.length>0&&(!input.limits||!integer(input.limits.maxNodes)||input.limits.maxNodes<1||input.limits.maxNodes>8192))throw Error("Invalid retrospective ranking boundary");
+ return input.choices.length?input.choices.length*input.limits.maxNodes:1;
 }
 function replay(input){
  const {version,...args}=input;return rankIndividualChoices({...args,explain:true});
@@ -75,6 +75,6 @@ function explainDecision(world,{eventId,actor,causalBudget=32,workBudget=65536,h
   remaining-=work;const r=replay(h.input);
   alternatives.push({...row,status:r.complete?"evaluated":"incomplete",selected:r.selected,matchesInterpretedChoice:r.complete&&observedChoice!==undefined?r.selected===observedChoice:null,alternatives:reasons(r.candidates,r.selected)});
  }
- return {...base,classification:hypotheses.length?"retrospective-hypotheses":"recorded-action-context-only",selected:null,interpretedChoice:observedChoice??null,interpretationSupplied:observedChoice!==undefined,hypotheses:alternatives,limitations:["No committed decision evaluation for this actor/event; participation does not establish intent","Hypotheses are conditional on supplied assumptions, not inferred memories or probabilities","Only pre-event evidence is eligible; causal sources do not imply awareness"]};
+ return {...base,classification:hypotheses.length?"retrospective-hypotheses":"recorded-occurrence-context-only",selected:null,interpretedChoice:observedChoice??null,interpretationSupplied:observedChoice!==undefined,hypotheses:alternatives,limitations:["No committed decision evaluation for this actor/event; participation does not establish intent","Hypotheses are conditional on supplied assumptions, not inferred memories or probabilities","Only pre-event evidence is eligible; causal sources do not imply awareness"]};
 }
 export {explainDecision};
