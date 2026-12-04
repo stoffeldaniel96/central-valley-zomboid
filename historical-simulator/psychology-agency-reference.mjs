@@ -13,7 +13,7 @@ const model={version:1,id:"reference.psychology-state",template:"human",scope:[{
  field("stress","0","4",[{id:"recovery",kind:"activity",mechanism:"reference.recovery",rolePrefix:"actor",operation:"impulse",amount:"-400000"}]),
  field("valence","-1000000","6"),field("arousal","0","3")
 ]};
-const motivation={version:1,id:"reference.work-recovery",forces:[{id:"stress",channel:"recovery",metric:"stress",unit:"ratio",upper:0,scale:1},{id:"output",channel:"production",metric:"output",unit:"ratio",lower:1,scale:1}],activation:[{force:"stress",above:0},{force:"output",above:0}],tradeoff:{channelWeights:{recovery:1,production:1}}};
+const motivation={version:1,id:"reference.psychology-work-recovery",forces:[{id:"stress",channel:"recovery",metric:"stress",unit:"ratio",upper:0,scale:1},{id:"output",channel:"production",metric:"output",unit:"ratio",lower:1,scale:1}],activation:[{force:"stress",above:0},{force:"output",above:0}],tradeoff:{channelWeights:{recovery:1,production:1}}};
 const limits={horizonTicks:1,discountTicks:1,maxDepth:1,maxNodes:8};
 const policyKey=JSON.stringify({version:1,psychology:psych.definition(),motivation,limits,relief:"400000",target:"4",cadence:"4",first:"1"});
 function createPsychologyReference({checkpoint=null,syncBudget=2,captureReplay=true}={}){
@@ -40,7 +40,7 @@ function createPsychologyReference({checkpoint=null,syncBudget=2,captureReplay=t
  function proof(actor,time,decision,expectedRevision,replay){
   const p=observe(actor,time,expectedRevision);
   const stockEvents=["raw","finished"].map(id=>world.resourceLastEvent("world",id));
-  return {causes:[...new Set([p.anchor.event,...stockEvents].filter(Number.isSafeInteger))].sort((a,b)=>a-b),evidence:{version:1,decision:{version:1,actor,at:time,policy:"reference.work-recovery.v1",selected:decision.selected,complete:decision.complete,...(replay?{replay}:{}),observation:p,stock:{raw:world.resource("world","raw").amount,output:world.resource("world","finished").amount},candidates:decision.candidates.map(c=>({id:c.id,eligible:c.eligible,score:c.score,reason:c.reason??null,path:c.path,after:c.after??null}))}}};
+  return {causes:[...new Set([p.anchor.event,...stockEvents].filter(Number.isSafeInteger))].sort((a,b)=>a-b),evidence:{version:1,decision:{version:1,actor,at:time,policy:"reference.psychology-work-recovery.v1",selected:decision.selected,complete:decision.complete,...(replay?{replay}:{}),observation:p,stock:{raw:world.resource("world","raw").amount,output:world.resource("world","finished").amount},candidates:decision.candidates.map(c=>({id:c.id,eligible:c.eligible,score:c.score,reason:c.reason??null,path:c.path,after:c.after??null}))}}};
  }
  for(const actor of [0n,1n]){
   const apply=({time,decision,expectedRevision,choice,replay})=>{
