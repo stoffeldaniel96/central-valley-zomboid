@@ -36,7 +36,7 @@ function rankIndividualChoices({actor,subject,opening,resources,motivation,graph
 // Existing commitments, reachability and other facts are checked via an
 // admission adapter and again by the authority-owning execution provider.
 function installDecisionBoundary(scheduler,{actor,firstAt,every,preview,execute,rank,opening,admit,prepare,onNoSelection,checkpointProfile,captureReplay=false,subjectTags=[]},{rule,priority=4,seed=true}={}){
- if(!token(rule)||!nat(actor)||!nat(firstAt)||!nat(every)||every===0n||typeof preview!=="function"||execute!==undefined&&typeof execute!=="function"||typeof rank!=="function"||typeof captureReplay!=="boolean"||typeof opening!=="function"||prepare!==undefined&&typeof prepare!=="function"||onNoSelection!==undefined&&typeof onNoSelection!=="function"||checkpointProfile!==undefined&&(typeof checkpointProfile!=="string"||!checkpointProfile.length)||admit!==undefined&&typeof admit!=="function"||!Array.isArray(subjectTags)||subjectTags.some(x=>typeof x!=="string")||!Number.isSafeInteger(priority)||typeof seed!=="boolean"||seed&&firstAt<scheduler.time)throw Error("Invalid individual decision provider");
+ if(!token(rule)||!nat(actor)||!nat(firstAt)||!nat(every)||every===0n||typeof preview!=="function"||execute!==undefined&&typeof execute!=="function"||typeof rank!=="function"||typeof captureReplay!=="boolean"||captureReplay&&rank!==rankIndividualChoices||typeof opening!=="function"||prepare!==undefined&&typeof prepare!=="function"||onNoSelection!==undefined&&typeof onNoSelection!=="function"||checkpointProfile!==undefined&&(typeof checkpointProfile!=="string"||!checkpointProfile.length)||admit!==undefined&&typeof admit!=="function"||!Array.isArray(subjectTags)||subjectTags.some(x=>typeof x!=="string")||!Number.isSafeInteger(priority)||typeof seed!=="boolean"||seed&&firstAt<scheduler.time)throw Error("Invalid individual decision provider");
  const config={actor,firstAt,every},key=String(actor),task=at=>({key,at,priority,payload:config});
  scheduler.register({id:rule,...(checkpointProfile===undefined?{}:{saveState:()=>({profile:checkpointProfile}),loadState:s=>{if(s?.profile!==checkpointProfile)throw Error("Incompatible individual decision profile")}}),execute:({world,time,activation,schedule})=>{
   const p=activation.payload;
@@ -68,9 +68,9 @@ function installDecisionBoundary(scheduler,{actor,firstAt,every,preview,execute,
      if(execute)execute({world,actor,time,choice:structuredClone(choice),decision:structuredClone(decision),expectedRevision:rev,...(captureReplay?{replay}:{})});
      else {
       if(typeof input.dispatch!=="function")throw Error("Missing registered opportunity dispatcher");
-      input.dispatch({decision:structuredClone(decision),expectedRevision:rev});
+      input.dispatch({decision:structuredClone(decision),expectedRevision:rev,...(captureReplay?{replay}:{})});
      }
-    }else if(onNoSelection&&decision.complete)onNoSelection({world,actor,time,decision:structuredClone(decision),expectedRevision:rev});
+    }else if(onNoSelection&&decision.complete)onNoSelection({world,actor,time,decision:structuredClone(decision),expectedRevision:rev,...(captureReplay?{replay}:{})});
    }
   }
   schedule(rule,task(time+every));
