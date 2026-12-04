@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {createAgencyReference} from "./persistent-agency-reference.mjs";
 import {PersistentModelState} from "./persistent-model-state.mjs";
+import {inspectDecisionExplanation} from "./citizen-inspection.mjs";
 import {CitizenHistory} from "./citizen-history.mjs";
 import {explainDecision} from "./decision-explanation.mjs";
 import {MacroWorld} from "./macro-world.mjs";
@@ -38,7 +39,7 @@ test("pre-event reconstruction respects same-tick occurrence order and rejects u
 test("unrecorded historical acts allow alternative conditional explanations, not retroactive certainty",()=>{
  const a=createAgencyReference();a.scheduler.advance(1n);const input=a.world.events(1,1)[0].evidence.decision.replay,w=fresh();
  record(w,"reference.adverse");w.advanceLifecycle(1n);record(w,"historical.recovery",0n,{},[1]);record(w,"later.event");
- const x=explainDecision(w,{actor:0n,eventId:2});assert.equal(x.classification,"recorded-action-context-only");assert.equal(x.selected,null);
+ const x=explainDecision(w,{actor:0n,eventId:2});assert.equal(x.classification,"recorded-occurrence-context-only");assert.equal(x.selected,null);
  const other=structuredClone(input);other.opening.quantities.strain=0n;other.graph.initial.strain=0n;other.graph.actions.find(a=>a.id==="recover").delta.strain=0n;
  const hypotheses=[{id:"with-strain",assumptions:["The prior exposure was appraised as high strain"],sourceEvents:[1],input},{id:"without-strain",assumptions:["The same exposure caused no strain"],sourceEvents:[1],input:other}];
  const before=w.checkpoint(),r=explainDecision(w,{actor:0n,eventId:2,observedChoice:"recover",hypotheses});
@@ -52,4 +53,13 @@ test("recorded replay mismatch fails closed instead of rewriting the past",()=>{
  const a=createAgencyReference();a.scheduler.advance(1n);const e=a.world.events(1,1)[0],w=fresh();record(w,"reference.adverse");w.advanceLifecycle(1n);
  const altered=structuredClone(e.evidence);altered.decision.candidates.find(c=>c.id==="recover").score+=0.01;
  record(w,"historical.recovery",0n,altered,[1]);assert.throws(()=>explainDecision(w,{actor:0n,eventId:2}),/replay mismatch/);
+});
+
+test("transport pins actor and revision, bounds work, and leaves world unchanged",()=>{
+ const a=createAgencyReference();a.scheduler.advance(13n);const h=new CitizenHistory({world:a.world,branch:"reference"}),token={generation:1,branch:"reference",time:a.world.time,revision:a.world.revision};
+ const before=a.world.checkpoint(),r=inspectDecisionExplanation(h,token,{id:"0",eventId:"2",revision:String(token.revision),generation:"1"});
+ assert.equal(r.explanation.classification,"verified-model-replay");assert.equal(r.explanation.selected,"recover");assert.deepEqual(a.world.checkpoint(),before);
+ assert.throws(()=>inspectDecisionExplanation(h,token,{id:"0",eventId:"2",generation:"2"}),/Stale/);
+ assert.throws(()=>inspectDecisionExplanation(h,token,{id:"0",eventId:"2",workBudget:"65537"}),/work budget/);
+ assert.throws(()=>inspectDecisionExplanation(h,token,{id:"1",eventId:"2"}),/did not participate/);
 });
