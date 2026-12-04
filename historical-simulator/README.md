@@ -1651,3 +1651,31 @@ node --test historical-simulator/town-inspector.test.mjs historical-simulator/to
 
 Verification in this session: adapted JS syntax checks for the new adapter, tests, server and browser script passed. Fourteen adapter-control assertions passed using the actual pre-food-extension adapter source with stubbed dependencies, not the underlying town model. New native tests cover direct-vs-bounded town parity, food evidence reconciliation, membership, history/occurrence links, stale generation/revision, actual corridor changes, conservation, HTTP session protection and endpoint wiring. These integration tests are authored but not executed: local Node 22 is available, but the checkout cannot be retrieved from the container (DNS/network), and connector dependency retrieval exceeded the per-call tool limit. No remote CI used. Do not claim H6 acceptance, browser verification or native integration success. Next: run these two suites and existing native local regression/benchmark gate, exercise the browser, fix any issues, evaluate inspector query cost at the bounded maximum, then consolidate H6 acceptance and begin the module/model execution audit per the new architectural direction. Do not add more isolated economic features. The new direction is recorded near the top of this README.
 
+
+
+### H6I-E2 verification continuation — selected integration gate
+
+Staged retrieval of exact source at 00b4794cbc9ec90e08830d4b5ae3ec054dfc6066 through the GitHub connector recovered the entire 63-module town-test dependency graph. To stay within per-call limits, source bundles were stored as detached Git blobs (not files on the branch). Adapted actual-module V8 execution used ESM import/export adaptation and synchronous test/assert/structuredClone equivalents, not mocked domain modules. All 37 selected test bodies passed: town-inspector 3, heterogeneous-town 4, connected-town 5, supplier-freight 4, financial-town 5, citizen-history 6, citizen-index 7, citizen-inspection 3. This supersedes the prior stub-only adapter verification but is not a native Node or browser test result.
+
+Bounded inspector measurements from a single adapted execution; times are illustrative, not native Node or statewide throughput:
+
+| Worker households | Days | Citizens | Occurrences | Advance + summary ms | 25 cached status ms | 25 household reads ms | Cold citizen page ms |
+|---:|---:|---:|---:|---:|---:|---:|---:|
+| 8 | 7 | 15 | 1034 | 768 | 3 | 5 | 76 |
+| 32 | 7 | 47 | 3151 | 3509 | 9 | 8 | 221 |
+| 128 | 4 | 175 | 6569 | 16562 | 29 | 27 | 396 |
+
+All seven conservation checks hold in all three cases; cold query examines 30 candidates and indexes the complete 1034/3151/6569-event stream within the explicit 10000 budget. Cached reads are cheap in these fixtures; execution and cold index construction dominate the measured costs. The 128-household maximum was exercised for four days, not the 28-day maximum duration. Do not extrapolate timings to a statewide detailed simulation.
+
+Added native local benchmark and standalone town browser acceptance (syntax checked only). Browser checks include advancing, corridor closure/reopening, food metrics, household membership, indexed citizen drill-down, pinned actor paging, occurrence links and reset. Local commands, no remote CI:
+```sh
+node --test historical-simulator/town-inspector.test.mjs historical-simulator/town-inspector-http.test.mjs
+node --test historical-simulator/*.test.mjs
+node historical-simulator/town-inspector.bench.mjs
+node historical-simulator/town-inspector.bench.mjs --max
+# With INSPECTOR_PLAYWRIGHT pointing to an already installed local Playwright entry:
+node historical-simulator/town-inspector.browser.mjs
+node historical-simulator/inspector.browser.mjs
+```
+
+Direct local git checkout still fails DNS; native HTTP/full suite/browser and 128-household 28-day benchmark are outstanding. H6 remains an implementation candidate with selected actual-module integration verified, not accepted. The preparatory [model execution audit](model-execution-audit.md) identifies concrete seams and a conservative first migration sequence; it changes no engine behavior. Next native acceptance/fixes, then a minimal versioned model contract compiled into the existing activation and force interfaces, with temporal operators and contrasting existing-provider migration. No remote CI, no expansion of isolated economics.
