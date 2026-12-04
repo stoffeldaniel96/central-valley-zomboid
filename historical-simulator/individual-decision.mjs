@@ -7,7 +7,7 @@ const token=x=>typeof x==="string"&&/^[a-zA-Z][a-zA-Z0-9._:-]{0,127}$/.test(x)&&
 const nat=x=>typeof x==="bigint"&&x>=0n;
 const cmp=(a,b)=>a<b?-1:a>b?1:0;
 const record=x=>x!==null&&typeof x==="object"&&!Array.isArray(x);
-function rankIndividualChoices({actor,subject,opening,resources,motivation,graph,limits,choices,blocked={}}){
+function rankIndividualChoices({actor,subject,opening,resources,motivation,graph,limits,choices,blocked={},explain=false}){
  if(!nat(actor)||opening?.actor!==actor||!record(opening.quantities)||!Object.keys(opening.quantities).length||Object.keys(opening.quantities).length>128||Object.entries(opening.quantities).some(([k,v])=>!token(k)||!nat(v))||!Array.isArray(resources)||resources.length>128||new Set(resources).size!==resources.length||resources.some(k=>!Object.hasOwn(opening.quantities,k))||!Array.isArray(choices)||choices.length>64||!record(blocked))throw Error("Invalid individual decision");
  if(!choices.length){if(graph!==null||Object.keys(blocked).length)throw Error("Unbound individual projection");return {actor,selected:null,candidates:[],complete:true}}
  if(!record(graph?.initial)||Object.keys(graph.initial).length!==Object.keys(opening.quantities).length||Object.entries(opening.quantities).some(([k,v])=>graph.initial[k]!==v))throw Error("Individual opening quantities mismatch");
@@ -25,7 +25,7 @@ function rankIndividualChoices({actor,subject,opening,resources,motivation,graph
  const model=compileMotivation(motivation),projection=compileInstrumental(graph,limits);
  const candidates=choices.map(c=>{
   const reason=Object.hasOwn(blocked,c.id)?blocked[c.id]:Object.entries(c.costs).some(([k,v])=>v>opening.quantities[k])?"insufficient-opening-resource":null;
-  const result=reason===null?projection.evaluate({owner:c.id,model,subject}):{eligible:false,score:0,path:[],reason,nodes:0,complete:true};
+  const result=reason===null?projection.evaluate({owner:c.id,model,subject,explain}):{eligible:false,score:0,path:[],reason,nodes:0,complete:true};
   return {id:c.id,costs:structuredClone(c.costs),...result};
  }).sort((a,b)=>cmp(a.id,b.id));
  if(candidates.some(x=>!x.complete))return {actor,selected:null,candidates,complete:false};
@@ -35,8 +35,8 @@ function rankIndividualChoices({actor,subject,opening,resources,motivation,graph
 // Generic scheduled decision boundary. The selected root is dispatched once.
 // Existing commitments, reachability and other facts are checked via an
 // admission adapter and again by the authority-owning execution provider.
-function installDecisionBoundary(scheduler,{actor,firstAt,every,preview,execute,rank,opening,admit,prepare,onNoSelection,checkpointProfile,subjectTags=[]},{rule,priority=4,seed=true}={}){
- if(!token(rule)||!nat(actor)||!nat(firstAt)||!nat(every)||every===0n||typeof preview!=="function"||execute!==undefined&&typeof execute!=="function"||typeof rank!=="function"||typeof opening!=="function"||prepare!==undefined&&typeof prepare!=="function"||onNoSelection!==undefined&&typeof onNoSelection!=="function"||checkpointProfile!==undefined&&(typeof checkpointProfile!=="string"||!checkpointProfile.length)||admit!==undefined&&typeof admit!=="function"||!Array.isArray(subjectTags)||subjectTags.some(x=>typeof x!=="string")||!Number.isSafeInteger(priority)||typeof seed!=="boolean"||seed&&firstAt<scheduler.time)throw Error("Invalid individual decision provider");
+function installDecisionBoundary(scheduler,{actor,firstAt,every,preview,execute,rank,opening,admit,prepare,onNoSelection,checkpointProfile,captureReplay=false,subjectTags=[]},{rule,priority=4,seed=true}={}){
+ if(!token(rule)||!nat(actor)||!nat(firstAt)||!nat(every)||every===0n||typeof preview!=="function"||execute!==undefined&&typeof execute!=="function"||typeof rank!=="function"||typeof captureReplay!=="boolean"||typeof opening!=="function"||prepare!==undefined&&typeof prepare!=="function"||onNoSelection!==undefined&&typeof onNoSelection!=="function"||checkpointProfile!==undefined&&(typeof checkpointProfile!=="string"||!checkpointProfile.length)||admit!==undefined&&typeof admit!=="function"||!Array.isArray(subjectTags)||subjectTags.some(x=>typeof x!=="string")||!Number.isSafeInteger(priority)||typeof seed!=="boolean"||seed&&firstAt<scheduler.time)throw Error("Invalid individual decision provider");
  const config={actor,firstAt,every},key=String(actor),task=at=>({key,at,priority,payload:config});
  scheduler.register({id:rule,...(checkpointProfile===undefined?{}:{saveState:()=>({profile:checkpointProfile}),loadState:s=>{if(s?.profile!==checkpointProfile)throw Error("Incompatible individual decision profile")}}),execute:({world,time,activation,schedule})=>{
   const p=activation.payload;
@@ -58,10 +58,14 @@ function installDecisionBoundary(scheduler,{actor,firstAt,every,preview,execute,
       if(reason!==null)blocked[choice.id]=reason;
      }
     }
-    const decision=rank({...input,actor,subject:{template:person.template,state:person.state,tags:[...subjectTags]},blocked});fresh();
+    const rankInput={...input,actor,subject:{template:person.template,state:person.state,tags:[...subjectTags]},blocked};
+    const decision=rank(rankInput);fresh();
+    // Capture only data consumed by the generic ranker; never callbacks or
+    // mutable provider internals. Opt-in to avoid changing legacy evidence.
+    const replay=captureReplay?structuredClone({version:1,actor,subject:rankInput.subject,opening:state,resources:input.resources,motivation:input.motivation,graph:input.graph,limits:input.limits,choices:input.choices.map(({id,costs})=>({id,costs})),blocked}):undefined;
     if(decision.selected!==null){
      const choice=input.choices.find(x=>x.id===decision.selected);
-     if(execute)execute({world,actor,time,choice:structuredClone(choice),decision:structuredClone(decision),expectedRevision:rev});
+     if(execute)execute({world,actor,time,choice:structuredClone(choice),decision:structuredClone(decision),expectedRevision:rev,...(captureReplay?{replay}:{})});
      else {
       if(typeof input.dispatch!=="function")throw Error("Missing registered opportunity dispatcher");
       input.dispatch({decision:structuredClone(decision),expectedRevision:rev});
