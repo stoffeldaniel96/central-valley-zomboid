@@ -63,3 +63,14 @@ test("actor-scoped feedback rejects mismatched actors and broadcast without appl
   assert.throws(()=>state.sync(),/actor-scoped/);assert.equal(state.stats().cursor,0);assert.equal(state.stats().fields[0].segments,0);
  }
 });
+
+test("appraisal facts are actor-scoped and replayable from the historical causal chain",()=>{
+ const a=createPsychologyReference();a.scheduler.advance(1n);const w=a.world,h=new CitizenHistory({world:w});
+ for(const actor of [0n,1n]){
+  const page=h.page({actor}),indexed=h.indexedPage({actor});assert.deepEqual(page.rows,indexed.rows);
+  const facts=page.rows.flatMap(r=>r.facts.filter(f=>f.kind==="psychological-appraisal"));assert.equal(facts.length,1);assert.equal(facts[0].actor,actor);assert.equal(facts[0].sourceEvent,1);assert.equal(facts[0].classification,"committed-model-appraisal");
+  const e=w.events().find(e=>e.evidence?.decision?.actor===actor),x=h.explainDecision({actor,eventId:e.id});
+  const appraisals=x.context.sources.filter(s=>s.appraisal).map(s=>s.appraisal);assert.equal(appraisals.length,1);assert.equal(appraisals[0].actor,actor);assert.equal(appraisals[0].classification,"verified-reference-appraisal-replay");assert.deepEqual(appraisals[0].result,facts[0].result);
+ }
+ const before=w.checkpoint();h.explainDecision({actor:0n,eventId:4});assert.deepEqual(w.checkpoint(),before);
+});
