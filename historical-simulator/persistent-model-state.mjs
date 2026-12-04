@@ -70,8 +70,8 @@ class PersistentModelState{
  #selected(rs){if(!Array.isArray(rs)||rs.length>10000)throw Error("Invalid model query ranges");const u=union(rs);if(count(u)!==count(rs)||count(intersect(u,this.#model.scope))!==count(u))throw Error("Query outside baseline scope or overlapping ranges");return u}
  #ready(){if(this.#cursor!==this.#world.eventCount)throw Error("Persistent model requires synchronized event boundary")}
  // Bounded explicit sync; no query may advance this cache implicitly.
- sync({budget=2048}={}){
-  bounded(budget,0,100000,"sync budget");const w=this.#world,end=Math.min(w.eventCount,this.#cursor+budget),events=w.events(this.#cursor,end-this.#cursor);
+ sync({budget=2048,through=this.#world.eventCount}={}){
+  bounded(budget,0,100000,"sync budget");const w=this.#world;bounded(through,this.#cursor,w.eventCount,"projection frontier");const end=Math.min(through,this.#cursor+budget),events=w.events(this.#cursor,end-this.#cursor);
   let matched=0,changes=0;
   for(const e of events){
    if(e.id!==this.#cursor+1)throw Error("Persistent model history gap");
@@ -99,10 +99,20 @@ class PersistentModelState{
    }
    this.#cursor=e.id;this.#work++;
   }
-  return {cursor:this.#cursor,complete:this.#cursor===w.eventCount,scanned:events.length,matched,changes};
+  return {cursor:this.#cursor,complete:this.#cursor===through,scanned:events.length,matched,changes};
  }
  measure(field,ranges){
-  this.#ready();const f=this.#field(field),rs=this.#selected(ranges),at=this.#world.time,rows=pieces(this.#rows.get(field),rs,f.initial);
+  this.#ready();return this.#measure(field,ranges,this.#world.time);
+ }
+ // Use a separate projection instance, synced only through eventId-1.
+ // Same-tick events are ordered by committed occurrence ID, not just time.
+ measureBefore(field,ranges,eventId){
+  bounded(eventId,1,this.#world.eventCount,"historical event");if(this.#cursor!==eventId-1)throw Error("Historical projection must stop immediately before event");
+  const e=this.#world.events(eventId-1,1)[0];if(e?.id!==eventId)throw Error("Missing historical boundary");
+  return {...this.#measure(field,ranges,e.at),through:this.#cursor,classification:"reconstructed-from-prior-occurrences"};
+ }
+ #measure(field,ranges,at){
+  const f=this.#field(field),rs=this.#selected(ranges),rows=pieces(this.#rows.get(field),rs,f.initial);
   return {model:this.#model.id,field,unit:f.definition.unit,asOf:at,count:count(rows),segments:rows.map(p=>({start:p.start,end:p.end,value:f.operator.at({value:p.value,at:p.at},at),anchor:{value:p.value,at:p.at,event:p.event}}))};
  }
  // Joint cohorts group by current exact values, not anchor equivalence.
