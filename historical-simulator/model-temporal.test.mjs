@@ -62,3 +62,16 @@ test("legacy sparse measurement trajectories retain exact dense behavior and che
  }
  const huge=new TemporalMeasurements(config,{identityLimit:10n**30n});assert.equal(huge.measure("satisfaction",[{start:0n,end:10n**30n}],10n**100n).value,0);assert.equal(huge.stats().fields[0].segments,0);
 });
+
+test("next threshold transition predicts both activation and deactivation without polling",()=>{
+ const p=compileTemporal(relax),a={value:800000n,at:0n};
+ assert.equal(p.nextTransition(a,{threshold:400000n,relation:"gte"}),5n);
+ assert.equal(p.nextTransition(a,{threshold:400000n,relation:"lt"}),5n);
+ assert.equal(p.nextTransition(a,{threshold:400000n,relation:"gte",from:5n}),null);
+ assert.equal(p.nextTransition(a,{threshold:400000n,relation:"gte",through:4n}),null);
+ assert.equal(p.nextTransition(a,{threshold:400000n,relation:"gte",through:0n}),null);
+ const q=compileTemporal(linear),b={value:0n,at:0n};
+ assert.equal(q.nextTransition(b,{threshold:600000n,relation:"gte"}),5n);
+ assert.equal(q.nextTransition(b,{threshold:600000n,relation:"gte",from:6n}),null);
+ assert.throws(()=>q.nextTransition(b,{threshold:1n,relation:"toString"}));
+});
