@@ -1,6 +1,7 @@
 // Trusted typed operator/effect bindings and compiled explicit schedules.
 // The registry is a host configuration boundary, NOT a JavaScript sandbox.
-// Operators receive only typed values. One trusted effect owns admission.
+// Operators receive only typed values. Trusted readers additionally receive a
+// pinned observation boundary. One trusted effect owns admission.
 const cmp=(a,b)=>a<b?-1:a>b?1:0;
 const id=(x,k)=>{if(typeof x!=="string"||!x.trim()||x.trim()!==x||x.length>200||["constructor","prototype","__proto__"].includes(x))throw Error("Invalid "+k);return x};
 const record=(x,k)=>{if(!x||typeof x!=="object"||Array.isArray(x)||Object.getPrototypeOf(x)!==Object.prototype&&Object.getPrototypeOf(x)!==null)throw Error("Invalid "+k);return x};
@@ -28,8 +29,8 @@ function createBindingRegistry(){
  const rows=new Map();let sealed=false;
  function register({id:name,version:v,kind,authority,inputs,outputs,run}){
   id(name,"binding id");version(v);id(authority,"binding authority");
-  if(sealed||rows.size>=256||rows.has(name)||!["operator","effect"].includes(kind)||typeof run!=="function"||kind==="effect"&&outputs!==undefined)throw Error("Invalid binding registration");
-  const d={id:name,version:v,kind,authority,inputs:schema(inputs),...(kind==="operator"?{outputs:schema(outputs)}:{})};rows.set(name,{definition:d,run});
+  if(sealed||rows.size>=256||rows.has(name)||!["operator","reader","effect"].includes(kind)||typeof run!=="function"||kind==="effect"&&outputs!==undefined)throw Error("Invalid binding registration");
+  const d={id:name,version:v,kind,authority,inputs:schema(inputs),...(kind!=="effect"?{outputs:schema(outputs)}:{})};rows.set(name,{definition:d,run});
  }
  function resolve(ref,kind){
   keys(ref,["id","version"],"binding reference");id(ref.id,"binding reference");version(ref.version);
@@ -50,10 +51,10 @@ function compileBoundSchedule(raw,registry){
  }
  const bound=new Set();
  for(const s of raw.operators){
-  keys(s,["id","binding","args"],"operator step");const name=id(s.id,"operator step id");if(bound.has(name))throw Error("Duplicate operator step");bound.add(name);
-  const b=registry.resolve(s.binding,"operator"),mapping=args(s.args,b.definition.inputs);
+  keys(s,["id","kind","binding","args"],"operator step");const name=id(s.id,"operator step id"),kind=s.kind??"operator";if(!["operator","reader"].includes(kind))throw Error("Invalid computation binding kind");if(bound.has(name))throw Error("Duplicate operator step");bound.add(name);
+  const b=registry.resolve(s.binding,kind),mapping=args(s.args,b.definition.inputs);
   for(const [k,t] of Object.entries(b.definition.outputs)){const ref=name+"."+k;if(symbols.has(ref))throw Error("Duplicate output symbol");symbols.set(ref,t)}
-  steps.push({name,b,mapping});definitions.push(b.definition);
+  steps.push({name,kind,b,mapping});definitions.push(b.definition);
  }
  const guard=raw.guard??null;if(guard!==null&&symbols.get(guard)!=="boolean")throw Error("Invalid guard binding");
  keys(raw.effect,["binding","args"],"effect step");const effect=registry.resolve(raw.effect.binding,"effect"),effectArgs=args(raw.effect.args,effect.definition.inputs);definitions.push(effect.definition);
@@ -76,15 +77,17 @@ function compileBoundSchedule(raw,registry){
     stats.activations++;
     const opening=w.revision,env=new Map(Object.entries(t.inputs)),project=m=>Object.fromEntries(m.map(([k,r])=>[k,env.get(r)]));
     for(const s of steps){
-     const out=s.b.run(Object.freeze(project(s.mapping)));
-     if(w.revision!==opening)throw Error("Operator mutated authoritative world");
+     const input=Object.freeze(project(s.mapping));
+     const out=s.kind==="reader"?s.b.run(input,Object.freeze({expectedRevision:opening,time:at})):s.b.run(input);
+     if(w.revision!==opening)throw Error("Computation mutated authoritative world");
      for(const [k,v] of Object.entries(values(out,s.b.definition.outputs)))env.set(s.name+"."+k,v);
      stats.operators++;
     }
     if(guard===null||env.get(guard)===true){
      // The bound trusted adapter must preserve its own domain admission,
      // including revision, ownership, conservation and causal validation.
-     effect.run(Object.freeze(project(effectArgs)),Object.freeze({expectedRevision:opening,time:at}));
+     const result=effect.run(Object.freeze(project(effectArgs)),Object.freeze({expectedRevision:opening,time:at}));
+     if(result&&typeof result.then==="function")throw Error("Effect must be synchronous");
      stats.effects++;
     }else stats.skipped++;
     if(t.every!==null)schedule(rule,taskAt(t,at+t.every));
