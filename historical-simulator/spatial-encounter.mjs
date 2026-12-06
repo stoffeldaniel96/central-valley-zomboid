@@ -59,7 +59,7 @@ class SpatialEncounterSampler{
   // participant in a sample window. No empirical contact-rate claim.
   const pairs=min(c.maxPairs,min(total/2n,total*min(U,c.ratePerTick*elapsed)/(2n*U)));
   if(!pairs){this.#window=capture(w,c.region,c.template);this.#cursor=this.#window.cursor;return {status:"no-encounter",work:page.length,eligible:total,pairs:0n}}
-  const selected=stratifiedRanges(eligible,2n*pairs,{seed:JSON.stringify([w.id,c.region,c.template,c.state,String(b.at),String(w.time),b.cursor])});
+  const selected=union(stratifiedRanges(eligible,2n*pairs,{seed:JSON.stringify([w.id,c.region,c.template,c.state,String(b.at),String(w.time),b.cursor])}));
   // Stable rank pairing: first half with second half. This is a compressed
   // model of paired contacts, not evidence of awareness or conversation.
   const first=[],second=[];let left=pairs;
