@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {compileTraversal,flowOverWindow} from "./traversal-model.mjs";
+import {compileTraversal,flowOverWindow,deriveTraversalSnapshot} from "./traversal-model.mjs";
+import {NavigationGraph} from "./navigation.mjs";
 const m=compileTraversal(),edge={id:"door",lengthMm:10000n,widthMm:2000n,heightMm:2400n,obstructionMm:0n,grade:0n,surfaceSpeed:1000000n,open:true,modes:["walk","car"]};
 const traveler={mode:"walk",widthMm:600n,heightMm:1800n,lengthMm:400n,lateralGapMm:400n,longitudinalGapMm:600n,speedMmPerTick:1000n,maxGrade:500000n};
 const ev=(e={},t={},occupancy=0n)=>m.evaluate({edge:{...edge,...e},traveler:{...traveler,...t},occupancy});
@@ -27,4 +28,14 @@ test("complications are deterministic and physical failure is not a random draw"
  const a=m.attempt(input,key);assert.deepEqual(m.attempt(input,key),a);assert.ok(["clear","complication"].includes(a.outcome));
  assert.equal(m.attempt({...input,edge:{...input.edge,open:false}},key).outcome,"physically-blocked");
  assert.throws(()=>ev({widthMm:0n}),/geometry/);
+});
+
+test("geometry-derived snapshots constrain actual route costs while explicit coarse edges retain authored estimates",()=>{
+ const graph=new NavigationGraph({version:1,id:"test.geometry",scopes:[{id:"root",parent:null,kind:"region"}],nodes:["a","b","c"].map(id=>({id,scope:"root",kind:"point"})),edges:[["door","a","c",1n],["ab","a","b",8n],["bc","b","c",8n]].map(([id,from,to,ticks])=>({id,from,to,ticks,kind:"link",capacity:100n,modes:["walk"],requires:[]}))});
+ const q={from:"a",to:"c",mode:"walk"};
+ const snap=(widthMm,extra={})=>deriveTraversalSnapshot({graph,revision:4,traveler,measurements:[{edge:{...edge,widthMm},sourceEvent:7}],coarseEdges:["ab","bc"],...extra});
+ const a=snap(2000n),r=graph.plan({...q,snapshot:a.snapshot});assert.equal(r.ticks,10n);assert.equal(r.bottleneckCapacity,20n);assert.deepEqual(r.sourceEvents,[7]);assert.deepEqual(a.coarseEdges,["ab","bc"]);
+ const blocked=snap(500n),b=graph.plan({...q,snapshot:blocked.snapshot});assert.equal(b.ticks,16n);assert.deepEqual(b.nodes,["a","b","c"]);
+ assert.throws(()=>snap(2000n,{coarseEdges:["ab"]}),/Missing/);
+ assert.throws(()=>snap(2000n,{coarseEdges:["door","ab","bc"]}),/observation/);
 });

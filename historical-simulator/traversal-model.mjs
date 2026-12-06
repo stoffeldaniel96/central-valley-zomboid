@@ -53,4 +53,26 @@ function flowOverWindow(evaluation,ticks){
  if(!nat(ticks)||!evaluation?.flow||!nat(evaluation.flow.numerator)||!pos(evaluation.flow.denominator))throw Error("Invalid throughput window");
  return evaluation.flow.numerator*ticks/evaluation.flow.denominator;
 }
-export {referenceTraversalProfile,compileTraversal,flowOverWindow};
+// Adapt authoritative geometry observations to the existing planner snapshot.
+// Only explicitly marked coarse edges may use authored costs. No implicit
+// transfer of these physical facts into an actor's perception.
+function deriveTraversalSnapshot({graph,revision,traveler,measurements,coarseEdges=[],model=compileTraversal()}){
+ if(typeof graph?.definition!=="function"||!Number.isSafeInteger(revision)||revision<0||!Array.isArray(measurements)||!Array.isArray(coarseEdges)||typeof model?.evaluate!=="function")throw Error("Invalid geometry snapshot");
+ const edges=new Map(graph.definition().edges.map(e=>[e.id,e])),coarse=new Set(coarseEdges),seen=new Set(),changes=[],evaluations=[];
+ if(coarse.size!==coarseEdges.length||coarseEdges.some(e=>!edges.has(e)))throw Error("Invalid coarse geometry fallback");
+ for(const m of measurements){
+  const edge=m?.edge?.id,base=edges.get(edge);
+  if(!base||seen.has(edge)||coarse.has(edge)||m.sourceEvent!==null&&(!Number.isSafeInteger(m.sourceEvent)||m.sourceEvent<1))throw Error("Invalid geometry observation");
+  seen.add(edge);
+  const a=model.evaluate({edge:m.edge,traveler,occupancy:m.occupancy??0n});
+  const open=a.feasible&&base.modes.includes(traveler.mode);
+  // Capacity here is simultaneous occupancy, not flow per tick. The
+  // reservation provider must separately account for existing reservations.
+  changes.push({edge,open,capacity:open?a.occupancyCapacity:0n,...(open?{ticks:a.travelTicks}:{}),...(m.sourceEvent===null?{}:{sourceEvent:m.sourceEvent})});
+  evaluations.push({edge,sourceEvent:m.sourceEvent,evaluation:a});
+ }
+ for(const edge of edges.keys())if(!seen.has(edge)&&!coarse.has(edge))throw Error("Missing non-coarse edge geometry");
+ changes.sort((a,b)=>a.edge<b.edge?-1:a.edge>b.edge?1:0);evaluations.sort((a,b)=>a.edge<b.edge?-1:a.edge>b.edge?1:0);
+ return {classification:"geometry-derived-navigation-snapshot",snapshot:{revision,changes},evaluations,coarseEdges:[...coarse].sort(),profile:model.definition()};
+}
+export {referenceTraversalProfile,compileTraversal,flowOverWindow,deriveTraversalSnapshot};
