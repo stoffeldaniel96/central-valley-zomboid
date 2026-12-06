@@ -1,0 +1,28 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {MacroWorld} from "./macro-world.mjs";
+import {ActivationScheduler} from "./activation.mjs";
+import {installSpatialEncounters,encounterPeer} from "./spatial-encounter.mjs";
+import {installEncounterAgency} from "./encounter-agency.mjs";
+import {DirectedRelationshipState,commitSemanticContact} from "./relationship-reference.mjs";
+const U=1000000n,disposition={openness:500000n,conscientiousness:500000n,extraversion:500000n,agreeableness:800000n,neuroticism:200000n};
+function fixture({world,seed=true,trust=false}={}){
+ if(!world){
+  world=new MacroWorld({id:"encounter-agency",count:2n,initialState:"susceptible"});world.partition("world",[{id:"a",count:2n},{id:"b",count:0n}]);
+  if(trust)commitSemanticContact(world,{sender:1n,recipient:0n,intention:"prior-help",received:{meaning:"help",appraisal:{intensity:U,disposition,interpretation:{warmth:U,reliability:U,competence:U,harm:0n,threat:0n,benefit:U}}}});
+ }
+ const s=new ActivationScheduler({world}),state=new DirectedRelationshipState(world),agency=installEncounterAgency(s,{state,actors:[{actor:0n,disposition,aware:true,intensity:U}],recipientDefault:disposition,syncBudget:1});
+ installSpatialEncounters(s,{sites:[{id:"a",region:"a",every:2n,minimumOverlap:2n,ratePerTick:U,maxPairs:1n}],agency,seed});return {w:world,s,state};
+}
+test("coarse contact is an opportunity, neutral agent records no improving action",()=>{
+ const {w,s}=fixture();s.advance(2n);assert.equal(w.eventCount,2);assert.equal(encounterPeer(w,{eventId:1,actor:0n}).other,1n);const e=w.events(1,1)[0];assert.equal(e.activityId,"reference.interpersonal-no-selection");assert.deepEqual(e.causes,[1]);assert.equal(e.evidence.decision.selected,null);
+});
+test("prior directed relationship motivates semantic action at sampled contact, with causal replay evidence",()=>{
+ const {w,s,state}=fixture({trust:true});s.advance(2n);
+ const e=w.events(w.eventCount-1,1)[0];assert.equal(e.interactionId,"reference.semantic-contact");assert.equal(e.evidence.semanticContact.intention,"offer-support");assert.ok(e.causes.includes(2));assert.ok(e.causes.includes(1));assert.equal(e.evidence.decision.encounter.other,1n);assert.equal(e.evidence.decision.replay.actor,0n);
+ while(!state.sync({budget:1}).complete){}assert.ok(state.measure(1n,0n).contacts>0);assert.equal(w.total,2n);
+});
+test("pending agency decisions restore and replay under bounded scheduler advancement",()=>{
+ const a=fixture({trust:true});a.s.advance(2n,{budget:2});const b=fixture({world:MacroWorld.fromCheckpoint(a.w.checkpoint()),seed:false});b.s.restoreCheckpoint(a.s.checkpoint());
+ a.s.advance(4n);while(!b.s.advance(4n,{budget:1}).complete){}assert.deepEqual(a.w.checkpoint(),b.w.checkpoint());assert.deepEqual(a.s.checkpoint(),b.s.checkpoint());
+});

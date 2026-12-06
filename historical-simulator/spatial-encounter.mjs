@@ -98,9 +98,10 @@ function encounterPeer(world,{eventId,actor}){
  }
  return null;
 }
-function installSpatialEncounters(scheduler,{id="reference.spatial-encounters",sites,seed=true,priority=0,eventBudget=2048}){
+function installSpatialEncounters(scheduler,{id="reference.spatial-encounters",sites,seed=true,priority=0,eventBudget=2048,agency=null}){
  const w=scheduler.world;
  if(!token(id)||!Array.isArray(sites)||!sites.length||sites.length>100000||!Number.isSafeInteger(priority)||!Number.isSafeInteger(eventBudget)||eventBudget<1||eventBudget>100000||typeof seed!=="boolean")throw Error("Invalid spatial encounter scheduler");
+ if(agency!==null&&(typeof agency.dispatch!=="function"||typeof agency.configuration!=="function"))throw Error("Invalid encounter agency binding");
  const entries=new Map();
  for(const site of sites){
   if(!token(site.id)||entries.has(site.id)||!pos(site.every)||site.every<(site.minimumOverlap??1n))throw Error("Invalid encounter site");
@@ -110,8 +111,8 @@ function installSpatialEncounters(scheduler,{id="reference.spatial-encounters",s
  const configuration=()=>[...entries].map(([key,e])=>({key,every:e.every,configuration:e.sampler.configuration()})).sort((a,b)=>cmp(a.key,b.key));
  const same=(a,b)=>JSON.stringify(a,(_,v)=>typeof v==="bigint"?String(v)+"n":v)===JSON.stringify(b,(_,v)=>typeof v==="bigint"?String(v)+"n":v);
  const task=(key,at)=>({key,at,priority,payload:key});
- scheduler.register({id,saveState:()=>({version:1,configuration:configuration(),priority,eventBudget,sites:[...entries].map(([key,e])=>({key,due:e.due,sampler:e.sampler.checkpoint()}))}),loadState(raw){
-  if(raw?.version!==1||raw.priority!==priority||raw.eventBudget!==eventBudget||!same(raw.configuration,configuration())||!Array.isArray(raw.sites)||raw.sites.length!==entries.size)throw Error("Incompatible encounter scheduler checkpoint");
+ scheduler.register({id,saveState:()=>({version:1,configuration:configuration(),priority,eventBudget,agency:agency?.configuration()??null,sites:[...entries].map(([key,e])=>({key,due:e.due,sampler:e.sampler.checkpoint()}))}),loadState(raw){
+  if(raw?.version!==1||raw.priority!==priority||raw.eventBudget!==eventBudget||!same(raw.agency,agency?.configuration()??null)||!same(raw.configuration,configuration())||!Array.isArray(raw.sites)||raw.sites.length!==entries.size)throw Error("Incompatible encounter scheduler checkpoint");
   const seen=new Set();
   for(const r of raw.sites){const e=entries.get(r.key);if(!e||seen.has(r.key)||!nat(r.due)||r.due<w.time)throw Error("Invalid encounter scheduler site");seen.add(r.key);e.sampler.restore(r.sampler);e.due=r.due}
  },execute({world,time,activation,schedule}){
@@ -120,6 +121,7 @@ function installSpatialEncounters(scheduler,{id="reference.spatial-encounters",s
   const r=e.sampler.sample({expectedRevision:w.revision,eventBudget});
   if(r.status!=="work-budget")e.due=time+e.every;
   schedule(id,task(activation.key,e.due));
+  if(r.status==="committed"&&agency)agency.dispatch({world,time,eventId:r.eventId,schedule});
  }});
  if(seed)for(const [key,e] of entries)scheduler.schedule(id,task(key,e.due));
  return {checkpoint:key=>entries.get(key)?.sampler.checkpoint()??null};
