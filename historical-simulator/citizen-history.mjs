@@ -1,7 +1,7 @@
 // Citizen-facing historical projection. No new events, inferred presence,
 // population enumeration, or division of aggregate quantities.
 import {explainDecision} from "./decision-explanation.mjs";
-import {semanticContact} from "./relationship-reference.mjs";
+import {semanticContact,explainSemanticReception} from "./relationship-reference.mjs";
 import {projectPsychologicalAppraisal} from "./psychological-evidence.mjs";
 import {projectOccurrence} from "./history-model.mjs";
 import {CitizenOccurrenceIndex} from "./citizen-index.mjs";
@@ -114,6 +114,7 @@ class CitizenHistory{
  }
  // Explicit expensive query; ordinary history paging never reruns choices.
  explainDecision(query){this.#actor(query?.actor);return explainDecision(this.#world,query)}
+ explainReception(query){this.#actor(query?.actor);return explainSemanticReception(this.#world,query)}
  indexStats(){return this.#index.stats()}
  // Scoped continuation includes the pinned actor and branch. Indexing and
  // exact candidate projection each have their own bounded work budget.

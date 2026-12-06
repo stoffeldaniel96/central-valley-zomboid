@@ -1872,3 +1872,18 @@ node --test historical-simulator/interpersonal-model.test.mjs historical-simulat
 ```
 
 Next: verify actual integration, including bounded mid-preparation restore, admission and independently replayable interpretation evidence. Then establish semantic thoughts/utterances and autobiographical memory as distinct perspective-scoped representations over actual occurrences, reusing the existing experience and epistemic ledgers. Retrospective elaboration must be explicitly conditional on prior commitments/knowledge, never create a historical fact or overwrite recorded experience. Consolidate versioned psychological operators into generalized templates and shift substantial attention to geospatial routing, compressed population flows and encounters, followed by societal domain breadth.
+
+
+### Interpersonal recipient explanation v1 — model replay versus historical input provenance
+
+Added `interpersonal-evidence.mjs` and explicit `CitizenHistory.explainReception({actor,eventId,workBudget})`. Recipient-side interpretation replay recomputes the reference operator from the recorded recipient trust, disposition, intensity and expressed semantic action; rejects inconsistent meaning, signals, identity or policy. New contact commits validate their recorded interpretation before mutation. No modeled awareness remains explicitly no reception, not a belief or memory.
+
+New agency records pin the relationship projection definition with the appraisal. The explicit inspection query can reconstruct the recipient's pre-contact trust through eventId-1 using a separate, bounded projection and compare its exact directed identity, signed value, per-dimension anchor, tick and causal edge. It distinguishes verified model output from verified pre-contact projection, missing profile and insufficient work budget. Legacy contacts without appraisal evidence expose the recorded interpretation only. Ordinary citizen history does not perform retrospective replay; recipient query is restricted to the actual recipient, not a sender's imagined view of the recipient. Verification is conditional on the recorded model definition and supplied disposition/awareness, not proof of conscious experience or historical psychological truth. Repeated bounded queries currently rebuild from the start, and a long history can exceed the query budget. No HTTP/browser endpoint added.
+
+Verification: **6/6 native Node v22.16.0 standalone test bodies passed** across interpersonal-model and interpersonal-evidence. The three new tests cover deterministic replay, rejection of tampered signals/meaning/identity/policy, explicit no-reception, baseline source and mismatched relationship identity/tick/causal edge. The updated adapter and integration test source passed native syntax checks; the fifth full-engine integration case exercises exact pre-contact replay, actor restriction, bounded work and unchanged world after inspection. **All five full-engine tests remain unexecuted** because the complete checkout cannot be obtained in the execution container (DNS failure; archive/raw retrieval also unavailable). No remote CI, no adapted runtime pass, no H6 acceptance claim.
+
+```sh
+node --test historical-simulator/interpersonal-model.test.mjs historical-simulator/interpersonal-evidence.test.mjs historical-simulator/interpersonal-agency.test.mjs
+```
+
+Next verify the actual integrated candidate before expanding the live policy; after that, the semantic thought/utterance/autobiographical-memory layer must preserve separate source classifications rather than treating model replay as a remembered experience. Geospatial navigation, compressed movement and societal model breadth remain the next substantial areas.

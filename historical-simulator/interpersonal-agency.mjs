@@ -30,7 +30,7 @@ function installInterpersonalDecision(scheduler,{state,actor,other,firstAt,every
   if(!choice){const p=world.locate(actor);return world.recordParticipation({expectedRevision,region:p.region,activityId:"reference.interpersonal-no-selection",template:p.template,state:p.state,ranges:range(actor),reason:"Completed interpersonal evaluation with no improving candidate",causes:sources(observation.anchor.event),evidence:{decision:record}})}
   const prior=aware?observe(other,actor,time,expectedRevision):null;
   const received=interpretExpression({intention:choice.id,trust:prior?.signedValue??0n,disposition,aware,intensity});
-  return commitSemanticContact(world,{expectedRevision,sender:actor,recipient:other,intention:choice.id,received,causes:sources(observation.anchor.event,prior?.anchor.event),decisionEvidence:record,interpretationEvidence:{version:1,policy:policy.id,aware,prior}});
+  return commitSemanticContact(world,{expectedRevision,sender:actor,recipient:other,intention:choice.id,received,causes:sources(observation.anchor.event,prior?.anchor.event),decisionEvidence:record,interpretationEvidence:{version:1,policy:policy.id,aware,prior,profile:state.configuration()}});
  };
  return installIndividualDecision(scheduler,{actor,firstAt,every,checkpointProfile,captureReplay,prepare:()=>state.sync({budget:syncBudget}).complete,preview:({time})=>{
   if(!local())return null;

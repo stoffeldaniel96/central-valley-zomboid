@@ -46,3 +46,12 @@ test("rebuild and restore preserve actual history and scheduler state",()=>{
  assert.deepEqual(restored.world.checkpoint(),first.world.checkpoint());assert.deepEqual(restored.scheduler.checkpoint(),first.scheduler.checkpoint());assert.deepEqual(restored.state.checkpoint(),first.state.checkpoint());
  assert.throws(()=>setup({checkpoint:cp,aware:false}),/profile/);
 });
+
+test("recipient interpretation replay uses exact pre-contact history, not current trust",()=>{
+ const {world:w,scheduler}=setup();scheduler.advance(2n);const [,a,b]=events(w),h=new CitizenHistory({world:w});
+ assert.equal(h.explainReception({actor:1n,eventId:a.id,workBudget:0}).sourceVerification,"work-budget");
+ const prior=h.explainReception({actor:0n,eventId:b.id});assert.equal(prior.classification,"verified-interpretation-model-replay");assert.equal(prior.sourceVerification,"verified-pre-contact-projection");
+ assert.throws(()=>h.explainReception({actor:1n,eventId:b.id}),/recipient/);
+ scheduler.advance(6n);const cp=w.checkpoint();assert.deepEqual(h.explainReception({actor:0n,eventId:b.id}),prior);assert.deepEqual(w.checkpoint(),cp);
+ const silent=setup({aware:false});silent.scheduler.advance(1n);const sh=new CitizenHistory({world:silent.world});assert.equal(sh.explainReception({actor:1n,eventId:2}).classification,"recorded-no-modeled-reception");
+});
