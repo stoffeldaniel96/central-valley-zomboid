@@ -26,10 +26,10 @@ test("bounded local discovery never reveals distant or invisible edges and recor
  assert.equal(choose(f,"b").status,"found");assert.equal(read(f).length,2);
 });
 test("engineering is a global condition delta and does not automatically grant knowledge to anyone",()=>{
- const f=fixture(),{w,d}=f,a=observe(f,"ac");assert.equal(read(f)[0].observation.available,false);
+ const f=fixture(),{w,d}=f,a=observe(f,"ac");assert.equal(read(f)[0].observation.available,false);assert.equal(d.physicalSnapshot({expectedRevision:w.revision}).changes[0].open,false);
  assert.throws(()=>d.engineer({actor:0n,node:"a",edge:"ac",workEvent:a.id,expectedRevision:w.revision}),/completed work/);
  const work=w.recordParticipation({expectedRevision:w.revision,region:"a",activityId:"work.clear-shortcut",template:"human",state:"susceptible",ranges:[{start:0n,end:1n}],reason:"Completed configured clearance work",causes:[a.id]});sync(d);
- const built=d.engineer({actor:0n,node:"a",edge:"ac",workEvent:work.id,expectedRevision:w.revision});assert.equal(w.condition("a","shortcut").value,true);assert.deepEqual(built.causes,[a.id,work.id]);assert.equal(read(f)[0].observation.available,false);assert.deepEqual(read(f,1n),[]);
+ const built=d.engineer({actor:0n,node:"a",edge:"ac",workEvent:work.id,expectedRevision:w.revision});assert.equal(w.condition("a","shortcut").value,true);assert.deepEqual(d.physicalSnapshot({expectedRevision:w.revision}).changes,[{edge:"ac",open:true,sourceEvent:built.id}]);assert.deepEqual(built.causes,[a.id,work.id]);assert.equal(read(f)[0].observation.available,false);assert.deepEqual(read(f,1n),[]);
  const seen=observe(f,"ac");assert.ok(seen.causes.includes(built.id));assert.equal(read(f)[0].observation.available,true);assert.equal(choose(f).status,"found");
 });
 test("checkpoint replay preserves discovery history and newer evidence supersedes baseline without copying graph",()=>{

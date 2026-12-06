@@ -12,10 +12,10 @@ const graph={version:1,id:"known",scopes:[{id:"root",parent:null,kind:"region"}]
 const obs=(edge,expectedTicks=3n)=>({edge,available:true,expectedTicks,effort:0n,risk:0n,pathKind:"established",observedAt:0n,sourceEvent:null});
 const known=edge=>({actor:0n,confidence:U,observation:obs(edge)});
 const inst=edge=>({observation:obs(edge),clarity:U,requirements:{}});
-function fixture({world,seed=true,alternative=false,abandonAfterWaits=null,independent=false}={}){
+function fixture({world,seed=true,alternative=false,abandonAfterWaits=null,independent=false,discover=false}={}){
  if(!world){world=new MacroWorld({id:"guided",count:2n,initialState:"susceptible"});world.partition("world",[...nodes.map(n=>({id:n.id,count:n.id==="a"?2n:0n})),...edges.map(x=>({id:x.lane,kind:"transit",count:0n}))]);world.defineCondition({region:"b",id:"road",value:true});world.defineCondition({region:"b",id:"detour",value:true});world.defineCondition({region:"a",id:"network",value:true})}
  const actors=[{actor:0n,bindings:[{id:"network",region:"a",condition:"network"}],guidance:{seed:"s",known:[known("ab"),...(independent?[known("bc")]:[]),...(alternative?[known("bd"),known("dc")]:[])],sources:[{id:"phone",actor:0n,kind:"device",accessible:true,accessEvent:null,requires:["network"],instructions:[inst("bc")]}],abilities:{orientation:U,comprehension:U,localization:U,attention:U}}}];
- const agency=createTraversalAgency({topologyVersion:"v1",knownGraph:graph,actors,abandonAfterWaits}),scheduler=new ActivationScheduler({world});
+ const agency=createTraversalAgency({topologyVersion:"v1",knownGraph:graph,actors,abandonAfterWaits,...(discover?{discovery:{nodes,candidates:[{edge:"bd",visible:true,pathKind:"improvised",effort:0n,risk:0n,confidence:U,condition:{region:"b",id:"detour"},engineering:null},{edge:"dc",visible:true,pathKind:"improvised",effort:0n,risk:0n,confidence:U,condition:null,engineering:null}]}}:{})}),scheduler=new ActivationScheduler({world});
  const jobs=[{id:"trip",origin:"a",destination:"c",template:"human",members:[{start:0n,end:1n}],traveler:{mode:"walk"},firstAt:1n,routes:[["ab","bc"]],guided:true}];
  const runtime=installScheduledTraversal(scheduler,{nodes,edges,jobs,seed,retryTicks:2n,agency});
  return {w:world,s:scheduler,r:runtime,agency};
@@ -54,4 +54,15 @@ test("multiple failed local transitions remain excluded across retries",()=>{
  assert.equal(d.status,"unreachable");assert.equal(w.locate(0n).region,"b");
  assert.deepEqual(state.feedback.map(f=>f.edge),["bc","bd"]);
  s.advance(10n);assert.equal(r.state("trip").phase,"abandoned");
+});
+
+test("explicit local discovery feeds subsequent guided route decisions without exposing distant connections",()=>{
+ const {w,s,r,agency}=fixture({discover:true,independent:true});s.advance(1n);
+ w.setCondition({region:"b",id:"road",value:false,reason:"Road closed"});s.advance(4n);
+ const d=agency.discovery(w);while(!agency.prepareDiscovery(w,{budget:2}).complete){}
+ assert.throws(()=>d.observe({actor:0n,node:"b",edge:"dc",mode:"walk",expectedRevision:w.revision}),/locally/);
+ const found=d.observe({actor:0n,node:"b",edge:"bd",mode:"walk",expectedRevision:w.revision});
+ // One local connection is not enough to discover a complete route to c.
+ s.advance(6n);assert.equal(w.locate(0n).region,"b");assert.equal(r.state("trip").phase,"node");
+ const decision=w.events(r.state("trip").decisionEvent-1,1)[0];assert.ok(decision.causes.includes(found.id));assert.equal(decision.evidence.routeDecision.decision.status,"unreachable");
 });

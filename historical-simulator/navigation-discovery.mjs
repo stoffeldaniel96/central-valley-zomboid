@@ -10,6 +10,7 @@ const living=new Set(["susceptible","resistant","incubating","ill"]);
 const activityId="reference.navigation-discovery.v1";
 const has=(e,actor)=>e.ranges?.some(r=>r.start<=actor&&actor<r.end);
 const clone=x=>structuredClone(x);
+const key=(edge,mode)=>JSON.stringify([edge,mode]);
 class NavigationDiscovery{
  #world;#graph;#version;#nodes=new Map();#edges=new Map();#candidates=new Map();#out=new Map();#knowledge=new Map();#cursor=0;
  constructor({world,globalGraph,topologyVersion,nodes,candidates}){
@@ -57,7 +58,7 @@ class NavigationDiscovery{
   if(!e||!c?.visible||e.from!==node||!token(mode))throw Error("Connection is not locally discoverable");
   const condition=c.condition===null?{value:true,lastEvent:null}:w.condition(c.condition.region,c.condition.id);
   const available=condition.value&&e.modes.includes(mode)&&e.capacity>0n;
-  const prior=this.#knowledge.get(actor)?.get(edge);
+  const prior=this.#knowledge.get(actor)?.get(key(edge,mode));
   const evidence={version:1,topologyVersion:this.#version,node,edge,mode,confidence:c.confidence,available,expectedTicks:e.ticks,effort:c.effort,risk:c.risk,pathKind:c.pathKind,conditionEvent:condition.lastEvent,previous:prior?.eventId??null};
   const causes=[condition.lastEvent,prior?.eventId??null].filter(id);
   const event=w.recordParticipation({expectedRevision,region:p.region,activityId,template:p.template,state:p.state,ranges:[{start:actor,end:actor+1n}],reason:"Modeled local navigation survey",causes,evidence:{discovery:evidence}});
@@ -74,9 +75,9 @@ class NavigationDiscovery{
     if(d?.topologyVersion===this.#version){
      const c=this.#candidates.get(d.edge),edge=this.#edges.get(d.edge),actor=e.ranges?.[0]?.start;
      if(d.version!==1||e.template!=="human"||e.count!==1n||e.ranges?.length!==1||!nat(actor)||e.ranges[0].end!==actor+1n||!c?.visible||edge.from!==d.node||e.region!==this.#nodes.get(d.node)||!token(d.mode)||typeof d.available!=="boolean"||!pos(d.expectedTicks)||!ratio(d.confidence)||!ratio(d.effort)||!ratio(d.risk)||d.pathKind!==c.pathKind||d.conditionEvent!==null&&(!id(d.conditionEvent)||d.conditionEvent>=e.id||!e.causes.includes(d.conditionEvent)))throw Error("Invalid discovery history");
-     const map=this.#knowledge.get(actor)??new Map(),prior=map.get(d.edge);
+     const map=this.#knowledge.get(actor)??new Map(),prior=map.get(key(d.edge,d.mode));
      if(d.previous!==(prior?.eventId??null)||d.previous!==null&&!e.causes.includes(d.previous))throw Error("Invalid discovery chronology");
-     map.set(d.edge,{eventId:e.id,mode:d.mode,known:{actor,confidence:d.confidence,observation:{edge:d.edge,available:d.available,expectedTicks:d.expectedTicks,effort:d.effort,risk:d.risk,pathKind:d.pathKind,observedAt:e.at,sourceEvent:e.id}}});this.#knowledge.set(actor,map);
+     map.set(key(d.edge,d.mode),{eventId:e.id,mode:d.mode,known:{actor,confidence:d.confidence,observation:{edge:d.edge,available:d.available,expectedTicks:d.expectedTicks,effort:d.effort,risk:d.risk,pathKind:d.pathKind,observedAt:e.at,sourceEvent:e.id}}});this.#knowledge.set(actor,map);
     }
    }
    this.#cursor=e.id;
@@ -88,13 +89,24 @@ class NavigationDiscovery{
   if(!nat(actor)||actor>=this.#world.total||!token(mode))throw Error("Invalid discovery knowledge query");
   return [...(this.#knowledge.get(actor)?.values()??[])].filter(x=>x.mode===mode).map(x=>clone(x.known)).sort((a,b)=>cmp(a.observation.edge,b.observation.edge));
  }
+ // Authority-only snapshot for the global planner. This must never be
+ // supplied directly as an actor's perceived observation set.
+ physicalSnapshot({expectedRevision}){
+  this.#ready(expectedRevision);
+  const changes=[];
+  for(const c of this.#candidates.values())if(c.condition){
+   const condition=this.#world.condition(c.condition.region,c.condition.id);
+   changes.push({edge:c.edge,open:condition.value,...(condition.lastEvent===null?{}:{sourceEvent:condition.lastEvent})});
+  }
+  return {revision:expectedRevision,changes:changes.sort((a,b)=>cmp(a.edge,b.edge))};
+ }
  // Engineering is a global condition delta on a predeclared potential
  // connection. This is explicit admission of externally completed work,
  // not an autonomous construction or arbitrary topology mutation.
- engineer({actor,node,edge,workEvent,expectedRevision}){
+ engineer({actor,node,edge,mode="walk",workEvent,expectedRevision}){
   this.#ready(expectedRevision);const w=this.#world,p=this.#actor(actor,node),c=this.#candidates.get(edge),e=this.#edges.get(edge);
   if(!c?.engineering||!c.condition||e.from!==node||!id(workEvent)||workEvent>w.eventCount)throw Error("Invalid route engineering admission");
-  const discovered=this.#knowledge.get(actor)?.get(edge),work=w.events(workEvent-1,1)[0],condition=w.condition(c.condition.region,c.condition.id);
+  const discovered=this.#knowledge.get(actor)?.get(key(edge,mode)),work=w.events(workEvent-1,1)[0],condition=w.condition(c.condition.region,c.condition.id);
   if(!discovered||discovered.known.observation.available||workEvent<=discovered.eventId||work?.kind!=="activity"||work.assessment||work.activityId!==c.engineering.activityId||work.region!==p.region||!has(work,actor)||!work.causes?.includes(discovered.eventId)||condition.value)throw Error("Route engineering requires local discovery and completed work evidence");
   const event=w.setCondition({region:c.condition.region,id:c.condition.id,value:true,reason:"Admitted engineered route connection",causes:[discovered.eventId,workEvent],evidence:{engineering:{version:1,topologyVersion:this.#version,edge,actor,node,workEvent,discovery:discovered.eventId}}});
   this.sync({budget:1});return event;

@@ -3,24 +3,29 @@
 import {PerceivedNavigation} from "./perceived-navigation.mjs";
 import {GuidedNavigation,compileGuidance,readGuidanceDependencies} from "./navigation-knowledge.mjs";
 import {commitRouteDecision} from "./route-decision-history.mjs";
+import {NavigationDiscovery,mergeDiscoveredKnowledge} from "./navigation-discovery.mjs";
 const token=x=>typeof x==="string"&&/^[a-zA-Z][a-zA-Z0-9._:-]{0,127}$/.test(x);
-function createTraversalAgency({id="reference.guided-traversal",topologyVersion,knownGraph,preference,guidanceProfile,actors,abandonAfterWaits=null}){
+function createTraversalAgency({id="reference.guided-traversal",topologyVersion,knownGraph,preference,guidanceProfile,actors,abandonAfterWaits=null,discovery=null}){
  if(!token(id)||!token(topologyVersion)||!Array.isArray(actors)||!actors.length||actors.length>4096||abandonAfterWaits!==null&&(!Number.isSafeInteger(abandonAfterWaits)||abandonAfterWaits<1))throw Error("Invalid traversal agency configuration");
  const navigation=new GuidedNavigation({navigation:new PerceivedNavigation({knownGraph,preference}),guidance:compileGuidance(guidanceProfile)});
- const configs=new Map();
+ const configs=new Map(),ledgers=new WeakMap();
+ if(discovery!==null&&(!Array.isArray(discovery.nodes)||!Array.isArray(discovery.candidates)))throw Error("Invalid discovery agency binding");
+ function ledger(world){if(discovery===null)return null;let d=ledgers.get(world);if(!d){d=new NavigationDiscovery({world,globalGraph:knownGraph,topologyVersion,...discovery});ledgers.set(world,d)}return d}
  for(const a of actors){
   if(typeof a.actor!=="bigint"||a.actor<0n||configs.has(a.actor)||!a.guidance||!Array.isArray(a.bindings)||!Array.isArray(a.guidance.known)||!Array.isArray(a.guidance.sources))throw Error("Invalid traversal agency actor");
   configs.set(a.actor,structuredClone(a));
  }
  // Configuration is data only, pinned by the scheduler checkpoint.
- const config=structuredClone({version:1,id,topologyVersion,knownGraph,...(preference===undefined?{}:{preference}),...(guidanceProfile===undefined?{}:{guidanceProfile}),actors:[...configs.values()].sort((a,b)=>a.actor<b.actor?-1:a.actor>b.actor?1:0),abandonAfterWaits});
- return {id,configuration:()=>structuredClone(config),decide({world,expectedRevision,job,state,nodeRegions,at}){
+ const config=structuredClone({version:1,id,topologyVersion,knownGraph,...(preference===undefined?{}:{preference}),...(guidanceProfile===undefined?{}:{guidanceProfile}),actors:[...configs.values()].sort((a,b)=>a.actor<b.actor?-1:a.actor>b.actor?1:0),abandonAfterWaits,...(discovery===null?{}:{discovery})});
+ return {id,configuration:()=>structuredClone(config),discovery(world){return ledger(world)},prepareDiscovery(world,{budget=10000}={}){return ledger(world)?.sync({budget})??{complete:true,work:0}},decide({world,expectedRevision,job,state,nodeRegions,at}){
   const actor=job.members[0].start,a=configs.get(actor);
   if(!a)throw Error("Unbound traversal agency actor");
   const guidance=structuredClone(a.guidance);
   guidance.world=world.id;
   guidance.attempt=job.id+".attempt."+state.attempts;
   guidance.dependencies=readGuidanceDependencies(world,{expectedRevision,bindings:a.bindings});
+  const d=ledger(world);
+  if(d){if(!d.sync({budget:100000}).complete)throw Error("Prepare discovery projection before traversal activation");guidance.known=mergeDiscoveredKnowledge(guidance.known,d.knowledge(actor,{mode:job.traveler.mode}))}
   // A failed physical attempt reveals the specific local restriction.
   // Retain it across retries of this node; do not infer global closures,
   // or erase independent route knowledge. A new observation can supersede it
