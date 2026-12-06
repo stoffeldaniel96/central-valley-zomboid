@@ -71,6 +71,8 @@ function semanticContact(world,event){
 class DirectedRelationshipState{
  #world;#model;#cursor=0;#pairs=new Map();#byActor=new Map();#history=new Map();#digest=14695981039346656037n;
  constructor(world,profile=referenceRelationshipProfile()){this.#world=world;this.#model=compileRelationship(profile)}
+ boundTo(world){return world===this.#world}
+ configuration(){return this.#model.definition()}
  #ready(){if(this.#cursor!==this.#world.eventCount)throw Error("Relationship projection requires synchronized boundary")}
  #values(row,at){return Object.fromEntries(dims.map(d=>[d,row?this.#model.at(d,{value:row.anchors[d].value,at:row.anchors[d].at},at):0n]))}
  sync({budget=2048,through=this.#world.eventCount}={}){
@@ -125,10 +127,17 @@ class DirectedRelationshipState{
 }
 // Only direct contact is admitted here. A null received field explicitly
 // means no modeled reception; silence does not imply agreement or dislike.
-function commitSemanticContact(world,{sender,recipient,intention,received,causes=[]}){
+function commitSemanticContact(world,{sender,recipient,intention,received,causes=[],expectedRevision=world.revision,decisionEvidence=null,interpretationEvidence=null}){
+ if(world.revision!==expectedRevision)throw Error("Stale semantic contact");
+ const validObservation=(p,actor,other)=>p?.actor===actor&&p.other===other&&p.at===world.time&&p.revision===expectedRevision&&typeof p.signedValue==="bigint"&&p.signedValue>=-U&&p.signedValue<=U&&p.value===p.signedValue+U&&p.anchor&&(p.anchor.event===null||causes.includes(p.anchor.event));
+ if((decisionEvidence===null)!==(interpretationEvidence===null))throw Error("Incomplete interpersonal evidence");
+ if(decisionEvidence!==null){
+  const d=decisionEvidence,i=interpretationEvidence;
+  if(d.version!==1||d.actor!==sender||d.at!==world.time||d.selected!==intention||d.complete!==true||!validObservation(d.observation,sender,recipient)||i.version!==1||i.policy!==d.policy||i.aware!==(received!==null)||(i.aware?!validObservation(i.prior,recipient,sender):i.prior!==null))throw Error("Invalid interpersonal evidence");
+ }
  human(world,sender);human(world,recipient);if(sender===recipient||!textId(intention))throw Error("Invalid contact");
  const a=world.locate(sender),b=world.locate(recipient);if(a.region!==b.region)throw Error("Contact requires common region");
  if(received!==null){shape(received,["meaning","appraisal"],"recipient awareness");if(!textId(received.meaning))throw Error("Invalid received meaning");compileRelationship(referenceRelationshipProfile()).evaluate(Object.fromEntries(dims.map(d=>[d,0n])),received.appraisal)}
- return world.commitInteraction({expectedRevision:world.revision,region:a.region,interactionId:"reference.semantic-contact",batches:1n,observation:true,roles:[{id:"sender",template:"human",state:a.state,count:1n,ranges:range(sender)},{id:"recipient",template:"human",state:b.state,count:1n,ranges:range(recipient)}],reason:"Explicit semantic interpersonal contact",causes,evidence:{semanticContact:{version:1,sender,recipient,intention,received:structuredClone(received)}}});
+ return world.commitInteraction({expectedRevision,region:a.region,interactionId:"reference.semantic-contact",batches:1n,observation:true,roles:[{id:"sender",template:"human",state:a.state,count:1n,ranges:range(sender)},{id:"recipient",template:"human",state:b.state,count:1n,ranges:range(recipient)}],reason:"Explicit semantic interpersonal contact",causes,evidence:{semanticContact:{version:1,sender,recipient,intention,received:structuredClone(received)},...(decisionEvidence===null?{}:{decision:structuredClone(decisionEvidence),interpersonalAppraisal:structuredClone(interpretationEvidence)})}});
 }
 export {referenceRelationshipProfile,compileRelationship,DirectedRelationshipState,commitSemanticContact,semanticContact};
