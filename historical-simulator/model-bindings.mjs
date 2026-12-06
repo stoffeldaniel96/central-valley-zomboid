@@ -27,10 +27,10 @@ function canonical(x,depth=0){
 const fingerprint=x=>JSON.stringify(canonical(x));
 function createBindingRegistry(){
  const rows=new Map();let sealed=false;
- function register({id:name,version:v,kind,authority,inputs,outputs,run}){
+ function register({id:name,version:v,kind,authority,inputs,outputs,configuration,run}){
   id(name,"binding id");version(v);id(authority,"binding authority");
   if(sealed||rows.size>=256||rows.has(name)||!["operator","reader","effect"].includes(kind)||typeof run!=="function"||kind==="effect"&&outputs!==undefined)throw Error("Invalid binding registration");
-  const d={id:name,version:v,kind,authority,inputs:schema(inputs),...(kind!=="effect"?{outputs:schema(outputs)}:{})};rows.set(name,{definition:d,run});
+  const d={id:name,version:v,kind,authority,inputs:schema(inputs),...(kind!=="effect"?{outputs:schema(outputs)}:{}),...(configuration===undefined?{}:{configurationFingerprint:fingerprint(configuration)})};rows.set(name,{definition:d,run});
  }
  function resolve(ref,kind){
   keys(ref,["id","version"],"binding reference");id(ref.id,"binding reference");version(ref.version);
