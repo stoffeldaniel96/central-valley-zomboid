@@ -15,7 +15,7 @@ function priorAt(world,actor,priorEvent,topologyVersion){
  if(priorEvent===null)return null;
  const {record}=recordAt(world,priorEvent,actor);
  if(record.topologyVersion!==topologyVersion)throw Error("Prior route topology version mismatch");
- return record.decision;
+ return record.decision.status==="found"?record.decision:null;
 }
 // Collect raw guidance provenance as well as direct observations. Inputs
 // are validated by the trusted navigation model before the event commits.
@@ -28,7 +28,7 @@ function observationSources(inputs){
  }
  return out;
 }
-function commitRouteDecision(world,{expectedRevision,navigation,topologyVersion,nodeRegions,actor,from,to,mode,access=[],observations=[],guidance,priorEvent=null,workBudget=100000}){
+function commitRouteDecision(world,{expectedRevision,navigation,topologyVersion,nodeRegions,actor,from,to,mode,access=[],observations=[],guidance,priorEvent=null,workBudget=100000,contextCauses=[]}){
  if(world.revision!==expectedRevision)throw Error("Stale route decision");
  if(typeof actor!=="bigint"||actor<0n||actor>=world.total||!token(topologyVersion)||typeof navigation?.choose!=="function"||!nodeRegions||typeof nodeRegions.get!=="function"||!Array.isArray(observations)||observations.length>4096)throw Error("Invalid route decision admission");
  const p=world.locate(actor);
@@ -42,7 +42,8 @@ function commitRouteDecision(world,{expectedRevision,navigation,topologyVersion,
  // path, because excluded alternatives also influenced the comparison.
  const sources=observationSources(inputs);
  if(sources.some(x=>x!==null&&(!eventId(x)||x>world.eventCount)))throw Error("Invalid route observation source");
- const causes=[...new Set([...sources,priorEvent].filter(eventId))].sort((a,b)=>a-b);
+ if(!Array.isArray(contextCauses)||contextCauses.length>64||contextCauses.some(x=>!eventId(x)||x>world.eventCount))throw Error("Invalid route context causes");
+ const causes=[...new Set([...sources,priorEvent,...contextCauses].filter(eventId))].sort((a,b)=>a-b);
  const record={version:1,topologyVersion,region:p.region,priorEvent,inputs:structuredClone(inputs),decision};
  return world.recordParticipation({expectedRevision,region:p.region,activityId,template:p.template,state:p.state,ranges:[{start:actor,end:actor+1n}],reason:"Modeled perceived route evaluation",causes,evidence:{routeDecision:record}});
 }
