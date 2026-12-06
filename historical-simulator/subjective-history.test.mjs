@@ -37,3 +37,14 @@ test("retrospective thought is bounded by actor-owned evidence and never mutates
  assert.throws(()=>elaborateSubjectiveThought(w,{actor:1n,eventId:c.id,hypotheses:[h]}),/boundary/);assert.throws(()=>elaborateSubjectiveThought(w,{actor:2n,eventId:boundary.id,hypotheses:[h]}),/participate/);
  const thought=record(w,1n,"thought",c.id,frame("certain"));assert.throws(()=>elaborateSubjectiveThought(w,{actor:1n,eventId:thought.id,hypotheses:[h]}),/replace/);
 });
+
+test("direct semantic-contact admission rejects a foreign private source or unknown referent",()=>{
+ const w=world(),t=record(w,1n,"thought",null,frame("private")),cp=w.checkpoint();
+ const request={sender:0n,recipient:1n,intention:"reason",received,causes:[t.id],utteranceEvidence:{version:1,actor:0n,frame:frame("reason",1n,"rationale"),source:t.id}};
+ assert.throws(()=>commitSemanticContact(w,request),/utterance source/);
+ assert.throws(()=>commitSemanticContact(w,{...request,causes:[],utteranceEvidence:{...request.utteranceEvidence,source:null,frame:frame("reason",99n,"rationale")}}),/actor/);
+ assert.deepEqual(w.checkpoint(),cp);
+ const ordinary=w.recordParticipation({expectedRevision:w.revision,region:"world",activityId:"reference.ordinary-participation",template:"human",state:"susceptible",ranges:[{start:0n,end:1n}],reason:"Ordinary activity without subjective evidence"});
+ assert.equal(subjectiveSource(w,ordinary,0n),null);
+ assert.throws(()=>record(w,0n,"memory-encoding",ordinary.id,frame("imagined")),/owned/);
+});

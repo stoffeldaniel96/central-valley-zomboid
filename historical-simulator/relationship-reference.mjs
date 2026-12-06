@@ -4,7 +4,7 @@
 import {compileTemporal,reinforce} from "./model-temporal.mjs";
 import {projectOccurrence} from "./history-model.mjs";
 import {replayInterpersonalInterpretation,verifyInterpretationSource} from "./interpersonal-evidence.mjs";
-import {normalizeUtterance} from "./subjective-model.mjs";
+import {normalizeUtterance,normalizeSubjectiveRecord,validateUtteranceSource} from "./subjective-model.mjs";
 const U=1000000n, H=U/2n, mul=(a,b)=>a*b/U;
 const cmp=(a,b)=>a<b?-1:a>b?1:0;
 const dims=["familiarity","affection","trust","respect","resentment","fear","obligation"];
@@ -132,7 +132,19 @@ class DirectedRelationshipState{
 function commitSemanticContact(world,{sender,recipient,intention,received,causes=[],expectedRevision=world.revision,decisionEvidence=null,interpretationEvidence=null,utteranceEvidence=null}){
  if(world.revision!==expectedRevision)throw Error("Stale semantic contact");
  const utterance=utteranceEvidence===null?null:normalizeUtterance(utteranceEvidence);
- if(utterance&&(utterance.actor!==sender||utterance.frame.meaning!==intention||utterance.source!==null&&!causes.includes(utterance.source)))throw Error("Invalid semantic utterance evidence");
+ if(utterance){
+  if(utterance.actor!==sender||utterance.frame.meaning!==intention||utterance.source!==null&&!causes.includes(utterance.source))throw Error("Invalid semantic utterance evidence");
+  if(utterance.frame.other!==null)human(world,utterance.frame.other);
+  let prior=null;
+  if(utterance.source!==null){
+   if(utterance.source>world.eventCount)throw Error("Invalid utterance source");
+   const e=eventAt(world,utterance.source);
+   if(e?.id!==utterance.source||e.kind!=="activity"||e.activityId!=="reference.subjective-record.v1"||e.assessment||e.template!=="human"||e.count!==1n||e.ranges?.length!==1||e.ranges[0].start!==sender||e.ranges[0].end!==sender+1n)throw Error("Invalid utterance source");
+   const r=normalizeSubjectiveRecord(e.evidence?.subjectiveRecord);
+   prior={eventId:e.id,actor:r.actor,kind:r.kind,frame:r.frame};
+  }
+  validateUtteranceSource(utterance,prior);
+ }
  const validObservation=(p,actor,other)=>p?.actor===actor&&p.other===other&&p.at===world.time&&p.revision===expectedRevision&&typeof p.signedValue==="bigint"&&p.signedValue>=-U&&p.signedValue<=U&&p.value===p.signedValue+U&&p.anchor&&(p.anchor.event===null||causes.includes(p.anchor.event));
  if((decisionEvidence===null)!==(interpretationEvidence===null))throw Error("Incomplete interpersonal evidence");
  if(decisionEvidence!==null){
