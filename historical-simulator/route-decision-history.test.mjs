@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {MacroWorld} from "./macro-world.mjs";
 import {PerceivedNavigation,referenceRoutePreference} from "./perceived-navigation.mjs";
 import {commitRouteDecision,explainRouteDecision} from "./route-decision-history.mjs";
+import {GuidedNavigation,readGuidanceDependencies} from "./navigation-knowledge.mjs";
 const graph={version:1,id:"known",scopes:[{id:"root",parent:null,kind:"region"}],nodes:["a","b","c"].map(id=>({id,scope:"root",kind:"point"})),edges:[["ab","a","b"],["bc","b","c"],["ac","a","c"]].map(([id,from,to])=>({id,from,to,kind:"link",ticks:1n,capacity:100n,modes:["walk"],requires:[]}))};
 const obs=(edge,expectedTicks,pathKind="established",extra={})=>({edge,expectedTicks,pathKind,available:true,effort:0n,risk:0n,observedAt:0n,sourceEvent:null,...extra});
 const observations=[obs("ab",3n),obs("bc",3n),obs("ac",3n,"improvised")];
@@ -32,5 +33,22 @@ test("foreign prior, stale admission, wrong current region and incompatible repl
  assert.throws(()=>explainRouteDecision(w,{actor:0n,eventId:a.id,navigation:f.navigation,topologyVersion:"other"}),/version/);
  const changed=new PerceivedNavigation({knownGraph:graph,preference:{...referenceRoutePreference(),riskTicks:21n}});
  assert.throws(()=>explainRouteDecision(w,{actor:0n,eventId:a.id,navigation:changed,topologyVersion:"known-v1"}),/replay mismatch/);
+ assert.deepEqual(w.checkpoint(),cp);
+});
+
+test("guided decision history records service failure separately from road closure and replays",()=>{
+ const f=fixture(),w=f.world,U=1000000n;
+ w.defineCondition({region:"origin",id:"phone-service",value:true});
+ const navigation=new GuidedNavigation({navigation:f.navigation}),bindings=[{id:"network",region:"origin",condition:"phone-service"}];
+ const deps=()=>readGuidanceDependencies(w,{expectedRevision:w.revision,bindings});
+ const guidance={seed:"s",world:w.id,attempt:"grocery",known:[{actor:0n,confidence:U,observation:observations[0]}],sources:[{id:"phone",actor:0n,kind:"device",accessible:true,accessEvent:null,requires:["network"],instructions:[{observation:observations[1],clarity:U,requirements:{}}]}],abilities:{orientation:U,comprehension:U,localization:U,attention:U}};
+ const run=(extra={})=>commit(f,{navigation,observations:[],guidance:{...guidance,dependencies:deps()},...extra});
+ const a=run();assert.equal(a.evidence.routeDecision.decision.knowledgeStatus,"assisted-route");
+ w.advanceLifecycle(3n);w.setCondition({region:"origin",id:"phone-service",value:false,reason:"Service outage"});
+ const outage=w.condition("origin","phone-service").lastEvent,b=run({priorEvent:a.id});
+ assert.deepEqual(b.causes,[a.id,outage]);assert.equal(b.evidence.routeDecision.decision.assistanceLost,true);assert.equal(b.evidence.routeDecision.decision.status,"unreachable");assert.equal(w.locate(0n).region,"origin");
+ const cp=w.checkpoint();const explanation=explainRouteDecision(w,{actor:0n,eventId:b.id,navigation,topologyVersion:"known-v1"});assert.equal(explanation.classification,"verified-route-model-replay");assert.equal(explanation.decision.guidance.assistance[0].dependencyEvidence[0].sourceEvent,outage);
+ assert.throws(()=>readGuidanceDependencies(w,{expectedRevision:w.revision+1,bindings}),/Stale/);
+ assert.throws(()=>run({guidance:{...guidance,dependencies:[{id:"network",available:true,at:w.time,sourceEvent:999}]}}),/source/);
  assert.deepEqual(w.checkpoint(),cp);
 });

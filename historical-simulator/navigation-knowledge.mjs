@@ -94,8 +94,23 @@ class GuidedNavigation{
   const decision=this.#navigation.choose({...query,actor,at,observations:knowledge.observations});
   const used=new Set((decision.edges??[]).map(e=>e.edge));
   const usable=knowledge.selected.filter(e=>used.has(e.edge));
-  const assistanceLost=decision.previous?.blocked?.some(b=>b.reason==="no-current-observation"&&query.prior?.guidance?.selected.some(x=>x.edge===b.edge&&x.provenance.kind==="assisted")&&!knowledge.selected.some(x=>x.edge===b.edge))??false;
+  const assistanceLost=decision.previous?.blocked?.some(b=>b.reason==="no-current-observation"&&query.prior?.guidance?.selected?.some(x=>x.edge===b.edge&&x.provenance.kind==="assisted")&&!knowledge.selected.some(x=>x.edge===b.edge))??false;
   return {...decision,guidance:knowledge,knowledgeStatus:decision.status==="found"?(usable.some(x=>x.provenance.kind==="assisted")?"assisted-route":"independently-known-route"):decision.status==="work-budget"?"search-incomplete":"insufficient-usable-route-knowledge",assistanceLost,sourceEvents:[...new Set([...decision.sourceEvents,...knowledge.sourceEvents])].sort(cmp)};
  }
 }
-export {referenceGuidanceProfile,compileGuidance,GuidedNavigation};
+// Read actual service/device conditions at a pinned world boundary. Whether
+// the actor has noticed the condition remains a separate perception contract.
+function readGuidanceDependencies(world,{expectedRevision,bindings}){
+ if(world.revision!==expectedRevision)throw Error("Stale guidance dependency boundary");
+ if(!Array.isArray(bindings)||bindings.length>256)throw Error("Invalid guidance dependency bindings");
+ const seen=new Set();
+ return bindings.map(b=>{
+  shape(b,["id","region","condition"],"guidance dependency binding");
+  if(!token(b.id)||seen.has(b.id)||!token(b.region)||!token(b.condition))throw Error("Invalid guidance dependency binding");
+  seen.add(b.id);
+  const c=world.condition(b.region,b.condition);
+  if(!c||typeof c.value!=="boolean")throw Error("Unknown guidance dependency condition");
+  return {id:b.id,available:c.value,at:world.time,sourceEvent:c.lastEvent};
+ }).sort((a,b)=>cmp(a.id,b.id));
+}
+export {referenceGuidanceProfile,compileGuidance,GuidedNavigation,readGuidanceDependencies};
