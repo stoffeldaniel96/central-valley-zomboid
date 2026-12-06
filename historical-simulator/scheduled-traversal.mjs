@@ -50,7 +50,7 @@ function installScheduledTraversal(scheduler,{id="scheduled.traversal",nodes,edg
   const c={id:j.id,template:j.template,firstAt:j.firstAt,traveler:clone(j.traveler),origin:j.origin,destination:j.destination,members,routes,count:size(members),guided:j.guided===true};
   if(c.guided&&(!agency||c.count!==1n||c.template!=="human"))throw Error("Guided traversal requires an exact human and agency");
   for(const r of members)all.push({...r,job:j.id});
-  specs.set(j.id,c);states.set(j.id,{node:j.origin,phase:"node",edge:null,due:j.firstAt,last:[],route:0,started:false,...(c.guided?{decisionEvent:null,feedback:null,attempts:0,waits:0}: {})});
+  specs.set(j.id,c);states.set(j.id,{node:j.origin,phase:"node",edge:null,due:j.firstAt,last:[],route:0,started:false,...(c.guided?{decisionEvent:null,feedback:[],attempts:0,waits:0}: {})});
  }
  // One scheduled ownership contract per identity in this reference. Repeat
  // journeys and split/rejoin are a future extension, not overlapping claims.
@@ -122,7 +122,7 @@ function installScheduledTraversal(scheduler,{id="scheduled.traversal",nodes,edg
   for(const [key,s] of raw.states){
    const j=specs.get(key);
    if(!j||seen.has(key)||!locations.has(s.node)||!["node","edge","done","abandoned"].includes(s.phase)||!nat(s.due)||!Array.isArray(s.last)||s.last.some(x=>!Number.isSafeInteger(x)||x<1||x>w.eventCount)||!Number.isSafeInteger(s.route)||!j.routes[s.route]||typeof s.started!=="boolean"||(s.phase==="edge"?(!links.has(s.edge)||links.get(s.edge).from!==s.node||!j.guided&&!j.routes[s.route].includes(s.edge)):s.edge!==null)||s.phase==="done"&&s.node!==j.destination)throw Error("Invalid traversal checkpoint state");
-   if(j.guided&&(!Number.isSafeInteger(s.attempts)||s.attempts<0||!Number.isSafeInteger(s.waits)||s.waits<0||s.decisionEvent!==null&&(!Number.isSafeInteger(s.decisionEvent)||s.decisionEvent<1||s.decisionEvent>w.eventCount)||s.feedback!==null&&(!s.feedback||!links.has(s.feedback.edge)||!Number.isSafeInteger(s.feedback.eventId)||s.feedback.eventId<1||s.feedback.eventId>w.eventCount)))throw Error("Invalid guided checkpoint state");
+   if(j.guided&&(!Number.isSafeInteger(s.attempts)||s.attempts<0||!Number.isSafeInteger(s.waits)||s.waits<0||s.decisionEvent!==null&&(!Number.isSafeInteger(s.decisionEvent)||s.decisionEvent<1||s.decisionEvent>w.eventCount)||(!Array.isArray(s.feedback)||s.feedback.length>4096||new Set(s.feedback.map(f=>f.edge)).size!==s.feedback.length||s.feedback.some(f=>!f||!links.has(f.edge)||links.get(f.edge).from!==s.node||!nat(f.at)||f.at>w.time||!Number.isSafeInteger(f.eventId)||f.eventId<1||f.eventId>w.eventCount))))throw Error("Invalid guided checkpoint state");
    if(s.started)rows(j,s.phase==="edge"?links.get(s.edge).lane:locations.get(s.node));
    seen.add(key);states.set(key,clone(s));
   }
@@ -151,7 +151,10 @@ function installScheduledTraversal(scheduler,{id="scheduled.traversal",nodes,edg
     // Actual failed admission is evidence of this attempt, not knowledge
     // about the rest of the physical network.
     const observed=choice.evaluations[0];
-    if(observed?.reason==="physical-restriction")s.feedback={edge:observed.edge,eventId:s.last.at(-1),at:time};
+    if(observed?.reason==="physical-restriction"){
+     if(s.feedback.length>=4096&&!s.feedback.some(f=>f.edge===observed.edge))throw Error("Traversal feedback limit");
+     s.feedback=[...s.feedback.filter(f=>f.edge!==observed.edge),{edge:observed.edge,eventId:s.last.at(-1),at:time}].sort((a,b)=>cmp(a.edge,b.edge));
+    }
     const policy=agency.interruption?.({job:clone(j),state:clone(s),reason})??"wait";
     if(!["wait","abandon"].includes(policy))throw Error("Invalid interruption policy");
     if(policy==="abandon"){
@@ -167,7 +170,7 @@ function installScheduledTraversal(scheduler,{id="scheduled.traversal",nodes,edg
   // by edge headway; it is not an exact per-person entry timestamp.
   const due=time+a.ticks+serviceTicks-1n;
   commit(j,s,locations.get(s.node),e.lane,{phase:"enter",edge:e.id,node:s.node,at:time,due,priorRoute:s.route,route,reason:j.guided?"guided-intention-admitted":route===s.route?"retained-intention":"alternative-intention-admitted",...(j.guided?{decisionEvent:s.decisionEvent}:{}),alternatives:choice.evaluations,assessment:a.assessment,serviceTicks},checks);
-  service.set(e.id,time+serviceTicks);if(j.guided){s.waits=0;s.feedback=null}s.route=route;s.edge=e.id;s.phase="edge";reschedule(due);
+  service.set(e.id,time+serviceTicks);if(j.guided){s.waits=0;s.feedback=[]}s.route=route;s.edge=e.id;s.phase="edge";reschedule(due);
  }});
  if(seed){
   for(const lane of lanes)if(w.summary(lane).total)throw Error("Scheduled traversal requires empty exclusive transit leaves");

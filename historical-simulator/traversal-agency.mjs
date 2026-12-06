@@ -25,8 +25,7 @@ function createTraversalAgency({id="reference.guided-traversal",topologyVersion,
   // Retain it across retries of this node; do not infer global closures,
   // or erase independent route knowledge. A new observation can supersede it
   // in a future richer policy. This reference never assumes reopening unseen.
-  const f=state.feedback;
-  if(f){
+  for(const f of state.feedback){
    const e=world.events(f.eventId-1,1)[0];
    if(e?.activityId!=="reference.traversal-wait.v1"||e.evidence?.traversal?.job!==job.id||e.region!==nodeRegions.get(state.node)||e.at!==f.at||!e.evidence.traversal.alternatives.some(x=>x.edge===f.edge&&x.reason==="physical-restriction")||!e.ranges.some(r=>r.start<=actor&&actor<r.end))throw Error("Invalid traversal feedback evidence");
    const apply=o=>o.edge===f.edge?{...o,available:false,observedAt:f.at,sourceEvent:f.eventId}:o;
