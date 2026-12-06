@@ -38,6 +38,14 @@ class SpatialEncounterSampler{
   this.#window=capture(world,region,template);this.#cursor=this.#window.cursor;
  }
  configuration(){return structuredClone(this.#config)}
+ checkpoint(){return structuredClone({version:1,configuration:this.#config,window:this.#window,cursor:this.#cursor})}
+ restore(raw){
+  const w=this.#world,c=this.#config,b=raw?.window;
+  if(raw?.version!==1||!raw.configuration||Object.keys(c).some(k=>raw.configuration[k]!==c[k])||!b||b.world!==w.id||b.region!==c.region||b.template!==c.template||!nat(b.at)||b.at>w.time||!Number.isSafeInteger(b.cursor)||b.cursor<0||!Number.isSafeInteger(raw.cursor)||raw.cursor<b.cursor||raw.cursor>w.eventCount||!Array.isArray(b.members)||b.members.length>1000000)throw Error("Invalid encounter checkpoint");
+  const members=union(b.members);
+  if(members.length!==b.members.length||members.some((r,i)=>r.start!==b.members[i].start||r.end!==b.members[i].end||r.end>w.total))throw Error("Invalid encounter checkpoint membership");
+  this.#window=structuredClone(b);this.#cursor=raw.cursor;return this;
+ }
  // Bounded event replay removes everyone who departed after the opening
  // capture, even if they later returned. New arrivals cannot join this
  // continuous-overlap window until its next opening. No path assumptions.
@@ -75,4 +83,45 @@ class SpatialEncounterSampler{
   return {status:"committed",eventId:e.id,work:page.length,eligible:total,pairs};
  }
 }
-export {SpatialEncounterSampler};
+// Resolve a rank-paired peer directly from compressed ranges. The contact
+// event is an opportunity, not a semantic interaction or evidence of awareness.
+function encounterPeer(world,{eventId,actor}){
+ if(!Number.isSafeInteger(eventId)||eventId<1||eventId>world.eventCount||!nat(actor)||actor>=world.total)throw Error("Invalid encounter inspection");
+ const e=world.events(eventId-1,1)[0],p=e?.evidence?.spatialEncounter;
+ if(e?.kind!=="interaction"||e.interactionId!=="reference.spatial-encounter.v1"||e.observation!==true||p?.version!==1||p.pairing!=="parallel-role-rank"||e.participants?.length!==2||e.participants[0].id!=="first"||e.participants[1].id!=="second"||e.participants.some(r=>r.count!==e.batches||size(r.ranges)!==e.batches))throw Error("Invalid spatial encounter event");
+ for(let i=0;i<2;i++){
+  let rank=0n,found=false;
+  for(const r of e.participants[i].ranges){if(r.start<=actor&&actor<r.end){rank+=actor-r.start;found=true;break}rank+=r.end-r.start}
+  if(!found)continue;
+  for(const r of e.participants[1-i].ranges){const n=r.end-r.start;if(rank<n)return {classification:"modeled-coarse-contact-peer",eventId,actor,other:r.start+rank,region:e.region,at:e.at};rank-=n}
+  throw Error("Invalid encounter pair rank");
+ }
+ return null;
+}
+function installSpatialEncounters(scheduler,{id="reference.spatial-encounters",sites,seed=true,priority=0,eventBudget=2048}){
+ const w=scheduler.world;
+ if(!token(id)||!Array.isArray(sites)||!sites.length||sites.length>100000||!Number.isSafeInteger(priority)||!Number.isSafeInteger(eventBudget)||eventBudget<1||eventBudget>100000||typeof seed!=="boolean")throw Error("Invalid spatial encounter scheduler");
+ const entries=new Map();
+ for(const site of sites){
+  if(!token(site.id)||entries.has(site.id)||!pos(site.every)||site.every<(site.minimumOverlap??1n))throw Error("Invalid encounter site");
+  const sampler=new SpatialEncounterSampler({world:w,...site}),due=w.time+site.every;
+  entries.set(site.id,{sampler,every:site.every,due});
+ }
+ const configuration=()=>[...entries].map(([key,e])=>({key,every:e.every,configuration:e.sampler.configuration()})).sort((a,b)=>cmp(a.key,b.key));
+ const same=(a,b)=>JSON.stringify(a,(_,v)=>typeof v==="bigint"?String(v)+"n":v)===JSON.stringify(b,(_,v)=>typeof v==="bigint"?String(v)+"n":v);
+ const task=(key,at)=>({key,at,priority,payload:key});
+ scheduler.register({id,saveState:()=>({version:1,configuration:configuration(),priority,eventBudget,sites:[...entries].map(([key,e])=>({key,due:e.due,sampler:e.sampler.checkpoint()}))}),loadState(raw){
+  if(raw?.version!==1||raw.priority!==priority||raw.eventBudget!==eventBudget||!same(raw.configuration,configuration())||!Array.isArray(raw.sites)||raw.sites.length!==entries.size)throw Error("Incompatible encounter scheduler checkpoint");
+  const seen=new Set();
+  for(const r of raw.sites){const e=entries.get(r.key);if(!e||seen.has(r.key)||!nat(r.due)||r.due<w.time)throw Error("Invalid encounter scheduler site");seen.add(r.key);e.sampler.restore(r.sampler);e.due=r.due}
+ },execute({world,time,activation,schedule}){
+  const e=entries.get(activation.key);
+  if(world!==w||!e||activation.payload!==activation.key||activation.source!=="explicit"||activation.priority!==priority||e.due!==time)throw Error("Invalid encounter activation");
+  const r=e.sampler.sample({expectedRevision:w.revision,eventBudget});
+  if(r.status!=="work-budget")e.due=time+e.every;
+  schedule(id,task(activation.key,e.due));
+ }});
+ if(seed)for(const [key,e] of entries)scheduler.schedule(id,task(key,e.due));
+ return {checkpoint:key=>entries.get(key)?.sampler.checkpoint()??null};
+}
+export {SpatialEncounterSampler,encounterPeer,installSpatialEncounters};
