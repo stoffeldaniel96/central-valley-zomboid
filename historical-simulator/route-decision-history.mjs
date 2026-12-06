@@ -28,8 +28,9 @@ function observationSources(inputs){
  }
  return out;
 }
-function commitRouteDecision(world,{expectedRevision,navigation,topologyVersion,nodeRegions,actor,from,to,mode,access=[],observations=[],guidance,priorEvent=null,workBudget=100000,contextCauses=[]}){
+function commitRouteDecision(world,{expectedRevision,navigation,topologyVersion,nodeRegions,actor,from,to,mode,access=[],observations=[],guidance,priorEvent=null,workBudget=100000,contextCauses=[],purpose="destination"}){
  if(world.revision!==expectedRevision)throw Error("Stale route decision");
+ if(!["destination","exploration"].includes(purpose))throw Error("Invalid route decision purpose");
  if(typeof actor!=="bigint"||actor<0n||actor>=world.total||!token(topologyVersion)||typeof navigation?.choose!=="function"||!nodeRegions||typeof nodeRegions.get!=="function"||!Array.isArray(observations)||observations.length>4096)throw Error("Invalid route decision admission");
  const p=world.locate(actor);
  if(p.template!=="human"||!living.has(p.state)||nodeRegions.get(from)!==p.region)throw Error("Route origin does not match current actor region");
@@ -44,7 +45,7 @@ function commitRouteDecision(world,{expectedRevision,navigation,topologyVersion,
  if(sources.some(x=>x!==null&&(!eventId(x)||x>world.eventCount)))throw Error("Invalid route observation source");
  if(!Array.isArray(contextCauses)||contextCauses.length>64||contextCauses.some(x=>!eventId(x)||x>world.eventCount))throw Error("Invalid route context causes");
  const causes=[...new Set([...sources,priorEvent,...contextCauses].filter(eventId))].sort((a,b)=>a-b);
- const record={version:1,topologyVersion,region:p.region,priorEvent,inputs:structuredClone(inputs),decision};
+ const record={version:1,topologyVersion,region:p.region,priorEvent,...(purpose==="destination"?{}:{purpose}),inputs:structuredClone(inputs),decision};
  return world.recordParticipation({expectedRevision,region:p.region,activityId,template:p.template,state:p.state,ranges:[{start:actor,end:actor+1n}],reason:"Modeled perceived route evaluation",causes,evidence:{routeDecision:record}});
 }
 function explainRouteDecision(world,{actor,eventId:id,navigation=null,topologyVersion=null}){
@@ -52,7 +53,7 @@ function explainRouteDecision(world,{actor,eventId:id,navigation=null,topologyVe
  const {event,record}=recordAt(world,id,actor);
  if(record.priorEvent!==null&&(!eventId(record.priorEvent)||record.priorEvent>=id||!event.causes.includes(record.priorEvent)))throw Error("Invalid route decision chronology");
  if(observationSources(record.inputs).some(x=>x!==null&&(!eventId(x)||x>=id||!event.causes.includes(x))))throw Error("Invalid route observation chronology");
- const base={classification:"recorded-route-model-attribution",eventId:id,actor,at:event.at,region:event.region,topologyVersion:record.topologyVersion,priorEvent:record.priorEvent,decision:structuredClone(record.decision),sourceVerification:"recorded-input-only"};
+ const base={classification:"recorded-route-model-attribution",eventId:id,actor,at:event.at,region:event.region,topologyVersion:record.topologyVersion,priorEvent:record.priorEvent,...(record.purpose===undefined?{}:{purpose:record.purpose}),decision:structuredClone(record.decision),sourceVerification:"recorded-input-only"};
  if(navigation===null)return base;
  if(topologyVersion!==record.topologyVersion||typeof navigation.choose!=="function")throw Error("Route explanation topology version mismatch");
  const prior=priorAt(world,actor,record.priorEvent,record.topologyVersion);

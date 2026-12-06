@@ -12,9 +12,9 @@ const graph={version:1,id:"known",scopes:[{id:"root",parent:null,kind:"region"}]
 const obs=(edge,expectedTicks=3n)=>({edge,available:true,expectedTicks,effort:0n,risk:0n,pathKind:"established",observedAt:0n,sourceEvent:null});
 const known=edge=>({actor:0n,confidence:U,observation:obs(edge)});
 const inst=edge=>({observation:obs(edge),clarity:U,requirements:{}});
-function fixture({world,seed=true,alternative=false,abandonAfterWaits=null,independent=false,discover=false}={}){
+function fixture({world,seed=true,alternative=false,abandonAfterWaits=null,independent=false,discover=false,explore=false}={}){
  if(!world){world=new MacroWorld({id:"guided",count:2n,initialState:"susceptible"});world.partition("world",[...nodes.map(n=>({id:n.id,count:n.id==="a"?2n:0n})),...edges.map(x=>({id:x.lane,kind:"transit",count:0n}))]);world.defineCondition({region:"b",id:"road",value:true});world.defineCondition({region:"b",id:"detour",value:true});world.defineCondition({region:"a",id:"network",value:true})}
- const actors=[{actor:0n,bindings:[{id:"network",region:"a",condition:"network"}],guidance:{seed:"s",known:[known("ab"),...(independent?[known("bc")]:[]),...(alternative?[known("bd"),known("dc")]:[])],sources:[{id:"phone",actor:0n,kind:"device",accessible:true,accessEvent:null,requires:["network"],instructions:[inst("bc")]}],abilities:{orientation:U,comprehension:U,localization:U,attention:U}}}];
+ const actors=[{actor:0n,explore,bindings:[{id:"network",region:"a",condition:"network"}],guidance:{seed:"s",known:[known("ab"),...(independent?[known("bc")]:[]),...(alternative?[known("bd"),known("dc")]:[])],sources:[{id:"phone",actor:0n,kind:"device",accessible:true,accessEvent:null,requires:["network"],instructions:[inst("bc")]}],abilities:{orientation:U,comprehension:U,localization:U,attention:U}}}];
  const agency=createTraversalAgency({topologyVersion:"v1",knownGraph:graph,actors,abandonAfterWaits,...(discover?{discovery:{nodes,candidates:[{edge:"bd",visible:true,pathKind:"improvised",effort:0n,risk:0n,confidence:U,condition:{region:"b",id:"detour"},engineering:null},{edge:"dc",visible:true,pathKind:"improvised",effort:0n,risk:0n,confidence:U,condition:null,engineering:null}]}}:{})}),scheduler=new ActivationScheduler({world});
  const jobs=[{id:"trip",origin:"a",destination:"c",template:"human",members:[{start:0n,end:1n}],traveler:{mode:"walk"},firstAt:1n,routes:[["ab","bc"]],guided:true}];
  const runtime=installScheduledTraversal(scheduler,{nodes,edges,jobs,seed,retryTicks:2n,agency});
@@ -65,4 +65,16 @@ test("explicit local discovery feeds subsequent guided route decisions without e
  // One local connection is not enough to discover a complete route to c.
  s.advance(6n);assert.equal(w.locate(0n).region,"b");assert.equal(r.state("trip").phase,"node");
  const decision=w.events(r.state("trip").decisionEvent-1,1)[0];assert.ok(decision.causes.includes(found.id));assert.equal(decision.evidence.routeDecision.decision.status,"unreachable");
+});
+
+test("opt-in exploration can traverse a discovered waypoint, then discover onward route",()=>{
+ const {w,s,r,agency}=fixture({discover:true,explore:true,independent:true});s.advance(1n);
+ w.setCondition({region:"b",id:"road",value:false,reason:"Road closed"});s.advance(4n);
+ const d=agency.discovery(w);while(!agency.prepareDiscovery(w,{budget:2}).complete){}
+ d.observe({actor:0n,node:"b",edge:"bd",mode:"walk",expectedRevision:w.revision});
+ s.advance(6n);assert.equal(w.locate(0n).region,"lane.bd");
+ const e=w.events(r.state("trip").decisionEvent-1,1)[0];assert.equal(e.evidence.routeDecision.purpose,"exploration");assert.equal(e.evidence.routeDecision.decision.to,"d");
+ s.advance(9n);assert.equal(w.locate(0n).region,"d");
+ while(!agency.prepareDiscovery(w,{budget:2}).complete){}d.observe({actor:0n,node:"d",edge:"dc",mode:"walk",expectedRevision:w.revision});
+ s.advance(11n);assert.equal(w.locate(0n).region,"lane.dc");s.advance(14n);assert.equal(w.locate(0n).region,"c");
 });

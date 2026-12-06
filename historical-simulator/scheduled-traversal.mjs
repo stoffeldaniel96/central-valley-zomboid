@@ -50,7 +50,7 @@ function installScheduledTraversal(scheduler,{id="scheduled.traversal",nodes,edg
   const c={id:j.id,template:j.template,firstAt:j.firstAt,traveler:clone(j.traveler),origin:j.origin,destination:j.destination,members,routes,count:size(members),guided:j.guided===true};
   if(c.guided&&(!agency||c.count!==1n||c.template!=="human"))throw Error("Guided traversal requires an exact human and agency");
   for(const r of members)all.push({...r,job:j.id});
-  specs.set(j.id,c);states.set(j.id,{node:j.origin,phase:"node",edge:null,due:j.firstAt,last:[],route:0,started:false,...(c.guided?{decisionEvent:null,feedback:[],attempts:0,waits:0}: {})});
+  specs.set(j.id,c);states.set(j.id,{node:j.origin,phase:"node",edge:null,due:j.firstAt,last:[],route:0,started:false,...(c.guided?{decisionEvent:null,feedback:[],attempts:0,waits:0,visited:[j.origin]}: {})});
  }
  // One scheduled ownership contract per identity in this reference. Repeat
  // journeys and split/rejoin are a future extension, not overlapping claims.
@@ -106,7 +106,9 @@ function installScheduledTraversal(scheduler,{id="scheduled.traversal",nodes,edg
   const opening=w.revision,decision=agency.decide({world:w,expectedRevision:opening,job:clone(j),state:clone(s),nodeRegions:new Map(locations),at:w.time});
   if(!decision||!Number.isSafeInteger(decision.eventId)||decision.eventId!==w.eventCount||w.revision!==opening+1)throw Error("Guided traversal requires exactly one recorded decision");
   const event=w.events(decision.eventId-1,1)[0],d=event?.evidence?.routeDecision?.decision;
-  if(event?.activityId!=="reference.perceived-route-decision.v1"||event.region!==locations.get(s.node)||event.ranges?.length!==1||event.ranges[0].start!==j.members[0].start||event.ranges[0].end!==j.members[0].end||d?.actor!==j.members[0].start||d.from!==s.node||d.to!==j.destination||d.mode!==j.traveler.mode||d.at!==w.time)throw Error("Invalid guided decision evidence");
+  if(event?.activityId!=="reference.perceived-route-decision.v1"||event.region!==locations.get(s.node)||event.ranges?.length!==1||event.ranges[0].start!==j.members[0].start||event.ranges[0].end!==j.members[0].end||d?.actor!==j.members[0].start||d.from!==s.node||d.mode!==j.traveler.mode||d.at!==w.time)throw Error("Invalid guided decision evidence");
+  const purpose=event.evidence.routeDecision.purpose??"destination";
+  if(purpose==="destination"?d.to!==j.destination:purpose!=="exploration"||d.status!=="found"||d.edges?.length!==1||s.visited.includes(d.to))throw Error("Invalid guided exploration intent");
   s.decisionEvent=event.id;s.attempts++;s.last=[...s.last,event.id];
   if(d.status!=="found")return {evaluations:[],reason:d.status==="work-budget"?"knowledge-search-incomplete":"no-usable-route-knowledge",decision:d};
   const next=d.edges?.[0]?.edge,e=links.get(next);
@@ -122,7 +124,7 @@ function installScheduledTraversal(scheduler,{id="scheduled.traversal",nodes,edg
   for(const [key,s] of raw.states){
    const j=specs.get(key);
    if(!j||seen.has(key)||!locations.has(s.node)||!["node","edge","done","abandoned"].includes(s.phase)||!nat(s.due)||!Array.isArray(s.last)||s.last.some(x=>!Number.isSafeInteger(x)||x<1||x>w.eventCount)||!Number.isSafeInteger(s.route)||!j.routes[s.route]||typeof s.started!=="boolean"||(s.phase==="edge"?(!links.has(s.edge)||links.get(s.edge).from!==s.node||!j.guided&&!j.routes[s.route].includes(s.edge)):s.edge!==null)||s.phase==="done"&&s.node!==j.destination)throw Error("Invalid traversal checkpoint state");
-   if(j.guided&&(!Number.isSafeInteger(s.attempts)||s.attempts<0||!Number.isSafeInteger(s.waits)||s.waits<0||s.decisionEvent!==null&&(!Number.isSafeInteger(s.decisionEvent)||s.decisionEvent<1||s.decisionEvent>w.eventCount)||(!Array.isArray(s.feedback)||s.feedback.length>4096||new Set(s.feedback.map(f=>f.edge)).size!==s.feedback.length||s.feedback.some(f=>!f||!links.has(f.edge)||links.get(f.edge).from!==s.node||!nat(f.at)||f.at>w.time||!Number.isSafeInteger(f.eventId)||f.eventId<1||f.eventId>w.eventCount))))throw Error("Invalid guided checkpoint state");
+   if(j.guided&&(!Array.isArray(s.visited)||s.visited.length>locations.size||new Set(s.visited).size!==s.visited.length||s.visited.some(n=>!locations.has(n))||!s.visited.includes(s.node)||!Number.isSafeInteger(s.attempts)||s.attempts<0||!Number.isSafeInteger(s.waits)||s.waits<0||s.decisionEvent!==null&&(!Number.isSafeInteger(s.decisionEvent)||s.decisionEvent<1||s.decisionEvent>w.eventCount)||(!Array.isArray(s.feedback)||s.feedback.length>4096||new Set(s.feedback.map(f=>f.edge)).size!==s.feedback.length||s.feedback.some(f=>!f||!links.has(f.edge)||links.get(f.edge).from!==s.node||!nat(f.at)||f.at>w.time||!Number.isSafeInteger(f.eventId)||f.eventId<1||f.eventId>w.eventCount))))throw Error("Invalid guided checkpoint state");
    if(s.started)rows(j,s.phase==="edge"?links.get(s.edge).lane:locations.get(s.node));
    seen.add(key);states.set(key,clone(s));
   }
@@ -137,7 +139,7 @@ function installScheduledTraversal(scheduler,{id="scheduled.traversal",nodes,edg
    // no teleport, retroactive route edit, or uncommitted arrival.
    if(!c.value){recordWait(j,s,e.lane,"exit-restricted",{edge:e.id,at:time},[c.lastEvent]);return reschedule(time+retryTicks)}
    commit(j,s,e.lane,locations.get(e.to),{phase:"exit",edge:e.id,node:e.to,at:time},[c.lastEvent]);
-   s.node=e.to;s.edge=null;s.phase=s.node===j.destination?"done":"node";
+   s.node=e.to;if(j.guided&&!s.visited.includes(e.to))s.visited.push(e.to);s.edge=null;s.phase=s.node===j.destination?"done":"node";
    if(s.phase==="done"){s.due=time;return}
    return reschedule(time);
   }
