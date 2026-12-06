@@ -28,9 +28,9 @@ function subtract(a,b){
  if(j!==b.length)throw Error("Manifest member mismatch");return out;
 }
 class CompressedJourneys{
- #world;#lod;#lanes=new Map();#active=new Map();#cursor=0;#mechanism;
+ #world;#lod;#lanes=new Map();#active=new Map();#reservations=new Map();#cursor=0;#mechanism;
  constructor({world,lod,lanes,mechanism=movementId}){
-  if(!world||typeof lod?.plan!=="function"||!token(mechanism)||!Array.isArray(lanes)||!lanes.length||lanes.length>100000)throw Error("Invalid journey configuration");
+  if(!world||typeof lod?.plan!=="function"||typeof lod?.validatePlan!=="function"||!token(mechanism)||!Array.isArray(lanes)||!lanes.length||lanes.length>100000)throw Error("Invalid journey configuration");
   this.#world=world;this.#lod=lod;this.#mechanism=mechanism;
   for(const l of lanes){
    if(![l.lane,l.from,l.to,l.origin,l.destination].every(token)||new Set([l.lane,l.origin,l.destination]).size!==3||l.from===l.to||this.#lanes.has(l.lane))throw Error("Invalid journey lane");
@@ -56,13 +56,16 @@ class CompressedJourneys{
     if(m.phase==="departure"){
      const l=this.#lanes.get(e.to),p=m.plan;
      if(!l||this.#active.has(l.lane)||l.origin!==e.from||m.lane!==l.lane||!p||p.status!=="found"||p.classification!=="hypothetical-coarse-route"||p.from!==l.from||p.to!==l.to||p.requiredCapacity!==e.count||!nat(p.ticks)||p.ticks===0n||!Array.isArray(p.segments)||!p.segments.length||p.segments.some(s=>!token(s.edge)||typeof s.capacity!=="bigint"||s.capacity<e.count)||new Set(p.segments.map(s=>s.edge)).size!==p.segments.length||m.due!==e.at+p.ticks)throw Error("Invalid journey departure");
+     this.#lod.validatePlan(p);
      const members=ranges(e.ranges);if(count(members)!==e.count)throw Error("Invalid departure membership");
-     this.#active.set(l.lane,{departure:e.id,lane:l.lane,origin:l.origin,destination:l.destination,template:e.template,departedAt:e.at,due:m.due,plan:structuredClone(p),members,remaining:structuredClone(members),count:e.count});
+     if(this.#reserved(p,e.count).length)throw Error("Historical journey exceeds corridor capacity");
+     const a={departure:e.id,lane:l.lane,origin:l.origin,destination:l.destination,template:e.template,departedAt:e.at,due:m.due,plan:structuredClone(p),members,remaining:structuredClone(members),count:e.count};
+     this.#reserve(a);this.#active.set(l.lane,a);
     }else if(m.phase==="arrival"){
      const a=this.#active.get(e.from);
      if(!a||m.lane!==a.lane||m.departure!==a.departure||e.to!==a.destination||e.template!==a.template||e.at<a.due||!e.causes?.includes(a.departure))throw Error("Invalid journey arrival");
      const arrived=ranges(e.ranges);if(count(arrived)!==e.count)throw Error("Invalid arrival membership");
-     a.remaining=subtract(a.remaining,arrived);if(!a.remaining.length)this.#active.delete(a.lane);
+     a.remaining=subtract(a.remaining,arrived);if(!a.remaining.length){this.#release(a);this.#active.delete(a.lane)}
     }else throw Error("Invalid journey phase");
    }
    this.#cursor=e.id;
@@ -81,15 +84,37 @@ class CompressedJourneys{
  }
  active(lane){if(this.#cursor!==this.#world.eventCount)throw Error("Journey projection requires synchronization");const a=this.#active.get(lane);return a?structuredClone(a):null}
  nextDue(){if(this.#cursor!==this.#world.eventCount)throw Error("Journey projection requires synchronization");return [...this.#active.values()].map(a=>({lane:a.lane,at:a.due,departure:a.departure})).sort((a,b)=>cmp(a.at,b.at)||cmp(a.lane,b.lane))[0]??null}
- #reserved(plan,n){
-  const wanted=new Map(plan.segments.map(s=>[s.edge,{capacity:s.capacity,used:0n}]));
-  for(const a of this.#active.values())for(const s of a.plan.segments){
-   // Capacity namespace is the coarse graph, not mode or detail chunk.
-   if(a.plan.graph!==plan.graph)continue;
-   const q=wanted.get(s.edge);if(!q)continue;
-   q.used+=a.count;if(s.capacity<q.capacity)q.capacity=s.capacity;
+ // Per-corridor sparse reservation totals and capacity histograms; only
+ // edges in the candidate path are queried. Min is recomputed on release
+ // only when the final reservation at that capacity disappears.
+ #key(graph,edge){return JSON.stringify([graph,edge])}
+ #reserve(a){
+  for(const s of a.plan.segments){
+   const k=this.#key(a.plan.graph,s.edge),r=this.#reservations.get(k)??{used:0n,min:s.capacity,limits:new Map()};
+   r.used+=a.count;r.limits.set(s.capacity,(r.limits.get(s.capacity)??0)+1);if(s.capacity<r.min)r.min=s.capacity;this.#reservations.set(k,r);
   }
-  return [...wanted.entries()].filter(([,q])=>q.used+n>q.capacity).map(([edge,q])=>({edge,...q}));
+ }
+ #release(a){
+  for(const s of a.plan.segments){
+   const k=this.#key(a.plan.graph,s.edge),r=this.#reservations.get(k);
+   if(!r||r.used<a.count||!r.limits.has(s.capacity))throw Error("Journey reservation projection mismatch");
+   r.used-=a.count;const n=r.limits.get(s.capacity)-1;if(n)r.limits.set(s.capacity,n);else r.limits.delete(s.capacity);
+   if(!r.used){if(r.limits.size)throw Error("Journey reservation projection mismatch");this.#reservations.delete(k)}
+   else if(!n&&s.capacity===r.min)r.min=[...r.limits.keys()].reduce((a,b)=>a<b?a:b);
+  }
+ }
+ #reserved(plan,n){
+  const blocked=[];
+  for(const s of plan.segments){
+   const r=this.#reservations.get(this.#key(plan.graph,s.edge)),used=r?.used??0n,capacity=r&&r.min<s.capacity?r.min:s.capacity;
+   if(used+n>capacity)blocked.push({edge:s.edge,capacity,used});
+  }
+  return blocked;
+ }
+ reservation({graph,edge}){
+  if(this.#cursor!==this.#world.eventCount)throw Error("Journey projection requires synchronization");
+  const r=this.#reservations.get(this.#key(graph,edge));
+  return r?{used:r.used,capacity:r.min}:null;
  }
  dispatch({expectedRevision,lane,template,state,members,mode,access=[],snapshot,chunkVersions,workBudget,causes=[]}){
   this.#ready(expectedRevision);const w=this.#world,l=this.#lanes.get(lane);
@@ -127,10 +152,17 @@ class CompressedJourneys{
 }
 // Historical inspection is anchored to actual departure membership; time
 // inside the lane is not proof of a specific physical position or traversal.
-function inspectJourney(world,{departure,actor}){
+function inspectJourney(world,{departure,actor,mechanism=movementId,arrival=null}){
  if(!id(departure)||departure>world.eventCount||!nat(actor)||actor>=world.total)throw Error("Invalid journey inspection");
  const e=world.events(departure-1,1)[0],m=e?.evidence?.journey;
- if(e?.kind!=="transfer"||m?.version!==1||m.phase!=="departure"||!contains(ranges(e.ranges),actor))throw Error("Actor not in journey departure");
- return {classification:"committed-coarse-departure",actor,departure,departedAt:e.at,origin:e.from,lane:e.to,earliestArrival:m.due,plannedRoute:structuredClone(m.plan),limitations:["Route segments are planned, not committed intermediate positions","Arrival requires separate historical transfer evidence"]};
+ if(e?.kind!=="transfer"||e.movementId!==mechanism||m?.version!==1||m.phase!=="departure"||!contains(ranges(e.ranges),actor))throw Error("Actor not in journey departure");
+ let arrived=null;
+ if(arrival!==null){
+  if(!id(arrival)||arrival<=departure||arrival>world.eventCount)throw Error("Invalid journey arrival inspection");
+  const a=world.events(arrival-1,1)[0],j=a?.evidence?.journey;
+  if(a?.kind!=="transfer"||a.movementId!==mechanism||j?.version!==1||j.phase!=="arrival"||j.departure!==departure||a.from!==e.to||a.template!==e.template||a.at<m.due||!a.causes?.includes(departure)||!contains(ranges(a.ranges),actor))throw Error("Actor not in journey arrival");
+  arrived={eventId:arrival,at:a.at,destination:a.to,state:a.state};
+ }
+ return {classification:arrived?"committed-coarse-journey":"committed-coarse-departure",actor,departure,departedAt:e.at,origin:e.from,lane:e.to,earliestArrival:m.due,plannedRoute:structuredClone(m.plan),arrival:arrived,limitations:["Route segments are planned, not committed intermediate positions",...(arrived?[]:["Arrival requires separate historical transfer evidence"])]};
 }
 export {CompressedJourneys,inspectJourney};

@@ -37,3 +37,16 @@ test("stale, overlapping and closed routes fail before transfer; foreign lane tr
  assert.throws(()=>j.dispatch({expectedRevision:w.revision,lane:"lane1",template:"human",state:"susceptible",members:[{start:0n,end:2n},{start:1n,end:3n}],mode:"walk"}),/ranges/);assert.deepEqual(w.checkpoint(),cp);
  w.transferRanges({expectedRevision:w.revision,from:"origin",to:"lane1",template:"human",state:"susceptible",ranges:[{start:0n,end:1n}],reason:"Foreign transfer"});assert.throws(()=>sync(j),/External transfer/);
 });
+
+test("indexed corridor capacity survives replay and conservative lower capacity persists until release",()=>{
+ const a=setup(),{w,j}=a;
+ dispatch(a,"lane1",0n,10n,{snapshot:{revision:1,changes:[{edge:"ab",open:true,capacity:15n}]}});
+ assert.deepEqual(j.reservation({graph:"network",edge:"ab"}),{used:10n,capacity:15n});
+ assert.equal(dispatch(a,"lane2",N,N+6n).status,"capacity-unavailable");
+ const b=dispatch(a,"lane2",N,N+5n);assert.equal(b.status,"departed");assert.deepEqual(j.reservation({graph:"network",edge:"ab"}),{used:15n,capacity:15n});
+ const restored=setup(MacroWorld.fromCheckpoint(w.checkpoint()));sync(restored.j);assert.deepEqual(restored.j.reservation({graph:"network",edge:"ab"}),j.reservation({graph:"network",edge:"ab"}));
+ w.advanceLifecycle(5n);const done=arrive(a,"lane2");assert.deepEqual(j.reservation({graph:"network",edge:"ab"}),{used:10n,capacity:15n});
+ const read=inspectJourney(w,{departure:b.eventId,actor:N,arrival:done.events[0]});assert.equal(read.classification,"committed-coarse-journey");assert.equal(read.arrival.destination,"middle");assert.equal(read.arrival.at,5n);
+ assert.throws(()=>inspectJourney(w,{departure:b.eventId,actor:N,arrival:1}),/arrival inspection/);
+ w.advanceLifecycle(10n);arrive(a,"lane1");assert.equal(j.reservation({graph:"network",edge:"ab"}),null);
+});

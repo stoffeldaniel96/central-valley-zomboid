@@ -52,6 +52,7 @@ class NavigationLOD{
   }
   if(from!==plan.to||at!==plan.ticks)throw Error("Invalid coarse route continuity");
  }
+ validatePlan(plan){this.#check(plan);return true}
  refine(plan,{focus=[],loadChunk,workBudget=100000,maxChunks=32}={}){
   this.#check(plan);
   if(!Array.isArray(focus)||focus.length>1024||new Set(focus).size!==focus.length||focus.some(x=>!this.#chunks.has(x))||!budget(workBudget)||!Number.isSafeInteger(maxChunks)||maxChunks<0||maxChunks>1024||typeof loadChunk!=="function")throw Error("Invalid refinement query");
