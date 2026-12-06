@@ -1911,3 +1911,18 @@ node --test historical-simulator/subjective-model.test.mjs historical-simulator/
 ```
 
 Next: verify actual native integration when checkout is available; introduce generalized typed binding registration for psychological and subjective operators, compatible with the existing model execution/temporal/decision infrastructure, without a new cognitive runtime or COGR dependency. This semantic reference is sufficient to begin shifting substantial attention toward geospatial routing, hierarchical movement and spatial encounters. Later enrich automatically generated and refined subjective history via bounded deterministic templates, actual experience, identity and prior semantic commitments; retain the distinction between objective occurrence, engine attribution, subjective appraisal, memory and expressed rationale. Avoid assuming every individual or every possible encounter is explicitly simulated.
+
+
+### Generalized psychological bindings v1
+
+Added `psychological-bindings.mjs` registering six typed, pure operators through the existing sealed model binding registry: identity-keyed dispositions, full reference appraisal (including signed affect, individual stress contributions and explicit behavioral-demand mask), directed relationship update, interpersonal pressure, recipient interpretation and semantic frame comparison. The bindings call existing mathematical models rather than reproducing their equations or creating cognitive authority. The interpretation adapter exposes a mandatory received flag; zeroed placeholders when false are not a reception and must not be committed as one. Semantic comparison distinguishes absent referent from identity zero. No automatic awareness, memory or population-wide policy is installed.
+
+Optional registry binding configuration is now losslessly fingerprinted into the binding definition and compiled schedule checkpoint profile. Existing registrations without configuration retain their old shape. Host code must explicitly supply configuration for configurable bindings; this is not automatic hashing of callback implementation. Existing reference coefficients remain illustrative and uncalibrated, and existing decision/temporal adapters retain authority over actual commitments.
+
+Verification at `b800f757d1ebc2d79115d666d012e5f6f24ffc00`: **4/4 selected actual-module test bodies passed in adapted V8** (identity determinism at a large ordinal, direct appraisal and relationship equivalence, signed outputs, explicit nonreception, typed configuration and compiled profile mismatch, absent/exact semantic referent). These checks use the actual modules with import/export, assertion and structured-clone adaptations, not native Node. No native integration/full H6/HTTP/browser acceptance or remote CI. Existing checkout blocker remains. Local:
+
+```sh
+node --test historical-simulator/psychological-bindings.test.mjs historical-simulator/model-bindings.test.mjs historical-simulator/psychology-reference.test.mjs historical-simulator/relationship-reference.test.mjs historical-simulator/subjective-model.test.mjs
+```
+
+Next substantial focus: generic hierarchical navigation. Keep the existing geography/population and authoritative movement contracts; distinguish topology, route planning, reservations/capacity, committed traversal and individual reconstruction. Do not treat a planned route as an actual journey.
