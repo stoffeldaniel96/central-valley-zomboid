@@ -2,6 +2,7 @@
 // population enumeration, or division of aggregate quantities.
 import {explainDecision} from "./decision-explanation.mjs";
 import {semanticContact,explainSemanticReception} from "./relationship-reference.mjs";
+import {projectSubjectiveFact,elaborateSubjectiveThought} from "./subjective-history.mjs";
 import {projectPsychologicalAppraisal} from "./psychological-evidence.mjs";
 import {projectOccurrence} from "./history-model.mjs";
 import {CitizenOccurrenceIndex} from "./citizen-index.mjs";
@@ -75,6 +76,7 @@ class CitizenHistory{
    if(contact.sender===actor)facts.push({kind:"semantic-expression",classification:"committed-modeled-expression",recipient:contact.recipient,intention:contact.intention});
    if(contact.recipient===actor&&contact.received!==null)facts.push({kind:"semantic-reception",classification:"committed-modeled-interpretation",sender:contact.sender,meaning:contact.received.meaning,appraisal:structuredClone(contact.received.appraisal)});
   }
+  const subjective=projectSubjectiveFact(this.#world,event,actor);if(subjective)facts.push(subjective);
   const appraisal=projectPsychologicalAppraisal(this.#world,event,actor);if(appraisal)facts.push(appraisal);
   const d=e.decision;
   if(d?.version===1&&d.actor===actor&&roles.length){
@@ -115,6 +117,7 @@ class CitizenHistory{
  // Explicit expensive query; ordinary history paging never reruns choices.
  explainDecision(query){this.#actor(query?.actor);return explainDecision(this.#world,query)}
  explainReception(query){this.#actor(query?.actor);return explainSemanticReception(this.#world,query)}
+ elaborateThought(query){this.#actor(query?.actor);return elaborateSubjectiveThought(this.#world,query)}
  indexStats(){return this.#index.stats()}
  // Scoped continuation includes the pinned actor and branch. Indexing and
  // exact candidate projection each have their own bounded work budget.
