@@ -26,7 +26,7 @@ function installEncounterExchange(scheduler,{id="reference.encounter-exchange",a
  for(const t of templates){
   if(!token(t.id)||models.has(t.id)||!domains.has(t.provider)||!token(t.need)||!token(t.responseNeed)||!t.payload||typeof t.payload!=="object"||Array.isArray(t.payload)||!nat(t.expectedRelief)||t.expectedRelief>U||!nat(t.responseRelief)||t.responseRelief>U)throw Error("Invalid exchange template");
   if(t.rolePairs!==undefined&&(!Array.isArray(t.rolePairs)||!t.rolePairs.length||t.rolePairs.length>32||t.rolePairs.some(p=>!token(p?.requester)||!token(p?.responder))))throw Error("Invalid exchange role compatibility");
-  if(t.responseMinimum!==undefined&&(!t.responseMinimum||typeof t.responseMinimum!=="object"||Array.isArray(t.responseMinimum)||Object.keys(t.responseMinimum).length>32||Object.entries(t.responseMinimum).some(([k,v])=>!token(k)||!nat(v)||v>U)))throw Error("Invalid exchange capability minimum");
+  if(t.responseMinimum!==undefined&&(!t.responseMinimum||typeof t.responseMinimum!=="object"||Array.isArray(t.responseMinimum)||!Object.keys(t.responseMinimum).length||Object.keys(t.responseMinimum).length>32||Object.entries(t.responseMinimum).some(([k,v])=>!token(k)||!nat(v)||v>U)))throw Error("Invalid exchange capability minimum");
   models.set(t.id,structuredClone(t));
  }
  for(const a of actors){
