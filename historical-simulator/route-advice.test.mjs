@@ -1,0 +1,23 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {MacroWorld} from "./macro-world.mjs";
+import {NavigationDiscovery} from "./navigation-discovery.mjs";
+import {PerceivedNavigation} from "./perceived-navigation.mjs";
+import {GuidedNavigation} from "./navigation-knowledge.mjs";
+import {routeAdviceProvider,routeAdviceSources} from "./route-advice.mjs";
+const U=1000000n,graph={version:1,id:"global",scopes:[{id:"root",parent:null,kind:"region"}],nodes:["a","b"].map(id=>({id,scope:"root",kind:"point"})),edges:[{id:"ab",from:"a",to:"b",kind:"link",ticks:3n,capacity:10n,modes:["walk"],requires:[]}]};
+test("sourced advice becomes available guidance, not automatic route knowledge",()=>{
+ const w=new MacroWorld({id:"advice",count:2n,initialState:"susceptible"});w.partition("world",[{id:"a",count:2n},{id:"b",count:0n}]);
+ const discovery=new NavigationDiscovery({world:w,globalGraph:graph,topologyVersion:"v1",nodes:[{id:"a",region:"a"},{id:"b",region:"b"}],candidates:[{edge:"ab",visible:true,pathKind:"improvised",effort:0n,risk:0n,confidence:U,condition:null,engineering:null}]});
+ const e=discovery.observe({actor:1n,node:"a",edge:"ab",mode:"walk",expectedRevision:w.revision}),provider=routeAdviceProvider({discovery,topologyVersion:"v1",requirements:{orientation:U}});
+ const context={world:w,requester:0n,responder:1n,payload:{edge:"ab",mode:"walk"},expectedRevision:w.revision,encounter:e.id,requestEvent:e.id,responseEvent:e.id};
+ const capability=provider.capability(context);assert.equal(capability.sourceEvent,e.id);
+ const report=provider.fulfill({...context,capability});
+ const sources=routeAdviceSources(w,{actor:0n,topologyVersion:"v1",mode:"walk",eventIds:[report.id]});
+ assert.equal(sources[0].instructions[0].observation.sourceEvent,report.id);
+ assert.throws(()=>routeAdviceSources(w,{actor:1n,topologyVersion:"v1",mode:"walk",eventIds:[report.id]}),/recipient/);
+ const nav=new GuidedNavigation({navigation:new PerceivedNavigation({knownGraph:graph})});
+ const choose=orientation=>nav.choose({actor:0n,at:w.time,revision:w.revision,from:"a",to:"b",mode:"walk",guidance:{seed:"s",world:w.id,attempt:"test",known:[],sources,dependencies:[],abilities:{orientation,comprehension:U,localization:U,attention:U}}});
+ assert.equal(choose(U).knowledgeStatus,"assisted-route");assert.equal(choose(0n).status,"unreachable");assert.deepEqual(choose(U).guidance.memory,[]);
+ w.advanceLifecycle(101n);assert.deepEqual(routeAdviceSources(w,{actor:0n,topologyVersion:"v1",mode:"walk",eventIds:[report.id]}),[]);
+});

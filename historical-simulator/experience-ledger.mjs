@@ -70,7 +70,8 @@ class ExperienceLedger{
  // Read-only capability discovery for a responder. No disclosure to the
  // requester until the report authority actually commits a transfer.
  reportCapability({from,to,topic}){
-  this.#sync();this.#binding(from,topic);this.#binding(to,topic);
+  if(!this.#config.reports||!this.#actors.has(from)||!this.#actors.has(to)||!this.#topics.has(topic)||from===to)return null;
+  this.#sync();
   const k=this.#key(from,topic),ids=[...new Set([...(this.#records.get(k)??[]).map(x=>x.event),...(this.#reports.get(k)??[]).map(x=>x.sourceEvent)])].sort((a,b)=>b-a);
   for(const sourceEvent of ids){try{return this.#reportPlan({from,to,topic,sourceEvent},this.#world.time,this.#records,this.#reports)}catch(e){if(!String(e).includes("Report lacks fresh unique known source"))throw e}}
   return null;

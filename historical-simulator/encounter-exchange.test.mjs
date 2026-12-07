@@ -24,6 +24,6 @@ test("no motivation, no capability or no awareness never fabricates a report",()
  }
 });
 test("pending request and responder decision survive checkpoint under budgeted advancement",()=>{
- const a=fixture();a.s.advance(2n,{budget:2});const b=fixture({world:MacroWorld.fromCheckpoint(a.w.checkpoint()),seed:false});
+ const a=fixture();a.s.advance(2n,{budget:2});const b=fixture({world:MacroWorld.fromCheckpoint(a.w.checkpoint()),seed:false});b.s.restoreCheckpoint(a.s.checkpoint());
  a.s.advance(4n);while(!b.s.advance(4n,{budget:1}).complete){}assert.deepEqual(a.w.checkpoint(),b.w.checkpoint());assert.deepEqual(a.s.checkpoint(),b.s.checkpoint());assert.deepEqual(a.l.expectation(0n,"stock"),b.l.expectation(0n,"stock"));
 });
