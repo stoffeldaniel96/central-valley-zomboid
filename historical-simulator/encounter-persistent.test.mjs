@@ -77,3 +77,19 @@ test("binding is revision pinned, validates field units/scope, and does not impl
  assert.deepEqual(x.values,{information:U});assert.deepEqual(x.causes,[1]);assert.throws(()=>f.persistent.read({actor:0n,keys:["information"],expectedRevision:f.w.revision-1}),/Invalid/);
  assert.throws(()=>createPersistentEncounterBindings(f.w,{state:f.state,actors:[{actor:0n,fields:{x:{field:"not-present"}}}]}),/Invalid/);
 });
+
+test("historical projection independently reconstructs decision-time pressure after later fulfillment",()=>{
+ const f=fixture();f.s.advance(4n);
+ const [request,later]=decisions(f,"request"),historical=new PersistentModelState(f.w,definition);
+ while(!historical.sync({budget:1,through:request.id-1}).complete){}
+ const original=historical.measureBefore("need",range(0n),request.id).segments[0];
+ const captured=request.evidence.exchange.persistentPressures[0].observation;
+ assert.equal(original.value,captured.value);assert.deepEqual(original.anchor,captured.anchor);
+ assert.equal(later.evidence.exchange.persistentPressures[0].observation.value,0n);
+});
+test("undelivered or unfulfilled attempts do not reduce persistent need",()=>{
+ const f=fixture({help:false});f.s.advance(4n);
+ const requests=decisions(f,"request");assert.equal(requests.length,2);
+ assert.ok(requests.every(e=>e.evidence.exchange.selected==="ask"&&e.evidence.exchange.persistentPressures[0].observation.value===U));
+ assert.equal(fulfilled(f).length,0);
+});
