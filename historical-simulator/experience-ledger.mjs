@@ -67,11 +67,19 @@ class ExperienceLedger{
   const e=w.recordParticipation({expectedRevision,region:t.region,activityId:mechanism,template:"human",state:person.state,ranges:[{start:actor,end:actor+1n}],reason:"Individual observes configured local availability threshold",causes:[...new Set([s.lastEvent,prior?.event].filter(Number.isSafeInteger))].sort((a,b)=>a-b),evidence:{version:1,actor,topic:t.id,quantity:t.quantity,unit:t.unit,available,source:t.source}});
   this.#sync();return {event:e.id,at:e.at,available};
  }
- share({from,to,topic,sourceEvent},{expectedRevision}={}){
+ // Read-only capability discovery for a responder. No disclosure to the
+ // requester until the report authority actually commits a transfer.
+ reportCapability({from,to,topic}){
+  this.#sync();this.#binding(from,topic);this.#binding(to,topic);
+  const k=this.#key(from,topic),ids=[...new Set([...(this.#records.get(k)??[]).map(x=>x.event),...(this.#reports.get(k)??[]).map(x=>x.sourceEvent)])].sort((a,b)=>b-a);
+  for(const sourceEvent of ids){try{return this.#reportPlan({from,to,topic,sourceEvent},this.#world.time,this.#records,this.#reports)}catch(e){if(!String(e).includes("Report lacks fresh unique known source"))throw e}}
+  return null;
+ }
+ share({from,to,topic,sourceEvent},{expectedRevision,causes=[]}={}){
   const w=this.#world;if(w.revision!==expectedRevision)throw Error("Stale experience report");
   this.#sync();const p=this.#reportPlan({from,to,topic,sourceEvent},w.time,this.#records,this.#reports),a=w.locate(from),b=w.locate(to);
   if(a.region!==b.region||[a,b].some(x=>x.template!=="human"||!eligible.has(x.state)))throw Error("Report requires eligible co-located participants");
-  const event=w.commitInteraction({expectedRevision,region:a.region,interactionId:reportMechanism,batches:1n,observation:true,roles:[a,b].map((x,i)=>({id:i?"listener":"speaker",template:"human",state:x.state,count:1n,ranges:[{start:x.ordinal,end:x.ordinal+1n}]})),reason:"Individuals exchange a sourced availability report",causes:[...new Set([p.sourceEvent,p.priorHeardEvent])].sort((a,b)=>a-b),evidence:p});
+  const event=w.commitInteraction({expectedRevision,region:a.region,interactionId:reportMechanism,batches:1n,observation:true,roles:[a,b].map((x,i)=>({id:i?"listener":"speaker",template:"human",state:x.state,count:1n,ranges:[{start:x.ordinal,end:x.ordinal+1n}]})),reason:"Individuals exchange a sourced availability report",causes:[...new Set([p.sourceEvent,p.priorHeardEvent,...causes])].sort((a,b)=>a-b),evidence:p});
   this.#sync();return {event:event.id,...p};
  }
  reports(actor,topic){this.#sync();this.#binding(actor,topic);return structuredClone(this.#reports.get(this.#key(actor,topic))??[])}
