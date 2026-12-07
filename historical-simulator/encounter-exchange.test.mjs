@@ -62,7 +62,7 @@ test("hearing can precede visual awareness, and reverse delivery is independentl
  assert.equal(exchange(success,"response").evidence.exchange.perception.result.aware,false);assert.ok(reported(success));
 });
 test("environment condition change after request blocks reverse delivery and is causal",()=>{
- const options={perception:[profile(0n),profile(1n)]},f=fixture(options);f.s.advance(2n,{budget:2});
+ const options={perception:[profile(0n),profile(1n)]},f=fixture(options);f.s.advance(2n,{budget:3});
  assert.ok(exchange(f,"request"));assert.equal(exchange(f,"response"),undefined);
  const outage=f.w.setCondition({region:"shop",id:"quiet",value:false,reason:"Noise blocks speech"});
  const b=fixture({...options,world:MacroWorld.fromCheckpoint(f.w.checkpoint()),seed:false});b.s.restoreCheckpoint(f.s.checkpoint());
@@ -82,4 +82,14 @@ test("sight outage prevents noticing even with a usable communication channel",(
  const outage=f.w.setCondition({region:"shop",id:"light",value:false,reason:"Darkness"});
  f.s.advance(2n);const blocked=events(f).find(e=>e.activityId==="reference.encounter-context-blocked");
  assert.ok(blocked.causes.includes(outage.id));assert.equal(blocked.evidence.encounterContext.result.outbound.received,true);assert.equal(blocked.evidence.encounterContext.result.aware,false);assert.ok(!reported(f));
+});
+
+test("explicit context defaults to unknown, selects the strongest shared channel deterministically, and rejects stale inspection",()=>{
+ const f=fixture();f.s.advance(2n);const contact=events(f).find(e=>e.interactionId==="reference.spatial-encounter.v1");
+ const sites=[{region:"shop",visibility:U,awarenessThreshold:1n,receptionThreshold:1n,channels:[{id:"z",strength:U},{id:"b",strength:U},{id:"a",strength:500000n}]}];
+ const observe=actors=>createEncounterContext(f.w,{actors,sites}).observe({eventId:contact.id,actor:0n,expectedRevision:f.w.revision});
+ const channels={send:["z","a","b"],receive:["z","a","b"]},both=[profile(0n,channels),profile(1n,channels)];
+ const o=observe(both);assert.equal(o.result.outbound.channel,"b");assert.equal(o.result.inbound.channel,"b");
+ const unknown=observe([both[0]]);assert.equal(unknown.result.aware,false);assert.equal(unknown.result.outbound.received,false);
+ const model=createEncounterContext(f.w,{actors:both,sites});assert.throws(()=>model.observe({eventId:contact.id,actor:0n,expectedRevision:f.w.revision-1}),/Stale/);
 });
