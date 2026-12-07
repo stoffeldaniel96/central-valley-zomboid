@@ -83,17 +83,103 @@ class SpatialEncounterSampler{
   return {status:"committed",eventId:e.id,work:page.length,eligible:total,pairs};
  }
 }
+// Contextual sites use explicit compatible role pairs. Role membership is
+// compressed and never expanded into an identity-by-identity candidate graph.
+const sameContext=(a,b)=>JSON.stringify(a,(_,v)=>typeof v==="bigint"?["bigint",String(v)]:v)===JSON.stringify(b,(_,v)=>typeof v==="bigint"?["bigint",String(v)]:v);
+const ratio=x=>nat(x)&&x<=U;
+function roleConfig(r){
+ if(!r||![r.id,r.template,r.state,r.activity,r.mode].every(token)||r.group!==undefined&&!token(r.group))throw Error("Invalid contextual encounter role");
+ return {id:r.id,template:r.template,state:r.state,activity:r.activity,mode:r.mode,...(r.group===undefined?{}:{group:r.group})};
+}
+function roleMembers(w,region,r){
+ const runs=r.group===undefined?[...w.ranges(region,r.state,r.template)]:w.groupRanges(r.group,{region,template:r.template,state:r.state});
+ return union(runs);
+}
+function contextualCapture(w,c){
+ if(w.summary(c.region).children.length)throw Error("Encounter requires leaf occupancy");
+ return {world:w.id,region:c.region,at:w.time,cursor:w.eventCount,members:c.roles.map(r=>roleMembers(w,c.region,r))};
+}
+// Maximum disjoint matching cardinality for two (possibly overlapping)
+// sets is min(|A|,|B|,floor(|A union B|/2)). Prefer exclusive candidates;
+// only draw from the intersection for the remaining quota. This is a
+// deterministic reference allocation, not an IID or fair matching claim.
+function contextualPairs(a,b,pairs,seed){
+ const aOnly=remove(a,b),bOnly=remove(b,a),shared=remove(a,aOnly);
+ const pick=(runs,count,suffix)=>union(stratifiedRanges(runs,count,{seed:JSON.stringify([seed,suffix])}));
+ const ac=min(size(aOnly),pairs),bc=min(size(bOnly),pairs);
+ const firstShared=pick(shared,pairs-ac,"first-shared");
+ const secondShared=pick(remove(shared,firstShared),pairs-bc,"second-shared");
+ return [union([...pick(aOnly,ac,"first-exclusive"),...firstShared]),union([...pick(bOnly,bc,"second-exclusive"),...secondShared])];
+}
+class ContextualSpatialEncounterSampler{
+ #world;#config;#window;#cursor;
+ constructor({world,region,roles,ratePerTick=10000n,maxPairs=1000n,minimumOverlap=1n,areaSquareMeters,saturationDensity,spatialOverlap=U,activityCompatibility=U,modeCompatibility=U}){
+  if(!world||!token(region)||!Array.isArray(roles)||roles.length!==2||!ratio(ratePerTick)||!pos(maxPairs)||!pos(minimumOverlap)||!pos(areaSquareMeters)||!pos(saturationDensity)||![spatialOverlap,activityCompatibility,modeCompatibility].every(ratio))throw Error("Invalid contextual encounter configuration");
+  const rs=roles.map(roleConfig);
+  if(rs[0].id===rs[1].id)throw Error("Duplicate contextual encounter role");
+  this.#world=world;
+  this.#config={version:2,region,roles:rs,ratePerTick,maxPairs,minimumOverlap,areaSquareMeters,saturationDensity,spatialOverlap,activityCompatibility,modeCompatibility};
+  this.#window=contextualCapture(world,this.#config);this.#cursor=this.#window.cursor;
+ }
+ configuration(){return structuredClone(this.#config)}
+ checkpoint(){return structuredClone({version:2,configuration:this.#config,window:this.#window,cursor:this.#cursor})}
+ restore(raw){
+  const w=this.#world,c=this.#config,b=raw?.window;
+  if(raw?.version!==2||!sameContext(raw.configuration,c)||!b||b.world!==w.id||b.region!==c.region||!nat(b.at)||b.at>w.time||!Number.isSafeInteger(b.cursor)||b.cursor<0||!Number.isSafeInteger(raw.cursor)||raw.cursor<b.cursor||raw.cursor>w.eventCount||!Array.isArray(b.members)||b.members.length!==2)throw Error("Invalid contextual encounter checkpoint");
+  for(const rs of b.members){
+   if(!Array.isArray(rs)||rs.length>1000000)throw Error("Invalid contextual encounter membership");
+   const checked=union(rs);
+   if(checked.length!==rs.length||checked.some((r,i)=>r.start!==rs[i].start||r.end!==rs[i].end||r.end>w.total))throw Error("Invalid contextual encounter membership");
+  }
+  this.#window=structuredClone(b);this.#cursor=raw.cursor;return this;
+ }
+ sample({expectedRevision,eventBudget=10000}){
+  const w=this.#world,c=this.#config,b=this.#window;
+  if(w.revision!==expectedRevision)throw Error("Stale encounter revision");
+  if(!Number.isSafeInteger(eventBudget)||eventBudget<0||eventBudget>100000||w.summary(c.region).children.length)throw Error("Invalid encounter boundary");
+  const elapsed=w.time-b.at;
+  if(elapsed<c.minimumOverlap)return {status:"overlap-too-short",work:0};
+  const page=w.events(this.#cursor,eventBudget),departed=[],roleDepartures=[[],[]];
+  for(const e of page){
+   if(e.id!==this.#cursor+1)throw Error("Encounter event gap");this.#cursor=e.id;
+   if(e.kind==="transfer"&&e.from===c.region)for(const r of e.ranges)departed.push(r);
+   if(e.kind==="group-change")for(let i=0;i<2;i++)if(c.roles[i].group!==undefined&&e.fromGroup===c.roles[i].group)for(const r of e.ranges)roleDepartures[i].push(r);
+  }
+  const gone=union(departed);
+  b.members=b.members.map((rs,i)=>remove(rs,union([...gone,...roleDepartures[i]])));
+  if(this.#cursor!==w.eventCount)return {status:"work-budget",work:page.length,cursor:this.#cursor};
+  const eligible=c.roles.map((r,i)=>union(intersectMembers(roleMembers(w,c.region,r),b.members[i])));
+  const counts=eligible.map(size),total=size(union(eligible.flat())),capacity=min(min(counts[0],counts[1]),total/2n);
+  // saturationDensity is micro-persons/m2; density derives from distinct
+  // continuously co-located eligible identities, not a configured headcount.
+  const density=total*U/c.areaSquareMeters;
+  const densityFactor=min(U,total*U*U/(c.areaSquareMeters*c.saturationDensity));
+  const exposure=min(U,c.ratePerTick*elapsed*densityFactor*c.spatialOverlap*c.activityCompatibility*c.modeCompatibility/(U**4n));
+  const pairs=min(c.maxPairs,capacity*exposure/U);
+  const result={work:page.length,eligible:total,roleEligible:counts,pairs};
+  let eventId=null;
+  if(pairs){
+   const selected=contextualPairs(...eligible,pairs,JSON.stringify([w.id,c.region,c.roles.map(r=>r.id),String(b.at),String(w.time),b.cursor]));
+   const e=w.commitInteraction({expectedRevision,region:c.region,interactionId:"reference.spatial-encounter.v2",batches:pairs,roles:c.roles.map((r,i)=>({id:i===0?"first":"second",template:r.template,state:r.state,count:pairs,ranges:selected[i]})),observation:true,reason:"Modeled contextual contact from continuous coarse co-occupancy",evidence:{spatialEncounter:{version:2,classification:"modeled-coarse-contact",opening:{at:b.at,eventCursor:b.cursor},closing:{at:w.time,eventCursor:this.#cursor},eligible:total,roleEligible:counts,capacity,pairs,pairing:"parallel-role-rank",context:{roles:c.roles,elapsed,minimumOverlap:c.minimumOverlap,ratePerTick:c.ratePerTick,maxPairs:c.maxPairs,areaSquareMeters:c.areaSquareMeters,saturationDensity:c.saturationDensity,density,densityFactor,spatialOverlap:c.spatialOverlap,activityCompatibility:c.activityCompatibility,modeCompatibility:c.modeCompatibility,exposure}}}});
+   eventId=e.id;
+  }
+  this.#window=contextualCapture(w,c);this.#cursor=this.#window.cursor;
+  return eventId===null?{status:"no-encounter",...result}:{status:"committed",eventId,...result};
+ }
+}
+
 // Resolve a rank-paired peer directly from compressed ranges. The contact
 // event is an opportunity, not a semantic interaction or evidence of awareness.
 function encounterPeer(world,{eventId,actor}){
  if(!Number.isSafeInteger(eventId)||eventId<1||eventId>world.eventCount||!nat(actor)||actor>=world.total)throw Error("Invalid encounter inspection");
  const e=world.events(eventId-1,1)[0],p=e?.evidence?.spatialEncounter;
- if(e?.kind!=="interaction"||e.interactionId!=="reference.spatial-encounter.v1"||e.observation!==true||p?.version!==1||p.pairing!=="parallel-role-rank"||e.participants?.length!==2||e.participants[0].id!=="first"||e.participants[1].id!=="second"||e.participants.some(r=>r.count!==e.batches||size(r.ranges)!==e.batches))throw Error("Invalid spatial encounter event");
+ if(e?.kind!=="interaction"||![1,2].includes(p?.version)||e.interactionId!=="reference.spatial-encounter.v"+p.version||e.observation!==true||p.pairing!=="parallel-role-rank"||e.participants?.length!==2||e.participants[0].id!=="first"||e.participants[1].id!=="second"||e.participants.some(r=>r.count!==e.batches||size(r.ranges)!==e.batches))throw Error("Invalid spatial encounter event");
+ if(p.version===2&&(!Array.isArray(p.context?.roles)||p.context.roles.length!==2||p.context.roles.some((r,i)=>!r||r.template!==e.participants[i].template||r.state!==e.participants[i].state||!token(r.id)||!token(r.activity)||!token(r.mode))||p.context.roles[0].id===p.context.roles[1].id))throw Error("Invalid contextual encounter roles");
  for(let i=0;i<2;i++){
   let rank=0n,found=false;
   for(const r of e.participants[i].ranges){if(r.start<=actor&&actor<r.end){rank+=actor-r.start;found=true;break}rank+=r.end-r.start}
   if(!found)continue;
-  for(const r of e.participants[1-i].ranges){const n=r.end-r.start;if(rank<n)return {classification:"modeled-coarse-contact-peer",eventId,actor,other:r.start+rank,region:e.region,at:e.at};rank-=n}
+  for(const r of e.participants[1-i].ranges){const n=r.end-r.start;if(rank<n)return {classification:"modeled-coarse-contact-peer",eventId,actor,other:r.start+rank,region:e.region,at:e.at,...(p.version===2?{role:structuredClone(p.context.roles[i]),otherRole:structuredClone(p.context.roles[1-i])}:{})};rank-=n}
   throw Error("Invalid encounter pair rank");
  }
  return null;
@@ -105,7 +191,8 @@ function installSpatialEncounters(scheduler,{id="reference.spatial-encounters",s
  const entries=new Map();
  for(const site of sites){
   if(!token(site.id)||entries.has(site.id)||!pos(site.every)||site.every<(site.minimumOverlap??1n))throw Error("Invalid encounter site");
-  const sampler=new SpatialEncounterSampler({world:w,...site}),due=w.time+site.every;
+  const Sampler=site.roles===undefined?SpatialEncounterSampler:ContextualSpatialEncounterSampler;
+  const sampler=new Sampler({world:w,...site}),due=w.time+site.every;
   entries.set(site.id,{sampler,every:site.every,due});
  }
  const configuration=()=>[...entries].map(([key,e])=>({key,every:e.every,configuration:e.sampler.configuration()})).sort((a,b)=>cmp(a.key,b.key));
@@ -126,4 +213,4 @@ function installSpatialEncounters(scheduler,{id="reference.spatial-encounters",s
  if(seed)for(const [key,e] of entries)scheduler.schedule(id,task(key,e.due));
  return {checkpoint:key=>entries.get(key)?.sampler.checkpoint()??null};
 }
-export {SpatialEncounterSampler,encounterPeer,installSpatialEncounters};
+export {SpatialEncounterSampler,ContextualSpatialEncounterSampler,encounterPeer,installSpatialEncounters};
