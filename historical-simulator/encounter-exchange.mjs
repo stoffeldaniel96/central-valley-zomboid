@@ -40,7 +40,7 @@ function installEncounterExchange(scheduler,{id="reference.encounter-exchange",a
   const p=w.locate(actor);
   return w.recordParticipation({expectedRevision:revision,region,activityId:activity,template:p.template,state:p.state,ranges:[{start:actor,end:actor+1n}],reason:"Modeled bilateral encounter evaluation",causes:[...new Set(causes)].sort(cmp),evidence:{exchange:evidence}});
  }
- function evaluate({actor,contact,stage,choices,revision,causes,request=null}){
+ function evaluate({actor,contact,stage,choices,revision,causes,request=null,capabilityStatus=null}){
   const p=people.get(actor),initial=structuredClone(p.pressures);
   // A named pressure belongs to the actor, not the provider or recipient.
   const metrics=Object.fromEntries(Object.keys(initial).map(k=>[k,{quantity:k,unit:"ratio",scale:U}]));
@@ -60,7 +60,7 @@ function installEncounterExchange(scheduler,{id="reference.encounter-exchange",a
   const selected=decision.selected===null?null:composed.dispatch({decision,expectedRevision:revision});
   // The selected request is only an intention, and the selected response
   // is only consent to attempt fulfillment. Do not mutate pressure here.
-  const evidence={version:1,stage,actor,other:contact.other,encounter:contact.eventId,request,selected:selected?.id??null,decision,projection:structuredClone(input),classification:"modeled-choice-not-fulfilled"};
+  const evidence={version:1,stage,actor,other:contact.other,encounter:contact.eventId,request,...(capabilityStatus===null?{}:{capabilityStatus}),selected:selected?.id??null,decision,projection:structuredClone(input),classification:"modeled-choice-not-fulfilled"};
   const e=record(actor,contact.region,revision,causes,evidence);return {event:e,selected};
  }
  scheduler.register({id,saveState:()=>({configuration:configuration()}),loadState(raw){if(canonical(raw?.configuration)!==canonical(config))throw Error("Incompatible encounter exchange checkpoint")},execute({world,time,activation,schedule}){
@@ -87,7 +87,7 @@ function installEncounterExchange(scheduler,{id="reference.encounter-exchange",a
    const capability=provider.capability(context);
    if(w.revision!==revision)throw Error("Capability preview mutated world");
    const choices=capability===null?[]:[{id:t.id,need:t.responseNeed,relief:t.responseRelief}];
-   const {event,selected}=evaluate({actor,contact,stage,choices,revision,causes:[contact.eventId,eventId],request:eventId});
+   const {event,selected}=evaluate({actor,contact,stage,choices,revision,causes:[contact.eventId,eventId],request:eventId,capabilityStatus:capability===null?"unavailable":"available"});
    if(selected){
     // Separate effect authority; existing response is not evidence of
     // successful fulfillment. Trusted provider must revalidate admission.
