@@ -7,7 +7,7 @@ import {installSpatialEncounters} from "./spatial-encounter.mjs";
 import {installEncounterExchange,availabilityReportProvider} from "./encounter-exchange.mjs";
 const U=1000000n;
 function fixture({world,seed=true,help=U,aware=true,source=true}={}){
- if(!world){world=new MacroWorld({id:"exchange",count:2n,initialState:"susceptible"});world.partition("world",[{id:"shop",count:2n}]);world.defineResource({region:"shop",id:"shelf",unit:"lot",amount:2n})}
+ if(!world){world=new MacroWorld({id:"exchange",count:2n,initialState:"susceptible"});world.partition("world",[{id:"shop",count:2n},{id:"elsewhere",count:0n}]);world.defineResource({region:"shop",id:"shelf",unit:"lot",amount:2n})}
  const ledger=new ExperienceLedger(world,{version:1,actors:[0n,1n],topics:[{id:"stock",region:"shop",stock:"shelf",unit:"lot",quantity:2n,source:"shelf"}],samples:4,maxAgeTicks:10n,priorSuccess:1,priorFailure:1,reports:{weightBps:5000,maxHops:2}});
  if(seed&&source)ledger.observe(1n,"stock",{expectedRevision:world.revision});
  const scheduler=new ActivationScheduler({world}),agency=installEncounterExchange(scheduler,{actors:[{actor:0n,aware:true,requests:["ask-stock"],pressures:{information:U}},{actor:1n,aware,requests:[],pressures:{help}}],templates:[{id:"ask-stock",provider:"reference.availability-report",need:"information",responseNeed:"help",expectedRelief:U,responseRelief:U,payload:{topic:"stock"}}],providers:[availabilityReportProvider({ledger})]});
