@@ -14,8 +14,9 @@ function pressure(raw){
  if(!raw||typeof raw!=="object"||Array.isArray(raw)||Object.keys(raw).length>32||Object.entries(raw).some(([k,v])=>!token(k)||!nat(v)||v>U))throw Error("Invalid encounter pressures");
  return structuredClone(raw);
 }
-function installEncounterExchange(scheduler,{id="reference.encounter-exchange",actors,templates,providers,priority=2}){
+function installEncounterExchange(scheduler,{id="reference.encounter-exchange",actors,templates,providers,priority=2,encounterContext=null}){
  const w=scheduler.world,people=new Map(),models=new Map(),domains=new Map();
+ if(encounterContext!==null&&(!encounterContext.boundTo?.(w)||typeof encounterContext.observe!=="function"||typeof encounterContext.configuration!=="function"))throw Error("Invalid exchange encounter context");
  if(!token(id)||!Array.isArray(actors)||actors.length>4096||!Array.isArray(templates)||!templates.length||templates.length>32||!Array.isArray(providers)||providers.length>32||!Number.isSafeInteger(priority))throw Error("Invalid encounter exchange configuration");
  for(const p of providers){
   if(!token(p.id)||domains.has(p.id)||typeof p.configuration!=="function"||typeof p.capability!=="function"||typeof p.fulfill!=="function"||p.requestContext!==undefined&&typeof p.requestContext!=="function")throw Error("Invalid exchange provider");
@@ -23,13 +24,14 @@ function installEncounterExchange(scheduler,{id="reference.encounter-exchange",a
  }
  for(const t of templates){
   if(!token(t.id)||models.has(t.id)||!domains.has(t.provider)||!token(t.need)||!token(t.responseNeed)||!t.payload||typeof t.payload!=="object"||Array.isArray(t.payload)||!nat(t.expectedRelief)||t.expectedRelief>U||!nat(t.responseRelief)||t.responseRelief>U)throw Error("Invalid exchange template");
+  if(t.rolePairs!==undefined&&(!Array.isArray(t.rolePairs)||!t.rolePairs.length||t.rolePairs.length>32||t.rolePairs.some(p=>!token(p?.requester)||!token(p?.responder))))throw Error("Invalid exchange role compatibility");
   models.set(t.id,structuredClone(t));
  }
  for(const a of actors){
-  if(!nat(a.actor)||a.actor>=w.total||w.locate(a.actor).template!=="human"||people.has(a.actor)||typeof a.aware!=="boolean"||!Array.isArray(a.requests)||new Set(a.requests).size!==a.requests.length||a.requests.some(k=>!models.has(k)))throw Error("Invalid exchange actor");
-  people.set(a.actor,{actor:a.actor,aware:a.aware,requests:[...a.requests].sort(cmp),pressures:pressure(a.pressures)});
+  if(!nat(a.actor)||a.actor>=w.total||w.locate(a.actor).template!=="human"||people.has(a.actor)||(encounterContext===null?typeof a.aware!=="boolean":a.aware!==undefined&&typeof a.aware!=="boolean")||!Array.isArray(a.requests)||new Set(a.requests).size!==a.requests.length||a.requests.some(k=>!models.has(k)))throw Error("Invalid exchange actor");
+  people.set(a.actor,{actor:a.actor,...(a.aware===undefined?{}:{aware:a.aware}),requests:[...a.requests].sort(cmp),pressures:pressure(a.pressures)});
  }
- const config={version:1,id,priority,actors:[...people.values()].sort((a,b)=>cmp(a.actor,b.actor)),templates:[...models.values()].sort((a,b)=>cmp(a.id,b.id)),providers:[...domains].sort(([a],[b])=>cmp(a,b)).map(([id,p])=>({id,configuration:p.configuration()}))};
+ const config={version:1,id,priority,actors:[...people.values()].sort((a,b)=>cmp(a.actor,b.actor)),templates:[...models.values()].sort((a,b)=>cmp(a.id,b.id)),...(encounterContext?{encounterContext:encounterContext.configuration()}:{}),providers:[...domains].sort(([a],[b])=>cmp(a,b)).map(([id,p])=>({id,configuration:p.configuration()}))};
  const configuration=()=>structuredClone(config);
  function local(contact){
   const a=w.locate(contact.actor),b=w.locate(contact.other);
@@ -40,7 +42,7 @@ function installEncounterExchange(scheduler,{id="reference.encounter-exchange",a
   const p=w.locate(actor);
   return w.recordParticipation({expectedRevision:revision,region,activityId:activity,template:p.template,state:p.state,ranges:[{start:actor,end:actor+1n}],reason:"Modeled bilateral encounter evaluation",causes:[...new Set(causes)].sort(cmp),evidence:{exchange:evidence}});
  }
- function evaluate({actor,contact,stage,choices,revision,causes,request=null,capabilityStatus=null}){
+ function evaluate({actor,contact,stage,choices,revision,causes,request=null,capabilityStatus=null,perception=null,compatibility=null}){
   const p=people.get(actor),initial=structuredClone(p.pressures);
   // A named pressure belongs to the actor, not the provider or recipient.
   const metrics=Object.fromEntries(Object.keys(initial).map(k=>[k,{quantity:k,unit:"ratio",scale:U}]));
@@ -60,7 +62,7 @@ function installEncounterExchange(scheduler,{id="reference.encounter-exchange",a
   const selected=decision.selected===null?null:composed.dispatch({decision,expectedRevision:revision});
   // The selected request is only an intention, and the selected response
   // is only consent to attempt fulfillment. Do not mutate pressure here.
-  const evidence={version:1,stage,actor,other:contact.other,encounter:contact.eventId,request,...(capabilityStatus===null?{}:{capabilityStatus}),selected:selected?.id??null,...(selected?{binding:{provider:models.get(selected.id).provider,payload:structuredClone(models.get(selected.id).payload)}}:{}),decision,projection:structuredClone(input),classification:"modeled-choice-not-fulfilled"};
+  const evidence={version:1,stage,actor,other:contact.other,encounter:contact.eventId,request,...(capabilityStatus===null?{}:{capabilityStatus}),...(perception?{perception,delivery:selected?{received:perception.result.outbound.received,channel:perception.result.outbound.channel}:null}:{}),...(compatibility?{compatibility}:{}),selected:selected?.id??null,...(selected?{binding:{provider:models.get(selected.id).provider,payload:structuredClone(models.get(selected.id).payload)}}:{}),decision,projection:structuredClone(input),classification:"modeled-choice-not-fulfilled"};
   const e=record(actor,contact.region,revision,causes,evidence);return {event:e,selected};
  }
  scheduler.register({id,saveState:()=>({configuration:configuration()}),loadState(raw){if(canonical(raw?.configuration)!==canonical(config))throw Error("Incompatible encounter exchange checkpoint")},execute({world,time,activation,schedule}){
@@ -74,29 +76,37 @@ function installEncounterExchange(scheduler,{id="reference.encounter-exchange",a
    request=r;contact=encounterPeer(w,{eventId:r.encounter,actor});
    if(contact?.other!==r.actor)throw Error("Exchange counterpart mismatch");
   }
-  if(!contact||contact.at!==time||!local(contact)||!a.aware)return;
-  const revision=w.revision;
+  if(!contact||contact.at!==time||!local(contact)||(!encounterContext&&!a.aware))return;
+  const revision=w.revision,perception=encounterContext?.observe({eventId:contact.eventId,actor,expectedRevision:revision})??null;
+  const contextCauses=perception?.causes??[];
+  if(perception&&stage==="request"&&!perception.result.aware){
+   const p=w.locate(actor);w.recordAssessment({expectedRevision:revision,region:p.region,activityId:"reference.encounter-context-blocked",template:p.template,state:p.state,ranges:[{start:actor,end:actor+1n}],reason:"Modeled contact not noticed by requester",causes:[contact.eventId,...contextCauses],evidence:{encounterContext:perception,stage,reason:"not-aware"}});return;
+  }
+  if(perception&&stage==="response"&&request.delivery?.received!==true)return;
   if(stage==="request"){
    // Requesters only know a category is requestable, not the other
    // person's private knowledge/capacity. No responder capability read.
-   const choices=[],causes=[eventId];
+   const choices=[],causes=[eventId,...contextCauses],compatibility=[];
    for(const k of a.requests){
     const t=models.get(k),provider=domains.get(t.provider);
+    const compatible=t.rolePairs===undefined||t.rolePairs.some(p=>p.requester===contact.role?.id&&p.responder===contact.otherRole?.id);
+    if(t.rolePairs!==undefined)compatibility.push({id:k,compatible,requesterRole:contact.role?.id??null,responderRole:contact.otherRole?.id??null});
+    if(!compatible)continue;
     const opening=provider.requestContext?provider.requestContext({world:w,actor,payload:structuredClone(t.payload),contact:structuredClone(contact),expectedRevision:revision}):{causes:[]};
     if(w.revision!==revision)throw Error("Request context mutated world");
     if(opening===null)continue;
     if(!Array.isArray(opening.causes)||opening.causes.length>64||opening.causes.some(i=>!Number.isSafeInteger(i)||i<1||i>w.eventCount))throw Error("Invalid request context evidence");
     causes.push(...opening.causes);choices.push({id:t.id,need:t.need,relief:t.expectedRelief});
    }
-   const {event,selected}=evaluate({actor,contact,stage,choices,revision,causes});
-   if(selected&&people.has(contact.other))schedule(id,task("response",event.id,contact.other,time));
+   const {event,selected}=evaluate({actor,contact,stage,choices,revision,causes,perception,compatibility:compatibility.length?compatibility:null});
+   if(selected&&(!perception||perception.result.outbound.received)&&people.has(contact.other))schedule(id,task("response",event.id,contact.other,time));
   }else{
    const t=models.get(request.selected),provider=domains.get(t.provider),context={world:w,requester:contact.other,responder:actor,payload:structuredClone(t.payload),encounter:contact.eventId,requestEvent:eventId,expectedRevision:revision};
    const capability=provider.capability(context);
    if(w.revision!==revision)throw Error("Capability preview mutated world");
    const choices=capability===null?[]:[{id:t.id,need:t.responseNeed,relief:t.responseRelief}];
-   const {event,selected}=evaluate({actor,contact,stage,choices,revision,causes:[contact.eventId,eventId],request:eventId,capabilityStatus:capability===null?"unavailable":"available"});
-   if(selected){
+   const {event,selected}=evaluate({actor,contact,stage,choices,revision,causes:[contact.eventId,eventId,...contextCauses],request:eventId,perception,capabilityStatus:capability===null?"unavailable":"available"});
+   if(selected&&(!perception||perception.result.outbound.received)){
     // Separate effect authority; existing response is not evidence of
     // successful fulfillment. Trusted provider must revalidate admission.
     provider.fulfill({...context,expectedRevision:w.revision,responseEvent:event.id,capability:structuredClone(capability)});
