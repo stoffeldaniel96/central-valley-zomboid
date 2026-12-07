@@ -18,7 +18,7 @@ function installEncounterExchange(scheduler,{id="reference.encounter-exchange",a
  const w=scheduler.world,people=new Map(),models=new Map(),domains=new Map();
  if(!token(id)||!Array.isArray(actors)||actors.length>4096||!Array.isArray(templates)||!templates.length||templates.length>32||!Array.isArray(providers)||providers.length>32||!Number.isSafeInteger(priority))throw Error("Invalid encounter exchange configuration");
  for(const p of providers){
-  if(!token(p.id)||domains.has(p.id)||typeof p.configuration!=="function"||typeof p.capability!=="function"||typeof p.fulfill!=="function")throw Error("Invalid exchange provider");
+  if(!token(p.id)||domains.has(p.id)||typeof p.configuration!=="function"||typeof p.capability!=="function"||typeof p.fulfill!=="function"||p.requestContext!==undefined&&typeof p.requestContext!=="function")throw Error("Invalid exchange provider");
   domains.set(p.id,p);
  }
  for(const t of templates){
@@ -60,7 +60,7 @@ function installEncounterExchange(scheduler,{id="reference.encounter-exchange",a
   const selected=decision.selected===null?null:composed.dispatch({decision,expectedRevision:revision});
   // The selected request is only an intention, and the selected response
   // is only consent to attempt fulfillment. Do not mutate pressure here.
-  const evidence={version:1,stage,actor,other:contact.other,encounter:contact.eventId,request,...(capabilityStatus===null?{}:{capabilityStatus}),selected:selected?.id??null,decision,projection:structuredClone(input),classification:"modeled-choice-not-fulfilled"};
+  const evidence={version:1,stage,actor,other:contact.other,encounter:contact.eventId,request,...(capabilityStatus===null?{}:{capabilityStatus}),selected:selected?.id??null,...(selected?{binding:{provider:models.get(selected.id).provider,payload:structuredClone(models.get(selected.id).payload)}}:{}),decision,projection:structuredClone(input),classification:"modeled-choice-not-fulfilled"};
   const e=record(actor,contact.region,revision,causes,evidence);return {event:e,selected};
  }
  scheduler.register({id,saveState:()=>({configuration:configuration()}),loadState(raw){if(canonical(raw?.configuration)!==canonical(config))throw Error("Incompatible encounter exchange checkpoint")},execute({world,time,activation,schedule}){
@@ -79,8 +79,16 @@ function installEncounterExchange(scheduler,{id="reference.encounter-exchange",a
   if(stage==="request"){
    // Requesters only know a category is requestable, not the other
    // person's private knowledge/capacity. No responder capability read.
-   const choices=a.requests.map(k=>{const t=models.get(k);return {id:t.id,need:t.need,relief:t.expectedRelief}});
-   const {event,selected}=evaluate({actor,contact,stage,choices,revision,causes:[eventId]});
+   const choices=[],causes=[eventId];
+   for(const k of a.requests){
+    const t=models.get(k),provider=domains.get(t.provider);
+    const opening=provider.requestContext?provider.requestContext({world:w,actor,payload:structuredClone(t.payload),contact:structuredClone(contact),expectedRevision:revision}):{causes:[]};
+    if(w.revision!==revision)throw Error("Request context mutated world");
+    if(opening===null)continue;
+    if(!Array.isArray(opening.causes)||opening.causes.length>64||opening.causes.some(i=>!Number.isSafeInteger(i)||i<1||i>w.eventCount))throw Error("Invalid request context evidence");
+    causes.push(...opening.causes);choices.push({id:t.id,need:t.need,relief:t.expectedRelief});
+   }
+   const {event,selected}=evaluate({actor,contact,stage,choices,revision,causes});
    if(selected&&people.has(contact.other))schedule(id,task("response",event.id,contact.other,time));
   }else{
    const t=models.get(request.selected),provider=domains.get(t.provider),context={world:w,requester:contact.other,responder:actor,payload:structuredClone(t.payload),encounter:contact.eventId,requestEvent:eventId,expectedRevision:revision};

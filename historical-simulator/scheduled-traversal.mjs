@@ -178,6 +178,7 @@ function installScheduledTraversal(scheduler,{id="scheduled.traversal",nodes,edg
   for(const lane of lanes)if(w.summary(lane).total)throw Error("Scheduled traversal requires empty exclusive transit leaves");
   for(const j of specs.values())scheduler.schedule(id,task(j,j.firstAt));
  }
- return {state:key=>{const s=states.get(key);if(!s)throw Error("Unknown traversal job");return clone(s)},serviceAt:edge=>service.get(edge)??null};
+ const guidedActors=new Map([...specs.values()].filter(j=>j.guided).map(j=>[j.members[0].start,j]));
+ return {assistanceNeed(actor){const j=guidedActors.get(actor);if(!j)return null;const s=states.get(j.id);if(s.phase!=="node"||!s.waits||!s.last.length)return null;const eventId=s.last.at(-1),e=w.events(eventId-1,1)[0],d=e?.evidence?.traversal;if(e?.activityId!=="reference.traversal-wait.v1"||d?.job!==j.id||d.reason!=="no-usable-route-knowledge"||d.node!==s.node||e.region!==w.locate(actor).region)return null;return {actor,job:j.id,node:s.node,destination:j.destination,mode:j.traveler.mode,eventId}},state:key=>{const s=states.get(key);if(!s)throw Error("Unknown traversal job");return clone(s)},serviceAt:edge=>service.get(edge)??null};
 }
 export {installScheduledTraversal};
