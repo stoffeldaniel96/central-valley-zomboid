@@ -32,7 +32,7 @@ function installEncounterAgency(scheduler,{id="reference.encounter-agency",state
   const other=contact.other,p=w.locate(actor),q=w.locate(other);
   // No retroactive interaction if movement has superseded the opportunity.
   if(p.region!==contact.region||q.region!==contact.region||[p,q].some(x=>x.template!=="human"||!eligible.has(x.state)))return;
-  if(!state.sync({budget:syncBudget}).complete){schedule(id,task(eventId,actor,time));return}
+  if(!state.sync({budget:syncBudget}).complete||encounterContext?.prepare&&!encounterContext.prepare()){schedule(id,task(eventId,actor,time));return}
   const rev=w.revision,perception=encounterContext?.observe({eventId,actor,expectedRevision:rev})??null;
   if(perception&&!perception.result.aware){w.recordAssessment({expectedRevision:rev,region:p.region,activityId:"reference.encounter-context-blocked",template:p.template,state:p.state,ranges:[{start:actor,end:actor+1n}],reason:"Modeled contact not noticed by actor",causes:[eventId,...perception.causes],evidence:{encounterContext:perception,stage:"interpersonal",reason:"not-aware"}});return}
   const observation=trust(actor,other,rev),{quantities,...input}=interpersonalOpening(observation.signedValue);
