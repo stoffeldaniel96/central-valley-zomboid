@@ -22,6 +22,7 @@ function integer(v){
 }
 const cmp=(a,b)=>a<b?-1:a>b?1:0;
 const unique=xs=>[...new Set(xs)];
+const exactTerms=(a,b)=>{const encode=x=>JSON.stringify(x,(_,v)=>typeof v==="bigint"?["bigint",String(v)]:v&&typeof v==="object"&&!Array.isArray(v)?Object.fromEntries(Object.keys(v).sort().map(k=>[k,v[k]])):v);return encode(a)===encode(b)};
 // Stable dyadic disaggregation: every interval splits a conserved integer
 // total. A domain-separated hash chooses bounded imbalance, never query order.
 // No floating point, mutable random stream, or per-person baseline objects.
@@ -204,7 +205,7 @@ function normalizeEconomy(raw){
  return {version:1,source:raw.source,accounts,...(pools.length?{pools}:{}),...(settlement?{settlement}:{}),...(raw.distributions===undefined?{}:{distributions:normalizeDistributions(raw.distributions,poolMap,accounts,settlement)}),...(raw.collections===undefined?{}:{collections:normalizeCollections(raw.collections,poolMap,accounts,settlement)})};
 }
 class EconomicLedger{
- #world;#config;#accounts=new Map();#pools=new Map();#credits=new Map();#distributed=new Set();#collected=new Set();#cursor=0;#transactions=0;#attempts=0;#refused=0;#infeasible=0;#custody=null;#deferred=null;#services=null;#recurring=null;#tradeCredit=new Map();
+ #world;#config;#accounts=new Map();#personalAccounts=new Map();#pools=new Map();#credits=new Map();#distributed=new Set();#collected=new Set();#cursor=0;#transactions=0;#attempts=0;#refused=0;#infeasible=0;#custody=null;#deferred=null;#services=null;#recurring=null;#tradeCredit=new Map();
  constructor(world,raw){this.#world=world;this.#config=normalizeEconomy(raw);
  for(const p of this.#config.pools??[])this.#pools.set(p.id,p);
  if(this.#pools.size){
@@ -218,7 +219,7 @@ class EconomicLedger{
    }
   }
  }
- for(const x of this.#config.accounts)this.#accounts.set(x.id,{...x,balance:x.opening,lastEvent:null});if(this.#config.settlement?.custody)this.#custody=new AssetCustody(this.#config.settlement);if(this.#config.settlement?.deferred)this.#deferred=new DeferredPayments(this.#config.settlement);if(this.#config.settlement?.deferred?.services)this.#services=new ServiceContracts(this.#config.settlement.deferred.services);if(this.#config.settlement?.deferred?.recurring)this.#recurring=new RecurringObligations(this.#config.settlement.units)}
+ for(const x of this.#config.accounts){this.#accounts.set(x.id,{...x,balance:x.opening,lastEvent:null});if(x.owner.kind==="individual"){const ids=this.#personalAccounts.get(x.owner.id)??[];ids.push(x.id);this.#personalAccounts.set(x.owner.id,ids)}}if(this.#config.settlement?.custody)this.#custody=new AssetCustody(this.#config.settlement);if(this.#config.settlement?.deferred)this.#deferred=new DeferredPayments(this.#config.settlement);if(this.#config.settlement?.deferred?.services)this.#services=new ServiceContracts(this.#config.settlement.deferred.services);if(this.#config.settlement?.deferred?.recurring)this.#recurring=new RecurringObligations(this.#config.settlement.units)}
  get configuration(){return structuredClone(this.#config)}
  boundTo(world){return this.#world===world}
  #plan(raw,actors){
@@ -371,7 +372,7 @@ class EconomicLedger{
  citizenAssets(id){
   this.#sync();const n=integer(id),person=this.#world.locate(n);
   if(person.template!=="human")throw Error("Citizen assets require human identity");
-  const accounts=[...this.#accounts.values()].filter(a=>a.owner.kind==="individual"&&a.owner.id===String(n)&&!a.allocation);
+  const accounts=(this.#personalAccounts.get(String(n))??[]).map(id=>this.#lookup(id));
   for(const p of this.#pools.values())if(poolCoordinate(p,n))accounts.push(this.#lookup(poolPrefix+p.id+":"+n));
   accounts.sort((a,b)=>cmp(a.id,b.id));const totals=new Map();
   for(const a of accounts)totals.set(a.unit,(totals.get(a.unit)??0n)+a.balance);
@@ -487,7 +488,7 @@ class EconomicLedger{
   const exchange=request.encounterExchange===undefined?null:proveExchange(this.#world,{link:request.encounterExchange,requester:buyer,responder:seller,region,at:tick,before});
   if(exchange){
    const terms=exchange.link.payload.terms,pay=request.offer.legs[0];
-   if(!terms||terms.merchant!==m.id||terms.buyer!==buyer||terms.seller!==seller||terms.quantity!==amount||terms.from!==pay.from||terms.to!==pay.to||terms.amount!==integer(pay.amount)||["terminal","credential","method"].some(k=>terms[k]!==pay[k])||terms.grant!==request.grant||(terms.collection!==undefined&&(terms.collection!==slot.stock||!equal(terms.delivery??null,slot.delivery??null))))throw Error("Merchant exchange terms mismatch");
+   if(!terms||terms.merchant!==m.id||terms.buyer!==buyer||terms.seller!==seller||terms.quantity!==amount||terms.from!==pay.from||terms.to!==pay.to||terms.amount!==integer(pay.amount)||["terminal","credential","method"].some(k=>terms[k]!==pay[k])||terms.grant!==request.grant||(terms.collection!==undefined&&(terms.collection!==slot.stock||!exactTerms(terms.delivery??null,slot.delivery??null))))throw Error("Merchant exchange terms mismatch");
   }
   const organization=m.owner.kind==="organization"?m.owner.id:null,readCondition=(r,id)=>this.#world.conditionBefore(r,id,before);
   if(organization===null&&(m.owner.id!==String(seller)||request.grant!==undefined))throw Error("Invalid individual merchant authority");

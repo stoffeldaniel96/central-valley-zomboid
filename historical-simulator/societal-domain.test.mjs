@@ -124,3 +124,24 @@ test("dynamic pending request survives checkpoint and pins collection",()=>{
  for(const e of bad.events)if(e.evidence?.exchange?.binding?.payload?.terms)e.evidence.exchange.binding.payload.terms.collection="other";
  assert.throws(()=>new EconomicLedger(MacroWorld.fromCheckpoint(bad),a.config).stats(),/exchange terms mismatch/);
 });
+
+test("one merchant template serves distinct compressed-cohort buyers competing for finite stock",()=>{
+ const w=new MacroWorld({id:"multi-merchant",count:4n,initialState:"susceptible"});
+ const ranges=(start,end)=>[{start,end}];
+ for(const [id,start,end] of [["buyers",0n,2n],["workers",2n,4n],["sales",2n,4n]])w.defineGroup({id,members:ranges(start,end)});
+ for(const [id,amount] of [["shelf",1n],["collection.0",0n],["collection.1",0n]])w.defineResource({region:"world",id,unit:"lot",amount});
+ const org=owner("organization","shop"),config={version:1,source:"cohort merchant",accounts:[account("cash.0",owner("individual","0"),2n,[0n]),account("cash.1",owner("individual","1"),2n,[1n]),account("receipt",org,0n,[2n,3n]),account("boundary",owner("boundary","opening"),-4n,[])],settlement:{version:1,units:[{unit:"note",form:"claim",denomination:"USD",issuer:"bank"}],terminals:[{id:"terminal",region:"world",units:["note"],requires:[]}],credentials:[{id:"card.0",account:"cash.0",holder:0n},{id:"card.1",account:"cash.1",holder:1n}],acceptance:[{actor:2n,minimum:6000},{actor:3n,minimum:6000}],custody:{version:1,sites:[],initial:[]},authority:[{id:"sale",organization:"shop",region:"world",group:"sales",staffGroup:"workers",permissions:["sale"],requires:[]}],merchants:[{id:"shop",region:"world",stock:"shelf",unit:"lot",owner:org,prices:[{unit:"note",perLot:1n}],collection:[{buyer:0n,stock:"collection.0"},{buyer:1n,stock:"collection.1"}]}]}};
+ const l=new EconomicLedger(w,config),provider=merchantCheckoutProvider({world:w,ledger:l,templates:[{id:"buy",merchant:"shop",quantity:1n,unit:"note",to:"receipt",assessment:9000,grant:"sale",terminal:"terminal"}]});
+ const s=new ActivationScheduler({world:w}),cohorts=[{role:"buyer",group:"buyers",requests:["commerce.buy"],pressures:{need:U}},{role:"seller",group:"workers",requests:[],pressures:{income:U}}];
+ const context=createEncounterContext(w,{actors:[],cohorts:cohorts.map(({role,group})=>({role,group,attention:U,visibility:U,send:["speech"],receive:["speech"]})),sites:[{region:"world",visibility:U,awarenessThreshold:1n,receptionThreshold:1n,channels:[{id:"speech",strength:U}]}]});
+ const rolePairs=[{requester:"buyer",responder:"seller"}],agency=installSocietalDomains(s,{domains:[{version:1,id:"commerce",offers:[{id:"buy",operator:provider.id,payload:{offer:"buy"},request:projection("need"),response:projection("income"),rolePairs}]}],operators:[provider],actors:[],cohorts,cohortBudget:2,encounterContext:context});
+ installSpatialEncounters(s,{sites:[{id:"shop",region:"world",every:1n,ratePerTick:U,maxPairs:2n,roles:cohorts.map(({role,group})=>({id:role,group,template:"human",state:"susceptible",activity:role,mode:"walking"})),areaSquareMeters:1n,saturationDensity:U}],agency});
+ s.advance(1n);
+ const requests=choices({w},"request"),responses=choices({w},"response");
+ assert.equal(requests.length,2);assert.equal(responses.length,2);assert.equal(sales({w}).length,1);
+ for(const e of requests){const a=e.evidence.exchange,terms=a.binding.payload.terms;assert.equal(terms.from,"cash."+a.actor);assert.equal(terms.credential,"card."+a.actor);assert.equal(terms.collection,"collection."+a.actor);assert.equal(terms.seller,a.other)}
+ assert.ok(responses.some(e=>e.evidence.exchange.capabilityEvidence.issues.some(i=>i.reason==="insufficient-merchant-stock")));
+ assert.equal(l.account("receipt").balance,1n);assert.equal(l.account("cash.0").balance+l.account("cash.1").balance,3n);
+ assert.equal(w.resource("world","shelf").amount,0n);assert.equal(w.resource("world","collection.0").amount+w.resource("world","collection.1").amount,1n);
+ assert.deepEqual(new EconomicLedger(MacroWorld.fromCheckpoint(w.checkpoint()),config).stats(),l.stats());
+});

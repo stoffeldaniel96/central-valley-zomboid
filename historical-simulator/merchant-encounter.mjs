@@ -64,10 +64,12 @@ function merchantCheckoutProvider({world,ledger,id="economy.encounter-checkout.v
    if(d.method){const at=scenarioDate(s.era.calendar,world.time);if(at<d.method.introduced||d.method.withdrawn!==undefined&&at>=d.method.withdrawn)return null;}
    for(const a of ledger.citizenAssets(actor).accounts){
     if(a.unit!==t.unit||a.balance<d.amount||!a.signers.includes(actor))continue;
-    const c=d.unit.form==="claim"?credentials.get(a.id+"\0"+actor)?.find(c=>!d.method||c.methods.includes(d.method.id)):null;
-    if(d.unit.form==="claim"&&!c)continue;
+    const held=(state,amount)=>state.lots.some(l=>l.holder.kind==="person"&&l.holder.id===actor&&l.amount>=amount);
+    let c=null,custody;
+    if(d.unit.form==="physical"){custody=ledger.custodyState({kind:"account",id:a.id});if(!held(custody,d.amount))continue;}
+    else{for(const candidate of credentials.get(a.id+"\0"+actor)??[]){if(d.method&&!candidate.methods.includes(d.method.id))continue;const state=ledger.custodyState({kind:"credential",id:candidate.id});if(held(state,1n)){c=candidate;custody=state;break}}if(!c)continue;}
     const o={...t,buyer:actor,seller:contact.other,from:a.id,amount:d.amount,...(c?{credential:c.id}:{}),collection:slot.stock,...(slot.delivery?{delivery:slot.delivery}:{})};
-    return {payload:{offer:t.id,terms:terms(o)},causes:[a.lastEvent].filter(Number.isSafeInteger)};
+    return {payload:{offer:t.id,terms:terms(o)},causes:[...new Set([a.lastEvent,custody.lastEvent].filter(Number.isSafeInteger))]};
    }
    return null;
   }}:{}),
