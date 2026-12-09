@@ -40,7 +40,8 @@ function installEncounterExchange(scheduler,{id="reference.encounter-exchange",a
  for(const c of cohorts){
   if(!token(c?.role)||!token(c.group)||roles.has(c.role)||!Array.isArray(c.requests)||new Set(c.requests).size!==c.requests.length||c.requests.some(k=>!models.has(k))||(encounterContext===null?typeof c.aware!=="boolean":c.aware!==undefined&&typeof c.aware!=="boolean"))throw Error("Invalid exchange cohort");
   w.groupMembers(c.group);
-  roles.set(c.role,{role:c.role,group:c.group,requests:[...c.requests].sort(cmp),pressures:pressure(c.pressures),...(c.aware===undefined?{}:{aware:c.aware})});
+  if(c.pressureFields!==undefined&&(!persistent||typeof persistent.names!=="function"||!Array.isArray(c.pressureFields)||!c.pressureFields.length||c.pressureFields.length>32||new Set(c.pressureFields).size!==c.pressureFields.length||c.pressureFields.some(k=>!token(k)||!persistent.names().includes(k)||Object.hasOwn(c.pressures??{},k))||Object.keys(c.pressures??{}).length+c.pressureFields.length>32))throw Error("Invalid persistent cohort pressures");
+  roles.set(c.role,{role:c.role,group:c.group,requests:[...c.requests].sort(cmp),pressures:pressure(c.pressures??(c.pressureFields?{}:null)),...(c.pressureFields===undefined?{}:{pressureFields:[...c.pressureFields].sort(cmp)}),...(c.aware===undefined?{}:{aware:c.aware})});
  }
  const cohortProfiles=[...roles.values()].sort((a,b)=>cmp(a.role,b.role));
  function profile(contact){
@@ -62,7 +63,7 @@ function installEncounterExchange(scheduler,{id="reference.encounter-exchange",a
  }
  function evaluate({actor,contact,actorProfile,stage,choices,revision,causes,request=null,capabilityStatus=null,perception=null,compatibility=null,capacity=null,capabilityEvidence=null,discovered=null}){
   const p=actorProfile,observed=p.pressureFields?persistent.read({actor,keys:p.pressureFields,expectedRevision:revision}):null,initial={...p.pressures,...observed?.values};
-  if(observed)causes.push(...observed.causes);
+  if(observed){if(p.pressureFields.some(k=>!Object.hasOwn(observed.values,k)))throw Error("Incomplete persistent pressure observation");causes.push(...observed.causes)}
   if(Number.isSafeInteger(p.membershipEvent))causes.push(p.membershipEvent);
   // A named pressure belongs to the actor, not the provider or recipient.
   const metrics=Object.fromEntries(Object.keys(initial).map(k=>[k,{quantity:k,unit:"ratio",scale:U}]));
@@ -101,7 +102,14 @@ function installEncounterExchange(scheduler,{id="reference.encounter-exchange",a
   if(!contact||contact.at!==time||!local(contact))return;
   const a=profile(contact);if(!a||!encounterContext&&!a.aware)return;
   if(encounterContext?.prepare&&!encounterContext.prepare()||persistent&&!persistent.prepare()){schedule(id,task(stage,eventId,actor,time));return}
-  const revision=w.revision,perception=encounterContext?.observe({eventId:contact.eventId,actor,expectedRevision:revision})??null;
+  const revision=w.revision;
+  // Cohort membership may change independently of the immutable baseline
+  // scope. Missing bindings are an assessment, not zero pressure or refusal.
+  const missing=a.pressureFields?.filter(k=>!persistent.keys(actor).includes(k))??[];
+  if(missing.length){
+   const p=w.locate(actor);w.recordAssessment({expectedRevision:revision,region:p.region,activityId:"reference.encounter-binding-blocked",template:p.template,state:p.state,ranges:[{start:actor,end:actor+1n}],reason:"Persistent pressure binding unavailable",causes:[...new Set([contact.eventId,...(stage==="response"?[eventId]:[]),a.membershipEvent].filter(Number.isSafeInteger))].sort(cmp),evidence:{stage,actor,encounter:contact.eventId,missing,cohort:a.role?{role:a.role,group:a.group}:null,classification:"missing-model-binding-not-decision"}});return;
+  }
+  const perception=encounterContext?.observe({eventId:contact.eventId,actor,expectedRevision:revision})??null;
   const contextCauses=perception?.causes??[];
   if(perception&&stage==="request"&&!perception.result.aware){
    const p=w.locate(actor);w.recordAssessment({expectedRevision:revision,region:p.region,activityId:"reference.encounter-context-blocked",template:p.template,state:p.state,ranges:[{start:actor,end:actor+1n}],reason:"Modeled contact not noticed by requester",causes:[contact.eventId,...contextCauses],evidence:{encounterContext:perception,stage,reason:"not-aware"}});return;
