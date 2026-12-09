@@ -1,0 +1,34 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {measureReferenceMarket,intervalMeasurement} from "./market-measurement.mjs";
+const actor=0n,account=(unit,opening)=>({unit,opening,owner:{kind:"individual",id:"0"}});
+const config={accounts:[account("note",2n),account("beans",2n),account("water",1n),account("bean-input",0n),account("water-input",0n)],effort:[{actor,capacity:3n,initial:3n}]};
+const demand=(id,at,beans,water)=>({id,at,activityId:"reference.market-demand.v1",evidence:{actor,served:{beans,water}}});
+const events=[{id:1,at:1n,interactionId:"economy.production-start.v1",evidence:{request:{actor,recipe:"extract-bean-input"},due:2n,effort:{before:3n,after:1n}}},demand(2,2n,true,false),{id:3,at:3n,activityId:"activity.effort-rest.v1",evidence:{request:{actor,phase:"start"},change:{due:4n}}},{id:4,at:4n,activityId:"activity.effort-rest.v1",evidence:{request:{actor,phase:"finish",start:3},change:{due:4n,before:1n,after:3n}}},demand(5,4n,true,false)];
+const sources={reserve:11n,accessible:0n,committed:1n,extracted:0n,pendingOrLost:1n};
+const summary={at:4n,settled:0,unmet:2,consumed:{beans:2n,water:0n},holdings:[{actor,assets:{note:2n,beans:0n,water:1n}}],conservation:[{unit:"note",held:2n,boundary:-2n}],upstream:{holdings:[{actor,assets:{"bean-input":0n,"water-input":0n}}],consumed:{"bean-input":0n,"water-input":0n}},sources:{"bean-input":sources,"water-input":{reserve:12n,accessible:0n,committed:0n,extracted:0n,pendingOrLost:0n}},effort:[{actor,capacity:3n,available:3n}]};
+const openingSources={"bean-input":12n,"water-input":12n};
+test("measurement distinguishes observed shortfalls, expired extraction and actual recovery",()=>{
+ const x=measureReferenceMarket({events,summary,config,openingSources});
+ assert.equal(x.reconciled,true);assert.deepEqual(x.requirements,{observed:4,fulfilled:2,unmet:2,fulfillmentRate:.5});
+ assert.equal(x.actors[0].byGood.water.longestMissRun,2);
+ assert.deepEqual(x.extraction,{started:1,completed:0,pending:0,missed:1,committedTicks:1n});
+ assert.equal(x.recovery.completed,1);assert.equal(x.checks.effort[0].spent,2n);assert.equal(x.checks.effort[0].recovered,2n);
+ const bad=structuredClone(summary);bad.effort[0].available=2n;
+ assert.equal(measureReferenceMarket({events,summary:bad,config,openingSources}).reconciled,false);
+ const depleted=structuredClone(summary);depleted.sources["bean-input"].reserve=10n;
+ assert.equal(measureReferenceMarket({events,summary:depleted,config,openingSources}).reconciled,false);
+ const prior=structuredClone(summary);prior.at=2n;prior.unmet=1;prior.consumed.beans=1n;prior.holdings[0].assets.beans=1n;prior.effort[0].available=1n;
+ const y=measureReferenceMarket({events:events.slice(0,2),summary:prior,config,openingSources});
+ assert.equal(y.reconciled,true);assert.equal(y.extraction.pending,1);assert.equal(y.extraction.missed,0);
+ assert.deepEqual(intervalMeasurement(y,x),{from:2n,to:4n,events:3,requirements:{observed:2,fulfilled:1,unmet:1,fulfillmentRate:.5},settled:0,noteTransferred:0n,workCompleted:0,extractionCompleted:0,restCompleted:1});
+});
+test("settled currency circulation measures debits once and excludes unsuccessful offers",()=>{
+ const config2={accounts:[...config.accounts,{unit:"note",opening:0n,owner:{kind:"individual",id:"1"}}]};
+ const trade={id:6,at:4n,interactionId:"economy.settlement.v1",evidence:{outcome:"settled",postings:[{unit:"note",signer:0n,delta:-1n},{unit:"note",signer:1n,delta:1n}]}};
+ const failed={id:7,at:4n,interactionId:"economy.settlement.v1",evidence:{outcome:"refused",postings:[]}};
+ const s=structuredClone(summary);delete s.effort;s.settled=1;s.holdings[0].assets.note=1n;s.holdings.push({actor:1n,assets:{note:1n,beans:0n,water:0n}});
+ const x=measureReferenceMarket({events:[...events,trade,failed],summary:s,config:config2,openingSources});
+ assert.equal(x.reconciled,true);assert.deepEqual(x.monetary,{opening:2n,held:2n,transferred:1n,transactions:1});
+ assert.equal(x.actors[0].noteSent,1n);assert.equal(x.actors[1].noteReceived,1n);assert.equal(x.settlements.refused,1);
+});
