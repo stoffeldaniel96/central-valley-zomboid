@@ -13,7 +13,7 @@ const U=1000000n,range=actor=>[{start:actor,end:actor+1n}],owner=(kind,id)=>({ki
 const account=(id,who,opening,signers)=>({id,owner:who,unit:"note",opening,signers});
 const projection=(need,relief=U,burdens)=>({need,relief,...(burdens?{burdens}:{})});
 const model={version:1,id:"purchase-needs",template:"human",scope:[{start:0n,end:1n}],fields:[{id:"need",initial:"1000000",operator:{version:1,id:"need",unit:"micro-ratio",timeUnit:"tick",min:"0",max:"1000000",kind:"linear",rate:"0"},feedback:[{id:"purchase",kind:"interaction",mechanism:"economy.merchant-checkout.v1",rolePrefix:"participant:party.0",operation:"impulse",amount:"-1000000"}]}]};
-function fixture({world,seed=true,stock=3n,cash=4n,help=U,burden=0n,organization=false,feedback=true,extraOffer=false,dynamic=false}={}){
+function fixture({world,seed=true,stock=3n,cash=4n,help=U,burden=0n,organization=false,feedback=true,extraOffer=false,dynamic=false,stored=false}={}){
  if(!world){
   world=new MacroWorld({id:"society-commerce",count:2n,initialState:"susceptible"});
   world.defineResource({region:"world",id:"shelf",unit:"lot",amount:stock});
@@ -23,7 +23,7 @@ function fixture({world,seed=true,stock=3n,cash=4n,help=U,burden=0n,organization
   if(organization)world.defineGroup({id:"sales",kind:"grant",members:range(1n)});
  }
  const seller=organization?owner("organization","shop-org"):owner("individual","1");
- const config={version:1,source:"synthetic merchant pilot",accounts:[account("cash.a",owner("individual","0"),cash,[0n]),account("cash.b",seller,0n,[1n]),account("cash.source",owner("boundary","opening"),-cash,[])],settlement:{version:1,units:[{unit:"note",form:organization?"claim":"physical",denomination:"USD",issuer:organization?"bank.ref":"issuer.us"}],terminals:organization?[{id:"terminal",region:"world",units:["note"],requires:[{region:"world",id:"open",value:true}]}]:[],credentials:organization?[{id:"card",account:"cash.a",holder:0n}]:[],acceptance:[{actor:1n,minimum:6000}],custody:{version:1,sites:[],initial:[]},merchants:[{id:"shop",region:"world",stock:"shelf",unit:"lot",owner:seller,prices:[{unit:"note",perLot:1n}],collection:[{buyer:0n,stock:"collection"}]}],...(organization?{authority:[{id:"sale",organization:"shop-org",region:"world",group:"sales",staffGroup:"workers",permissions:["sale"],requires:[{region:"world",id:"open",value:true}]}]}:{})}};
+ const config={version:1,source:"synthetic merchant pilot",accounts:[account("cash.a",owner("individual","0"),cash,[0n]),account("cash.b",seller,0n,[1n]),account("cash.source",owner("boundary","opening"),-cash,[])],settlement:{version:1,units:[{unit:"note",form:organization?"claim":"physical",denomination:"USD",issuer:organization?"bank.ref":"issuer.us"}],terminals:organization?[{id:"terminal",region:"world",units:["note"],requires:[{region:"world",id:"open",value:true}]}]:[],credentials:organization?[{id:"card",account:"cash.a",holder:0n}]:[],acceptance:[{actor:1n,minimum:6000}],custody:{version:1,sites:stored?[{id:"storage",region:"world",access:"open",actors:[]}]:[],initial:stored?[{asset:organization?{kind:"credential",id:"card"}:{kind:"account",id:"cash.a"},lots:[{holder:{kind:"site",id:"storage"},amount:organization?1n:cash}]}]:[]},merchants:[{id:"shop",region:"world",stock:"shelf",unit:"lot",owner:seller,prices:[{unit:"note",perLot:1n}],collection:[{buyer:0n,stock:"collection"}]}],...(organization?{authority:[{id:"sale",organization:"shop-org",region:"world",group:"sales",staffGroup:"workers",permissions:["sale"],requires:[{region:"world",id:"open",value:true}]}]}:{})}};
  const ledger=new EconomicLedger(world,config);
  const offers=[{id:"one",merchant:"shop",buyer:0n,seller:1n,quantity:1n,from:"cash.a",to:"cash.b",amount:1n,assessment:9000,...(organization?{grant:"sale",terminal:"terminal",credential:"card"}:{})},...(extraOffer?[{id:"two",merchant:"shop",buyer:0n,seller:1n,quantity:2n,from:"cash.a",to:"cash.b",amount:2n,assessment:9000,...(organization?{grant:"sale",terminal:"terminal",credential:"card"}:{})}]:[])];
  const provider=merchantCheckoutProvider({world,ledger,...(dynamic?{templates:offers.map(({id,merchant,quantity,to,assessment,grant,terminal})=>({id,merchant,quantity,to,assessment,unit:"note",...(grant?{grant,terminal}:{})}))}:{offers})});
@@ -127,10 +127,11 @@ test("dynamic pending request survives checkpoint and pins collection",()=>{
 
 test("one merchant template serves distinct compressed-cohort buyers competing for finite stock",()=>{
  const w=new MacroWorld({id:"multi-merchant",count:4n,initialState:"susceptible"});
+ w.defineCondition({region:"world",id:"payment",value:true});
  const ranges=(start,end)=>[{start,end}];
  for(const [id,start,end] of [["buyers",0n,2n],["workers",2n,4n],["sales",2n,4n]])w.defineGroup({id,members:ranges(start,end)});
  for(const [id,amount] of [["shelf",1n],["collection.0",0n],["collection.1",0n]])w.defineResource({region:"world",id,unit:"lot",amount});
- const org=owner("organization","shop"),config={version:1,source:"cohort merchant",accounts:[account("cash.0",owner("individual","0"),2n,[0n]),account("cash.1",owner("individual","1"),2n,[1n]),account("receipt",org,0n,[2n,3n]),account("boundary",owner("boundary","opening"),-4n,[])],settlement:{version:1,units:[{unit:"note",form:"claim",denomination:"USD",issuer:"bank"}],terminals:[{id:"terminal",region:"world",units:["note"],requires:[]}],credentials:[{id:"card.0",account:"cash.0",holder:0n},{id:"card.1",account:"cash.1",holder:1n}],acceptance:[{actor:2n,minimum:6000},{actor:3n,minimum:6000}],custody:{version:1,sites:[],initial:[]},authority:[{id:"sale",organization:"shop",region:"world",group:"sales",staffGroup:"workers",permissions:["sale"],requires:[]}],merchants:[{id:"shop",region:"world",stock:"shelf",unit:"lot",owner:org,prices:[{unit:"note",perLot:1n}],collection:[{buyer:0n,stock:"collection.0"},{buyer:1n,stock:"collection.1"}]}]}};
+ const org=owner("organization","shop"),config={version:1,source:"cohort merchant",accounts:[account("cash.0",owner("individual","0"),2n,[0n]),account("cash.1",owner("individual","1"),2n,[1n]),account("receipt",org,0n,[2n,3n]),account("boundary",owner("boundary","opening"),-4n,[])],settlement:{version:1,units:[{unit:"note",form:"claim",denomination:"USD",issuer:"bank"}],terminals:[{id:"terminal",region:"world",units:["note"],requires:[{region:"world",id:"payment",value:true}]}],credentials:[{id:"card.0",account:"cash.0",holder:0n},{id:"card.1",account:"cash.1",holder:1n}],acceptance:[{actor:2n,minimum:6000},{actor:3n,minimum:6000}],custody:{version:1,sites:[],initial:[]},authority:[{id:"sale",organization:"shop",region:"world",group:"sales",staffGroup:"workers",permissions:["sale"],requires:[]}],merchants:[{id:"shop",region:"world",stock:"shelf",unit:"lot",owner:org,prices:[{unit:"note",perLot:1n}],collection:[{buyer:0n,stock:"collection.0"},{buyer:1n,stock:"collection.1"}]}]}};
  const l=new EconomicLedger(w,config),provider=merchantCheckoutProvider({world:w,ledger:l,templates:[{id:"buy",merchant:"shop",quantity:1n,unit:"note",to:"receipt",assessment:9000,grant:"sale",terminal:"terminal"}]});
  const s=new ActivationScheduler({world:w}),cohorts=[{role:"buyer",group:"buyers",requests:["commerce.buy"],pressures:{need:U}},{role:"seller",group:"workers",requests:[],pressures:{income:U}}];
  const context=createEncounterContext(w,{actors:[],cohorts:cohorts.map(({role,group})=>({role,group,attention:U,visibility:U,send:["speech"],receive:["speech"]})),sites:[{region:"world",visibility:U,awarenessThreshold:1n,receptionThreshold:1n,channels:[{id:"speech",strength:U}]}]});
@@ -144,4 +145,13 @@ test("one merchant template serves distinct compressed-cohort buyers competing f
  assert.equal(l.account("receipt").balance,1n);assert.equal(l.account("cash.0").balance+l.account("cash.1").balance,3n);
  assert.equal(w.resource("world","shelf").amount,0n);assert.equal(w.resource("world","collection.0").amount+w.resource("world","collection.1").amount,1n);
  assert.deepEqual(new EconomicLedger(MacroWorld.fromCheckpoint(w.checkpoint()),config).stats(),l.stats());
+});
+
+test("dynamic tender discovery distinguishes title and balance from possession",()=>{
+ for(const organization of [false,true]){
+  const f=fixture({dynamic:true,organization,stored:true});f.s.advance(2n);
+  assert.equal(f.l.account("cash.a").balance,4n);
+  assert.equal(choices(f,"request")[0].evidence.exchange.selected,null);
+  assert.equal(choices(f,"response").length,0);assert.equal(sales(f).length,0);
+ }
 });
