@@ -111,14 +111,19 @@ function contextualPairs(a,b,pairs,seed){
  const secondShared=pick(remove(shared,firstShared),pairs-bc,"second-shared");
  return [union([...pick(aOnly,ac,"first-exclusive"),...firstShared]),union([...pick(bOnly,bc,"second-exclusive"),...secondShared])];
 }
+// A rank rotation is a bijection on the selected disjoint role sets.
+// Triangular closing-clock phase avoids the simple odd/even alias at
+// two-tick work cadences. It is not an IID or universal fairness claim.
+function rankRotation(at,pairs){return (at*(at-1n)/2n)%pairs}
 class ContextualSpatialEncounterSampler{
  #world;#config;#window;#cursor;
- constructor({world,region,roles,ratePerTick=10000n,maxPairs=1000n,minimumOverlap=1n,areaSquareMeters,saturationDensity,spatialOverlap=U,activityCompatibility=U,modeCompatibility=U}){
+ constructor({world,region,roles,ratePerTick=10000n,maxPairs=1000n,minimumOverlap=1n,areaSquareMeters,saturationDensity,spatialOverlap=U,activityCompatibility=U,modeCompatibility=U,pairing="parallel-role-rank"}){
   if(!world||!token(region)||!Array.isArray(roles)||roles.length!==2||!ratio(ratePerTick)||!pos(maxPairs)||!pos(minimumOverlap)||!pos(areaSquareMeters)||!pos(saturationDensity)||![spatialOverlap,activityCompatibility,modeCompatibility].every(ratio))throw Error("Invalid contextual encounter configuration");
+  if(!["parallel-role-rank","triangular-role-rank-v1"].includes(pairing))throw Error("Invalid contextual pairing policy");
   const rs=roles.map(roleConfig);
   if(rs[0].id===rs[1].id)throw Error("Duplicate contextual encounter role");
   this.#world=world;
-  this.#config={version:2,region,roles:rs,ratePerTick,maxPairs,minimumOverlap,areaSquareMeters,saturationDensity,spatialOverlap,activityCompatibility,modeCompatibility};
+  this.#config={version:2,region,roles:rs,ratePerTick,maxPairs,minimumOverlap,areaSquareMeters,saturationDensity,spatialOverlap,activityCompatibility,modeCompatibility,...(pairing==="parallel-role-rank"?{}:{pairing})};
   this.#window=contextualCapture(world,this.#config);this.#cursor=this.#window.cursor;
  }
  configuration(){return structuredClone(this.#config)}
@@ -163,7 +168,7 @@ class ContextualSpatialEncounterSampler{
   let eventId=null;
   if(pairs){
    const selected=contextualPairs(...eligible,pairs,JSON.stringify([w.id,c.region,c.roles.map(r=>r.id),String(b.at),String(w.time),b.cursor]));
-   const e=w.commitInteraction({expectedRevision,region:c.region,interactionId:"reference.spatial-encounter.v2",batches:pairs,roles:c.roles.map((r,i)=>({id:i===0?"first":"second",template:r.template,state:r.state,count:pairs,ranges:selected[i]})),observation:true,...(allocation?{causes:allocation.priorEvents}:{}),reason:"Modeled contextual contact from continuous coarse co-occupancy",evidence:{spatialEncounter:{version:2,classification:"modeled-coarse-contact",opening:{at:b.at,eventCursor:b.cursor},closing:{at:w.time,eventCursor:this.#cursor},eligible:total,roleEligible:counts,capacity,pairs,...(allocation?{allocation:{pool:allocation.pool,scheduler:allocation.scheduler,remainingBefore:allocation.remaining,availableRoleEligible:available,priorEvents:allocation.priorEvents}}:{}),pairing:"parallel-role-rank",context:{roles:c.roles,elapsed,minimumOverlap:c.minimumOverlap,ratePerTick:c.ratePerTick,maxPairs:c.maxPairs,areaSquareMeters:c.areaSquareMeters,saturationDensity:c.saturationDensity,density,densityFactor,spatialOverlap:c.spatialOverlap,activityCompatibility:c.activityCompatibility,modeCompatibility:c.modeCompatibility,exposure}}}});
+   const e=w.commitInteraction({expectedRevision,region:c.region,interactionId:"reference.spatial-encounter.v2",batches:pairs,roles:c.roles.map((r,i)=>({id:i===0?"first":"second",template:r.template,state:r.state,count:pairs,ranges:selected[i]})),observation:true,...(allocation?{causes:allocation.priorEvents}:{}),reason:"Modeled contextual contact from continuous coarse co-occupancy",evidence:{spatialEncounter:{version:2,classification:"modeled-coarse-contact",opening:{at:b.at,eventCursor:b.cursor},closing:{at:w.time,eventCursor:this.#cursor},eligible:total,roleEligible:counts,capacity,pairs,...(allocation?{allocation:{pool:allocation.pool,scheduler:allocation.scheduler,remainingBefore:allocation.remaining,availableRoleEligible:available,priorEvents:allocation.priorEvents}}:{}),pairing:c.pairing??"parallel-role-rank",...(c.pairing?{rankOffset:rankRotation(w.time,pairs)}:{}),context:{roles:c.roles,elapsed,minimumOverlap:c.minimumOverlap,ratePerTick:c.ratePerTick,maxPairs:c.maxPairs,areaSquareMeters:c.areaSquareMeters,saturationDensity:c.saturationDensity,density,densityFactor,spatialOverlap:c.spatialOverlap,activityCompatibility:c.activityCompatibility,modeCompatibility:c.modeCompatibility,exposure}}}});
    eventId=e.id;
   }
   this.#window=contextualCapture(w,c);this.#cursor=this.#window.cursor;
@@ -176,12 +181,13 @@ class ContextualSpatialEncounterSampler{
 function encounterPeer(world,{eventId,actor}){
  if(!Number.isSafeInteger(eventId)||eventId<1||eventId>world.eventCount||!nat(actor)||actor>=world.total)throw Error("Invalid encounter inspection");
  const e=world.events(eventId-1,1)[0],p=e?.evidence?.spatialEncounter;
- if(e?.kind!=="interaction"||![1,2].includes(p?.version)||e.interactionId!=="reference.spatial-encounter.v"+p.version||e.observation!==true||p.pairing!=="parallel-role-rank"||e.participants?.length!==2||e.participants[0].id!=="first"||e.participants[1].id!=="second"||e.participants.some(r=>r.count!==e.batches||size(r.ranges)!==e.batches))throw Error("Invalid spatial encounter event");
+ if(e?.kind!=="interaction"||![1,2].includes(p?.version)||e.interactionId!=="reference.spatial-encounter.v"+p.version||e.observation!==true||!(p.pairing==="parallel-role-rank"&&p.rankOffset===undefined||p.version===2&&p.pairing==="triangular-role-rank-v1"&&pos(e.batches)&&p.rankOffset===rankRotation(e.at,e.batches))||e.participants?.length!==2||e.participants[0].id!=="first"||e.participants[1].id!=="second"||e.participants.some(r=>r.count!==e.batches||size(r.ranges)!==e.batches))throw Error("Invalid spatial encounter event");
  if(p.version===2&&(!Array.isArray(p.context?.roles)||p.context.roles.length!==2||p.context.roles.some((r,i)=>!r||r.template!==e.participants[i].template||r.state!==e.participants[i].state||!token(r.id)||!token(r.activity)||!token(r.mode))||p.context.roles[0].id===p.context.roles[1].id))throw Error("Invalid contextual encounter roles");
  for(let i=0;i<2;i++){
   let rank=0n,found=false;
   for(const r of e.participants[i].ranges){if(r.start<=actor&&actor<r.end){rank+=actor-r.start;found=true;break}rank+=r.end-r.start}
   if(!found)continue;
+  if(p.pairing==="triangular-role-rank-v1")rank=(rank+(i===0?p.rankOffset:e.batches-p.rankOffset))%e.batches;
   for(const r of e.participants[1-i].ranges){const n=r.end-r.start;if(rank<n)return {classification:"modeled-coarse-contact-peer",eventId,actor,other:r.start+rank,region:e.region,at:e.at,...(p.version===2?{role:structuredClone(p.context.roles[i]),otherRole:structuredClone(p.context.roles[1-i])}:{})};rank-=n}
   throw Error("Invalid encounter pair rank");
  }
