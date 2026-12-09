@@ -6,7 +6,7 @@ import {createReferenceMarket} from "./reference-market.mjs";
 import {assessProduction} from "./production-valuation.mjs";
 import {projectOccurrence} from "./history-model.mjs";
 const consumption="economy.physical-consumption.v1";
-const restore=m=>{const copy=createReferenceMarket({world:MacroWorld.fromCheckpoint(m.world.checkpoint()),config:m.config,seed:false,learning:m.learning,generalization:m.generalization,variedQuantities:m.variedQuantities,discoverQuotes:m.discoverQuotes,temporal:m.temporal,productive:m.productive,productionChoice:m.productionChoice,productionLearning:m.productionLearning});copy.scheduler.restoreCheckpoint(m.scheduler.checkpoint());return copy};
+const restore=m=>{const copy=createReferenceMarket({world:MacroWorld.fromCheckpoint(m.world.checkpoint()),config:m.config,seed:false,learning:m.learning,generalization:m.generalization,variedQuantities:m.variedQuantities,discoverQuotes:m.discoverQuotes,temporal:m.temporal,productive:m.productive,productionChoice:m.productionChoice,productionLearning:m.productionLearning,upstream:m.upstream});copy.scheduler.restoreCheckpoint(m.scheduler.checkpoint());return copy};
 const advance=(m,t,budget)=>{while(!m.scheduler.advance(t,budget===undefined?{}:{budget}).complete){}};
 const isolate=m=>m.world.transferRanges({expectedRevision:m.world.revision,from:"market",to:"isolated",template:"human",state:"susceptible",ranges:[{start:3n,end:4n}],reason:"supplier isolation"});
 test("physical consumption debits title and custody, conserves with a typed boundary and rejects invalid requests",()=>{
@@ -211,4 +211,25 @@ test("learned productive appraisal must use the independently reconstructed comp
  const b=restore(m);advance(m,4n);advance(b,4n,1);
  assert.deepEqual(w.checkpoint(),b.world.checkpoint());assert.deepEqual(m.scheduler.checkpoint(),b.scheduler.checkpoint());
  assert.ok(m.summary().conservation.every(u=>u.held+u.boundary===0n));
+});
+
+test("upstream input negotiation enables actual later productive work and conserves both stages",()=>{
+ const m=createReferenceMarket({productive:true,productionChoice:true,temporal:true,upstream:true}),{world:w,ledger:l}=m;
+ const consume=(actor,unit,quantity)=>l.consumePhysical({actor,account:unit+"."+actor,quantity,assent:true},{expectedRevision:w.revision});
+ for(const [actor,unit,quantity] of [[0n,"beans",3n],[1n,"water",3n],[2n,"water",6n],[3n,"beans",6n]])consume(actor,unit,quantity);
+ w.setCondition({region:"market",id:"speech",value:false,reason:"isolate initial market opportunity"});
+ advance(m,1n);assert.equal(m.summary().production.started,0);assert.equal(m.summary().upstream.trades,0);
+ w.setCondition({region:"market",id:"speech",value:true,reason:"restore market opportunity"});
+ advance(m,2n);
+ const acquisitions=w.events().filter(e=>e.interactionId==="economy.settlement.v1"&&e.evidence.outcome==="settled"&&e.evidence.offer.legs.some(x=>/^(bean|water)-input\.[01]$/.test(x.from)));
+ assert.ok(acquisitions.length>0);
+ const b=restore(m);advance(m,4n);advance(b,4n,1);
+ const starts=w.events().filter(e=>e.activityId==="economy.production-start.v1"),ends=w.events().filter(e=>e.activityId==="economy.production-finish.v1");
+ assert.ok(starts.some(e=>acquisitions.some(a=>e.causes.includes(a.id))));
+ assert.ok(ends.some(e=>starts.some(a=>e.causes.includes(a.id))));
+ const summary=m.summary();assert.ok(summary.upstream.trades>0);assert.ok(summary.production.completed>0);
+ for(const unit of ["bean-input","water-input"])assert.equal(summary.upstream.holdings.reduce((n,p)=>n+p.assets[unit],0n)+summary.upstream.consumed[unit],12n);
+ assert.ok(summary.conservation.every(u=>u.held+u.boundary===0n));assert.equal(summary.conservation.find(u=>u.unit==="note").held,12n);
+ assert.deepEqual(w.checkpoint(),b.world.checkpoint());assert.deepEqual(m.scheduler.checkpoint(),b.scheduler.checkpoint());
+ assert.throws(()=>createReferenceMarket({world:MacroWorld.fromCheckpoint(w.checkpoint()),config:m.config,seed:false,productive:true,productionChoice:true,temporal:true}),/temporal valuation policy/);
 });
