@@ -360,3 +360,66 @@ capacity, commitments and execution. Begin with a bounded conditional
 exchange/manufacturing/reacquisition chain, and compare the reference
 market against the existing rotated standing and motivated controls without
 tuning preferences or imposing target circulation.
+
+
+## B4a conditional external activity forecasts
+
+`contingent-forecast.mjs` and temporal cashflow v2 support optional
+`timeline.externalActivities`: up to eight actor-attributed stages, each
+with an external actor distinct from the evaluating actor, mechanism ID,
+explicit delay, bounded named outcome distribution, evidence and optional
+prerequisites. A stage may depend on exact hypothetical offer terms
+(give/receive from the evaluating actor's perspective) and on AND/OR
+clauses over earlier local activity completions or external outcomes.
+Offer-gated stages are inactive in the retain baseline; an unrelated
+transfer or unmatched bundle cannot activate them. Stage triggers describe
+the hypothesized causal effect of the offer assuming settlement, not the
+probability of that offer's acceptance. The offer trigger matches exact
+lot terms, not an authoritative counterparty identity or settlement ID.
+The provider must construct a counterpart-scoped context; stronger
+identity/evidence binding is needed before general market integration.
+
+External stages occur after earlier completions, inflows and carrying
+exposures and before local activity starts. Prerequisites must respect
+causal time: delayed local completion at the stage tick can qualify;
+instantaneous local outcomes and external outcomes require an earlier
+tick. Local uses can declare `requiresExternal` as AND/OR clauses over
+earlier external outcome indices. Inactive stages and unsatisfied gates
+are logged, do not sample outcomes, and do not spend local resources.
+A stage outcome is a named forecast, never a receipt, cost, physical
+effect, reservation, promise, or authoritative action. A later local
+exchange must separately account for funding, success and receipt.
+The existing 256 combined outcome budget includes external stages.
+All supplied external distributions are conditional scenario/actor
+estimates, not probabilities inferred by this operator. Correlated
+stages can be gated on a common earlier outcome; otherwise distributions
+are sampled independently conditional on their gates.
+
+Controlled appraisal: an extractor with five notes, one raw lot and no
+food has no incremental use for another note alone. A raw-for-note offer
+that enables a forecast manufacturer completion (50% in the fixture),
+followed by a separately funded conditional purchase (50%) and consumption,
+gives expected gain 0.25. Retain pressure 1, candidate pressure 0.75.
+These are deliberately illustrative probabilities, not market calibration,
+and no actual production or exchange is executed. The tests also cover
+a future local supply activity enabling successive external stages, failed
+branches, exact offer matching, evidence, timing, attribution, replay and
+budget rejection. All 29 actual-source focused test bodies passed in
+adapted V8 (three contingent, seven carrying, three dependency valuation,
+eleven subjective valuation, five structural dependency). Native Node
+verification remains outstanding; a plain-data structuredClone substitute
+and assertion shim were used, not remote CI.
+
+Next B4b: generate stage forecasts from actor-attributed opportunity,
+capability, availability, production and exchange evidence; explicitly
+scope the enabling offer to the intended counterpart and track perceived
+external output quantity and competing claims where required. No stage
+outcome alone guarantees a sale or reserves scarce stock. The current
+operator has no external inventory/capacity accounting, endogenous
+counterparty decision model or dynamic branch-specific plan generation.
+In particular, do not grant multiple purchase opportunities an unbounded
+claim against one predicted output. Unknown opportunities must remain
+distinguishable from observed impossibility and known availability.
+Integrate only after controlled evidence/forecast regressions, then
+compare against the prior rotated standing/motivated controls. No market
+provider or scenario has been changed in B4a.
