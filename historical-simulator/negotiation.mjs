@@ -47,11 +47,11 @@ function installNegotiation(scheduler,{ledger,encounterContext,provider,actors,i
   if(!prior&&!perception.result.aware){write("abandon",null,null,"unnoticed-contact");return}
   if(!perception.result.outbound.received){write("abandon",null,null,"communication-unavailable");return}
   const received=prior?publicProposal(prior.p.proposal):null;
-  const own=provider.observe({actor,other:contact.other,region:contact.region,at:time,round,received});
+  const own=provider.observe({actor,other:contact.other,region:contact.region,at:time,round,received,perception:structuredClone(perception)});
   if(w.revision!==revision)throw Error("Negotiation observation mutated world");
   if(!own){write("abandon",null,null,"no-known-opportunities");return}
   if(own.context.actor!==actor||own.context.at!==time)throw Error("Invalid negotiation actor context");
-  if(trace)emit("menu",{context:own.context,routes:own.routes,purpose:own.purpose});
+  if(trace)emit("menu",{context:own.context,routes:own.routes,purpose:own.purpose,...(own.knowledge===undefined?{}:{knowledge:own.knowledge})});
   const appraisal=v=>({eligible:v.eligible,score:v.score,reasons:v.reasons,offerStatus:v.offerStatus,comparison:v.comparison});
   const acceptable=v=>v.eligible&&v.score>roundCost*(round-1);
   if(received){
