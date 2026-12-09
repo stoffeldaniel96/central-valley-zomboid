@@ -31,14 +31,16 @@ function advance(m,target,budget){
   if(!x.units)throw Error("Experiment scheduler made no progress");
  }
 }
-function restoreMarket(m,market){
- const copy=createReferenceMarket({...market,world:MacroWorld.fromCheckpoint(m.world.checkpoint()),config:m.config,seed:false});
+function restoreMarket(m,market,trace){
+ const copy=createReferenceMarket({...market,world:MacroWorld.fromCheckpoint(m.world.checkpoint()),config:m.config,seed:false,trace});
  copy.scheduler.restoreCheckpoint(m.scheduler.checkpoint());return copy;
 }
-function runMarketExperiment(raw,{budget=Number.MAX_SAFE_INTEGER,restoreAt=null}={}){
+function runMarketExperiment(raw,{budget=Number.MAX_SAFE_INTEGER,restoreAt=null,diagnostics=false}={}){
  const spec=normalizeExperiment(raw);
  if(!Number.isSafeInteger(budget)||budget<1||restoreAt!==null&&(!tick(restoreAt)||restoreAt>spec.checkpoints.at(-1)))throw Error("Invalid experiment execution policy");
- let m=createReferenceMarket(spec.market);
+ if(typeof diagnostics!=="boolean")throw Error("Invalid experiment diagnostics policy");
+ const traces=[],trace=diagnostics?row=>traces.push(row):null;
+ let m=createReferenceMarket({...spec.market,trace});
  const openingSources={};
  if(m.sourcing)for(const unit of ["bean-input","water-input"])openingSources[unit]=m.world.resource("market","reserve-"+unit).amount+m.world.resource("market","accessible-"+unit).amount;
  for(const o of spec.outages)if(m.world.condition("market",o.condition)?.value!==true)throw Error("Unavailable experiment outage condition: "+o.condition);
@@ -54,14 +56,14 @@ function runMarketExperiment(raw,{budget=Number.MAX_SAFE_INTEGER,restoreAt=null}
    const e=m.world.setCondition({region:"market",id:c.condition,value:c.value,reason:"Experiment "+spec.id+" "+(c.value?"restore ":"interrupt ")+c.condition});
    interventions.push({...c,event:e.id});
   }
-  if(at===restoreAt)m=restoreMarket(m,spec.market);
+  if(at===restoreAt)m=restoreMarket(m,spec.market,trace);
   if(at!==0n&&!spec.checkpoints.includes(at))continue;
   const summary=m.summary(),measurement=measureReferenceMarket({events:m.world.events(),summary,config:m.config,openingSources});
   if(!measurement.reconciled)throw Error("Experiment conservation mismatch at "+at+": "+spec.id);
   samples.push({at,summary,measurement,interval:previous===null?null:intervalMeasurement(previous,measurement)});
   previous=measurement;
  }
- return {version:1,spec,openingSources,interventions,samples,execution,learning:m.learningSummary(),final:{world:m.world.checkpoint(),scheduler:m.scheduler.checkpoint()}};
+ return {version:1,spec,openingSources,interventions,samples,execution,learning:m.learningSummary(),...(diagnostics?{diagnostics:{version:1,traces}}:{}),final:{world:m.world.checkpoint(),scheduler:m.scheduler.checkpoint()}};
 }
 function compareExperiments(a,b){
  if(a.samples.length!==b.samples.length||a.samples.some((s,i)=>s.at!==b.samples[i].at))throw Error("Incompatible experiment sample times");
