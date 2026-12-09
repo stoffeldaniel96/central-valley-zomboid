@@ -1,0 +1,54 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {MacroWorld} from "./macro-world.mjs";
+import {EconomicLedger} from "./economic-ledger.mjs";
+import {createReferenceMarket} from "./reference-market.mjs";
+import {projectOccurrence} from "./history-model.mjs";
+const consumption="economy.physical-consumption.v1";
+const restore=m=>{const copy=createReferenceMarket({world:MacroWorld.fromCheckpoint(m.world.checkpoint()),config:m.config,seed:false});copy.scheduler.restoreCheckpoint(m.scheduler.checkpoint());return copy};
+const advance=(m,t,budget)=>{while(!m.scheduler.advance(t,budget===undefined?{}:{budget}).complete){}};
+const isolate=m=>m.world.transferRanges({expectedRevision:m.world.revision,from:"market",to:"isolated",template:"human",state:"susceptible",ranges:[{start:3n,end:4n}],reason:"supplier isolation"});
+test("physical consumption debits title and custody, conserves with a typed boundary and rejects invalid requests",()=>{
+ const m=createReferenceMarket(),{world:w,ledger:l}=m;
+ const command=q=>l.consumePhysical(q,{expectedRevision:w.revision});
+ const r=command({actor:0n,account:"beans.0",quantity:1n,assent:true});
+ assert.equal(l.account("beans.0").balance,2n);assert.equal(l.account("beans.boundary").balance,-10n);
+ assert.equal(l.custodyState({kind:"account",id:"beans.0"}).lots[0].amount,2n);
+ assert.equal(projectOccurrence(w.events(r.eventId-1,1)[0]).effects.filter(x=>x.kind==="account-posting").length,2);
+ const count=w.eventCount;
+ assert.throws(()=>command({actor:0n,account:"note.0",quantity:1n,assent:true}),/Invalid physical consumption request/);
+ assert.throws(()=>command({actor:1n,account:"beans.0",quantity:1n,assent:true}),/Invalid physical consumption request/);
+ assert.throws(()=>command({actor:0n,account:"beans.0",quantity:3n,assent:true}),/Invalid physical consumption request/);
+ assert.throws(()=>command({actor:0n,account:"beans.0",quantity:1n,assent:false}),/Invalid physical consumption request/);
+ assert.equal(w.eventCount,count);
+ l.moveCustody({action:"handoff",asset:{kind:"account",id:"beans.0"},actor:0n,recipient:1n,amount:2n},{expectedRevision:w.revision});
+ assert.throws(()=>command({actor:0n,account:"beans.0",quantity:1n,assent:true}),/Insufficient physical custody/);
+ assert.deepEqual(new EconomicLedger(MacroWorld.fromCheckpoint(w.checkpoint()),m.config).stats(),l.stats());
+ const bad=w.checkpoint();bad.events[r.eventId-1].evidence.postings[0].delta=99n;
+ assert.throws(()=>new EconomicLedger(MacroWorld.fromCheckpoint(bad),m.config).stats(),/Physical consumption replay mismatch/);
+});
+test("closed market autonomously produces cash and barter trades, consumes finite resources and conserves all units",()=>{
+ const m=createReferenceMarket();advance(m,1n);let s=m.summary();assert.equal(s.settled,2);assert.equal(s.barter,2);assert.equal(s.monetary,0);
+ advance(m,2n);s=m.summary();assert.equal(s.monetary,2);assert.equal(s.supplierTrades,1);assert.equal(s.unmet,0);
+ assert.equal(m.experience.estimate(0n,"buy-water",1n).probabilityBps,6666);
+ assert.equal(m.experience.estimate(1n,"buy-beans",1n).price.median,1n);
+ assert.equal(m.experience.estimate(3n,"buy-water",1n).directSamples,0);
+ advance(m,8n);s=m.summary();assert.equal(s.settled,6);assert.equal(s.monetary,2);assert.equal(s.barter,4);assert.equal(s.supplierTrades,2);assert.deepEqual(s.consumed,{beans:11n,water:11n});assert.equal(s.unmet,10);
+ assert.ok(s.conservation.every(u=>u.held+u.boundary===0n));assert.equal(s.conservation.find(u=>u.unit==="note").held,12n);
+ assert.ok(s.holdings.every(h=>h.assets.beans===0n&&h.assets.water===0n));assert.equal(m.world.events().filter(e=>e.activityId===consumption).length,22);
+});
+test("supplier isolation changes allocation and actual fulfillment without altering nominal money or forcing prices",()=>{
+ const a=createReferenceMarket();advance(a,2n);const b=restore(a);isolate(b);
+ advance(a,8n);advance(b,8n);const x=a.summary(),y=b.summary();
+ assert.equal(x.settled,6);assert.equal(y.settled,5);assert.equal(x.unmet,10);assert.equal(y.unmet,12);
+ assert.deepEqual(y.consumed,{beans:10n,water:10n});assert.equal(y.holdings[3].assets.beans,1n);assert.equal(y.holdings[2].assets.water,1n);
+ assert.equal(x.conservation.find(u=>u.unit==="note").held,y.conservation.find(u=>u.unit==="note").held);
+ assert.ok(y.conservation.every(u=>u.held+u.boundary===0n));
+ const lost=b.world.events().filter(e=>e.interactionId==="economy.settlement.v1"&&e.at>2n&&e.evidence.actors.includes(3n));assert.equal(lost.length,0);
+});
+test("pending negotiations and consumption resume deterministically across checkpoint and budget slicing",()=>{
+ const a=createReferenceMarket();let n=0;
+ while(!a.world.events().some(e=>e.evidence?.negotiation?.action==="propose")){a.scheduler.advance(1n,{budget:1});assert.ok(++n<30)}
+ const b=restore(a);advance(a,8n);advance(b,8n,1);
+ assert.deepEqual(a.world.checkpoint(),b.world.checkpoint());assert.deepEqual(a.scheduler.checkpoint(),b.scheduler.checkpoint());assert.deepEqual(a.summary(),b.summary());
+});
