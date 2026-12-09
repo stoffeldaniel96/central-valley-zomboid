@@ -4,10 +4,10 @@ import {AssetCustody} from "./asset-custody.mjs";
 import {normalizePhysicalProduction,PhysicalProduction} from "./physical-production.mjs";
 import {installPhysicalProduction} from "./production-activation.mjs";
 import {ActivityCommitments} from "./activity-commitments.mjs";
-function fixture(){
+function fixture(experience){
  const accounts=[{id:"raw",owner:{kind:"individual",id:"0"},unit:"raw",opening:3n,signers:[0n]},{id:"raw.boundary",owner:{kind:"boundary",id:"source"},unit:"raw",opening:-3n,signers:[]},{id:"goods",owner:{kind:"individual",id:"0"},unit:"goods",opening:0n,signers:[0n]},{id:"goods.boundary",owner:{kind:"boundary",id:"source"},unit:"goods",opening:0n,signers:[]}];
  const profile={units:[{unit:"raw",form:"physical"},{unit:"goods",form:"physical"}],credentials:[],custody:{sites:[],initial:[]}};
- const recipe={id:"make",actor:0n,region:"market",duration:2n,group:"workers",requires:[{region:"market",id:"power",value:true}],inputs:[{account:"raw",boundary:"raw.boundary",quantity:1n}],outputs:[{account:"goods",boundary:"goods.boundary",quantity:2n}]};
+ const recipe={...(experience?{experience}:{}),id:"make",actor:0n,region:"market",duration:2n,group:"workers",requires:[{region:"market",id:"power",value:true}],inputs:[{account:"raw",boundary:"raw.boundary",quantity:1n}],outputs:[{account:"goods",boundary:"goods.boundary",quantity:2n}]};
  const recipes=normalizePhysicalProduction([recipe],accounts,profile),production=new PhysicalProduction(recipes),custody=new AssetCustody(profile),balances=new Map(accounts.map(a=>[a.id,{...a,balance:a.opening,lastEvent:null}]));
  const account=id=>balances.get(id),world={time:1n,eventCount:0,revision:0,conditionBefore:()=>({region:"market",id:"power",value:true,lastEvent:null}),groupMembershipBefore:()=>({member:true,lastEvent:null}),locate:()=>({template:"human",state:"susceptible",region:"market"}),summary:()=>({}),groupMembers:()=>[{start:0n,end:1n}],condition:()=>({value:true})};
  const request=(phase,start=null)=>({actor:0n,recipe:"make",phase,start,assent:true});
@@ -73,4 +73,33 @@ test("production shares exclusive activity commitments and releases interrupted 
  f.world.conditionBefore=()=>({region:"market",id:"power",value:true,lastEvent:3});
  advance(7n);assert.equal(f.account("raw").balance,1n);assert.equal(commitments.owner(0n),"reference.physical-production:make");
  advance(9n);assert.equal(f.account("goods").balance,2n);assert.equal(commitments.owner(0n),null);
+});
+
+const learning={version:1,samples:2,maxAgeTicks:5n,priorSuccess:1,priorFailure:1};
+test("production learns only resolved own work, with exact due boundary and no double counting",()=>{
+ const f=fixture(learning),estimate=()=>f.production.estimate(0n,"make",f.world.time);
+ assert.equal(estimate().probabilityBps,5000);
+ const a=f.apply(f.request("start"));assert.equal(a.plan.evidence.experience.probabilityBps,5000);
+ f.world.time=3n;assert.equal(estimate().observations.length,0);
+ f.world.time=4n;assert.equal(estimate().probabilityBps,3333);
+ assert.deepEqual(estimate().observations,[{startEvent:a.eventId,due:3n,resolvedAt:4n,outcome:"missed-completion",completionEvent:null}]);
+ const b=f.apply(f.request("start"));assert.equal(b.plan.evidence.experience.probabilityBps,3333);
+ assert.deepEqual(b.plan.evidence.experience.causes,[a.eventId]);assert.equal(estimate().missed,1);
+ f.world.time=6n;const done=f.apply(f.request("finish",b.eventId));
+ assert.equal(estimate().probabilityBps,5000);assert.deepEqual(estimate().causes,[a.eventId,b.eventId,done.eventId]);
+ const copy=estimate();copy.observations.pop();assert.equal(estimate().observations.length,2);
+ assert.throws(()=>f.production.estimate(1n,"make",6n),/experience scope/);
+ f.world.time=10n;assert.equal(estimate().probabilityBps,6666);
+ f.world.time=12n;assert.equal(estimate().probabilityBps,5000);
+});
+test("production experience samples remain bounded and failed previews create no work history",()=>{
+ const f=fixture({...learning,samples:1,maxAgeTicks:100n}),estimate=()=>f.production.estimate(0n,"make",f.world.time);
+ const a=f.apply(f.request("start"));f.world.time=3n;f.apply(f.request("finish",a.eventId));
+ f.world.time=4n;const b=f.apply(f.request("start"));f.world.time=7n;
+ assert.equal(estimate().missed,1);assert.equal(estimate().completed,0);
+ const c=f.apply(f.request("start"));f.world.time=9n;f.apply(f.request("finish",c.eventId));
+ assert.equal(estimate().probabilityBps,6666);assert.equal(estimate().observations.length,1);
+ f.world.time=10n;assert.throws(()=>f.plan(f.request("start")),/Insufficient physical production inputs/);
+ f.world.time=20n;assert.equal(estimate().completed,1);assert.equal(estimate().missed,0);
+ assert.throws(()=>fixture({...learning,samples:17}),/experience policy/);
 });
