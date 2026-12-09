@@ -1,0 +1,52 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {compileSubjectiveValuation} from "./subjective-valuation.mjs";
+const model=compileSubjectiveValuation({version:1,id:"reference-valuation",motivation:{version:1,id:"reference-needs",forces:[{id:"food",metric:"food",unit:"meal",channel:"need",lower:4,scale:4},{id:"water",metric:"water",unit:"liter",channel:"need",lower:4,scale:4},{id:"obligation",metric:"debt",unit:"claim",channel:"obligation",upper:0,scale:4}],activation:[{force:"food",above:0}],tradeoff:{channelWeights:{need:2,obligation:1}}}});
+const lot=(unit,quantity)=>({unit,quantity}),effect=(unit,delta)=>({unit,delta}),use=(id,costs,effects,p=10000)=>({id,costs,outcomes:[{probabilityBps:p,effects},...(p===10000?[]:[{probabilityBps:10000-p,effects:{}}])],evidence:[1]});
+function input({cash=4n,food=2n,water=0n,meals=0,liters=0,debt=0,probability=10000,give=[],receive=[],plans}={}){
+ const uses=[use("eat", [lot("beans",1n)],{food:effect("meal",4)}),use("drink",[lot("water",1n)],{water:effect("liter",4)}),use("buy-water",[lot("note",4n)],{water:effect("liter",4)},probability),use("pay-debt",[lot("note",4n)],{debt:effect("claim",-4)})];
+ return {actor:0n,subject:{template:"human",state:"susceptible",tags:[]},at:0n,horizon:8n,holdings:[lot("note",cash),lot("beans",food),lot("water",water)],measurements:{food:{unit:"meal",value:meals},water:{unit:"liter",value:liters},debt:{unit:"claim",value:debt}},uses,plans:plans??[{id:"meal",uses:["eat"]},{id:"drink",uses:["drink"]},{id:"purchase",uses:["buy-water"]},{id:"pay",uses:["pay-debt"]},{id:"meal-and-purchase",uses:["eat","buy-water"]},{id:"meal-and-drink",uses:["eat","drink"]},{id:"meal-and-pay",uses:["eat","pay-debt"]},{id:"double-spend",uses:["buy-water","pay-debt"]}],offer:{give,receive},evidence:[1]};
+}
+test("cash exchange utility derives from expected future access and changes without changing denomination",()=>{
+ const offer={cash:0n,food:2n,give:[lot("beans",1n)],receive:[lot("note",4n)]};
+ const ordinary=model.evaluate(input(offer)),disrupted=model.evaluate(input({...offer,probability:0+1000}));
+ assert.equal(ordinary.eligible,true);assert.equal(ordinary.score,2);assert.equal(ordinary.candidate.selected.id,"meal-and-purchase");
+ assert.ok(Math.abs(disrupted.score-0.2)<1e-10);assert.equal(disrupted.eligible,true);
+ const noExchange=input(offer);noExchange.uses=noExchange.uses.filter(x=>x.id!=="buy-water");noExchange.plans=noExchange.plans.filter(x=>!x.uses.includes("buy-water"));
+ const result=model.evaluate(noExchange);assert.equal(result.eligible,false);assert.equal(result.score,0);
+});
+test("institutional obligations can preserve tender value independently of exchange opportunities",()=>{
+ const q=input({cash:0n,food:2n,liters:4,debt:4,give:[lot("beans",1n)],receive:[lot("note",4n)],probability:1000});
+ const v=model.evaluate(q);assert.equal(v.score,1);assert.equal(v.candidate.selected.id,"meal-and-pay");assert.equal(v.eligible,true);
+ assert.equal(v.candidate.plans.find(p=>p.id==="double-spend").status,"unavailable");
+});
+test("barter needs no monetary numeraire and marginal value changes with existing satisfaction",()=>{
+ const q={cash:0n,food:2n,give:[lot("beans",1n)],receive:[lot("water",1n)]};
+ const v=model.evaluate(input(q));assert.equal(v.score,2);assert.equal(v.eligible,true);
+ const satiated=model.evaluate(input({...q,liters:4}));assert.equal(satiated.score,0);assert.equal(satiated.eligible,false);
+ const desperate=model.evaluate(input({...q,food:1n}));assert.equal(desperate.score,0);assert.equal(desperate.eligible,false);
+});
+test("expected pressure is nonlinear and computed per outcome, not from an average resource quantity",()=>{
+ const q=input({cash:0n,food:2n,give:[lot("beans",1n)],receive:[lot("note",4n)],probability:5000});
+ q.uses.find(x=>x.id==="buy-water").outcomes[0].effects.water.delta=8;
+ const v=model.evaluate(q);assert.equal(v.score,1);assert.equal(v.candidate.selected.forces.find(x=>x.forceId==="water").pressure,0.5);
+ assert.equal(v.candidate.selected.outcomes.length,2);
+});
+test("unknown perceived resources and measurements fail closed; incoming funds cannot finance outgoing leg",()=>{
+ const q=input({cash:null,food:2n,give:[lot("note",1n)],receive:[lot("water",1n)]});assert.equal(model.evaluate(q).offerStatus,"unknown");
+ const r=input({cash:0n,give:[lot("note",1n)],receive:[lot("note",4n)]});assert.equal(model.evaluate(r).offerStatus,"insufficient");
+ const s=input({give:[lot("beans",1n)],receive:[lot("water",1n)]});s.measurements.water=null;assert.equal(model.evaluate(s).eligible,false);
+ const t=input({cash:null,give:[lot("beans",1n)],receive:[lot("water",1n)]});assert.equal(model.evaluate(t).eligible,false);
+});
+test("valuation is deterministic, read only, exact for holdings beyond Number precision and validates typed effects",()=>{
+ const q=input({cash:900719925474099300n,food:2n,give:[lot("note",900719925474099299n)],receive:[lot("water",1n)]}),before=structuredClone(q);
+ assert.deepEqual(model.evaluate(q),model.evaluate(q));assert.deepEqual(q,before);assert.equal(model.evaluate(q).offerStatus,"available");
+ const bad=input();bad.uses[0].outcomes[0].effects.food.unit="liter";assert.throws(()=>model.evaluate(bad),/Incompatible prospective effect unit/);
+ const invalid=input();invalid.uses[0].outcomes[0].probabilityBps=9999;assert.throws(()=>model.evaluate(invalid),/sum to 10000/);
+ const duplicated=input();duplicated.plans.push({id:"twice",uses:["eat","eat"]});assert.throws(()=>model.evaluate(duplicated),/Invalid prospective portfolio/);
+});
+test("pressure limits inspect adverse outcomes and not just their average",()=>{
+ const restricted=compileSubjectiveValuation({version:1,id:"restricted",motivation:{version:1,id:"safety",forces:[{id:"water",metric:"water",unit:"liter",channel:"need",lower:4,scale:4}],activation:[{force:"water",above:0}],tradeoff:{channelWeights:{need:1},maxPressure:{water:0.4}}}});
+ const q={actor:0n,subject:{template:"human",state:"susceptible"},at:0n,horizon:8n,holdings:[lot("note",0n)],measurements:{water:{unit:"liter",value:0}},uses:[use("buy",[lot("note",1n)],{water:effect("liter",4)},9000)],plans:[{id:"purchase",uses:["buy"]}],offer:{give:[],receive:[lot("note",1n)]}};
+ const v=restricted.evaluate(q);assert.equal(v.eligible,false);assert.ok(v.reasons.includes("prospective outcome violates pressure constraint"));assert.equal(v.candidate.selected.forces[0].worstPressure,1);
+});

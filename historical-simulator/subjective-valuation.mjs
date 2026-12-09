@@ -1,0 +1,121 @@
+// Reference subjective valuation v1. A bounded set of prospective uses,
+// not a price oracle or settlement authority. All facts are actor-attributed.
+import {normalizeMotivation} from "./motivation-template.mjs";
+import {ForceRegistry} from "./forces.mjs";
+import {normalizeForceTradeoff,scoreForceComparison} from "./opportunities.mjs";
+const token=x=>typeof x==="string"&&/^[a-zA-Z][a-zA-Z0-9._:-]{0,127}$/.test(x)&&!["constructor","prototype","__proto__"].includes(x);
+const cmp=(a,b)=>a<b?-1:a>b?1:0;
+const plain=(x,keys)=>{if(!x||typeof x!=="object"||Array.isArray(x)||Object.keys(x).some(k=>!keys.includes(k)))throw Error("Invalid subjective valuation contract");return x};
+const quantity=x=>{if(typeof x!=="bigint"||x<0n)throw Error("Invalid exact valuation quantity");return x};
+const finite=x=>{if(typeof x!=="number"||!Number.isFinite(x))throw Error("Invalid valuation measurement");return x};
+const causes=x=>{if(!Array.isArray(x)||x.length>64||x.some(n=>!Number.isSafeInteger(n)||n<1)||new Set(x).size!==x.length)throw Error("Invalid valuation evidence");return [...x].sort(cmp)};
+const bounded=(x,max)=>{if(!Array.isArray(x)||x.length>max)throw Error("Invalid bounded valuation alternatives");return x};
+function compileSubjectiveValuation(raw){
+ plain(raw,["version","id","motivation","minimumGain"]);
+ if(raw.version!==1||!token(raw.id))throw Error("Invalid valuation model identity");
+ const minimumGain=finite(raw.minimumGain??0);if(minimumGain<0)throw Error("Invalid valuation minimum gain");
+ const motivation=normalizeMotivation(raw.motivation),policy=normalizeForceTradeoff(motivation.tradeoff),registry=new ForceRegistry();
+ for(const f of motivation.forces)registry.register(f);
+ const units=new Map(motivation.forces.map(f=>[f.metric,f.unit]));
+ const definition={version:1,id:raw.id,motivation,minimumGain};
+ function evaluate(input){
+  plain(input,["actor","subject","at","horizon","holdings","measurements","uses","plans","offer","evidence"]);
+  if(typeof input.actor!=="bigint"||input.actor<0n||typeof input.at!=="bigint"||input.at<0n||typeof input.horizon!=="bigint"||input.horizon<=0n)throw Error("Invalid valuation actor or horizon");
+  const applicable=registry.applicable(input.subject);
+  if(!applicable.length)throw Error("No applicable valuation forces");
+  if(policy.weights&&applicable.some(f=>!Object.hasOwn(policy.weights,f.channel)))throw Error("Unweighted applicable valuation channel");
+  const metrics=new Map(),evidence=causes(input.evidence??[]);
+  plain(input.measurements,[...units.keys()]);
+  for(const [metric,unit] of units){
+   const m=input.measurements[metric];if(m===undefined||m===null){metrics.set(metric,null);continue}
+   plain(m,["unit","value"]);if(m.unit!==unit)throw Error("Incompatible valuation metric unit");
+   metrics.set(metric,{unit,value:finite(m.value)});
+  }
+  const balances=new Map();
+  for(const h of bounded(input.holdings,128)){
+   plain(h,["unit","quantity"]);if(!token(h.unit)||balances.has(h.unit))throw Error("Duplicate or invalid valuation holding");
+   balances.set(h.unit,h.quantity===null?null:quantity(h.quantity));
+  }
+  function lots(rows){
+   const m=new Map();for(const x of bounded(rows,128)){plain(x,["unit","quantity"]);if(!balances.has(x.unit)||m.has(x.unit)||quantity(x.quantity)===0n)throw Error("Unknown or duplicate valuation lot");m.set(x.unit,x.quantity)}return m;
+  }
+  const useById=new Map();
+  for(const u of bounded(input.uses,64)){
+   plain(u,["id","costs","outcomes","evidence"]);
+   if(!token(u.id)||useById.has(u.id))throw Error("Duplicate or invalid prospective use");
+   const costs=lots(u.costs),outcomes=bounded(u.outcomes,8).map(o=>{
+    plain(o,["probabilityBps","effects"]);if(!Number.isSafeInteger(o.probabilityBps)||o.probabilityBps<=0||o.probabilityBps>10000)throw Error("Invalid valuation outcome probability");
+    plain(o.effects,[...units.keys()]);
+    const effects=Object.fromEntries(Object.entries(o.effects).map(([k,v])=>{plain(v,["unit","delta"]);if(v.unit!==units.get(k))throw Error("Incompatible prospective effect unit");return [k,{unit:v.unit,delta:finite(v.delta)}]}));
+    return {probabilityBps:o.probabilityBps,effects};
+   });
+   if(outcomes.reduce((n,o)=>n+o.probabilityBps,0)!==10000)throw Error("Prospective outcome probabilities must sum to 10000");
+   useById.set(u.id,{id:u.id,costs,outcomes,evidence:causes(u.evidence??[])});
+  }
+  const plans=[{id:"retain",uses:[]}],ids=new Set(["retain"]);
+  for(const p of bounded(input.plans,64)){
+   plain(p,["id","uses"]);if(!token(p.id)||ids.has(p.id)||!Array.isArray(p.uses)||!p.uses.length||p.uses.length>8||new Set(p.uses).size!==p.uses.length||p.uses.some(id=>!useById.has(id)))throw Error("Invalid prospective portfolio");
+   ids.add(p.id);plans.push({id:p.id,uses:[...p.uses].sort(cmp)});
+  }
+  plain(input.offer,["give","receive"]);
+  const give=lots(input.offer.give),receive=lots(input.offer.receive);
+  const after=new Map(balances);let offerStatus="available";
+  for(const [unit,n] of give){const b=balances.get(unit);if(b===null){if(offerStatus!=="insufficient")offerStatus="unknown"}else if(b<n)offerStatus="insufficient";else after.set(unit,b-n)}
+  for(const [unit,n] of receive){const b=after.get(unit);if(b!==null)after.set(unit,b+n)}
+  const observed=Object.fromEntries(metrics),base=registry.evaluate(input.subject,observed);
+  function assess(plan,available){
+   const costs=new Map(),used=plan.uses.map(id=>useById.get(id));
+   for(const u of used)for(const [unit,n] of u.costs)costs.set(unit,(costs.get(unit)??0n)+n);
+   const row={id:plan.id,uses:plan.uses,costs:[...costs].sort(([a],[b])=>cmp(a,b)).map(([unit,quantity])=>({unit,quantity})),evidence:[...new Set(used.flatMap(u=>u.evidence))].sort(cmp)};
+   if([...costs].some(([unit,n])=>available.get(unit)!==null&&available.get(unit)<n))return {...row,status:"unavailable"};
+   if([...costs].some(([unit])=>available.get(unit)===null)||base.unknown.length)return {...row,status:"unknown"};
+   // Independent outcomes are an explicit reference assumption. Correlated
+   // uses must be represented as one joint use/outcome distribution.
+   let outcomes=[{probability:1,effects:{}}];
+   for(const u of used){
+    if(outcomes.length*u.outcomes.length>256)throw Error("Prospective outcome budget exceeded");
+    outcomes=outcomes.flatMap(a=>u.outcomes.map(b=>{
+     const effects={...a.effects};for(const [k,v] of Object.entries(b.effects))effects[k]=finite((effects[k]??0)+v.delta);
+     return {probability:a.probability*b.probabilityBps/10000,effects};
+    }));
+   }
+   const means=new Map(applicable.map(f=>[f.id,0])),worst=new Map(applicable.map(f=>[f.id,0]));
+   const evaluated=outcomes.map(o=>{
+    const projected=Object.fromEntries([...metrics].map(([k,v])=>[k,v===null?null:{unit:v.unit,value:finite(v.value+(o.effects[k]??0))}]));
+    const result=registry.evaluate(input.subject,projected);
+    for(const f of result.forces){means.set(f.forceId,means.get(f.forceId)+o.probability*f.pressure);worst.set(f.forceId,Math.max(worst.get(f.forceId),f.pressure))}
+    return {probability:o.probability,effects:o.effects,forces:result.forces};
+   });
+   const forces=applicable.map(f=>({forceId:f.id,channel:f.channel,weight:f.weight,pressure:finite(means.get(f.id)),worstPressure:worst.get(f.id)}));
+   const score=finite(forces.reduce((n,f)=>n+f.pressure*f.weight*(policy.weights?.[f.channel]??1),0));
+   const constraintFailures=Object.entries(policy.limits).filter(([id,limit])=>!worst.has(id)||worst.get(id)>limit+1e-12).map(([id])=>id);
+   return {...row,status:"estimated",score,forces,constraintFailures,outcomes:evaluated};
+  }
+  function portfolio(available){
+   const rows=plans.map(p=>assess(p,available)),known=rows.filter(p=>p.status==="estimated"),unknown=rows.some(p=>p.status==="unknown");
+   // Hard limits take precedence, then expected weighted pressure. If no
+   // plan meets every limit, retain the best estimate but do not authorize.
+   known.sort((a,b)=>Number(!!a.constraintFailures.length)-Number(!!b.constraintFailures.length)||a.score-b.score||cmp(a.id,b.id));
+   return {complete:!unknown&&known.length>0,selected:known[0]??null,plans:rows};
+  }
+  const current=portfolio(balances),candidate=offerStatus==="available"?portfolio(after):null;
+  let comparison=null,score=null,reasons=[];
+  if(offerStatus!=="available")reasons.push("perceived outgoing holdings "+offerStatus);
+  else if(!current.complete||!candidate.complete)reasons.push("unknown prospective valuation");
+  else{
+   const byId=new Map(current.selected.forces.map(f=>[f.forceId,f])),channels=new Map();
+   const forces=candidate.selected.forces.map(f=>{
+    const before=byId.get(f.forceId),delta=(before.pressure-f.pressure)*f.weight;
+    channels.set(f.channel,(channels.get(f.channel)??0)+delta);
+    return {forceId:f.forceId,channel:f.channel,before:{status:"known",pressure:before.pressure,worstPressure:before.worstPressure},after:{status:"known",pressure:f.pressure,worstPressure:f.worstPressure},delta};
+   });
+   comparison={complete:true,forces,channelScores:Object.fromEntries(channels)};
+   const assessment=scoreForceComparison(comparison,policy);score=finite(assessment.score);reasons=[...assessment.reasons];
+   if(candidate.selected.constraintFailures.length)reasons.push("prospective outcome violates pressure constraint");
+   if(score<=minimumGain)reasons.push("below minimum valuation gain");
+  }
+  return {model:structuredClone(definition),actor:input.actor,at:input.at,horizon:input.horizon,evidence,offer:structuredClone(input.offer),offerStatus,current,candidate,comparison,score,eligible:reasons.length===0,reasons};
+ }
+ return {definition:structuredClone(definition),evaluate};
+}
+export {compileSubjectiveValuation};
