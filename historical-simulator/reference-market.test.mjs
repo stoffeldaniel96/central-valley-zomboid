@@ -5,7 +5,7 @@ import {EconomicLedger} from "./economic-ledger.mjs";
 import {createReferenceMarket} from "./reference-market.mjs";
 import {projectOccurrence} from "./history-model.mjs";
 const consumption="economy.physical-consumption.v1";
-const restore=m=>{const copy=createReferenceMarket({world:MacroWorld.fromCheckpoint(m.world.checkpoint()),config:m.config,seed:false,learning:m.learning,generalization:m.generalization,variedQuantities:m.variedQuantities,discoverQuotes:m.discoverQuotes,temporal:m.temporal,productive:m.productive});copy.scheduler.restoreCheckpoint(m.scheduler.checkpoint());return copy};
+const restore=m=>{const copy=createReferenceMarket({world:MacroWorld.fromCheckpoint(m.world.checkpoint()),config:m.config,seed:false,learning:m.learning,generalization:m.generalization,variedQuantities:m.variedQuantities,discoverQuotes:m.discoverQuotes,temporal:m.temporal,productive:m.productive,productionChoice:m.productionChoice});copy.scheduler.restoreCheckpoint(m.scheduler.checkpoint());return copy};
 const advance=(m,t,budget)=>{while(!m.scheduler.advance(t,budget===undefined?{}:{budget}).complete){}};
 const isolate=m=>m.world.transferRanges({expectedRevision:m.world.revision,from:"market",to:"isolated",template:"human",state:"susceptible",ranges:[{start:3n,end:4n}],reason:"supplier isolation"});
 test("physical consumption debits title and custody, conserves with a typed boundary and rejects invalid requests",()=>{
@@ -150,4 +150,23 @@ test("production dependency interruption loses committed inputs without creditin
  m.world.setCondition({region:"market",id:"production-access",value:true,reason:"reference production recovery"});
  advance(m,4n);assert.deepEqual(m.summary().production,{started:4,completed:2,produced:{beans:2n,water:2n}});
  assert.ok(m.summary().conservation.every(u=>u.held+u.boundary===0n));
+});
+
+test("needs-driven production distinguishes surplus from useful output and reconstructs active work",()=>{
+ const stocked=createReferenceMarket({productive:true,productionChoice:true});
+ advance(stocked,1n);assert.equal(stocked.summary().production.started,0);
+ const m=createReferenceMarket({productive:true,productionChoice:true}),w=m.world,l=m.ledger;
+ for(const [actor,unit] of [[2n,"water"],[3n,"beans"]])l.consumePhysical({actor,account:unit+"."+actor,quantity:8n,assent:true},{expectedRevision:w.revision});
+ assert.throws(()=>l.producePhysical({actor:2n,recipe:"water",phase:"start",start:null,assent:true},{expectedRevision:w.revision}),/Missing productive valuation proof/);
+ advance(m,1n);
+ const starts=w.events().filter(e=>e.activityId==="economy.production-start.v1");
+ assert.equal(starts.length,2);assert.ok(starts.every(e=>e.evidence.request.valuation.eligible&&e.evidence.request.valuation.gain>0));
+ assert.equal(l.productionState(2n).status,"active");assert.equal(l.productionState(3n).status,"active");
+ const copy=restore(m);advance(m,4n);advance(copy,4n,1);
+ assert.deepEqual(w.checkpoint(),copy.world.checkpoint());assert.deepEqual(m.scheduler.checkpoint(),copy.scheduler.checkpoint());
+ assert.ok(m.summary().production.completed>=2);
+ assert.ok(m.summary().conservation.every(u=>u.held+u.boundary===0n));
+ assert.equal(m.summary().conservation.find(u=>u.unit==="note").held,12n);
+ const forged=w.checkpoint();forged.events[starts[0].id-1].evidence.request.valuation.gain+=1;
+ assert.throws(()=>new EconomicLedger(MacroWorld.fromCheckpoint(forged),m.config).verifyHistory(),/productive valuation replay mismatch/i);
 });
