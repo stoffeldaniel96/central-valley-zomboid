@@ -116,3 +116,25 @@ test("known receivable forecasts respect outstanding principal, creditor, revisi
  const v=model({version:2}).evaluate({...built.context,offer:{give:[],receive:[]}});
  assert.equal(v.current.selected.score,0.5);assert.deepEqual(v.snapshot.evidence,[1,6,7]);assert.equal(claim.remaining,2n);
 });
+
+test("delayed production debits inputs immediately, exposes receipts only at completion, and cannot reveal outcome at start",()=>{
+ const m=model({version:2}),x=cashflow({receiptDelay:0n});
+ x.holdings.push(lot("beans",0n));x.uses=[{id:"produce",delay:0n,completionDelay:3n,costs:[lot("note",1n)],outcomes:[{probabilityBps:5000,effects:{},receive:[lot("beans",1n)]},{probabilityBps:5000,effects:{}}]},{id:"consume",delay:2n,costs:[lot("beans",1n)],outcomes:[{probabilityBps:10000,effects:{food:effect("meal",2)}}]}];
+ x.plans=[{id:"work-and-eat",uses:["produce","consume"]}];
+ const p=m.evaluate(x).current.plans.find(p=>p.id==="work-and-eat");
+ assert.equal(p.score,1);assert.equal(p.outcomes.length,2);
+ for(const o of p.outcomes){
+  assert.equal(o.actions.find(a=>a.id==="produce"&&a.kind==="use").outcome,undefined);
+  assert.equal(o.actions.find(a=>a.id==="consume").status,"unfunded");
+  assert.deepEqual(o.checkpoints[0].holdings,[lot("beans",0n),lot("note",0n)]);
+ }
+ x.uses[1].delay=3n;
+ const v=m.evaluate(x),q=v.current.plans.find(p=>p.id==="work-and-eat");
+ assert.equal(q.score,0.75);
+ assert.deepEqual(q.outcomes.map(o=>o.actions.find(a=>a.id==="consume").status),["attempted","unfunded"]);
+ assert.deepEqual(m.evaluate(v.snapshot),v);
+ const bad=structuredClone(x);bad.uses[0].outcomes[1].costs=[];
+ assert.throws(()=>m.evaluate(bad),/outcome-independent starting costs/);
+ bad.uses[0].completionDelay=5n;delete bad.uses[0].outcomes[1].costs;
+ assert.equal(m.evaluate(bad).current.plans.find(p=>p.id==="work-and-eat").status,"outside-horizon");
+});
