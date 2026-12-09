@@ -2,12 +2,12 @@
 import {runMarketExperiment,referenceExperimentSuite,compareExperiments} from "./market-experiment.mjs";
 const args=process.argv.slice(2);
 if(args.includes("--help")){
- console.log("node historical-simulator/run-market-experiments.mjs [--horizon=36] [--scenario=renewable-valued-rest] [--budget=100] [--restore=12] [--service=prospective] [--diagnostics=decisions]");
+ console.log("node historical-simulator/run-market-experiments.mjs [--horizon=36] [--scenario=renewable-valued-rest] [--budget=100] [--restore=12] [--service=prospective] [--diagnostics=decisions] [--pairing=rotated]");
  process.exit(0);
 }
 const options=new Map();
 for(const arg of args){
- const match=/^--(horizon|scenario|budget|restore|service|diagnostics)=(.+)$/.exec(arg);
+ const match=/^--(horizon|scenario|budget|restore|service|diagnostics|pairing)=(.+)$/.exec(arg);
  if(!match||options.has(match[1]))throw Error("Invalid experiment CLI argument: "+arg);
  options.set(match[1],match[2]);
 }
@@ -28,6 +28,9 @@ if(service!==undefined&&service!=="prospective")throw Error("Unknown service acc
 if(service)for(const spec of specs){spec.market.prospectiveService=true;spec.id+="-prospective-service"}
 const diagnostics=options.get("diagnostics");
 if(diagnostics!==undefined&&diagnostics!=="decisions")throw Error("Unknown diagnostics policy");
+const pairing=options.get("pairing");
+if(pairing!==undefined&&pairing!=="rotated")throw Error("Unknown encounter pairing policy");
+if(pairing)for(const spec of specs){spec.market.rotatedEncounters=true;spec.id+="-rotated"}
 const runs=[];
 for(const spec of specs){
  console.error("Running "+spec.id+" through tick "+horizon);
