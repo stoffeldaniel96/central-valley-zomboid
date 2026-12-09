@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {EconomicExperience} from "./economic-experience.mjs";
-import {rankNegotiatedOffers} from "./exchange-search.mjs";
+import {rankNegotiatedOffers,constructExchangeOffers,knownExchangeQuotes} from "./exchange-search.mjs";
 import {replayEncounterContext} from "./encounter-context.mjs";
 
 // Focused projection harness. Real perception/contact replay, synthetic
@@ -137,4 +137,67 @@ test("generalization uses exact bigint distances and policy-bound historical rep
  const different=new EconomicExperience(l.world,l.ledger,{...l.settings,generalization:{...generalization,nearbyWeightBps:1000}});
  assert.equal(different.verifyNegotiationLearning().otherPolicy,1);
  assert.throws(()=>new EconomicExperience(f.world,f.ledger,{...f.settings,generalization:{...generalization,nearbyWeightBps:10000}}),/generalization policy/);
+});
+
+const route=(id,side,unit,from,to,extra={})=>({id,side,unit,from,to,min:1n,max:1n,step:1n,...extra});
+function discoveryFixture({mixed=false}={}){
+ const f=fixture(),p=f.proposal(1n),c=f.contact(),first=f.turn(c,0n,"propose",null,1,p),counter=f.turn(c,1n,"counter",first,2,f.proposal(2n,0n,1n,mixed));
+ const refusal=f.turn(c,0n,"refuse",counter,3,f.proposal(2n,0n,1n,mixed));
+ const scope={actor:0n,counterpart:1n,region:"market",purpose:"water",at:1n};
+ const quotes=knownExchangeQuotes(f.experience,scope);
+ const routes=[route("a-note","give","note","note.0","note.1",{discovery:{min:1n,max:3n,step:1n}}),route("b-water","receive","water","water.1","water.0"),...(mixed?[route("c-beans","give","beans","beans.0","beans.1",{optional:true})]:[])];
+ const model={evaluate:input=>({eligible:true,score:input.offer.give.find(x=>x.unit==="note").quantity===1n?1:0.9})};
+ const run=(overrides={})=>constructExchangeOffers({model,context:{actor:0n,at:1n},buyer:0n,seller:1n,purpose:"water",region:"market",routes,quotes,maxCandidates:8,...overrides});
+ return {...f,first,counter,refusal,scope,quotes,routes,run};
+}
+test("received complete quote expands only explicitly authorized route quantities and keeps independent appraisal",()=>{
+ const f=discoveryFixture(),result=f.run();
+ assert.equal(f.quotes.length,1);assert.equal(f.quotes[0].sourceEvent,f.counter);assert.equal(f.quotes[0].purpose,"water");
+ assert.equal(result.candidates.length,2);assert.equal(result.candidates[0].sourceEvent,undefined);
+ const candidate=result.candidates[1];assert.equal(candidate.sourceEvent,f.counter);assert.equal(candidate.proposal.legs[0].amount,2n);assert.equal(candidate.appraisal.score,0.9);
+ assert.equal(candidate.proposal.legs[0].discovery,undefined);
+ const ranked=rankNegotiatedOffers({experience:f.experience,actor:0n,counterpart:1n,region:"market",at:1n,candidates:result.candidates});
+ assert.equal(ranked.ranked[0].sourceEvent,f.counter);
+ assert.deepEqual(knownExchangeQuotes(f.experience,{...f.scope,actor:2n}),[]);
+ assert.deepEqual(knownExchangeQuotes(f.experience,{...f.scope,purpose:"unrelated"}),[]);
+ assert.deepEqual(knownExchangeQuotes(f.experience,{...f.scope,region:"unrelated"}),[]);
+ assert.equal(f.run({quotes:[]}).candidates.length,1);
+ assert.equal(f.run({routes:f.routes.map(({discovery,...r})=>r)}).candidates.length,1);
+ assert.equal(f.run({maxCandidates:1}).candidates.length,1);
+ assert.equal(f.run({quotes:[...f.quotes,...f.quotes]}).candidates.length,2);
+});
+test("discovery preserves entire mixed bundle, rejects ambiguous routes and never copies historical payment details",()=>{
+ const f=discoveryFixture({mixed:true}),result=f.run();
+ assert.equal(result.candidates.length,3);const added=result.candidates.find(c=>c.sourceEvent===f.counter);
+ assert.equal(added.proposal.legs.length,3);assert.equal(added.proposal.legs.find(l=>l.unit==="note").amount,2n);
+ assert.equal(added.proposal.legs.find(l=>l.unit==="beans").amount,1n);
+ assert.equal(result.candidates.filter(c=>c.proposal.legs.some(l=>l.unit==="note"&&l.amount===2n)).length,1);
+ assert.equal(f.run({routes:f.routes.filter(r=>r.unit!=="beans")}).candidates.length,1);
+ const rails=f.routes.map(r=>r.unit==="note"?{...r,method:"current-rail",credential:"current-credential"}:r);
+ const candidate=f.run({routes:rails,quotes:f.quotes.map(q=>({...q,method:"old-rail",credential:"old-credential"}))}).candidates.find(c=>c.sourceEvent);
+ assert.equal(candidate.proposal.legs[0].method,"current-rail");assert.equal(candidate.proposal.legs[0].credential,"current-credential");
+ const ambiguous=[...f.routes,route("d-note","give","note","note.0","note.2",{optional:true,discovery:{min:1n,max:3n,step:1n}})];
+ assert.ok(!f.run({routes:ambiguous,maxCandidates:16}).candidates.some(c=>c.sourceEvent));
+ assert.ok(!f.run({quotes:f.quotes.map(q=>({...q,give:[{unit:"note",quantity:4n},{unit:"beans",quantity:1n}]}))}).candidates.some(c=>c.sourceEvent));
+ assert.throws(()=>f.run({routes:f.routes.map(r=>r.unit==="note"?{...r,discovery:{min:2n,max:3n,step:1n}}:r)}),/discovery envelope/);
+});
+function discoveredProof(){
+ const f=discoveryFixture(),x=f.experience,candidates=f.run().candidates,rank=rankNegotiatedOffers({experience:x,actor:0n,counterpart:1n,region:"market",at:1n,candidates}),selected=rank.ranked[0];
+ const encounter=f.contact(),id=f.turn(encounter,0n,"propose",null,1,selected.proposal),event=f.events[id-1];
+ const proof={version:2,policy:"expected-immediate-exchange-gain",window:x.negotiationLearningWindow(),candidateCount:candidates.length,gain:selected.appraisal.score,forecast:selected.forecast,alternatives:rank.alternatives,discovery:[{id:selected.proposal.id,sourceEvent:f.counter}],causes:[...new Set([...rank.causes,f.counter])].sort((a,b)=>a-b)};
+ event.evidence.negotiation.learning=structuredClone(proof);event.causes.push(...proof.causes);
+ return {...f,event,proof};
+}
+test("historical quote discovery verifies prior received source and exact candidate bundle",()=>{
+ const f=discoveredProof();assert.equal(f.experience.verifyNegotiationLearning().verified,1);
+ assert.equal(new EconomicExperience(f.world,f.ledger,f.settings).verifyNegotiationLearning().verified,1);
+ for(const change of [
+  x=>x.event.evidence.negotiation.learning.discovery[0].sourceEvent=x.first,
+  x=>x.event.evidence.negotiation.learning.discovery[0].sourceEvent=x.refusal,
+  x=>x.event.evidence.negotiation.learning.discovery[0].sourceEvent=x.event.id,
+  x=>x.event.evidence.negotiation.learning.discovery[0].id="foreign",
+  x=>x.event.evidence.negotiation.learning.discovery.push(x.event.evidence.negotiation.learning.discovery[0])
+ ]){
+  const b=discoveredProof();change(b);assert.throws(()=>new EconomicExperience(b.world,b.ledger,b.settings).verifyNegotiationLearning(),/Negotiation learning replay mismatch/);
+ }
 });
