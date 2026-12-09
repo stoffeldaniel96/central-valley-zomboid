@@ -172,3 +172,42 @@ identical external situations with different context may produce different
 decisions; identical full snapshots replay identically; irrelevant state
 changes preserve reusable products; relevant state or elapsed time expires
 them; replay remains valid after the actor's beliefs change.
+
+
+## B3a structural dependency operator
+
+`causal-dependency.mjs` implements normalized actor-attributed graph
+snapshots (128 nodes, 512 edges), typed nodes and directed prerequisite/cause
+to dependent/consequence edges, explicit mechanism identifiers, nonnegative
+BigInt lags, scoped context revisions and causal evidence references.
+`dependencyGraphValid` checks actor, inclusive asOf/exclusive validUntil,
+and only the declared contextual revision keys. It does not generate
+revisions, determine observations, or authenticate journal evidence.
+
+`classifyDependencyCycles` uses strongly connected components on both
+the zero-lag subgraph and full graph. Instantaneous cyclic components are
+unresolved by this operator; delayed cyclic components may contain such
+unresolved subcomponents. No fixed point, amplification, stability, or
+psychological diagnosis is inferred from graph structure alone.
+
+`traceDependencies` performs deterministic bounded breadth-first
+exploration in either direction. The state key is node plus accumulated lag;
+convergent paths share that state while preserving encountered edges.
+Forward offset denotes elapsed time; backward offset denotes lookback
+distance, not an absolute predicted timestamp. Edge, state and depth cuts
+are explicit, distinct from horizon cuts. `complete` means structurally
+explored within the selected horizon and work bounds, not numerically
+solved; reachable unresolved instantaneous components are reported
+separately. The operator does not infer AND/OR prerequisites, probabilities,
+resource quantities, valuation or execution authority. Repeated traversal
+of a dependency is not evidence of additional value or assets.
+
+Five actual-source test bodies passed in adapted V8, after correcting a
+fixture assertion that omitted a retained feedback edge. Native Node
+verification is outstanding; no remote CI used. Next B3b: establish
+bounded typed requirement/effect bindings and alternative portfolio
+generation against the existing temporal evaluator; integrate condition
+and storage feasibility without turning structural dependencies into
+unconditional future receipts or duplicating inventory. Keep the
+structural graph distinct from the executable mechanisms and pinned
+decision snapshot.
