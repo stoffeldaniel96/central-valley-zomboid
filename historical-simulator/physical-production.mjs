@@ -12,7 +12,7 @@ function normalizePhysicalProduction(raw,accounts,settlement){
  if(!settlement?.custody||!Array.isArray(raw)||!raw.length||raw.length>4096)throw Error("Invalid physical production configuration");
  const byAccount=new Map(accounts.map(a=>[a.id,a])),units=new Set(settlement.units.filter(u=>u.form==="physical").map(u=>u.unit)),ids=new Set();
  return raw.map(r=>{
-  plain(r,["id","actor","region","duration","group","requires","inputs","outputs","valuation","experience"]);
+  plain(r,["id","actor","region","duration","group","requires","inputs","outputs","valuation","experience","sources"]);
   if(!token(r.id)||ids.has(r.id)||typeof r.actor!=="bigint"||r.actor<0n||!token(r.region)||!pos(r.duration)||r.group!==undefined&&!token(r.group)||!Array.isArray(r.requires)||r.requires.length>16)throw Error("Invalid physical production recipe");
   ids.add(r.id);
   const requirements=new Set(),requires=r.requires.map(q=>{
@@ -20,8 +20,8 @@ function normalizePhysicalProduction(raw,accounts,settlement){
    if(!token(q.region)||!token(q.id)||typeof q.value!=="boolean"||requirements.has(k))throw Error("Invalid production condition");
    requirements.add(k);return {...q};
   }).sort((a,b)=>cmp(a.region,b.region)||cmp(a.id,b.id));
-  const lines=xs=>{
-   if(!Array.isArray(xs)||!xs.length||xs.length>16)throw Error("Production requires finite inputs and outputs");
+  const lines=(xs,allowEmpty=false)=>{
+   if(!Array.isArray(xs)||!allowEmpty&&!xs.length||xs.length>16)throw Error("Production requires finite inputs and outputs");
    const seen=new Set();
    return xs.map(x=>{
     plain(x,["account","boundary","quantity"]);const a=byAccount.get(x.account),b=byAccount.get(x.boundary);
@@ -29,7 +29,21 @@ function normalizePhysicalProduction(raw,accounts,settlement){
     seen.add(a.unit);return {account:a.id,boundary:b.id,quantity:x.quantity};
    }).sort((a,b)=>cmp(a.account,b.account));
   };
-  const inputs=lines(r.inputs),outputs=lines(r.outputs);
+  const sources=r.sources===undefined?null:(()=>{
+   if(!Array.isArray(r.sources)||!r.sources.length||r.sources.length>16)throw Error("Invalid extraction sources");
+   const seen=new Set(),rows=r.sources.map(x=>{
+    plain(x,["region","id","unit","amount"]);const key=JSON.stringify([x.region,x.id]);
+    if(x.region!==r.region||!token(x.id)||!units.has(x.unit)||!pos(x.amount)||seen.has(key))throw Error("Invalid extraction source");
+    seen.add(key);return {...x};
+   }).sort((a,b)=>cmp(a.id,b.id));
+   return rows;
+  })();
+  const inputs=lines(r.inputs,!!sources),outputs=lines(r.outputs);
+  if(sources){
+   const extracted=new Map();
+   for(const x of sources)extracted.set(x.unit,(extracted.get(x.unit)??0n)+x.amount);
+   if(extracted.size!==outputs.length||outputs.some(x=>extracted.get(byAccount.get(x.account).unit)!==x.quantity))throw Error("Extraction must conserve exact sourced output units");
+  }
   if(inputs.some(i=>outputs.some(o=>byAccount.get(i.account).unit===byAccount.get(o.account).unit)))throw Error("Production requires distinct input and output units");
   const valuation=r.valuation===undefined?null:compileSubjectiveValuation(r.valuation).definition;
   if(valuation&&valuation.temporal?.version!==2)throw Error("Productive valuation requires temporal v2");
@@ -39,7 +53,7 @@ function normalizePhysicalProduction(raw,accounts,settlement){
    if(e.version!==1||!Number.isSafeInteger(e.samples)||e.samples<1||e.samples>16||!pos(e.maxAgeTicks)||[e.priorSuccess,e.priorFailure].some(n=>!Number.isSafeInteger(n)||n<1||n>1000))throw Error("Invalid production experience policy");
    experience={version:1,samples:e.samples,maxAgeTicks:e.maxAgeTicks,priorSuccess:e.priorSuccess,priorFailure:e.priorFailure};
   }
-  return {id:r.id,actor:r.actor,region:r.region,duration:r.duration,...(experience?{experience}:{}),...(valuation?{valuation}:{}),...(r.group===undefined?{}:{group:r.group}),requires,inputs,outputs};
+  return {id:r.id,actor:r.actor,region:r.region,duration:r.duration,...(experience?{experience}:{}),...(sources?{sources}:{}),...(valuation?{valuation}:{}),...(r.group===undefined?{}:{group:r.group}),requires,inputs,outputs};
  }).sort((a,b)=>cmp(a.id,b.id));
 }
 class PhysicalProduction{
@@ -82,10 +96,18 @@ class PhysicalProduction{
    changes.push(change);causes.push(...links([a.lastEvent,b.lastEvent,change.prior]));
    postings.push({account:a.id,unit:a.unit,signer:actor,delta,before:a.balance,after:a.balance+delta},{account:b.id,unit:b.unit,signer:actor,delta:-delta,before:b.balance,after:b.balance-delta});
   }
+  const resources=[];
+  if(phase==="start")for(const x of r.sources??[]){
+   const stock=world.resourceBefore(x.region,x.id,before);
+   if(!stock||stock.unit!==x.unit)throw Error("Invalid extraction stock");
+   if(stock.amount<x.amount)throw Error("Insufficient extraction stock");
+   resources.push({region:x.region,id:x.id,unit:x.unit,before:stock.amount,after:stock.amount-x.amount,debit:x.amount});
+   causes.push(...links([stock.lastEvent]));
+  }
   const due=phase==="start"?at+r.duration:prior.due;
   const experience=phase==="start"&&r.experience?this.estimate(actor,r.id,at):null;
   if(experience)causes.push(...experience.causes);
-  return {evidence:{version:1,source,request:{actor,recipe:r.id,phase,start:request.start,assent:true,...(request.valuation===undefined?{}:{valuation:structuredClone(request.valuation)})},due,conditions,membership,...(experience?{experience}:{}),postings:postings.sort((a,b)=>cmp(a.account,b.account)),custody:changes},changes,causes:links(causes)};
+  return {resources,evidence:{version:1,source,request:{actor,recipe:r.id,phase,start:request.start,assent:true,...(request.valuation===undefined?{}:{valuation:structuredClone(request.valuation)})},due,conditions,membership,...(experience?{experience}:{}),...(resources.length?{extraction:resources}:{}),postings:postings.sort((a,b)=>cmp(a.account,b.account)),custody:changes},changes,causes:links(causes)};
  }
  apply(plan,event){
   const p=plan.evidence,q=p.request;
