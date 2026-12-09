@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
-import {prepareSocietalGeography,makeSocietalGeographicRegistry,startSocietalGeographic,inspectSocietalGeographic} from "./societal-geographic-pilot.mjs";
+import {prepareSocietalGeography,makeSocietalGeographicRegistry,startSocietalGeographic,createSocietalGeographicInspector,inspectSocietalGeographic} from "./societal-geographic-pilot.mjs";
 import {HistoricalRun} from "./scenario.mjs";
 import {encodeCheckpoint,decodeCheckpoint} from "./checkpoint.mjs";
 const raw=JSON.parse(readFileSync(new URL("./california-2020.geography.json",import.meta.url),"utf8"));
@@ -18,7 +18,7 @@ const reports=r=>events(r).filter(e=>e.interactionId==="experience.report.v1");
 const signals=[{rule:"society.payment",key:"outage",at:18n,priority:-2000,payload:{available:false}},{rule:"society.payment",key:"restore",at:20n,priority:-2000,payload:{available:true}}];
 test("observed municipal controls and inferred households remain intact under ordinary societal simulation",()=>{
  const r=startSocietalGeographic(data,{registry,stages}),initial=inspect(r);
- assert.equal(initial.population,72740n);assert.equal(r.world.summary("turlock").total,72740n);
+ assert.equal(initial.population,72740n);assert.equal(data.regions.filter(x=>x.kind==="residential-pool").reduce((n,r)=>n+r.demographics.occupiedHousing,0n),24163n);assert.equal(data.regions.filter(x=>x.kind==="residential-pool").reduce((n,r)=>n+r.demographics.groupQuarters,0n),1979n);assert.equal(r.world.summary("turlock").total,72740n);
  assert.equal(r.world.groupMembers("geography.adults").reduce((n,x)=>n+x.end-x.start,0n),54702n);
  assert.ok(initial.buyerHousehold.members.some(m=>m.ordinal===initial.buyer));
  assert.ok(initial.sellerHousehold.members.some(m=>m.ordinal===initial.seller));
@@ -63,4 +63,13 @@ test("geographic societal scenario restores and continues deterministically at s
  finish(a);finish(b,17);
  assert.equal(encodeCheckpoint(a.checkpoint()),encodeCheckpoint(b.checkpoint()));
  assert.deepEqual(inspect(a),inspect(b));
+});
+
+test("bounded inspector advances its own projection without writing history or changing future decisions",()=>{
+ const r=startSocietalGeographic(data,{registry,stages});stage(r);stage(r);
+ const before=encodeCheckpoint(r.checkpoint()),reader=createSocietalGeographicInspector(r.world,data);
+ let a=reader.read({syncBudget:1});assert.equal(a.projectionComplete,false);assert.equal(a.pressures,null);
+ let n=0;while(!a.projectionComplete){const prior=a.projectionCursor;a=reader.read({syncBudget:64});assert.ok(a.projectionCursor>prior);assert.ok(++n<10000)}
+ assert.equal(a.pressures.supplies.value,0n);assert.equal(encodeCheckpoint(r.checkpoint()),before);
+ finish(r);const b=reader.read({syncBudget:100000});assert.deepEqual(b,inspect(r));
 });

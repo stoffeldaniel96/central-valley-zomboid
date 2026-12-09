@@ -108,8 +108,12 @@ function makeSocietalGeographicRegistry(data){
 function startSocietalGeographic(data,{registry=makeSocietalGeographicRegistry(data),branch="ordinary",stages=[{id:"prefix",at:17n},{id:"first",at:19n},{id:"second",at:43n,playable:true}]}={}){
  return HistoricalRun.start({registry,scenario,configuration:data,branch,stages});
 }
-function inspectSocietalGeographic(world,data,{syncBudget=2048}={}){
- const {p,buyer,seller,ledger,experience,state,householdIndex}=bindings(world,data),ready=state.sync({budget:syncBudget});
- return {time:world.time,population:world.total,site:p.id,buyer,seller,buyerHousehold:householdIndex.locate(buyer),sellerHousehold:householdIndex.locate(seller),stock:world.resource(p.id,keys.stock).amount,collection:world.resource(p.id,keys.collection).amount,payment:world.condition(p.id,keys.payment),buyerBalance:ledger.account("society.buyer").balance,organizationBalance:ledger.account("society.shop").balance,economy:ledger.stats(),expectation:experience.expectation(buyer,"two-lots"),pressures:ready.complete?Object.fromEntries(["supplies","information"].map(k=>[k,state.measure(k,range(buyer)).segments[0]])):null,projectionComplete:ready.complete};
+function createSocietalGeographicInspector(world,data){
+ const {p,buyer,seller,ledger,experience,state,householdIndex}=bindings(world,data);
+ return {read({syncBudget=2048}={}){
+ const ready=state.sync({budget:syncBudget});
+ return {time:world.time,population:world.total,site:p.id,buyer,seller,buyerHousehold:householdIndex.locate(buyer),sellerHousehold:householdIndex.locate(seller),stock:world.resource(p.id,keys.stock).amount,collection:world.resource(p.id,keys.collection).amount,payment:world.condition(p.id,keys.payment),buyerBalance:ledger.account("society.buyer").balance,organizationBalance:ledger.account("society.shop").balance,economy:ledger.stats(),expectation:experience.expectation(buyer,"two-lots"),pressures:ready.complete?Object.fromEntries(["supplies","information"].map(k=>[k,state.measure(k,range(buyer)).segments[0]])):null,projectionComplete:ready.complete,projectionCursor:ready.cursor};
+ }};
 }
-export {prepareSocietalGeography,makeSocietalGeographicRegistry,startSocietalGeographic,inspectSocietalGeographic};
+function inspectSocietalGeographic(world,data,options){return createSocietalGeographicInspector(world,data).read(options)}
+export {prepareSocietalGeography,makeSocietalGeographicRegistry,startSocietalGeographic,createSocietalGeographicInspector,inspectSocietalGeographic};
