@@ -1,3 +1,4 @@
+import {compileSubjectiveValuation} from "./subjective-valuation.mjs";
 // Nonlethal activity capacity for explicitly modeled individuals.
 // Work consumes effort at commitment; only completed rest restores it.
 const tick=x=>typeof x==="bigint"&&x>=0n;
@@ -9,9 +10,11 @@ const restActivity="activity.effort-rest.v1";
 function normalizeEffort(raw,recipes=[]){
  if(!Array.isArray(raw)||!raw.length||raw.length>4096)throw Error("Invalid effort configuration");
  const seen=new Set(),profiles=raw.map(p=>{
-  plain(p,["actor","capacity","initial","restDuration","restRecovery"]);
+  plain(p,["actor","capacity","initial","restDuration","restRecovery","valuation","metric"]);
   if(!tick(p.actor)||seen.has(p.actor)||!pos(p.capacity)||!tick(p.initial)||p.initial>p.capacity||!pos(p.restDuration)||!pos(p.restRecovery)||p.restRecovery>p.capacity)throw Error("Invalid effort profile");
-  seen.add(p.actor);return {...p};
+  const valuation=p.valuation===undefined?null:compileSubjectiveValuation(p.valuation).definition;
+  if(valuation&&(valuation.temporal?.version!==2||typeof p.metric!=="string"||!valuation.motivation.forces.some(f=>f.metric===p.metric))||!valuation&&p.metric!==undefined)throw Error("Invalid effort valuation policy");
+  seen.add(p.actor);return {...p,...(valuation?{valuation}:{})};
  }).sort((a,b)=>cmp(a.actor,b.actor));
  const byActor=new Map(profiles.map(p=>[p.actor,p]));
  for(const r of recipes){const p=byActor.get(r.actor);if(p?(!pos(r.effort)||r.effort>p.capacity):r.effort!==undefined)throw Error("Invalid recipe effort binding")}
@@ -35,8 +38,9 @@ class ActivityEffort{
   return {version:1,actor,kind:"work",recipe:recipe.id,before:s.available,after:s.available-recipe.effort,due:at+recipe.duration,prior:s.lastEvent};
  }
  rest(request,region,at){
-  plain(request,["actor","phase","start","assent"]);
+  plain(request,["actor","phase","start","assent","valuation"]);
   const {actor,phase,start,assent}=request,p=this.#profiles.get(actor),s=this.#get(actor),b=s.busy;
+  if(phase==="finish"&&request.valuation!==undefined)throw Error("Unexpected rest valuation proof");
   if(!tick(at)||typeof region!=="string"||!region.length||assent!==true||!["start","finish"].includes(phase))throw Error("Invalid rest request");
   if(phase==="start"){
    if(start!==null||b&&at<=b.due)throw Error("Effort activity already committed");
