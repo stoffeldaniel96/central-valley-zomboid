@@ -6,7 +6,7 @@ import {createReferenceMarket} from "./reference-market.mjs";
 import {assessProduction} from "./production-valuation.mjs";
 import {projectOccurrence} from "./history-model.mjs";
 const consumption="economy.physical-consumption.v1";
-const restore=m=>{const copy=createReferenceMarket({world:MacroWorld.fromCheckpoint(m.world.checkpoint()),config:m.config,seed:false,learning:m.learning,generalization:m.generalization,variedQuantities:m.variedQuantities,discoverQuotes:m.discoverQuotes,temporal:m.temporal,productive:m.productive,productionChoice:m.productionChoice,productionLearning:m.productionLearning,upstream:m.upstream});copy.scheduler.restoreCheckpoint(m.scheduler.checkpoint());return copy};
+const restore=m=>{const copy=createReferenceMarket({world:MacroWorld.fromCheckpoint(m.world.checkpoint()),config:m.config,seed:false,learning:m.learning,generalization:m.generalization,variedQuantities:m.variedQuantities,discoverQuotes:m.discoverQuotes,temporal:m.temporal,productive:m.productive,productionChoice:m.productionChoice,productionLearning:m.productionLearning,upstream:m.upstream,sourcing:m.sourcing});copy.scheduler.restoreCheckpoint(m.scheduler.checkpoint());return copy};
 const advance=(m,t,budget)=>{while(!m.scheduler.advance(t,budget===undefined?{}:{budget}).complete){}};
 const isolate=m=>m.world.transferRanges({expectedRevision:m.world.revision,from:"market",to:"isolated",template:"human",state:"susceptible",ranges:[{start:3n,end:4n}],reason:"supplier isolation"});
 test("physical consumption debits title and custody, conserves with a typed boundary and rejects invalid requests",()=>{
@@ -232,4 +232,53 @@ test("upstream input negotiation enables actual later productive work and conser
  assert.ok(summary.conservation.every(u=>u.held+u.boundary===0n));assert.equal(summary.conservation.find(u=>u.unit==="note").held,12n);
  assert.deepEqual(w.checkpoint(),b.world.checkpoint());assert.deepEqual(m.scheduler.checkpoint(),b.scheduler.checkpoint());
  assert.throws(()=>createReferenceMarket({world:MacroWorld.fromCheckpoint(w.checkpoint()),config:m.config,seed:false,productive:true,productionChoice:true,temporal:true}),/temporal valuation policy/);
+});
+
+test("environmental sourcing conserves finite reserves across recharge, timed extraction and checkpoint restoration",()=>{
+ const m=createReferenceMarket({productive:true,productionChoice:true,productionLearning:true,temporal:true,upstream:true,sourcing:true}),{world:w,ledger:l}=m;
+ const units=["bean-input","water-input"];
+ advance(m,1n);
+ for(const [i,unit] of units.entries()){
+  assert.deepEqual(m.summary().sources[unit],{reserve:11n,accessible:0n,committed:1n,extracted:0n,pendingOrLost:1n});
+  assert.equal(l.account(unit+"."+i).balance,0n);
+  assert.equal(l.productionState(BigInt(i)).status,"active");
+ }
+ const starts=w.events().filter(e=>e.interactionId==="economy.production-start.v1");
+ assert.equal(starts.length,2);
+ for(const e of starts){
+  const flow=w.events().find(a=>a.flowId==="reference.recharge-"+e.resources[0].unit);
+  assert.ok(flow);assert.ok(e.causes.includes(flow.id));
+  assert.equal(e.resources[0].debit,1n);
+ }
+ const copy=restore(m);advance(m,2n);advance(copy,2n,1);
+ for(const unit of units)assert.deepEqual(m.summary().sources[unit],{reserve:11n,accessible:0n,committed:1n,extracted:1n,pendingOrLost:0n});
+ const ends=w.events().filter(e=>e.activityId==="economy.production-finish.v1"&&e.evidence.request.recipe.startsWith("extract-"));
+ assert.equal(ends.length,2);assert.ok(ends.every(e=>starts.some(a=>e.causes.includes(a.id))));
+ advance(m,26n);advance(copy,26n,1);
+ const summary=m.summary();
+ for(const unit of units){
+  const s=summary.sources[unit];
+  assert.equal(s.reserve+s.accessible+s.committed,12n);
+  assert.equal(s.reserve,0n);assert.equal(s.extracted,12n);
+  assert.equal(summary.upstream.holdings.reduce((n,p)=>n+p.assets[unit],0n)+summary.upstream.consumed[unit],s.extracted);
+ }
+ assert.ok(summary.conservation.every(u=>u.held+u.boundary===0n));
+ assert.equal(summary.conservation.find(u=>u.unit==="note").held,12n);
+ assert.deepEqual(w.checkpoint(),copy.world.checkpoint());assert.deepEqual(m.scheduler.checkpoint(),copy.scheduler.checkpoint());
+ const bad=w.checkpoint();bad.events[starts[0].id-1].evidence.extraction[0].debit+=1n;
+ assert.throws(()=>new EconomicLedger(MacroWorld.fromCheckpoint(bad),m.config).verifyHistory(),/production replay mismatch/i);
+});
+test("recharge outage and interrupted extraction do not create raw material or refund committed stock",()=>{
+ const m=createReferenceMarket({productive:true,productionChoice:true,temporal:true,upstream:true,sourcing:true}),w=m.world;
+ advance(m,1n);
+ w.setCondition({region:"market",id:"extraction-access",value:false,reason:"interrupted extraction"});
+ advance(m,2n);
+ w.setCondition({region:"market",id:"recharge-access",value:false,reason:"interrupted recharge"});
+ w.setCondition({region:"market",id:"extraction-access",value:true,reason:"extraction restored"});
+ advance(m,5n);
+ for(const unit of ["bean-input","water-input"])assert.deepEqual(m.summary().sources[unit],{reserve:11n,accessible:0n,committed:1n,extracted:0n,pendingOrLost:1n});
+ w.setCondition({region:"market",id:"recharge-access",value:true,reason:"recharge restored"});
+ advance(m,8n);
+ for(const unit of ["bean-input","water-input"])assert.deepEqual(m.summary().sources[unit],{reserve:9n,accessible:0n,committed:3n,extracted:2n,pendingOrLost:1n});
+ assert.ok(m.summary().conservation.every(u=>u.held+u.boundary===0n));
 });
