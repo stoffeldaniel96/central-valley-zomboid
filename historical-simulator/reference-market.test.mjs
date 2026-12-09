@@ -5,7 +5,7 @@ import {EconomicLedger} from "./economic-ledger.mjs";
 import {createReferenceMarket} from "./reference-market.mjs";
 import {projectOccurrence} from "./history-model.mjs";
 const consumption="economy.physical-consumption.v1";
-const restore=m=>{const copy=createReferenceMarket({world:MacroWorld.fromCheckpoint(m.world.checkpoint()),config:m.config,seed:false,learning:m.learning,generalization:m.generalization,variedQuantities:m.variedQuantities,discoverQuotes:m.discoverQuotes});copy.scheduler.restoreCheckpoint(m.scheduler.checkpoint());return copy};
+const restore=m=>{const copy=createReferenceMarket({world:MacroWorld.fromCheckpoint(m.world.checkpoint()),config:m.config,seed:false,learning:m.learning,generalization:m.generalization,variedQuantities:m.variedQuantities,discoverQuotes:m.discoverQuotes,temporal:m.temporal});copy.scheduler.restoreCheckpoint(m.scheduler.checkpoint());return copy};
 const advance=(m,t,budget)=>{while(!m.scheduler.advance(t,budget===undefined?{}:{budget}).complete){}};
 const isolate=m=>m.world.transferRanges({expectedRevision:m.world.revision,from:"market",to:"isolated",template:"human",state:"susceptible",ranges:[{start:3n,end:4n}],reason:"supplier isolation"});
 test("physical consumption debits title and custody, conserves with a typed boundary and rejects invalid requests",()=>{
@@ -110,4 +110,20 @@ test("heterogeneous quantity market preserves conservation and quote-discovery p
  const wrong=createReferenceMarket({world:MacroWorld.fromCheckpoint(adaptive.world.checkpoint()),config:adaptive.config,seed:false,variedQuantities:true,learning:true,generalization});
  assert.throws(()=>wrong.scheduler.restoreCheckpoint(adaptive.scheduler.checkpoint()),/checkpoint|configuration/i);
  assert.throws(()=>createReferenceMarket({discoverQuotes:true}),/learning policy/);
+});
+
+test("temporal market values recurring requirements while preserving authoritative consumption and conservation",()=>{
+ const control=createReferenceMarket(),a=createReferenceMarket({temporal:true,learning:true});
+ advance(a,2n);const b=restore(a);
+ advance(control,8n);advance(a,8n);advance(b,8n,1);
+ for(const m of [control,a,b]){
+  const s=m.summary();assert.ok(s.conservation.every(u=>u.held+u.boundary===0n));assert.equal(s.conservation.find(u=>u.unit==="note").held,12n);
+  assert.ok(s.consumed.beans<=11n&&s.consumed.water<=11n);
+ }
+ assert.deepEqual(a.world.checkpoint(),b.world.checkpoint());assert.deepEqual(a.scheduler.checkpoint(),b.scheduler.checkpoint());assert.deepEqual(a.summary(),b.summary());
+ const ts=a.world.events().filter(e=>e.evidence?.negotiation?.snapshot);
+ assert.ok(ts.length>0);
+ assert.ok(ts.every(e=>{const s=e.evidence.negotiation.snapshot;return s.horizon===4n&&s.timeline.checkpoints.at(-1).delay===4n&&s.uses.some(u=>u.forecast?.arrivalBps===10000)}));
+ assert.equal(a.learningSummary().audit.verified,a.learningSummary().choices);
+ assert.throws(()=>createReferenceMarket({world:MacroWorld.fromCheckpoint(a.world.checkpoint()),config:a.config,seed:false,learning:true}),/temporal valuation policy/);
 });
