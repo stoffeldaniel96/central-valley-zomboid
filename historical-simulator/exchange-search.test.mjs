@@ -76,7 +76,7 @@ test("search is deterministic, bounded and independent from counterpart private 
  const v=sellerModel.evaluate({...c,offer:{give:[],receive:[]}});assert.equal(v.current.plans.find(p=>p.uses.length===2).status,"unavailable");
 });
 
-function negotiationFixture({world=null,config=null,seed=true,maxRounds=4,roundCost=0,heard=true,mixed=false}={}){
+function negotiationFixture({world=null,config=null,seed=true,maxRounds=4,roundCost=0,heard=true,mixed=false,learning=false}={}){
  if(!world){
   const initial=fixture();world=initial.w;config=structuredClone(initial.config);
   config.settlement.acceptance[0].negotiationRequired=true;config.settlement.acceptance[1].negotiationRequired=true;
@@ -86,7 +86,7 @@ function negotiationFixture({world=null,config=null,seed=true,maxRounds=4,roundC
  const f=fixture(world,config),w=f.w,scheduler=new ActivationScheduler({world:w}),U=1000000n;
  const perception=createEncounterContext(w,{actors:[0n,1n].map(actor=>({actor,attention:U,visibility:U,send:["speech"],receive:["speech"]})),sites:[{region:"world",visibility:U,awarenessThreshold:1n,receptionThreshold:1n,channels:[{id:"speech",strength:U,condition:{region:"world",id:"speech"}}]}]});
  const observations=[];
- const agency=installNegotiation(scheduler,{ledger:f.ledger,encounterContext:perception,actors:[{actor:0n,initiate:true},{actor:1n,initiate:false}],maxRounds,roundCost,provider:{configuration:()=>({version:1,mixed}),observe(q){
+ const agency=installNegotiation(scheduler,{ledger:f.ledger,encounterContext:perception,actors:[{actor:0n,initiate:true},{actor:1n,initiate:false}],maxRounds,roundCost,...(learning?{experience:f.experience}:{}),provider:{configuration:()=>({version:1,mixed}),observe(q){
   observations.push(structuredClone(q));
   const routes=f.routes.filter(r=>mixed||r.unit!=="beans");
   return {context:q.actor===0n?f.buyerContext():f.sellerContext(),routes:q.actor===0n?routes:routes.map(r=>({...r,side:r.side==="give"?"receive":"give"})),purpose:"water exchange"};
@@ -168,4 +168,36 @@ test("communication interruption does not manufacture a received refusal or abse
  assert.deepEqual(f.experience.negotiationObservations(0n),before);
  assert.deepEqual(f.experience.negotiationObservations(1n).map(o=>o.action),["propose"]);
  assert.equal(sales(f.w).length,0);
+});
+
+test("learned offer ranking changes an independently eligible next proposal after local refusal",()=>{
+ const f=negotiationFixture({maxRounds:2,learning:true});f.scheduler.advance(1n);
+ const initial=turns(f.w);assert.deepEqual(initial.map(e=>e.evidence.negotiation.action),["propose","refuse"]);
+ const quote=initial[0],refusal=initial[1];assert.equal(quote.evidence.negotiation.proposal.legs[0].amount,1n);
+ assert.equal(quote.evidence.negotiation.learning.forecast.assentBps,5000);
+ const copy=negotiationFixture({world:MacroWorld.fromCheckpoint(f.w.checkpoint()),config:f.config,seed:false,maxRounds:2,learning:true});copy.scheduler.restoreCheckpoint(f.scheduler.checkpoint());
+ f.scheduler.advance(2n);while(!copy.scheduler.advance(2n,{budget:1}).complete){}
+ const next=turns(f.w).filter(e=>e.at===2n);
+ assert.deepEqual(next.map(e=>e.evidence.negotiation.action),["propose","accept"]);
+ assert.equal(next[0].evidence.negotiation.proposal.legs[0].amount,2n);
+ assert.ok(next[0].causes.includes(quote.id));assert.ok(next[0].causes.includes(refusal.id));
+ assert.equal(sales(f.w).length,1);assert.equal(f.ledger.account("note.1").balance,2n);
+ assert.deepEqual(f.w.checkpoint(),copy.w.checkpoint());assert.deepEqual(f.scheduler.checkpoint(),copy.scheduler.checkpoint());
+ const v=f.experience.estimateNegotiation(0n,{region:"world",counterpart:1n,give:[{unit:"note",quantity:2n}],receive:[{unit:"water",quantity:1n}]});
+ assert.equal(v.assent.accepted,1);assert.equal(v.settlement.settled,1);
+});
+test("accepted negotiated exchange can still fail physical settlement without fabricated fulfillment",()=>{
+ const f=negotiationFixture();let n=0;
+ while(turns(f.w).length<2){f.scheduler.advance(1n,{budget:1});assert.ok(++n<30)}
+ assert.equal(turns(f.w)[1].evidence.negotiation.action,"counter");
+ f.ledger.moveCustody({action:"store",asset:{kind:"account",id:"note.0"},actor:0n,amount:6n,site:"locker"},{expectedRevision:f.w.revision});
+ f.scheduler.advance(1n);
+ assert.equal(turns(f.w).at(-1).evidence.negotiation.action,"accept");
+ const sale=sales(f.w)[0];assert.equal(sale.evidence.outcome,"infeasible");
+ const rows=f.experience.negotiatedOutcomes(0n);assert.equal(rows.length,1);assert.equal(rows[0].outcome,"infeasible");
+ assert.equal(f.ledger.account("water.0").balance,0n);
+ assert.deepEqual(f.experience.negotiatedOutcomes(2n),[]);
+ const v=f.experience.estimateNegotiation(0n,{region:"world",counterpart:1n,give:[{unit:"note",quantity:2n}],receive:[{unit:"water",quantity:1n}]});
+ assert.equal(v.settlement.infeasible,1);assert.equal(v.settlement.probabilityBps,3333);
+ assert.equal(v.assent.accepted,0); // the buyer accepted the seller's counter, not vice versa
 });
