@@ -3,7 +3,7 @@
 import {normalizeMotivation} from "./motivation-template.mjs";
 import {ForceRegistry} from "./forces.mjs";
 import {normalizeForceTradeoff,scoreForceComparison} from "./opportunities.mjs";
-import {normalizeCarryingForecast,applyCarryingTransitions,measureCarryingCapacity} from "./carrying-forecast.mjs";
+import {normalizeCarryingForecast,applyCarryingTransitions,applyCarryingExposures,measureCarryingCapacity} from "./carrying-forecast.mjs";
 const token=x=>typeof x==="string"&&/^[a-zA-Z][a-zA-Z0-9._:-]{0,127}$/.test(x)&&!["constructor","prototype","__proto__"].includes(x);
 const cmp=(a,b)=>a<b?-1:a>b?1:0;
 const plain=(x,keys)=>{if(!x||typeof x!=="object"||Array.isArray(x)||Object.keys(x).some(k=>!keys.includes(k)))throw Error("Invalid subjective valuation contract");return x};
@@ -232,7 +232,7 @@ function compileSubjectiveValuation(raw){
    // Inflows become available before the same-delay use phase. Use outputs
    // become available only after that entire phase. Insufficient exposure
    // skips the action BEFORE its outcome is sampled.
-   const events=[...new Set([...timeline.map(p=>p.delay),...inflows.map(i=>i.delay),...needForecasts.map(f=>f.delay),...(carrying?[0n,...carrying.transitions.map(r=>r.delay)]:[]),...used.flatMap(u=>[u.delay,u.completion])])].sort(cmp);
+   const events=[...new Set([...timeline.map(p=>p.delay),...inflows.map(i=>i.delay),...needForecasts.map(f=>f.delay),...(carrying?[0n,...carrying.transitions.map(r=>r.delay),...carrying.exposures.map(r=>r.delay)]:[]),...used.flatMap(u=>[u.delay,u.completion])])].sort(cmp);
    const work=[...inflows,...needForecasts,...used].reduce((n,u)=>n*u.outcomes.length,1);
    if(work>256)throw Error("Prospective outcome budget exceeded");
    const lotsView=m=>[...m].sort(([a],[b])=>cmp(a,b)).map(([unit,quantity])=>({unit,quantity}));
@@ -257,6 +257,9 @@ function compileSubjectiveValuation(raw){
       return {...b,balances,probability:b.probability*o.probabilityBps/10000,actions:[...b.actions,{id:i.id,kind:"inflow",delay,outcome:index,receive:lotsView(o.receive)}]};
      }));
     }
+    // Scheduled mandatory carrying exposure follows prior completions and
+    // inflows, but precedes discretionary starts at this tick.
+    if(carrying&&carrying.exposures.some(r=>r.delay===delay))branches=branches.map(b=>{const next=applyCarryingExposures(carrying,delay,b.balances);return {...b,balances:next.balances,actions:[...b.actions,...next.actions]}});
     for(const u of used.filter(u=>u.delay===delay).sort((a,b)=>cmp(a.id,b.id))){
      branches=branches.flatMap(b=>{
       const missing=u.requires.map((group,index)=>({group,index})).filter(({group})=>!group.some(a=>b.actions.some(event=>event.id===a.use&&a.outcomes.includes(event.outcome)&&(event.kind==="completion"&&event.delay<=delay||event.kind==="use"&&event.status==="attempted"&&event.completionDelay===undefined&&event.delay<delay))));
