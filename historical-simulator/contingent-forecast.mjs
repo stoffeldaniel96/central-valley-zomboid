@@ -13,15 +13,16 @@ function normalizeExternalActivities(raw,{actor,horizon,evidence,lots}){
   const anchors=bounded(s.evidence??[],64);
   if(new Set(anchors).size!==anchors.length||anchors.some(n=>!Number.isSafeInteger(n)||n<1||!known.has(n)))throw Error("Missing external activity causal evidence");
   const outcomes=bounded(s.outcomes,8).map(o=>{
-   plain(o,["id","probabilityBps"]);
+   plain(o,["id","probabilityBps","output"]);
    if(!token(o.id)||!Number.isSafeInteger(o.probabilityBps)||o.probabilityBps<=0||o.probabilityBps>10000)throw Error("Invalid external activity outcome");
-   return {...o};
+   return {id:o.id,probabilityBps:o.probabilityBps,output:lots(o.output??[])};
   });
   if(new Set(outcomes.map(o=>o.id)).size!==outcomes.length||outcomes.reduce((n,o)=>n+o.probabilityBps,0)!==10000)throw Error("Invalid external activity distribution");
   let offer=null;
   if(s.offer!==undefined){
-   plain(s.offer,["give","receive"]);
-   offer={give:lots(s.offer.give),receive:lots(s.offer.receive)};
+   plain(s.offer,["give","receive","counterpart"]);
+   if(s.offer.counterpart!==undefined&&(!nat(s.offer.counterpart)||s.offer.counterpart===actor))throw Error("Invalid external offer counterpart");
+   offer={give:lots(s.offer.give),receive:lots(s.offer.receive),counterpart:s.offer.counterpart};
    if(!offer.give.size&&!offer.receive.size)throw Error("Empty external activity offer trigger");
   }
   return {id:s.id,actor:s.actor,mechanism:s.mechanism,delay:s.delay,offer,requires:s.requires??[],outcomes,evidence:[...anchors].sort(cmp)};
@@ -55,13 +56,33 @@ function matchesExternalOffer(trigger,offer){
  if(!trigger)return true;
  if(!offer)return false;
  const equal=(a,b)=>a.size===b.size&&[...a].every(([unit,n])=>b.get(unit)===n);
- return equal(trigger.give,offer.give)&&equal(trigger.receive,offer.receive);
+ return (trigger.counterpart===undefined||trigger.counterpart===offer.counterpart)&&equal(trigger.give,offer.give)&&equal(trigger.receive,offer.receive);
 }
 function advanceExternalActivity(stage,branch,offer){
  const row={id:stage.id,kind:"external-activity",actor:stage.actor,mechanism:stage.mechanism,delay:stage.delay,evidence:stage.evidence};
  if(!matchesExternalOffer(stage.offer,offer))return [{...branch,actions:[...branch.actions,{...row,status:"offer-not-realized"}]}];
  const missing=missingExternalGates(stage.requires,branch.actions,stage.delay);
  if(missing.length)return [{...branch,actions:[...branch.actions,{...row,status:"prerequisite-unsatisfied",clauses:missing}]}];
- return stage.outcomes.map((o,index)=>({...branch,probability:branch.probability*o.probabilityBps/10000,actions:[...branch.actions,{...row,status:"forecasted",outcome:index,outcomeId:o.id}]}));
+ return stage.outcomes.map((o,index)=>{
+  const externalStock=new Map(branch.externalStock??[]);
+  for(const [unit,quantity] of o.output)externalStock.set(stage.id+"@"+unit,quantity);
+  return {...branch,externalStock,probability:branch.probability*o.probabilityBps/10000,actions:[...branch.actions,{...row,status:"forecasted",outcome:index,outcomeId:o.id,...(o.output.size?{output:[...o.output].map(([unit,quantity])=>({unit,quantity}))}:{})}]};
+ });
 }
-export {normalizeExternalActivities,normalizeExternalGates,missingExternalGates,advanceExternalActivity};
+// A claim is an exact maximum exposure against one named predicted output
+// occurrence. No stock is shared across distinct hypothetical occurrences.
+function normalizeExternalClaims(raw,{delay,stages,outcomes}){
+ const seen=new Set(),units=new Set();
+ const claims=bounded(raw,8).map(c=>{
+  plain(c,["stage","unit","quantity"]);
+  const stage=stages.get(c.stage);
+  if(!stage||stage.delay>=delay||!token(c.unit)||units.has(c.unit)||!nat(c.quantity)||c.quantity===0n||!stage.outcomes.some(o=>(o.output.get(c.unit)??0n)>=c.quantity))throw Error("Invalid external stock claim");
+  units.add(c.unit);seen.add(c.stage+"@"+c.unit);
+  return {...c};
+ });
+ for(const c of claims){
+  if(!outcomes.some(o=>o.receive.get(c.unit)===c.quantity)||outcomes.some(o=>o.receive.has(c.unit)&&o.receive.get(c.unit)!==c.quantity))throw Error("External claim must match receipt");
+ }
+ return claims.sort((a,b)=>cmp(a.stage,b.stage)||cmp(a.unit,b.unit));
+}
+export {normalizeExternalActivities,normalizeExternalGates,missingExternalGates,advanceExternalActivity,normalizeExternalClaims};
