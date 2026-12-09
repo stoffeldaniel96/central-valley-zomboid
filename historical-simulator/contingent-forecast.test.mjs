@@ -49,3 +49,31 @@ test("external stages enforce attribution, exact timing, evidence and no invente
  const over=bad(c=>{c.timeline.externalActivities=Array.from({length:8},(_,i)=>({...c.timeline.externalActivities[0],id:i?"stage."+i:"manufacture"}))});
  assert.throws(()=>model.evaluate(over),/Prospective outcome budget exceeded/);
 });
+
+test("counterpart-scoped enabling offer and competing purchases respect finite external output",()=>{
+ const q=fixture(),stage=q.timeline.externalActivities[0];
+ stage.offer.counterpart=1n;q.offer.counterpart=1n;
+ stage.outcomes=[{id:"completed",probabilityBps:10000,output:[lot("food",1n)]}];
+ const purchase=q.uses[0];purchase.outcomes=[{probabilityBps:10000,effects:{},receive:[lot("food",1n)]}];
+ purchase.externalClaims=[{stage:"manufacture",unit:"food",quantity:1n}];
+ q.uses.push({...structuredClone(purchase),id:"purchase-again"});
+ q.plans.push({id:"both",uses:["purchase","purchase-again","eat"]});
+ const v=model.evaluate(q),row=v.candidate.plans.find(p=>p.id==="both").outcomes[0];
+ assert.equal(v.score,1);assert.equal(row.actions.find(a=>a.id==="purchase-again").status,"external-stock-insufficient");
+ assert.equal(row.holdings.find(h=>h.unit==="note").quantity,5n);
+ assert.equal(row.externalStock[0].quantity,0n);
+ const wrong=structuredClone(q);wrong.offer.counterpart=2n;assert.equal(model.evaluate(wrong).score,0);
+ const absent=structuredClone(q);delete absent.offer.counterpart;assert.equal(model.evaluate(absent).score,0);
+ const invalid=structuredClone(q);invalid.uses[0].externalClaims[0].quantity=2n;assert.throws(()=>model.evaluate(invalid),/Invalid external stock claim/);
+ assert.deepEqual(model.evaluate(v.snapshot),v);
+});
+test("failed purchase leaves predicted stock available to a subsequent attempt",()=>{
+ const q=fixture(),stage=q.timeline.externalActivities[0];stage.outcomes=[{id:"completed",probabilityBps:10000,output:[lot("food",1n)]}];
+ q.uses[0].externalClaims=[{stage:"manufacture",unit:"food",quantity:1n}];
+ q.uses.push({...structuredClone(q.uses[0]),id:"purchase-again"});
+ q.plans=[{id:"both",uses:["purchase","purchase-again","eat"]}];
+ const v=model.evaluate(q),row=v.candidate.plans.find(p=>p.id==="both");
+ assert.equal(row.score,0.25);assert.equal(row.outcomes.reduce((n,o)=>n+o.probability,0),1);
+ assert.ok(row.outcomes.some(o=>o.actions.some(a=>a.id==="purchase-again"&&a.status==="external-stock-insufficient")));
+ assert.ok(row.outcomes.every(o=>o.actions.filter(a=>a.kind==="use"&&a.receive?.some(x=>x.unit==="food")).length<=1));
+});
