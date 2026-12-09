@@ -64,7 +64,7 @@ function compileSubjectiveValuation(raw){
   }
   const useById=new Map();
   for(const u of bounded(input.uses,64)){
-   plain(u,["id","costs","outcomes","evidence","delay"]);
+   plain(u,["id","costs","outcomes","evidence","delay",...(timeline?["forecast"]:[])]);
    if(!token(u.id)||useById.has(u.id)||typeof u.delay!=="bigint"||u.delay<0n)throw Error("Duplicate or invalid prospective use");
    const costs=lots(u.costs),outcomes=bounded(u.outcomes,8).map(o=>{
     plain(o,["probabilityBps","effects"]);if(!Number.isSafeInteger(o.probabilityBps)||o.probabilityBps<=0||o.probabilityBps>10000)throw Error("Invalid valuation outcome probability");
@@ -73,6 +73,12 @@ function compileSubjectiveValuation(raw){
     return {probabilityBps:o.probabilityBps,effects};
    });
    if(outcomes.reduce((n,o)=>n+o.probabilityBps,0)!==10000)throw Error("Prospective outcome probabilities must sum to 10000");
+   if(u.forecast!==undefined){
+    const f=plain(u.forecast,["version","arrivalBps","conditionalBps","topic"]);
+    if(f.version!==1||!token(f.topic)||[f.arrivalBps,f.conditionalBps].some(n=>!Number.isSafeInteger(n)||n<0||n>10000))throw Error("Invalid temporal opportunity forecast");
+    const p=Math.floor(f.arrivalBps*f.conditionalBps/10000);
+    if(outcomes.length!==(p>0&&p<10000?2:1)||(p>0&&outcomes[0].probabilityBps!==p)||(p<10000&&(outcomes.at(-1).probabilityBps!==10000-p||Object.keys(outcomes.at(-1).effects).length)))throw Error("Temporal opportunity forecast outcome mismatch");
+   }
    useById.set(u.id,{id:u.id,costs,outcomes,delay:u.delay,evidence:causes(u.evidence??[])});
   }
   const plans=[{id:"retain",uses:[]}],ids=new Set(["retain"]);
