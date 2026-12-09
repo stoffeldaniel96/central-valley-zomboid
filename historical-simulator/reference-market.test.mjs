@@ -5,7 +5,7 @@ import {EconomicLedger} from "./economic-ledger.mjs";
 import {createReferenceMarket} from "./reference-market.mjs";
 import {projectOccurrence} from "./history-model.mjs";
 const consumption="economy.physical-consumption.v1";
-const restore=m=>{const copy=createReferenceMarket({world:MacroWorld.fromCheckpoint(m.world.checkpoint()),config:m.config,seed:false,learning:m.learning,generalization:m.generalization});copy.scheduler.restoreCheckpoint(m.scheduler.checkpoint());return copy};
+const restore=m=>{const copy=createReferenceMarket({world:MacroWorld.fromCheckpoint(m.world.checkpoint()),config:m.config,seed:false,learning:m.learning,generalization:m.generalization,variedQuantities:m.variedQuantities,discoverQuotes:m.discoverQuotes});copy.scheduler.restoreCheckpoint(m.scheduler.checkpoint());return copy};
 const advance=(m,t,budget)=>{while(!m.scheduler.advance(t,budget===undefined?{}:{budget}).complete){}};
 const isolate=m=>m.world.transferRanges({expectedRevision:m.world.revision,from:"market",to:"isolated",template:"human",state:"susceptible",ranges:[{start:3n,end:4n}],reason:"supplier isolation"});
 test("physical consumption debits title and custody, conserves with a typed boundary and rejects invalid requests",()=>{
@@ -91,4 +91,23 @@ test("generalizing market variant pins its inference policy and preserves exact 
  const wrong=createReferenceMarket({world:MacroWorld.fromCheckpoint(a.world.checkpoint()),config:a.config,seed:false,learning:true});
  assert.throws(()=>wrong.scheduler.restoreCheckpoint(a.scheduler.checkpoint()),/checkpoint|configuration/i);
  assert.throws(()=>createReferenceMarket({generalization}),/learning policy/);
+});
+
+test("heterogeneous quantity market preserves conservation and quote-discovery policy across checkpoint slicing",()=>{
+ const generalization={quantityDistanceBps:5000,nearbyWeightBps:5000,otherCounterpartWeightBps:2500};
+ const control=createReferenceMarket({variedQuantities:true});
+ const exact=createReferenceMarket({variedQuantities:true,learning:true});
+ const adaptive=createReferenceMarket({variedQuantities:true,learning:true,generalization,discoverQuotes:true});
+ advance(adaptive,2n);const resumed=restore(adaptive);
+ for(const m of [control,exact,adaptive,resumed]){
+  advance(m,8n,m===resumed?1:undefined);
+  const s=m.summary();assert.ok(s.conservation.every(u=>u.held+u.boundary===0n));
+  assert.equal(s.conservation.find(u=>u.unit==="note").held,12n);
+ }
+ assert.deepEqual(adaptive.world.checkpoint(),resumed.world.checkpoint());assert.deepEqual(adaptive.scheduler.checkpoint(),resumed.scheduler.checkpoint());
+ const a=adaptive.learningSummary();assert.equal(a.audit.verified,a.choices);assert.ok(a.discoveredSelections<=a.discoveredAlternatives);
+ assert.deepEqual(a,resumed.learningSummary());
+ const wrong=createReferenceMarket({world:MacroWorld.fromCheckpoint(adaptive.world.checkpoint()),config:adaptive.config,seed:false,variedQuantities:true,learning:true,generalization});
+ assert.throws(()=>wrong.scheduler.restoreCheckpoint(adaptive.scheduler.checkpoint()),/checkpoint|configuration/i);
+ assert.throws(()=>createReferenceMarket({discoverQuotes:true}),/learning policy/);
 });
