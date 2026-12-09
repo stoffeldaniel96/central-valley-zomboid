@@ -15,13 +15,14 @@ function installNegotiation(scheduler,{ledger,encounterContext,provider,actors,i
  const w=scheduler.world;
  if(!ledger?.boundTo(w)||!encounterContext?.boundTo(w)||!token(id)||!Number.isSafeInteger(priority)||!Number.isSafeInteger(maxRounds)||maxRounds<2||maxRounds>8||typeof roundCost!=="number"||!Number.isFinite(roundCost)||roundCost<0||!Array.isArray(actors)||actors.length>4096||typeof provider?.configuration!=="function"||typeof provider?.observe!=="function")throw Error("Invalid negotiation configuration");
  if(experience!==null&&(!experience.boundTo?.(w)||typeof experience.estimateNegotiation!=="function"||typeof experience.configuration!=="function"))throw Error("Invalid negotiation learning experience");
+ const learningConfig=experience?.configuration()??null,learningActors=new Set(learningConfig?.actors??[]);
  const people=new Map(),policies=new Map(ledger.configuration.settlement.acceptance.map(p=>[p.actor,p]));
  for(const a of actors){
   if(typeof a.actor!=="bigint"||a.actor<0n||a.actor>=w.total||people.has(a.actor)||typeof a.initiate!=="boolean"||!policies.get(a.actor)?.valuation||w.locate(a.actor).template!=="human")throw Error("Invalid negotiation actor");
-  if(experience!==null&&!experience.configuration().actors.includes(a.actor))throw Error("Missing negotiation learning actor");
+  if(experience!==null&&!learningActors.has(a.actor))throw Error("Missing negotiation learning actor");
   people.set(a.actor,{actor:a.actor,initiate:a.initiate,model:compileSubjectiveValuation(policies.get(a.actor).valuation)});
  }
- const config={version:1,id,priority,maxRounds,roundCost,actors:[...people.values()].map(({actor,initiate,model})=>({actor,initiate,model:model.definition})).sort((a,b)=>cmp(a.actor,b.actor)),perception:encounterContext.configuration(),provider:structuredClone(provider.configuration()),...(experience!==null?{learning:{version:1,policy:"expected-immediate-exchange-gain",experience:experience.configuration()}}:{})};
+ const config={version:1,id,priority,maxRounds,roundCost,actors:[...people.values()].map(({actor,initiate,model})=>({actor,initiate,model:model.definition})).sort((a,b)=>cmp(a.actor,b.actor)),perception:encounterContext.configuration(),provider:structuredClone(provider.configuration()),...(experience!==null?{learning:{version:1,policy:"expected-immediate-exchange-gain",experience:learningConfig}}:{})};
  const configuration=()=>structuredClone(config);
  const task=(encounter,actor,buyer,previous,at)=>({key:[encounter,String(buyer),previous??0].join(":"),at,priority,payload:{encounter,actor,buyer,previous}});
  function read(id){const e=w.events(id-1,1)[0],p=e?.evidence?.negotiation;if(e?.activityId!==negotiationActivity||!p)throw Error("Invalid negotiation predecessor");return {e,p}}
@@ -72,7 +73,7 @@ function installNegotiation(scheduler,{ledger,encounterContext,provider,actors,i
   const selected=(learned?.ranked??ranked)[0];
   if(!selected){write(prior?"refuse":"abandon",received,null,"no-improving-untried-offer");return}
   const v=evaluateProposal(a.model,own.context,selected.proposal,actor);
-  const learning=learned?{version:1,policy:"expected-immediate-exchange-gain",candidateCount:ranked.length,forecast:selected.forecast,causes:learned.causes}:null;
+  const learning=learned?{version:1,policy:"expected-immediate-exchange-gain",candidateCount:ranked.length,gain:selected.appraisal.score,forecast:selected.forecast,causes:learned.causes}:null;
   const e=write(prior?"counter":"propose",selected.proposal,v.snapshot,"independent-search",learning);
   schedule(id,task(encounter,contact.other,buyer,e.id,time));
  }});
