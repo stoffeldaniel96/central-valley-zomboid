@@ -423,3 +423,63 @@ distinguishable from observed impossibility and known availability.
 Integrate only after controlled evidence/forecast regressions, then
 compare against the prior rotated standing/motivated controls. No market
 provider or scenario has been changed in B4a.
+
+
+## B4b reference evidence, counterpart scope and predicted output
+
+External offer triggers may specify a counterpart. Proposal appraisal
+sets the actual other participant when scoped triggers are present;
+settlement replay checks a supplied snapshot counterpart against the
+actual bilateral participants. Exact lot matching is still required.
+Unscoped legacy triggers remain accepted for controlled fixtures.
+The authoritative settlement and exchange-search changes have not been
+exercised in a native coupled run yet.
+
+External stage outcomes may describe finite predicted output as exact
+lots. This creates a distinct branch-local availability pool keyed by
+stage occurrence and unit, never local title or an authoritative
+reservation. Immediate local uses can explicitly claim that pool with
+externalClaims; claims must match the corresponding receipt quantities,
+and availability is checked before attempting the use. Successful
+receipts debit the pool; unsuccessful attempts leave it available.
+Multiple purchases claiming the same output compete for the same
+quantity even within a tick. This is not global competition between
+actors: separate appraisals and separate authored stage occurrences
+can still overlap, and providers must avoid duplicating physical
+opportunities. Claims are optional for legacy forecasts, and delayed
+claims, intervening external depletion, adaptive order and generalized
+multi-agent market clearing remain future work.
+
+contingent-experience.mjs provides a reference actor-attributed
+activity observation estimator (fresh exact mechanism/counterpart
+scope, explicit optional prior, unknown observations censored) and
+an adapter for the existing negotiation experience estimator (assent
+then conditional settlement). projectObservedSupplyChain assembles
+a scoped external production stage and independently funded purchase
+from a supplied actor-known capability, explicit known input/output
+lots, observation window, opportunity timing and exchange terms.
+It distinguishes no estimate/stale capability from a zero probability
+estimate. A zero estimate is not proof of objective impossibility.
+Capability and observation acquisition and authentication remain the
+knowledge provider's responsibility; this helper never inspects
+private counterpart holdings, decisions or authoritative production
+history. The current reference estimator is a replaceable count model,
+not a full context-conditioned psychological forecast. No assumption
+of independent stock availability is encoded in the negotiation
+estimate. The chain is conditional on initial offer settlement,
+not a guarantee of assent or an authoritative production commitment.
+
+Five new actual-source regression bodies passed (two finite output and
+scope tests, three evidence adapter tests). Combined focused suites
+34/34 passed in adapted V8 using a plain-data structuredClone substitute
+and assertion shim. No remote CI. Native integration of exchange-search,
+settlement, negotiation replay and the full economy remains outstanding.
+No reference market flag or behavior has been enabled in this increment.
+
+Next B4c: expose actor-known production capability and observed outcomes
+through the reference market's knowledge/interaction mechanisms (not
+private ledger scanning); bind candidate-specific opportunities through
+the negotiation provider; include available local input/stock evidence,
+arrival schedules and forecast provenance. Run controlled comparison
+against the rotated standing and motivated baselines before changing
+motivation weights, prices, output quantities or other parameters.
