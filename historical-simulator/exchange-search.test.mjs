@@ -1,5 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import {ActivationScheduler} from "./activation.mjs";
+import {installSpatialEncounters} from "./spatial-encounter.mjs";
+import {createEncounterContext} from "./encounter-context.mjs";
+import {installNegotiation} from "./negotiation.mjs";
 import {MacroWorld} from "./macro-world.mjs";
 import {EconomicLedger} from "./economic-ledger.mjs";
 import {EconomicExperience} from "./economic-experience.mjs";
@@ -70,4 +74,63 @@ test("search is deterministic, bounded and independent from counterpart private 
  const {context:c}=buildProspectiveContext({base:{actor:1n,subject:{template:"human",state:"susceptible"},at:0n,horizon:8n,holdings:[lot("beans",1n)],measurements:{food:{unit:"meal",value:0}}},directUses:[direct("eat","beans","food","meal"),direct("other","beans","food","meal")]});
  assert.equal(c.plans.length,3);
  const v=sellerModel.evaluate({...c,offer:{give:[],receive:[]}});assert.equal(v.current.plans.find(p=>p.uses.length===2).status,"unavailable");
+});
+
+function negotiationFixture({world=null,config=null,seed=true,maxRounds=4,roundCost=0,heard=true,mixed=false}={}){
+ if(!world){
+  const initial=fixture();world=initial.w;config=structuredClone(initial.config);
+  config.settlement.acceptance[0].negotiationRequired=true;config.settlement.acceptance[1].negotiationRequired=true;
+  world.defineGroup({id:"buyer",members:[{start:0n,end:1n}]});world.defineGroup({id:"seller",members:[{start:1n,end:2n}]});
+  world.defineCondition({region:"world",id:"speech",value:true});
+ }
+ const f=fixture(world,config),w=f.w,scheduler=new ActivationScheduler({world:w}),U=1000000n;
+ const perception=createEncounterContext(w,{actors:[0n,1n].map(actor=>({actor,attention:U,visibility:U,send:["speech"],receive:["speech"]})),sites:[{region:"world",visibility:U,awarenessThreshold:1n,receptionThreshold:1n,channels:[{id:"speech",strength:U,condition:{region:"world",id:"speech"}}]}]});
+ const observations=[];
+ const agency=installNegotiation(scheduler,{ledger:f.ledger,encounterContext:perception,actors:[{actor:0n,initiate:true},{actor:1n,initiate:false}],maxRounds,roundCost,provider:{configuration:()=>({version:1,mixed}),observe(q){
+  observations.push(structuredClone(q));
+  const routes=f.routes.filter(r=>mixed||r.unit!=="beans");
+  return {context:q.actor===0n?f.buyerContext():f.sellerContext(),routes:q.actor===0n?routes:routes.map(r=>({...r,side:r.side==="give"?"receive":"give"})),purpose:"water exchange"};
+ }}});
+ installSpatialEncounters(scheduler,{sites:[{id:"market",region:"world",every:1n,ratePerTick:U,maxPairs:1n,roles:[{id:"customer",template:"human",state:"susceptible",group:"buyer",activity:"shopping",mode:"walking"},{id:"trader",template:"human",state:"susceptible",group:"seller",activity:"service",mode:"stationary"}],areaSquareMeters:1n,saturationDensity:U}],agency,seed});
+ if(seed&&heard){const previous=f.precedent();f.experience.share({from:2n,to:1n,topic:"buy-beans",sourceEvent:previous.eventId},{expectedRevision:w.revision})}
+ return {...f,scheduler,observations};
+}
+const turns=w=>w.events().filter(e=>e.activityId==="economy.negotiation-turn.v1");
+const sales=w=>w.events().filter(e=>e.interactionId==="economy.settlement.v1"&&e.evidence.negotiation);
+test("independent scheduled bargaining generates counteroffers and exact consent with replay",()=>{
+ const f=negotiationFixture();f.scheduler.advance(1n);
+ const ts=turns(f.w);assert.deepEqual(ts.map(e=>e.evidence.negotiation.action),["propose","counter","accept"]);
+ assert.equal(ts[0].evidence.negotiation.proposal.legs[0].amount,1n);assert.equal(ts[1].evidence.negotiation.proposal.legs[0].amount,2n);
+ assert.deepEqual(ts.map(e=>e.evidence.negotiation.actor),[0n,1n,0n]);assert.equal(sales(f.w).length,1);
+ const sale=sales(f.w)[0];assert.equal(sale.evidence.outcome,"settled");assert.ok(ts.every(t=>sale.causes.includes(t.id)));
+ assert.equal(f.ledger.account("water.0").balance,1n);assert.equal(f.ledger.account("note.1").balance,2n);
+ assert.equal(f.observations.length,3);assert.ok(f.observations.every(o=>!Object.hasOwn(o,"snapshot")&&!Object.hasOwn(o,"appraisal")));
+ assert.equal(f.experience.estimate(0n,"buy-water",2n).price.median,2n);
+ assert.equal(f.experience.estimate(0n,"buy-water",1n).directSamples,0); // counteroffer was not a settlement attempt
+ const copy=negotiationFixture({world:MacroWorld.fromCheckpoint(f.w.checkpoint()),config:f.config,seed:false});
+ assert.deepEqual(copy.ledger.stats(),f.ledger.stats());
+ const bad=f.w.checkpoint();bad.events[ts[1].id-1].evidence.negotiation.proposal.legs[0].amount=3n;
+ assert.throws(()=>negotiationFixture({world:MacroWorld.fromCheckpoint(bad),config:f.config,seed:false}).ledger.stats(),/Invalid negotiation proof/);
+ assert.throws(()=>f.settle(f.compose(f.propose(2n)).request),/Negotiation proof required/);
+ assert.throws(()=>f.ledger.settle(sale.evidence.offer,{expectedRevision:f.w.revision,negotiation:sale.evidence.negotiation}),/Invalid negotiation proof/);
+});
+test("communication outage between independently scheduled turns prevents settlement; restore is exact",()=>{
+ const f=negotiationFixture();let n=0;
+ while(!turns(f.w).length){f.scheduler.advance(1n,{budget:1});assert.ok(++n<30)}
+ assert.equal(turns(f.w)[0].evidence.negotiation.action,"propose");
+ const copy=negotiationFixture({world:MacroWorld.fromCheckpoint(f.w.checkpoint()),config:f.config,seed:false});copy.scheduler.restoreCheckpoint(f.scheduler.checkpoint());
+ for(const x of [f,copy])x.w.setCondition({region:"world",id:"speech",value:false,reason:"communication interruption"});
+ f.scheduler.advance(1n);while(!copy.scheduler.advance(1n,{budget:1}).complete){}
+ assert.deepEqual(f.w.checkpoint(),copy.w.checkpoint());assert.deepEqual(f.scheduler.checkpoint(),copy.scheduler.checkpoint());
+ assert.equal(turns(f.w).at(-1).evidence.negotiation.reason,"communication-unavailable");assert.equal(sales(f.w).length,0);
+});
+test("round limits and opportunity-cost thresholds can terminate bargaining without imaginary payments",()=>{
+ for(const opts of [{maxRounds:2},{roundCost:0.7}]){
+  const f=negotiationFixture(opts);f.scheduler.advance(1n);
+  assert.equal(sales(f.w).length,0);assert.deepEqual(turns(f.w).map(e=>e.evidence.negotiation.action),["propose","refuse"]);assert.equal(f.ledger.account("note.0").balance,6n);
+ }
+});
+test("independent counteroffer can substitute mixed consideration rather than simply raise cash price",()=>{
+ const f=negotiationFixture({mixed:true});f.scheduler.advance(1n);
+ const ts=turns(f.w),sale=sales(f.w)[0];assert.equal(ts[0].evidence.negotiation.proposal.legs.length,2);assert.equal(ts[1].evidence.negotiation.action,"counter");assert.equal(ts[1].evidence.negotiation.proposal.legs.length,3);assert.equal(sale.evidence.outcome,"settled");assert.equal(f.ledger.account("beans.1").balance,1n);assert.equal(f.ledger.account("note.1").balance,1n);
 });
