@@ -133,7 +133,7 @@ class ContextualSpatialEncounterSampler{
   }
   this.#window=structuredClone(b);this.#cursor=raw.cursor;return this;
  }
- sample({expectedRevision,eventBudget=10000}){
+ sample({expectedRevision,eventBudget=10000,allocation=null}){
   const w=this.#world,c=this.#config,b=this.#window;
   if(w.revision!==expectedRevision)throw Error("Stale encounter revision");
   if(!Number.isSafeInteger(eventBudget)||eventBudget<0||eventBudget>100000||w.summary(c.region).children.length)throw Error("Invalid encounter boundary");
@@ -148,19 +148,21 @@ class ContextualSpatialEncounterSampler{
   const gone=union(departed);
   b.members=b.members.map((rs,i)=>remove(rs,union([...gone,...roleDepartures[i]])));
   if(this.#cursor!==w.eventCount)return {status:"work-budget",work:page.length,cursor:this.#cursor};
-  const eligible=c.roles.map((r,i)=>union(intersectMembers(roleMembers(w,c.region,r),b.members[i])));
-  const counts=eligible.map(size),total=size(union(eligible.flat())),capacity=min(min(counts[0],counts[1]),total/2n);
+  const gross=c.roles.map((r,i)=>union(intersectMembers(roleMembers(w,c.region,r),b.members[i])));
+  const counts=gross.map(size),total=size(union(gross.flat()));
+  const eligible=allocation?gross.map(rs=>remove(rs,allocation.used)):gross;
+  const available=eligible.map(size),capacity=min(min(available[0],available[1]),size(union(eligible.flat()))/2n);
   // saturationDensity is micro-persons/m2; density derives from distinct
   // continuously co-located eligible identities, not a configured headcount.
   const density=total*U/c.areaSquareMeters;
   const densityFactor=min(U,total*U*U/(c.areaSquareMeters*c.saturationDensity));
   const exposure=min(U,c.ratePerTick*elapsed*densityFactor*c.spatialOverlap*c.activityCompatibility*c.modeCompatibility/(U**4n));
-  const pairs=min(c.maxPairs,capacity*exposure/U);
+  const pairs=min(allocation?min(c.maxPairs,allocation.remaining):c.maxPairs,capacity*exposure/U);
   const result={work:page.length,eligible:total,roleEligible:counts,pairs};
   let eventId=null;
   if(pairs){
    const selected=contextualPairs(...eligible,pairs,JSON.stringify([w.id,c.region,c.roles.map(r=>r.id),String(b.at),String(w.time),b.cursor]));
-   const e=w.commitInteraction({expectedRevision,region:c.region,interactionId:"reference.spatial-encounter.v2",batches:pairs,roles:c.roles.map((r,i)=>({id:i===0?"first":"second",template:r.template,state:r.state,count:pairs,ranges:selected[i]})),observation:true,reason:"Modeled contextual contact from continuous coarse co-occupancy",evidence:{spatialEncounter:{version:2,classification:"modeled-coarse-contact",opening:{at:b.at,eventCursor:b.cursor},closing:{at:w.time,eventCursor:this.#cursor},eligible:total,roleEligible:counts,capacity,pairs,pairing:"parallel-role-rank",context:{roles:c.roles,elapsed,minimumOverlap:c.minimumOverlap,ratePerTick:c.ratePerTick,maxPairs:c.maxPairs,areaSquareMeters:c.areaSquareMeters,saturationDensity:c.saturationDensity,density,densityFactor,spatialOverlap:c.spatialOverlap,activityCompatibility:c.activityCompatibility,modeCompatibility:c.modeCompatibility,exposure}}}});
+   const e=w.commitInteraction({expectedRevision,region:c.region,interactionId:"reference.spatial-encounter.v2",batches:pairs,roles:c.roles.map((r,i)=>({id:i===0?"first":"second",template:r.template,state:r.state,count:pairs,ranges:selected[i]})),observation:true,...(allocation?{causes:allocation.priorEvents}:{}),reason:"Modeled contextual contact from continuous coarse co-occupancy",evidence:{spatialEncounter:{version:2,classification:"modeled-coarse-contact",opening:{at:b.at,eventCursor:b.cursor},closing:{at:w.time,eventCursor:this.#cursor},eligible:total,roleEligible:counts,capacity,pairs,...(allocation?{allocation:{pool:allocation.pool,remainingBefore:allocation.remaining,availableRoleEligible:available,priorEvents:allocation.priorEvents}}:{}),pairing:"parallel-role-rank",context:{roles:c.roles,elapsed,minimumOverlap:c.minimumOverlap,ratePerTick:c.ratePerTick,maxPairs:c.maxPairs,areaSquareMeters:c.areaSquareMeters,saturationDensity:c.saturationDensity,density,densityFactor,spatialOverlap:c.spatialOverlap,activityCompatibility:c.activityCompatibility,modeCompatibility:c.modeCompatibility,exposure}}}});
    eventId=e.id;
   }
   this.#window=contextualCapture(w,c);this.#cursor=this.#window.cursor;
@@ -184,11 +186,19 @@ function encounterPeer(world,{eventId,actor}){
  }
  return null;
 }
-function installSpatialEncounters(scheduler,{id="reference.spatial-encounters",sites,seed=true,priority=0,eventBudget=2048,agency=null}){
+function installSpatialEncounters(scheduler,{id="reference.spatial-encounters",sites,seed=true,priority=0,eventBudget=2048,agency=null,sharedAllocation=null}){
  const w=scheduler.world;
  if(!token(id)||!Array.isArray(sites)||!sites.length||sites.length>100000||!Number.isSafeInteger(priority)||!Number.isSafeInteger(eventBudget)||eventBudget<1||eventBudget>100000||typeof seed!=="boolean")throw Error("Invalid spatial encounter scheduler");
  if(agency!==null&&(typeof agency.dispatch!=="function"||typeof agency.configuration!=="function"))throw Error("Invalid encounter agency binding");
- const entries=new Map();
+ const entries=new Map(),pools=new Map();
+ if(sharedAllocation!==null&&(!token(sharedAllocation.id)||!pos(sharedAllocation.maxPairs)||sites.some(s=>s.roles===undefined)||sites.length>256))throw Error("Invalid shared encounter allocation");
+ const poolConfig=sharedAllocation===null?null:{id:sharedAllocation.id,maxPairs:sharedAllocation.maxPairs};
+ let poolAt=null;
+ function pool(region){if(poolAt!==w.time){pools.clear();poolAt=w.time}let p=pools.get(region);if(!p){p={used:[],pairs:0n,events:[]};pools.set(region,p)}return p}
+ function addAllocation(p,eventId,region){const e=w.events(eventId-1,1)[0],a=e?.evidence?.spatialEncounter?.allocation;
+  if(e?.region!==region||e.at!==poolAt||a?.pool!==poolConfig.id||!sameContext(a.priorEvents,p.events)||a.remainingBefore!==poolConfig.maxPairs-p.pairs||!pos(e.batches)||e.batches>poolConfig.maxPairs-p.pairs||e.causes.length!==p.events.length||!sameContext(e.causes,p.events))throw Error("Invalid shared encounter allocation history");
+  const next=union([...p.used,...e.participants.flatMap(r=>r.ranges)]);if(size(next)!==size(p.used)+2n*e.batches)throw Error("Duplicate shared encounter participant");p.used=next;p.pairs+=e.batches;p.events.push(eventId);
+ }
  for(const site of sites){
   if(!token(site.id)||entries.has(site.id)||!pos(site.every)||site.every<(site.minimumOverlap??1n))throw Error("Invalid encounter site");
   const Sampler=site.roles===undefined?SpatialEncounterSampler:ContextualSpatialEncounterSampler;
@@ -198,14 +208,22 @@ function installSpatialEncounters(scheduler,{id="reference.spatial-encounters",s
  const configuration=()=>[...entries].map(([key,e])=>({key,every:e.every,configuration:e.sampler.configuration()})).sort((a,b)=>cmp(a.key,b.key));
  const same=(a,b)=>JSON.stringify(a,(_,v)=>typeof v==="bigint"?String(v)+"n":v)===JSON.stringify(b,(_,v)=>typeof v==="bigint"?String(v)+"n":v);
  const task=(key,at)=>({key,at,priority,payload:key});
- scheduler.register({id,saveState:()=>({version:1,configuration:configuration(),priority,eventBudget,agency:agency?.configuration()??null,sites:[...entries].map(([key,e])=>({key,due:e.due,sampler:e.sampler.checkpoint()}))}),loadState(raw){
+ scheduler.register({id,saveState:()=>({version:1,configuration:configuration(),priority,eventBudget,agency:agency?.configuration()??null,...(poolConfig?{sharedAllocation:poolConfig,allocationAt:poolAt,allocations:[...pools].sort(([a],[b])=>cmp(a,b)).map(([region,p])=>({region,events:[...p.events]}))}:{}),sites:[...entries].map(([key,e])=>({key,due:e.due,sampler:e.sampler.checkpoint()}))}),loadState(raw){
   if(raw?.version!==1||raw.priority!==priority||raw.eventBudget!==eventBudget||!same(raw.agency,agency?.configuration()??null)||!same(raw.configuration,configuration())||!Array.isArray(raw.sites)||raw.sites.length!==entries.size)throw Error("Incompatible encounter scheduler checkpoint");
+  if(!sameContext(raw.sharedAllocation??null,poolConfig))throw Error("Incompatible shared encounter allocation checkpoint");
+  if(poolConfig){
+   if(raw.allocationAt!==null&&(!nat(raw.allocationAt)||raw.allocationAt>w.time)||!Array.isArray(raw.allocations)||raw.allocations.length>entries.size||raw.allocationAt===null&&raw.allocations.length)throw Error("Invalid shared encounter allocation checkpoint");
+   poolAt=raw.allocationAt;const regions=new Set([...entries.values()].map(e=>e.sampler.configuration().region));
+   for(const r of raw.allocations){if(!regions.has(r.region)||pools.has(r.region)||!Array.isArray(r.events)||r.events.length>entries.size||r.events.some((id,i)=>!Number.isSafeInteger(id)||id<1||id>w.eventCount||i>0&&id<=r.events[i-1]))throw Error("Invalid shared encounter allocation checkpoint");const p={used:[],pairs:0n,events:[]};for(const id of r.events)addAllocation(p,id,r.region);pools.set(r.region,p)}
+  }
   const seen=new Set();
   for(const r of raw.sites){const e=entries.get(r.key);if(!e||seen.has(r.key)||!nat(r.due)||r.due<w.time)throw Error("Invalid encounter scheduler site");seen.add(r.key);e.sampler.restore(r.sampler);e.due=r.due}
  },execute({world,time,activation,schedule}){
   const e=entries.get(activation.key);
   if(world!==w||!e||activation.payload!==activation.key||activation.source!=="explicit"||activation.priority!==priority||e.due!==time)throw Error("Invalid encounter activation");
-  const r=e.sampler.sample({expectedRevision:w.revision,eventBudget});
+  const region=e.sampler.configuration().region,p=poolConfig?pool(region):null;
+  const r=e.sampler.sample({expectedRevision:w.revision,eventBudget,...(p?{allocation:{pool:poolConfig.id,used:p.used,remaining:poolConfig.maxPairs-p.pairs,priorEvents:[...p.events]}}:{})});
+  if(p&&r.status==="committed")addAllocation(p,r.eventId,region);
   if(r.status!=="work-budget")e.due=time+e.every;
   schedule(id,task(activation.key,e.due));
   if(r.status==="committed"&&agency)agency.dispatch({world,time,eventId:r.eventId,schedule});
