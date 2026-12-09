@@ -1,0 +1,38 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {normalizeEffort,ActivityEffort} from "./activity-effort.mjs";
+const profile={actor:0n,capacity:3n,initial:3n,restDuration:2n,restRecovery:2n};
+const recipe={id:"work",actor:0n,effort:2n,duration:1n};
+const request=(phase,start=null)=>({actor:0n,phase,start,assent:true});
+test("effort is a nonlethal finite capacity shared by work and completed rest",()=>{
+ const e=new ActivityEffort(normalizeEffort([profile],[recipe]));
+ const work=e.work(0n,recipe,1n);assert.equal(e.state(0n,1n).available,3n);
+ e.apply(work,1);assert.equal(e.state(0n,1n).available,1n);
+ assert.throws(()=>e.work(0n,recipe,2n),/already committed/);
+ assert.throws(()=>e.work(0n,recipe,3n),/Insufficient available effort/);
+ const start=e.rest(request("start"),"home",3n);e.apply(start,2);
+ assert.equal(e.state(0n,4n).available,1n);
+ assert.throws(()=>e.work(0n,recipe,4n),/already committed/);
+ assert.throws(()=>e.rest(request("finish",2),"home",4n),/Invalid rest completion/);
+ assert.throws(()=>e.rest(request("finish",2),"away",5n),/Invalid rest completion/);
+ const end=e.rest(request("finish",2),"home",5n);assert.equal(end.prior,2);e.apply(end,3);
+ assert.equal(e.state(0n,5n).available,3n);
+ assert.throws(()=>e.rest(request("finish",2),"home",5n),/Invalid rest completion/);
+ assert.throws(()=>e.rest(request("start"),"home",5n),/No effort recovery needed/);
+});
+test("missed rest does not restore effort; later recovery is bounded and isolated",()=>{
+ const e=new ActivityEffort(normalizeEffort([{...profile,initial:0n},{...profile,actor:1n}],[recipe]));
+ e.apply(e.rest(request("start"),"home",1n),1);
+ assert.equal(e.state(0n,4n).busy,null);assert.equal(e.state(0n,4n).available,0n);
+ assert.equal(e.state(1n,4n).available,3n);
+ assert.throws(()=>e.rest(request("finish",1),"home",4n),/Invalid rest completion/);
+ e.apply(e.rest(request("start"),"home",4n),2);
+ e.apply(e.rest(request("finish",2),"home",6n),3);
+ e.apply(e.rest(request("start"),"home",7n),4);
+ e.apply(e.rest(request("finish",4),"home",9n),5);
+ assert.equal(e.state(0n,9n).available,3n);
+ const view=e.state(0n,9n);view.available=0n;assert.equal(e.state(0n,9n).available,3n);
+ assert.throws(()=>normalizeEffort([profile],[{...recipe,effort:4n}]),/Invalid recipe effort binding/);
+ assert.throws(()=>normalizeEffort([profile],[{...recipe,effort:undefined}]),/Invalid recipe effort binding/);
+ assert.throws(()=>normalizeEffort([profile],[{...recipe,actor:1n}]),/Invalid recipe effort binding/);
+});
