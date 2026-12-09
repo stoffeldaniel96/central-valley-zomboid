@@ -25,7 +25,7 @@ function merchantCheckoutProvider({world,ledger,id="economy.encounter-checkout.v
  for(const o of offers){
   if(!token(o?.id)||rows.has(o.id)||!token(o.merchant)||!nat(o.buyer)||!nat(o.seller)||o.buyer===o.seller||!nat(o.quantity)||o.quantity===0n||!token(o.from)||!token(o.to)||!nat(o.amount)||o.amount===0n||!Number.isSafeInteger(o.assessment)||o.assessment<0||o.assessment>10000||[o.grant,o.terminal,o.credential,o.method].some(x=>x!==undefined&&!token(x)))throw Error("Invalid merchant encounter offer");
   const m=config.settlement?.merchants?.find(x=>x.id===o.merchant),a=ledger.account(o.from),b=ledger.account(o.to);
-  if(!m||!m.collection.some(x=>x.buyer===o.buyer)||a?.owner.kind!=="individual"||a.owner.id!==String(o.buyer)||!b||b.owner.kind!==m.owner.kind||b.owner.id!==m.owner.id||a.unit!==b.unit||!m.prices.some(x=>x.unit===a.unit&&x.perLot*o.quantity===o.amount)||m.owner.kind==="individual"&&m.owner.id!==String(o.seller)||m.owner.kind==="organization"&&!o.grant)throw Error("Merchant offer does not match ledger configuration");
+  if(!m||!m.collection.some(x=>x.buyer===o.buyer&&!x.delivery?.household)||a?.owner.kind!=="individual"||a.owner.id!==String(o.buyer)||!b||b.owner.kind!==m.owner.kind||b.owner.id!==m.owner.id||a.unit!==b.unit||!m.prices.some(x=>x.unit===a.unit&&x.perLot*o.quantity===o.amount)||m.owner.kind==="individual"&&m.owner.id!==String(o.seller)||m.owner.kind==="organization"&&!o.grant)throw Error("Merchant offer does not match ledger configuration");
   rows.set(o.id,structuredClone(o));
  }
  // One public template per merchant/quantity/tender rail, never per buyer-seller pair.

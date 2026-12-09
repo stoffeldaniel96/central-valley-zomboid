@@ -1137,3 +1137,65 @@ test("historical checkout rejects substituted household purchase policy even if 
  sale.evidence.request.intent.tenderReserve+=1n;
  assert.throws(()=>new EconomicLedger(MacroWorld.fromCheckpoint(bad),config).stats(),/Merchant exchange terms mismatch/);
 });
+
+function sharedAdultFixture({world,seed=true,config:existing,journeys=false}={}){
+ const hh={home:"home-site",index:0n},delivery={region:"home-site",stock:"pantry"},requirements={version:1,source:"reference two adult household",unit:"lot",horizonPeriods:1n,periodTicks:8n,rates:[{age:"adult",state:"susceptible",perPeriod:1n}]};
+ const {motivation,bindings,tenderReserve}=purchasePolicy,policy={motivation,bindings,tenderReserve},range=n=>[{start:n,end:n+1n}],U=1000000n;
+ const w=world??new MacroWorld({id:"shared-adult-reserve",count:4n,initialState:"susceptible"});
+ if(!world){
+  w.partition("world",[{id:"shop-site",count:4n},{id:"road",count:0n},{id:"home-site",count:0n}]);
+  w.defineGroup({id:"local.city.home.home-site",members:[{start:0n,end:2n}]});
+  w.defineGroup({id:"geography.adults",members:[{start:0n,end:4n}]});
+  w.defineGroup({id:"geography.minors",members:[]});
+  w.defineGroup({id:"buyers",members:[{start:0n,end:2n}]});
+  w.defineGroup({id:"workers",members:[{start:2n,end:4n}]});
+  w.defineGroup({id:"sale-grant",members:[{start:2n,end:4n}]});
+  w.defineCondition({region:"shop-site",id:"power",value:true});w.defineCondition({region:"road",id:"passable",value:true});
+  for(const [region,id,amount] of [["shop-site","shelf",4n],["shop-site","collection.0",0n],["shop-site","collection.1",0n],["road","cargo.0",0n],["road","cargo.1",0n],["home-site","pantry",0n],["home-site","other-pantry",0n]])w.defineResource({region,id,unit:"lot",amount});
+  if(journeys)w.transferRanges({expectedRevision:w.revision,from:"shop-site",to:"home-site",template:"human",state:"susceptible",ranges:[{start:0n,end:2n}],reason:"start at home"});
+ }
+ const org={kind:"organization",id:"shop-org"},unit="deposit.cent";
+ const config=existing??{version:1,source:"shared adult reserve fixture",accounts:[account("a",0n,unit,4n),account("b",1n,unit,4n),{id:"receipt",owner:org,unit,opening:0n,signers:[2n,3n]},account("opening",null,unit,-8n)],settlement:{version:1,units:[{unit,form:"claim",denomination:"USD",issuer:"bank"}],terminals:[{id:"terminal",region:"shop-site",units:[unit],requires:[{region:"shop-site",id:"power",value:true}]}],credentials:[{id:"card.a",account:"a",holder:0n},{id:"card.b",account:"b",holder:1n}],acceptance:[{actor:2n,minimum:6000},{actor:3n,minimum:6000}],custody:{version:1,sites:[],initial:[]},authority:[{id:"sale",organization:"shop-org",region:"shop-site",group:"sale-grant",staffGroup:"workers",permissions:["sale"],requires:[]}],merchants:[{id:"shop",region:"shop-site",stock:"shelf",unit:"lot",owner:org,prices:[{unit,perLot:1n}],collection:[0n,1n].map(buyer=>({buyer,stock:"collection."+buyer,delivery:{carryLimit:2n,sharedFinal:true,household:hh,stops:[{region:"road",stock:"cargo."+buyer,requires:[{region:"road",id:"passable",value:true}]},{region:"home-site",stock:"pantry",requires:[{region:"road",id:"passable",value:true}]}]}}))}]}};
+ const data={localActivity:[{version:2,city:"city",source:"synthetic",homes:["home-site"]}],regions:[{id:"home-site",demographics:{groupQuarters:0n,occupiedHousing:1n}}]};
+ const households=new HouseholdIndex(w,data),ledger=new EconomicLedger(w,config),scheduler=new ActivationScheduler({world:w});
+ const provider=merchantCheckoutProvider({world:w,ledger,households,householdDestinations:[{household:hh,delivery,unit:"lot"}],templates:[{id:"food",merchant:"shop",quantity:2n,unit,to:"receipt",assessment:9000,grant:"sale",terminal:"terminal",provisioning:{requirements,policy}}]});
+ const rolePairs=[{requester:"buyer",responder:"seller"}],agency=installSocietalDomains(scheduler,{domains:[{version:1,id:"food",offers:[{id:"buy",operator:provider.id,payload:{offer:"food"},request:{need:"food",relief:U},response:{need:"income",relief:U},rolePairs}]}],operators:[provider],actors:[],cohorts:[{role:"buyer",group:"buyers",aware:true,requests:["food.buy"],pressures:{food:U}},{role:"seller",group:"workers",aware:true,requests:[],pressures:{income:U}}],cohortBudget:2});
+ installSpatialEncounters(scheduler,{sites:[{id:"shop",region:"shop-site",every:1n,ratePerTick:U,maxPairs:2n,roles:[{id:"buyer",template:"human",state:"susceptible",group:"buyers",activity:"shopping",mode:"walking"},{id:"seller",template:"human",state:"susceptible",group:"workers",activity:"service",mode:"stationary"}],areaSquareMeters:1n,saturationDensity:U}],agency,seed});
+ const binding=buyer=>({household:hh,buyer,merchant:"shop",delivery}),plan=buyer=>planHouseholdPurchase({world:w,households,ledger},{binding:binding(buyer),requirements,expectedRevision:w.revision});
+ if(journeys)installProvisioningJourneys(scheduler,{households,ledger,journeys:[0n,1n].map(buyer=>({id:"food"+buyer,binding:binding(buyer),requirements,policy,tenderAccount:buyer===0n?"a":"b",firstAt:1n,idleTicks:4n,stepTicks:1n,maxQuantity:2n,encounterWaitTicks:1n}))},{seed});
+ return {w,ledger,scheduler,households,config,plan,binding,requirements,policy};
+}
+test("two adult cohort shoppers compete for one household shortage, not for independently duplicated targets",()=>{
+ const f=sharedAdultFixture(),{w,ledger:l,scheduler:s}=f;s.advance(1n);
+ const requests=w.events().filter(e=>e.evidence?.exchange?.stage==="request"),responses=w.events().filter(e=>e.evidence?.exchange?.stage==="response"),sales=w.events().filter(e=>e.interactionId==="economy.merchant-checkout.v1");
+ assert.equal(requests.length,2);assert.equal(requests.filter(e=>e.evidence.exchange.selected).length,2);assert.equal(responses.length,2);assert.equal(sales.length,1);
+ const sale=sales[0],winner=sale.evidence.request.offer.buyer,loser=1n-winner,blocked=responses.find(e=>!e.evidence.exchange.selected);
+ assert.equal(blocked.evidence.exchange.capabilityEvidence.outcome,"household-reserve-sufficient-or-unresolved");assert.ok(blocked.causes.includes(sale.id));
+ assert.equal(l.account(winner===0n?"a":"b").balance,2n);assert.equal(l.account(loser===0n?"a":"b").balance,4n);assert.equal(l.account("receipt").balance,2n);
+ assert.equal(f.plan(loser).shortfall,0n);assert.equal(f.plan(loser).routeOutstanding,0n);assert.equal(f.plan(winner).routeOutstanding,2n);
+ assert.equal(l.deliveryState("shop",loser).reserveStocks.length,5);
+ const restore=()=>new EconomicLedger(MacroWorld.fromCheckpoint(w.checkpoint()),f.config);
+ assert.deepEqual(restore().stats(),l.stats());
+ assert.throws(()=>l.carryPurchase({merchant:"shop",buyer:loser,to:"road",quantity:1n},{expectedRevision:w.revision}),/insufficient purchased stock/);
+ l.carryPurchase({merchant:"shop",buyer:winner,to:"road",quantity:2n},{expectedRevision:w.revision});assert.equal(f.plan(loser).available,2n);
+ l.carryPurchase({merchant:"shop",buyer:winner,to:"home-site",quantity:2n},{expectedRevision:w.revision});assert.equal(f.plan(loser).available,2n);assert.equal(f.plan(loser).delivered,2n);assert.equal(f.plan(winner).routeOutstanding,0n);
+ assert.deepEqual(restore().stats(),l.stats());assert.equal(w.resource("home-site","pantry").amount,2n);
+ const bad=w.checkpoint();bad.events[sale.id-1].evidence.intention.stocks.pop();assert.throws(()=>new EconomicLedger(MacroWorld.fromCheckpoint(bad),f.config).stats(),/Merchant checkout replay mismatch/);
+});
+test("shared household reserve rejects conflicting pantry identities and unbound checkout",()=>{
+ const f=sharedAdultFixture(),{w,config,ledger:l}=f;
+ const req={merchant:"shop",quantity:1n,buyerAssent:true,grant:"sale",offer:{buyer:0n,seller:2n,purpose:"unbound purchase",legs:[{from:"a",to:"receipt",amount:1n,terminal:"terminal",credential:"card.a"}],assessments:[{actor:2n,value:9000,basis:"reference"}]}};
+ assert.throws(()=>l.checkout(req,{expectedRevision:w.revision}),/matching provisioning intent/);
+ const c=structuredClone(config);c.settlement.merchants[0].collection[1].delivery.stops[1].stock="other-pantry";assert.throws(()=>new EconomicLedger(w,c),/Conflicting or oversized shared household reserve/);
+ const d=structuredClone(config);d.settlement.merchants[0].collection[1].delivery.household.index=1n;assert.throws(()=>new EconomicLedger(w,d),/Invalid delivery stop/);
+ const e=structuredClone(config);delete e.settlement.merchants[0].collection[1].delivery.household;assert.throws(()=>new EconomicLedger(w,e),/Invalid delivery stop/);
+});
+test("multiple household shoppers can travel independently and restore mid-journey without duplicate fulfillment",()=>{
+ const f=sharedAdultFixture({journeys:true});f.scheduler.advance(2n);
+ const b=sharedAdultFixture({world:MacroWorld.fromCheckpoint(f.w.checkpoint()),config:f.config,seed:false,journeys:true});b.scheduler.restoreCheckpoint(f.scheduler.checkpoint());
+ f.scheduler.advance(12n);while(!b.scheduler.advance(12n,{budget:1}).complete){}
+ assert.deepEqual(f.w.checkpoint(),b.w.checkpoint());assert.deepEqual(f.ledger.stats(),b.ledger.stats());
+ assert.equal(f.w.resource("home-site","pantry").amount,2n);assert.equal(f.w.resource("shop-site","shelf").amount,2n);
+ assert.equal(f.w.locate(0n).region,"home-site");assert.equal(f.w.locate(1n).region,"home-site");
+ assert.equal(f.w.events().filter(e=>e.interactionId==="economy.merchant-checkout.v1").length,1);
+});
