@@ -87,13 +87,14 @@ function compileSubjectiveValuation(raw){
   }
   const useById=new Map();
   for(const u of bounded(input.uses,64)){
-   plain(u,["id","costs","outcomes","evidence","delay",...(timeline?["forecast"]:[]),...(cashflow?["completionDelay","exclusive","effortCost"]:[])]);
+   plain(u,["id","costs","outcomes","evidence","delay",...(timeline?["forecast"]:[]),...(cashflow?["completionDelay","exclusive","effortCost","effortRest"]:[])]);
    if(!token(u.id)||useById.has(u.id)||typeof u.delay!=="bigint"||u.delay<0n)throw Error("Duplicate or invalid prospective use");
    if(u.exclusive!==undefined&&typeof u.exclusive!=="boolean")throw Error("Invalid prospective activity exclusivity");
    const completion=u.completionDelay??u.delay;
    if(typeof completion!=="bigint"||completion<u.delay)throw Error("Invalid prospective completion delay");
    const effortCost=u.effortCost===undefined?0n:quantity(u.effortCost);
    if(u.effortCost!==undefined&&(!effort||!u.exclusive||!effortCost||effortCost>effort.capacity||completion===u.delay))throw Error("Invalid prospective effort cost");
+   if(u.effortRest!==undefined&&(u.effortRest!==true||!effort||!u.exclusive||effortCost||completion===u.delay))throw Error("Invalid prospective rest activity");
    const costs=lots(u.costs),outcomes=bounded(u.outcomes,8).map(o=>{
     plain(o,["probabilityBps","effects",...(cashflow?["costs","receive","effortRecovery"]:[])]);if(!Number.isSafeInteger(o.probabilityBps)||o.probabilityBps<=0||o.probabilityBps>10000)throw Error("Invalid valuation outcome probability");
     plain(o.effects,[...units.keys()].filter(k=>!reserves.has(k)&&k!==effort?.metric));
@@ -103,7 +104,7 @@ function compileSubjectiveValuation(raw){
      if([...actual].some(([unit,n])=>!costs.has(unit)||n>costs.get(unit)))throw Error("Outcome cost exceeds prospective exposure");
      if(completion>u.delay&&(actual.size!==costs.size||[...costs].some(([unit,n])=>actual.get(unit)!==n)))throw Error("Delayed work requires outcome-independent starting costs");
      const recovery=o.effortRecovery===undefined?0n:quantity(o.effortRecovery);
-     if(o.effortRecovery!==undefined&&(!effort||!u.exclusive||!recovery||recovery>effort.capacity||completion===u.delay||effortCost))throw Error("Invalid prospective effort recovery");
+     if(o.effortRecovery!==undefined&&(!effort||!u.exclusive||!recovery||recovery>effort.capacity||completion===u.delay||effortCost||!u.effortRest))throw Error("Invalid prospective effort recovery");
      return {probabilityBps:o.probabilityBps,effects,costs:actual,receive,recovery};
     }
     return {probabilityBps:o.probabilityBps,effects};
@@ -113,9 +114,9 @@ function compileSubjectiveValuation(raw){
     const f=plain(u.forecast,["version","arrivalBps","conditionalBps","topic"]);
     if(f.version!==1||!token(f.topic)||[f.arrivalBps,f.conditionalBps].some(n=>!Number.isSafeInteger(n)||n<0||n>10000))throw Error("Invalid temporal opportunity forecast");
     const p=Math.floor(f.arrivalBps*f.conditionalBps/10000);
-    if(outcomes.length!==(p>0&&p<10000?2:1)||(p>0&&outcomes[0].probabilityBps!==p)||(p<10000&&(outcomes.at(-1).probabilityBps!==10000-p||Object.keys(outcomes.at(-1).effects).length||cashflow&&outcomes.at(-1).receive.size)))throw Error("Temporal opportunity forecast outcome mismatch");
+    if(outcomes.length!==(p>0&&p<10000?2:1)||(p>0&&outcomes[0].probabilityBps!==p)||(p<10000&&(outcomes.at(-1).probabilityBps!==10000-p||Object.keys(outcomes.at(-1).effects).length||cashflow&&(outcomes.at(-1).receive.size||outcomes.at(-1).recovery))))throw Error("Temporal opportunity forecast outcome mismatch");
    }
-   useById.set(u.id,{id:u.id,costs,outcomes,delay:u.delay,completion,exclusive:u.exclusive===true,effortCost,effortBound:effortCost>0n||outcomes.some(o=>o.recovery>0n),evidence:causes(u.evidence??[])});
+   useById.set(u.id,{id:u.id,costs,outcomes,delay:u.delay,completion,exclusive:u.exclusive===true,effortCost,effortRest:u.effortRest===true,effortBound:effortCost>0n||u.effortRest===true,evidence:causes(u.evidence??[])});
   }
   const plans=[{id:"retain",uses:[]}],ids=new Set(["retain"]);
   for(const p of bounded(input.plans,64)){
@@ -208,6 +209,7 @@ function compileSubjectiveValuation(raw){
       if(u.effortBound&&delay<b.effortBusyUntil)return [{...b,actions:[...b.actions,{id:u.id,kind:"use",delay,status:"committed-elsewhere"}]}];
       if(u.exclusive&&delay<b.busyUntil)return [{...b,actions:[...b.actions,{id:u.id,kind:"use",delay,status:"committed-elsewhere"}]}];
       if([...u.costs].some(([unit,n])=>b.balances.get(unit)<n))return [{...b,actions:[...b.actions,{id:u.id,kind:"use",delay,status:"unfunded"}]}];
+      if(u.effortRest&&b.effort===effort.capacity)return [{...b,actions:[...b.actions,{id:u.id,kind:"use",delay,status:"no-recovery-needed"}]}];
       if(u.effortCost&&b.effort<u.effortCost)return [{...b,actions:[...b.actions,{id:u.id,kind:"use",delay,status:"insufficient-effort"}]}];
       const effortBusyUntil=u.effortCost?u.completion+1n:u.effortBound?u.completion:b.effortBusyUntil;
       const remaining=u.effortCost?b.effort-u.effortCost:b.effort;
