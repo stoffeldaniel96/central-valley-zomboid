@@ -1,3 +1,5 @@
+import {encounterPeer} from "./spatial-encounter.mjs";
+import {replayEncounterContext} from "./encounter-context.mjs";
 // Economic experience is participant-specific, not a global price oracle.
 // Exact quotes/results originate in verified settlement history. Reports
 // transmit only those observable terms, never hidden motives or balances.
@@ -23,6 +25,33 @@ function normalizeEconomicExperience(raw){
  let reports;if(raw.reports!==undefined){plain(raw.reports,["weightBps","maxHops"]);if(!int(raw.reports.weightBps,1,10000)||!int(raw.reports.maxHops,1,8))throw Error("Invalid economic report policy");reports={...raw.reports}}
  return {version:1,actors,topics,samples:raw.samples,maxAgeTicks:raw.maxAgeTicks,priorSuccess:raw.priorSuccess,priorFailure:raw.priorFailure,...(reports?{reports}:{})};
 }
+// Public negotiation evidence is separate from executed exchange experience.
+const turnActivity="economy.negotiation-turn.v1";
+const samePublic=(a,b)=>JSON.stringify(a,(_,v)=>typeof v==="bigint"?["bigint",String(v)]:v&&typeof v==="object"&&!Array.isArray(v)?Object.fromEntries(Object.keys(v).sort().map(k=>[k,v[k]])):v)===JSON.stringify(b,(_,v)=>typeof v==="bigint"?["bigint",String(v)]:v&&typeof v==="object"&&!Array.isArray(v)?Object.fromEntries(Object.keys(v).sort().map(k=>[k,v[k]])):v);
+function observedTurn(world,e,previous){
+ const fail=()=>{throw Error("Negotiation observation replay mismatch")};
+ const p=e.evidence?.negotiation,q=p?.perception,actor=p?.actor,other=p?.other;
+ if(!p||p.version!==1||typeof actor!=="bigint"||typeof other!=="bigint"||actor===other||![p.buyer,p.seller].includes(actor)||![p.buyer,p.seller].includes(other)||e.kind!=="activity"||e.activityId!==turnActivity||e.template!=="human"||!eligible.has(e.state)||e.count!==1n||e.ranges?.length!==1||e.ranges[0].start!==actor||e.ranges[0].end!==actor+1n||!int(p.encounter,1,e.id-1)||!int(p.round,1,8)||!e.causes.includes(p.encounter))fail();
+ const contact=encounterPeer(world,{eventId:p.encounter,actor});
+ if(!contact||contact.other!==other||contact.at!==e.at||contact.region!==e.region)fail();
+ if(p.previous===null){
+  if(previous||p.round!==1||actor!==p.buyer||p.action!=="propose")fail();
+ }else{
+  if(!previous||!int(p.previous,p.encounter+1,e.id-1)||!e.causes.includes(p.previous)||previous.event!==p.previous||previous.actor!==other||previous.other!==actor||previous.encounter!==p.encounter||previous.buyer!==p.buyer||previous.seller!==p.seller||previous.at!==e.at||previous.round+1!==p.round||!["propose","counter"].includes(previous.action)||!["counter","accept","refuse"].includes(p.action))fail();
+  if(["accept","refuse"].includes(p.action)&&!samePublic(p.proposal,previous.proposal))fail();
+ }
+ if(q?.eventId!==p.encounter||q.actor!==actor||q.other!==other||q.at!==e.at||q.input?.site?.region!==e.region||!samePublic(q.result,replayEncounterContext(q.input))||!q.result.outbound.received||p.previous===null&&!q.result.aware||!Array.isArray(q.causes)||q.causes.some(x=>!e.causes.includes(x)))fail();
+ for(const [binding,seen] of [[q.input.site.sight,q.input.sight],...q.input.site.channels.map((c,i)=>[c.condition,q.input.channels[i]])]){
+  if(binding===null){if(seen!==null)fail();continue}
+  const actual=world.conditionBefore(binding.region,binding.id,e.id)??{...binding,value:null,lastEvent:null};
+  if(!samePublic(actual,seen)||actual.lastEvent!==null&&!e.causes.includes(actual.lastEvent))fail();
+ }
+ if(p.proposal?.buyer!==p.buyer||p.proposal?.seller!==p.seller||!token(p.proposal.purpose)||!Array.isArray(p.proposal.legs)||p.proposal.legs.length<2||p.proposal.legs.length>8)fail();
+ if(p.action!=="refuse"&&!p.snapshot)fail();
+ if(p.snapshot&&(p.snapshot.actor!==actor||p.snapshot.at!==e.at||[...(p.snapshot.evidence??[]),...(p.snapshot.uses??[]).flatMap(u=>u.evidence??[])].some(x=>!e.causes.includes(x))))fail();
+ return {event:e.id,at:e.at,region:e.region,encounter:p.encounter,actor,other,buyer:p.buyer,seller:p.seller,round:p.round,action:p.action,proposal:p.proposal,quoteEvent:["propose","counter"].includes(p.action)?e.id:p.previous};
+}
+
 class EconomicExperience{
  #world;#ledger;#config;#topics;#actors;#matches=new Map();#merchants;#cursor=0;#direct=new Map();#heard=new Map();#accounts=new Map();
  constructor(world,ledger,raw){
@@ -67,6 +96,38 @@ class EconomicExperience{
    if([a,b,c,d].some(x=>x.owner.kind!=="individual")||a.owner.id!==d.owner.id||b.owner.id!==c.owner.id)continue;
    add(BigInt(a.owner.id),"reciprocal",a.unit,c.unit,other.amount,l.amount);
   }
+ }
+ #negotiationCursor=0;#negotiationRows=new Map();#negotiationTick=null;#negotiationChains=new Map();
+ // Only exact participants learn public messages. Abandonment, a missed
+ // message and mere proximity are not received market signals.
+ negotiationObservations(actor){
+  if(!this.#actors.has(actor))throw Error("Unknown economic actor");
+  this.#ledger.verifyHistory();
+  const {events,next}=this.#world.mechanismEvents(this.#negotiationCursor,[turnActivity]);
+  const rows=new Map(this.#negotiationRows);let tick=this.#negotiationTick,chains=new Map(this.#negotiationChains);
+  for(const e of events){
+   if(e.at!==tick){tick=e.at;chains=new Map()}
+   const p=e.evidence?.negotiation;
+   const key=JSON.stringify([p?.encounter,String(p?.buyer)]);
+   if(p?.action==="abandon"){chains.set(key,{action:"abandon"});continue}
+   const turn=observedTurn(this.#world,e,chains.get(key));
+   const accounts=new Set(),give=new Map(),receive=new Map();
+   for(const l of turn.proposal.legs){
+    const a=this.#account(l.from),b=this.#account(l.to),sender=l.side==="give"?turn.buyer:turn.seller,recipient=sender===turn.buyer?turn.seller:turn.buyer;
+    if(!["give","receive"].includes(l.side)||!pos(l.amount)||a.owner.kind!=="individual"||b.owner.kind!=="individual"||a.owner.id!==String(sender)||b.owner.id!==String(recipient)||a.unit!==b.unit||l.unit!==a.unit||accounts.has(l.from)||accounts.has(l.to)||l.from===l.to)throw Error("Negotiation observation terms mismatch");
+    accounts.add(l.from);accounts.add(l.to);const bundle=l.side==="give"?give:receive;bundle.set(a.unit,(bundle.get(a.unit)??0n)+l.amount);
+   }
+   if(!give.size||!receive.size)throw Error("Negotiation observation terms mismatch");
+   chains.set(key,turn);
+   const bundle=m=>[...m].sort(([a],[b])=>cmp(a,b)).map(([unit,quantity])=>({unit,quantity}));
+   for(const person of [turn.actor,turn.other]){
+    if(!this.#actors.has(person))continue;
+    const counterpart=person===turn.actor?turn.other:turn.actor;
+    this.#append(rows,String(person),{sourceEvent:turn.event,sourceAt:turn.at,region:turn.region,encounter:turn.encounter,quoteEvent:turn.quoteEvent,counterpart,direction:person===turn.actor?"sent":"received",action:turn.action,give:bundle(person===turn.buyer?give:receive),receive:bundle(person===turn.buyer?receive:give)});
+   }
+  }
+  this.#negotiationRows=rows;this.#negotiationCursor=next;this.#negotiationTick=tick;this.#negotiationChains=chains;
+  return structuredClone((rows.get(String(actor))??[]).filter(x=>this.#world.time-x.sourceAt<=this.#config.maxAgeTicks));
  }
  #deferredMethods=new Set();
  #reportPlan({from,to,topic,sourceEvent},at,direct,heard){
