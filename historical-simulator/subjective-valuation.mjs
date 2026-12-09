@@ -117,7 +117,7 @@ function compileSubjectiveValuation(raw){
   }
   const useById=new Map();
   for(const u of bounded(input.uses,64)){
-   plain(u,["id","costs","outcomes","evidence","delay",...(timeline?["forecast"]:[]),...(cashflow?["completionDelay","exclusive","effortCost","effortRest"]:[])]);
+   plain(u,["id","costs","outcomes","evidence","delay",...(timeline?["forecast"]:[]),...(cashflow?["completionDelay","exclusive","effortCost","effortRest","requires"]:[])]);
    if(!token(u.id)||useById.has(u.id)||typeof u.delay!=="bigint"||u.delay<0n)throw Error("Duplicate or invalid prospective use");
    if(u.exclusive!==undefined&&typeof u.exclusive!=="boolean")throw Error("Invalid prospective activity exclusivity");
    const completion=u.completionDelay??u.delay;
@@ -146,7 +146,26 @@ function compileSubjectiveValuation(raw){
     const p=Math.floor(f.arrivalBps*f.conditionalBps/10000);
     if(outcomes.length!==(p>0&&p<10000?2:1)||(p>0&&outcomes[0].probabilityBps!==p)||(p<10000&&(outcomes.at(-1).probabilityBps!==10000-p||Object.keys(outcomes.at(-1).effects).length||cashflow&&(outcomes.at(-1).receive.size||outcomes.at(-1).recovery))))throw Error("Temporal opportunity forecast outcome mismatch");
    }
-   useById.set(u.id,{id:u.id,costs,outcomes,delay:u.delay,completion,exclusive:u.exclusive===true,effortCost,effortRest:u.effortRest===true,effortBound:effortCost>0n||u.effortRest===true,evidence:causes(u.evidence??[])});
+   useById.set(u.id,{id:u.id,costs,outcomes,delay:u.delay,completion,exclusive:u.exclusive===true,effortCost,effortRest:u.effortRest===true,effortBound:effortCost>0n||u.effortRest===true,evidence:causes(u.evidence??[]),requires:u.requires??[]});
+  }
+  // AND of OR clauses over explicit completed activity outcomes. A skipped
+  // or unselected use cannot satisfy a clause. Same-phase instantaneous
+  // actions are not ordered by identifier to manufacture causal success.
+  for(const u of useById.values()){
+   u.requires=bounded(u.requires,8).map(group=>{
+    const seen=new Set();
+    const alternatives=bounded(group,8).map(a=>{
+     plain(a,["use","outcomes","edge"]);
+     const prior=useById.get(a.use);
+     if(!prior||prior===u||seen.has(a.use)||prior.completion>u.delay||prior.completion===prior.delay&&prior.completion===u.delay||a.edge!==undefined&&!token(a.edge))throw Error("Invalid prospective prerequisite timing or identity");
+     seen.add(a.use);
+     const outcomes=bounded(a.outcomes,8);
+     if(!outcomes.length||new Set(outcomes).size!==outcomes.length||outcomes.some(i=>!Number.isSafeInteger(i)||i<0||i>=prior.outcomes.length))throw Error("Invalid prospective prerequisite outcomes");
+     return {use:a.use,outcomes:[...outcomes].sort(cmp),...(a.edge===undefined?{}:{edge:a.edge})};
+    });
+    if(!alternatives.length)throw Error("Empty prospective prerequisite clause");
+    return alternatives.sort((a,b)=>cmp(a.use,b.use));
+   });
   }
   const plans=[{id:"retain",uses:[]}],ids=new Set(["retain"]);
   for(const p of bounded(input.plans,64)){
@@ -236,6 +255,8 @@ function compileSubjectiveValuation(raw){
     }
     for(const u of used.filter(u=>u.delay===delay).sort((a,b)=>cmp(a.id,b.id))){
      branches=branches.flatMap(b=>{
+      const missing=u.requires.map((group,index)=>({group,index})).filter(({group})=>!group.some(a=>b.actions.some(event=>event.id===a.use&&a.outcomes.includes(event.outcome)&&(event.kind==="completion"&&event.delay<=delay||event.kind==="use"&&event.status==="attempted"&&event.completionDelay===undefined&&event.delay<delay))));
+      if(missing.length)return [{...b,actions:[...b.actions,{id:u.id,kind:"use",delay,status:"prerequisite-unsatisfied",clauses:missing.map(x=>x.index)}]}];
       if(u.effortBound&&delay<b.effortBusyUntil)return [{...b,actions:[...b.actions,{id:u.id,kind:"use",delay,status:"committed-elsewhere"}]}];
       if(u.exclusive&&delay<b.busyUntil)return [{...b,actions:[...b.actions,{id:u.id,kind:"use",delay,status:"committed-elsewhere"}]}];
       if([...u.costs].some(([unit,n])=>b.balances.get(unit)<n))return [{...b,actions:[...b.actions,{id:u.id,kind:"use",delay,status:"unfunded"}]}];
