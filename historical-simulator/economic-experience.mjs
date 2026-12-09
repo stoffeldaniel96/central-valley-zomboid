@@ -49,7 +49,7 @@ function observedTurn(world,e,previous){
  if(p.proposal?.buyer!==p.buyer||p.proposal?.seller!==p.seller||!token(p.proposal.purpose)||!Array.isArray(p.proposal.legs)||p.proposal.legs.length<2||p.proposal.legs.length>8)fail();
  if(p.action!=="refuse"&&!p.snapshot)fail();
  if(p.snapshot&&(p.snapshot.actor!==actor||p.snapshot.at!==e.at||[...(p.snapshot.evidence??[]),...(p.snapshot.uses??[]).flatMap(u=>u.evidence??[])].some(x=>!e.causes.includes(x))))fail();
- return {event:e.id,at:e.at,region:e.region,encounter:p.encounter,actor,other,buyer:p.buyer,seller:p.seller,round:p.round,action:p.action,proposal:p.proposal,quoteEvent:["propose","counter"].includes(p.action)?e.id:p.previous};
+ return {event:e.id,at:e.at,region:e.region,encounter:p.encounter,actor,other,buyer:p.buyer,seller:p.seller,round:p.round,action:p.action,proposal:p.proposal,replyTo:p.previous,quoteEvent:["propose","counter"].includes(p.action)?e.id:p.previous};
 }
 
 class EconomicExperience{
@@ -97,17 +97,30 @@ class EconomicExperience{
    add(BigInt(a.owner.id),"reciprocal",a.unit,c.unit,other.amount,l.amount);
   }
  }
- #negotiationCursor=0;#negotiationRows=new Map();#negotiationTick=null;#negotiationChains=new Map();
+ #negotiationCursor=0;#negotiationRows=new Map();#negotiationOutcomes=new Map();#negotiationTick=null;#negotiationChains=new Map();
  // Only exact participants learn public messages. Abandonment, a missed
  // message and mere proximity are not received market signals.
- negotiationObservations(actor){
-  if(!this.#actors.has(actor))throw Error("Unknown economic actor");
+  #syncNegotiations(){
   this.#ledger.verifyHistory();
-  const {events,next}=this.#world.mechanismEvents(this.#negotiationCursor,[turnActivity]);
-  const rows=new Map(this.#negotiationRows);let tick=this.#negotiationTick,chains=new Map(this.#negotiationChains);
+  const {events,next}=this.#world.mechanismEvents(this.#negotiationCursor,[turnActivity,trade]);
+  const rows=new Map(this.#negotiationRows),outcomes=new Map(this.#negotiationOutcomes);let tick=this.#negotiationTick,chains=new Map(this.#negotiationChains);
   for(const e of events){
    if(e.at!==tick){tick=e.at;chains=new Map()}
    const p=e.evidence?.negotiation;
+   if(e.interactionId===trade){
+    if(!p)continue;
+    const offer=e.evidence.offer,key=JSON.stringify([p.encounter,String(offer.buyer)]),turn=chains.get(key),outcome=e.evidence.outcome;
+    // Ledger verification proves the offer, assent and actual postings.
+    // Link it to the same independently projected public conversation.
+    if(!turn||turn.action!=="accept"||turn.event!==p.acceptEvent||turn.seller!==offer.seller||turn.at!==e.at||turn.region!==e.region||!["settled","infeasible","refused","issued"].includes(outcome)||!e.causes.includes(turn.event))throw Error("Negotiated outcome observation mismatch");
+    chains.delete(key);
+    for(const person of [turn.buyer,turn.seller]){
+     if(!this.#actors.has(person))continue;
+     const {give,receive}=person===turn.buyer?turn.bundles:{give:turn.bundles.receive,receive:turn.bundles.give};
+     this.#append(outcomes,String(person),{sourceEvent:e.id,sourceAt:e.at,region:e.region,encounter:p.encounter,acceptEvent:turn.event,quoteEvent:turn.quoteEvent,counterpart:person===turn.buyer?turn.seller:turn.buyer,outcome,give,receive});
+    }
+    continue;
+   }
    const key=JSON.stringify([p?.encounter,String(p?.buyer)]);
    if(p?.action==="abandon"){chains.set(key,{action:"abandon"});continue}
    const turn=observedTurn(this.#world,e,chains.get(key));
@@ -118,16 +131,59 @@ class EconomicExperience{
     accounts.add(l.from);accounts.add(l.to);const bundle=l.side==="give"?give:receive;bundle.set(a.unit,(bundle.get(a.unit)??0n)+l.amount);
    }
    if(!give.size||!receive.size)throw Error("Negotiation observation terms mismatch");
-   chains.set(key,turn);
    const bundle=m=>[...m].sort(([a],[b])=>cmp(a,b)).map(([unit,quantity])=>({unit,quantity}));
+   turn.bundles={give:bundle(give),receive:bundle(receive)};chains.set(key,turn);
    for(const person of [turn.actor,turn.other]){
     if(!this.#actors.has(person))continue;
     const counterpart=person===turn.actor?turn.other:turn.actor;
-    this.#append(rows,String(person),{sourceEvent:turn.event,sourceAt:turn.at,region:turn.region,encounter:turn.encounter,quoteEvent:turn.quoteEvent,counterpart,direction:person===turn.actor?"sent":"received",action:turn.action,give:bundle(person===turn.buyer?give:receive),receive:bundle(person===turn.buyer?receive:give)});
+    this.#append(rows,String(person),{sourceEvent:turn.event,sourceAt:turn.at,region:turn.region,encounter:turn.encounter,quoteEvent:turn.quoteEvent,replyTo:turn.replyTo,counterpart,direction:person===turn.actor?"sent":"received",action:turn.action,give:bundle(person===turn.buyer?give:receive),receive:bundle(person===turn.buyer?receive:give)});
    }
   }
-  this.#negotiationRows=rows;this.#negotiationCursor=next;this.#negotiationTick=tick;this.#negotiationChains=chains;
-  return structuredClone((rows.get(String(actor))??[]).filter(x=>this.#world.time-x.sourceAt<=this.#config.maxAgeTicks));
+  this.#negotiationRows=rows;this.#negotiationOutcomes=outcomes;this.#negotiationCursor=next;this.#negotiationTick=tick;this.#negotiationChains=chains;
+ }
+ #recentNegotiation(map,actor){
+  return structuredClone((map.get(String(actor))??[]).filter(x=>this.#world.time-x.sourceAt<=this.#config.maxAgeTicks));
+ }
+ negotiationObservations(actor){
+  if(!this.#actors.has(actor))throw Error("Unknown economic actor");
+  this.#syncNegotiations();return this.#recentNegotiation(this.#negotiationRows,actor);
+ }
+ negotiatedOutcomes(actor){
+  if(!this.#actors.has(actor))throw Error("Unknown economic actor");
+  this.#syncNegotiations();return this.#recentNegotiation(this.#negotiationOutcomes,actor);
+ }
+ // Exact bundles, not a scalar exchange rate. Counterpart quotes and
+ // explicit reactions have different meanings and different denominators.
+ estimateNegotiation(actor,query){
+  if(!this.#actors.has(actor))throw Error("Unknown economic actor");
+  plain(query,["region","counterpart","give","receive"]);
+  const {region,counterpart}=query;
+  if(!token(region)||counterpart!==undefined&&(typeof counterpart!=="bigint"||counterpart<0n||counterpart===actor||counterpart>=this.#world.total))throw Error("Invalid negotiation estimate scope");
+  const units=new Set(this.#ledger.configuration.settlement.units.map(x=>x.unit));
+  const normalize=xs=>{
+   if(!Array.isArray(xs)||!xs.length||xs.length>8)throw Error("Invalid negotiation estimate bundle");
+   const out=xs.map(x=>{plain(x,["unit","quantity"]);if(!units.has(x.unit)||!pos(x.quantity))throw Error("Invalid negotiation estimate lot");return {...x}}).sort((a,b)=>cmp(a.unit,b.unit));
+   if(new Set(out.map(x=>x.unit)).size!==out.length)throw Error("Duplicate negotiation estimate unit");return out;
+  };
+  const give=normalize(query.give),receive=normalize(query.receive),scope=x=>x.region===region&&(counterpart===undefined||x.counterpart===counterpart),exact=x=>samePublic(x.give,give)&&samePublic(x.receive,receive);
+  this.#syncNegotiations();
+  const messages=this.#recentNegotiation(this.#negotiationRows,actor).filter(scope),outcomes=this.#recentNegotiation(this.#negotiationOutcomes,actor).filter(scope).filter(exact);
+  const quotes=messages.filter(x=>x.direction==="received"&&["propose","counter"].includes(x.action)&&samePublic(x.receive,receive)&&samePublic(x.give.map(y=>y.unit),give.map(y=>y.unit)));
+  const sent=new Map(messages.filter(x=>x.direction==="sent"&&["propose","counter"].includes(x.action)).map(x=>[x.sourceEvent,x]));
+  const replies=messages.filter(x=>x.direction==="received"&&(["accept","refuse"].includes(x.action)&&exact(x)||x.action==="counter"&&sent.has(x.replyTo)&&exact(sent.get(x.replyTo))));
+  const accepted=replies.filter(x=>x.action==="accept"),refused=replies.filter(x=>x.action==="refuse"),countered=replies.filter(x=>x.action==="counter");
+  const prior={success:this.#config.priorSuccess,failure:this.#config.priorFailure};
+  const estimate=(yes,no)=>Number(10000n*BigInt(prior.success+yes)/BigInt(prior.success+prior.failure+yes+no));
+  const count=action=>outcomes.filter(x=>x.outcome===action).length;
+  const settled=count("settled"),infeasible=count("infeasible"),settlementRefused=count("refused"),issued=count("issued");
+  // An alternative response is not an explicit refusal, but it is not
+  // acceptance of the offered terms either. Silence is censored.
+  const assentCauses=links(replies.flatMap(x=>[x.sourceEvent,x.replyTo]));
+  const settlementCauses=links(outcomes.filter(x=>x.outcome!=="issued").flatMap(x=>[x.sourceEvent,x.acceptEvent,x.quoteEvent]));
+  return structuredClone({actor,region,...(counterpart===undefined?{}:{counterpart}),give,receive,asOf:this.#world.time,prior,
+   quotes:{observations:quotes,causes:links(quotes.map(x=>x.sourceEvent))},
+   assent:{accepted:accepted.length,refused:refused.length,countered:countered.length,probabilityBps:estimate(accepted.length,refused.length+countered.length),causes:assentCauses},
+   settlement:{settled,infeasible,refused:settlementRefused,issued,probabilityBps:estimate(settled,infeasible+settlementRefused),causes:settlementCauses,observations:outcomes}});
  }
  #deferredMethods=new Set();
  #reportPlan({from,to,topic,sourceEvent},at,direct,heard){
