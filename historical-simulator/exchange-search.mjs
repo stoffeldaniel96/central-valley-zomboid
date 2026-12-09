@@ -70,7 +70,7 @@ function buildTemporalProspectiveContext({experience,base,requirements=[],reserv
    const conditionalBps=row.estimate.probabilityBps,p=Math.floor(o.arrivalBps*conditionalBps/10000);
    const anchors=[...new Set([...row.use.evidence,...(o.evidence??[])])].sort(cmp);
    if(anchors.length>64)throw Error("Temporal opportunity evidence budget exceeded");
-   uses.push({...row.use,outcomes:[...(p?[{probabilityBps:p,effects:structuredClone(o.effects)}]:[]),...(p<10000?[{probabilityBps:10000-p,effects:{}}]:[])],evidence:anchors});
+   uses.push({...row.use,outcomes:[...(p?[{probabilityBps:p,effects:structuredClone(o.effects)}]:[]),...(p<10000?[{probabilityBps:10000-p,effects:{}}]:[])],evidence:anchors,forecast:{version:1,arrivalBps:o.arrivalBps,conditionalBps,topic:o.topic}});
    estimates.push({id:row.use.id,delay,arrivalBps:o.arrivalBps,conditionalBps,probabilityBps:p,estimate:row.estimate,evidence:anchors});
   }
  }
