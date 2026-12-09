@@ -11,14 +11,22 @@ const finite=x=>{if(typeof x!=="number"||!Number.isFinite(x))throw Error("Invali
 const causes=x=>{if(!Array.isArray(x)||x.length>64||x.some(n=>!Number.isSafeInteger(n)||n<1)||new Set(x).size!==x.length)throw Error("Invalid valuation evidence");return [...x].sort(cmp)};
 const bounded=(x,max)=>{if(!Array.isArray(x)||x.length>max)throw Error("Invalid bounded valuation alternatives");return x};
 function compileSubjectiveValuation(raw){
- plain(raw,["version","id","motivation","minimumGain","temporal"]);
+ plain(raw,["version","id","motivation","minimumGain","temporal","risk"]);
  if(raw.version!==1||!token(raw.id))throw Error("Invalid valuation model identity");
  const minimumGain=finite(raw.minimumGain??0);if(minimumGain<0)throw Error("Invalid valuation minimum gain");
  const motivation=normalizeMotivation(raw.motivation),policy=normalizeForceTradeoff(motivation.tradeoff),registry=new ForceRegistry();
  for(const f of motivation.forces)registry.register(f);
  const units=new Map(motivation.forces.map(f=>[f.metric,f.unit]));
  if(raw.temporal!==undefined&&(![1,2].includes(plain(raw.temporal,["version"]).version)))throw Error("Invalid temporal valuation policy");
- const definition={version:1,id:raw.id,motivation,minimumGain,...(raw.temporal?{temporal:{version:raw.temporal.version}}:{})};
+ let risk=null;
+ if(raw.risk!==undefined){
+  const r=plain(raw.risk,["version","tailBps","forceWeightsBps"]);
+  if(raw.temporal?.version!==2||r.version!==1||!Number.isSafeInteger(r.tailBps)||r.tailBps<1||r.tailBps>10000)throw Error("Invalid prospective risk policy");
+  plain(r.forceWeightsBps,motivation.forces.map(f=>f.id));
+  if(Object.values(r.forceWeightsBps).some(n=>!Number.isSafeInteger(n)||n<0||n>10000))throw Error("Invalid prospective risk weight");
+  risk={version:1,tailBps:r.tailBps,forceWeightsBps:Object.fromEntries(Object.entries(r.forceWeightsBps).sort(([a],[b])=>cmp(a,b)))};
+ }
+ const definition={version:1,id:raw.id,motivation,minimumGain,...(raw.temporal?{temporal:{version:raw.temporal.version}}:{}),...(risk?{risk}:{})};
  function evaluate(input){
   plain(input,["actor","subject","at","horizon","holdings","measurements","uses","plans","offer","evidence","timeline"]);
   if(typeof input.actor!=="bigint"||input.actor<0n||typeof input.at!=="bigint"||input.at<0n||typeof input.horizon!=="bigint"||input.horizon<=0n)throw Error("Invalid valuation actor or horizon");
@@ -260,7 +268,21 @@ function compileSubjectiveValuation(raw){
    }
    const means=new Map(applicable.map(f=>[f.id,0])),worst=new Map(applicable.map(f=>[f.id,0]));
    for(const b of branches)for(const point of b.checkpoints)for(const f of point.forces){means.set(f.forceId,means.get(f.forceId)+b.probability*(point.weight/totalWeight)*f.pressure);worst.set(f.forceId,Math.max(worst.get(f.forceId),f.pressure))}
-   const forces=applicable.map(f=>({forceId:f.id,channel:f.channel,weight:f.weight,pressure:finite(means.get(f.id)),worstPressure:worst.get(f.id)}));
+   // Risk is a subjective blend of the mean and the upper-tail mean of
+   // each force's time-weighted trajectory, not a new physical effect.
+   // Hard limits still inspect the worst individual checkpoint.
+   const forces=applicable.map(f=>{
+    const expected=finite(means.get(f.id)),base={forceId:f.id,channel:f.channel,weight:f.weight,pressure:expected,worstPressure:worst.get(f.id)};
+    if(!risk)return base;
+    const weightBps=risk.forceWeightsBps[f.id]??0;
+    const rows=branches.map(b=>({probability:b.probability,pressure:b.checkpoints.reduce((n,p)=>n+p.weight/totalWeight*p.forces.find(x=>x.forceId===f.id).pressure,0)})).sort((a,b)=>b.pressure-a.pressure);
+    const mass=risk.tailBps/10000;
+    let left=mass,sum=0;
+    for(const row of rows){const take=Math.min(left,row.probability);sum+=take*row.pressure;left-=take;if(left<=1e-15)break}
+    if(left>1e-10)throw Error("Incomplete prospective risk probability");
+    const tail=finite(Math.min(base.worstPressure,Math.max(expected,sum/mass)));
+    return {...base,pressure:finite(expected+(tail-expected)*weightBps/10000),expectedPressure:expected,tailPressure:tail,riskWeightBps:weightBps};
+   });
    const score=finite(forces.reduce((n,f)=>n+f.pressure*f.weight*(policy.weights?.[f.channel]??1),0));
    const constraintFailures=Object.entries(policy.limits).filter(([id,limit])=>!worst.has(id)||worst.get(id)>limit+1e-12).map(([id])=>id);
    const outcomes=branches.map(b=>({probability:b.probability,effects:b.effects,checkpoints:b.checkpoints,actions:b.actions,holdings:lotsView(b.balances),...(effort?{effort:b.effort}:{})}));
@@ -282,7 +304,8 @@ function compileSubjectiveValuation(raw){
    const forces=candidate.selected.forces.map(f=>{
     const before=byId.get(f.forceId),delta=(before.pressure-f.pressure)*f.weight;
     channels.set(f.channel,(channels.get(f.channel)??0)+delta);
-    return {forceId:f.forceId,channel:f.channel,before:{status:"known",pressure:before.pressure,worstPressure:before.worstPressure},after:{status:"known",pressure:f.pressure,worstPressure:f.worstPressure},delta};
+    const view=x=>({status:"known",pressure:x.pressure,worstPressure:x.worstPressure,...(risk?{expectedPressure:x.expectedPressure,tailPressure:x.tailPressure,riskWeightBps:x.riskWeightBps}:{})});
+    return {forceId:f.forceId,channel:f.channel,before:view(before),after:view(f),delta};
    });
    comparison={complete:true,forces,channelScores:Object.fromEntries(channels)};
    const assessment=scoreForceComparison(comparison,policy);score=finite(assessment.score);reasons=[...assessment.reasons];
