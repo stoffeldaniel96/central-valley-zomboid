@@ -39,14 +39,14 @@ function compileSubjectiveValuation(raw){
    balances.set(h.unit,h.quantity===null?null:quantity(h.quantity));
   }
   const cashflow=definition.temporal?.version===2;
-  let timeline=null,reserves=new Map(),inflows=[],effort=null;
+  let timeline=null,reserves=new Map(),inflows=[],needForecasts=[],effort=null;
   const effortValue=n=>n===null?null:{unit:units.get(effort.metric),value:Number(n)};
   function reserveValue(binding,available){
    const n=available.get(binding.holding);
    return n===null?null:{unit:units.get(binding.metric),value:Number(n>binding.cap?binding.cap:n)};
   }
   if(definition.temporal){
-   plain(input.timeline,["checkpoints","reserves",...(cashflow?["inflows","effort"]:[])]);
+   plain(input.timeline,["checkpoints","reserves",...(cashflow?["inflows","effort","needForecasts"]:[])]);
    for(const r of bounded(input.timeline.reserves??[],16)){
     plain(r,["metric","holding","cap"]);
     if(!units.has(r.metric)||!balances.has(r.holding)||reserves.has(r.metric)||typeof r.cap!=="bigint"||r.cap<=0n||r.cap>BigInt(Number.MAX_SAFE_INTEGER)||metrics.get(r.metric)!==null)throw Error("Invalid temporal reserve binding");
@@ -66,6 +66,28 @@ function compileSubjectiveValuation(raw){
    });
    if(!timeline.length||timeline.at(-1).delay!==input.horizon)throw Error("Temporal checkpoints must include horizon");
   }else if(input.timeline!==undefined)throw Error("Temporal input requires temporal valuation policy");
+  // Actor-attributed uncertain future motivational changes, not authoritative
+  // events. Joint changes within an outcome preserve correlation; distinct
+  // forecasts are independent in this bounded reference operator.
+  if(cashflow){
+   const ids=new Set();
+   needForecasts=bounded(input.timeline.needForecasts??[],8).map(f=>{
+    plain(f,["id","delay","outcomes","evidence"]);
+    if(!token(f.id)||ids.has(f.id)||typeof f.delay!=="bigint"||f.delay<0n||f.delay>input.horizon)throw Error("Invalid prospective need forecast");
+    ids.add(f.id);
+    const anchors=causes(f.evidence??[]);
+    if(anchors.some(n=>!evidence.includes(n)))throw Error("Missing prospective need causal evidence");
+    const outcomes=bounded(f.outcomes,8).map(o=>{
+     plain(o,["probabilityBps","changes"]);
+     if(!Number.isSafeInteger(o.probabilityBps)||o.probabilityBps<=0||o.probabilityBps>10000)throw Error("Invalid need forecast probability");
+     plain(o.changes,[...units.keys()].filter(k=>!reserves.has(k)&&k!==effort?.metric));
+     const changes=Object.fromEntries(Object.entries(o.changes).map(([k,v])=>{plain(v,["unit","delta"]);if(v.unit!==units.get(k))throw Error("Incompatible need forecast unit");return [k,{unit:v.unit,delta:finite(v.delta)}]}));
+     return {probabilityBps:o.probabilityBps,changes};
+    });
+    if(outcomes.reduce((n,o)=>n+o.probabilityBps,0)!==10000)throw Error("Need forecast probabilities must sum to 10000");
+    return {id:f.id,delay:f.delay,outcomes,evidence:anchors};
+   });
+  }
   function lots(rows){
    const m=new Map();for(const x of bounded(rows,128)){plain(x,["unit","quantity"]);if(!balances.has(x.unit)||m.has(x.unit)||quantity(x.quantity)===0n)throw Error("Unknown or duplicate valuation lot");m.set(x.unit,x.quantity)}return m;
   }
@@ -181,8 +203,8 @@ function compileSubjectiveValuation(raw){
    // Inflows become available before the same-delay use phase. Use outputs
    // become available only after that entire phase. Insufficient exposure
    // skips the action BEFORE its outcome is sampled.
-   const events=[...new Set([...timeline.map(p=>p.delay),...inflows.map(i=>i.delay),...used.flatMap(u=>[u.delay,u.completion])])].sort(cmp);
-   const work=[...inflows,...used].reduce((n,u)=>n*u.outcomes.length,1);
+   const events=[...new Set([...timeline.map(p=>p.delay),...inflows.map(i=>i.delay),...needForecasts.map(f=>f.delay),...used.flatMap(u=>[u.delay,u.completion])])].sort(cmp);
+   const work=[...inflows,...needForecasts,...used].reduce((n,u)=>n*u.outcomes.length,1);
    if(work>256)throw Error("Prospective outcome budget exceeded");
    const lotsView=m=>[...m].sort(([a],[b])=>cmp(a,b)).map(([unit,quantity])=>({unit,quantity}));
    const credit=(m,receipts)=>{for(const [unit,n] of receipts)m.set(unit,m.get(unit)+n)};
@@ -223,6 +245,11 @@ function compileSubjectiveValuation(raw){
      });
     }
     branches=branches.map(b=>{const balances=new Map(b.balances);credit(balances,b.pending);return {...b,balances,pending:new Map()}});
+    // Forecast changes persist through subsequent checkpoints. They do not
+    // consume inventory or create title, and cannot recursively invoke evaluation.
+    for(const f of needForecasts.filter(f=>f.delay===delay).sort((a,b)=>cmp(a.id,b.id))){
+     branches=branches.flatMap(b=>f.outcomes.map((o,index)=>({...b,probability:b.probability*o.probabilityBps/10000,effects:effectsAdd(b.effects,o.changes),actions:[...b.actions,{id:f.id,kind:"need-forecast",delay,outcome:index,changes:o.changes,evidence:f.evidence}]})));
+    }
     const point=timeline.find(p=>p.delay===delay);if(!point)continue;
     for(const [k,delta] of Object.entries(point.changes))changes[k]=finite((changes[k]??0)+delta);
     branches=branches.map(b=>{
