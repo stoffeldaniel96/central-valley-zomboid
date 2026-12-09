@@ -85,3 +85,38 @@ feasibility, not intrinsic utility; a free unused storage slot has no
 invented marginal rent; a forecasted loss does not mutate title; a mistaken
 belief can produce hoarding; delayed feedback can amplify or settle;
 bounded unresolved cycles remain distinguishable from zero value.
+
+
+## B1/B2 reference evaluator status
+
+Temporal valuation v2 accepts optional actor-attributed timeline.needForecasts:
+bounded distributions of typed motivational changes at explicit delays. Changes
+persist over subsequent checkpoints. Each forecast can represent correlated
+changes in one outcome; separate distributions are independent. The combined
+forecast, inflow and action outcome budget remains 256. No forecast mutates
+authoritative holdings or history.
+
+The optional compiled model policy
+`risk: {version: 1, tailBps: 2000, forceWeightsBps: {food: 10000}}`
+blends expected time-weighted force pressure with the mean of that force's
+upper tail of trajectory pressures. Fractional probability mass at the tail
+boundary is included. A missing or zero force weight means expected pressure;
+10000 means entirely tail pressure. A tail mass of 10000 includes the entire
+distribution. Hard pressure constraints still inspect the worst individual
+checkpoint. Model policy is preserved by compilation and replay, not inferred
+from a desired choice. Legacy models omit the policy and retain existing
+output shape and scoring. The operator aggregates each force separately;
+it is not a joint portfolio-loss tail measure, a risk-seeking model, or a
+calibrated personality mapping.
+
+Actual-source adapted V8 verification: all 11 test bodies in
+subjective-valuation.test.mjs passed, including B1 precautionary value and B2
+risk-sensitive ranking, fractional tail mass, zero-weight parity, policy replay,
+hard constraints and invalid policy rejection. The adapter uses a plain-data
+structuredClone substitute and a small assertion shim; native Node regression
+remains outstanding. Neither policy is enabled in the reference economy yet.
+
+Next: bounded causal dependency graph and temporal feedback classification;
+distinguish dependency structure from execution, subjective forecast and
+authoritative resource dynamics. A forecast or graph edge alone must not
+grant future resources or guarantee another actor's assent.
