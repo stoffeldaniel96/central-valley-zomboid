@@ -8,7 +8,8 @@ test("shared prerequisites and adverse consequences retain identity and provenan
  const raw=graph([node("food"),node("income","resource"),node("security"),node("storage","activity")],[edge("a","income","food","enables"),edge("b","income","security","enables"),edge("c","storage","income","consumes"),edge("d","income","storage","requires")]);
  const g=normalizeDependencyGraph(raw),t=traceDependencies(g,{roots:["food","security"],direction:"backward",horizon:0n});
  assert.equal(t.states.filter(s=>s.node==="income").length,1);
- assert.equal(t.links.filter(l=>l.to.node==="income").length,2);
+ assert.equal(t.links.filter(l=>l.to.node==="income").length,3);
+ assert.equal(t.links.filter(l=>l.to.node==="income"&&["food","security"].includes(l.from.node)).length,2);
  assert.equal(t.unresolved.length,1);
  assert.deepEqual(t.unresolved[0].nodes,["income","storage"]);
  assert.deepEqual(g.edges.find(e=>e.id==="c").evidence,[2]);
