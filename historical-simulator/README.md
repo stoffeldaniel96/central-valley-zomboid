@@ -2634,3 +2634,20 @@ node --test historical-simulator/subjective-valuation.test.mjs historical-simula
 ```
 
 Next: prioritize full-engine integration verification and repair any outstanding regressions before broadening the market further. Then unify productive and other time-consuming opportunities under the shared activity competition mechanism, introduce actor-known upstream procurement and replenishment, and connect actual output/receipt and interruption history to production forecasts. The current productive pilot still has finite raw inputs; sustainable circulation has not been demonstrated.
+
+
+### Native regression consolidation (2026-12-09)
+
+User-supplied native Windows Node regression output (`historical-engine-regression.txt`, following the local full-suite command) reports **598 passed / 599 reported tests**, one failure, zero cancelled/skipped/todo, total runtime 10219.5991 ms. This run covers the previously outstanding native negotiation, discovery, learning, reference-market, temporal valuation, cashflow, physical production, productive appraisal, conservation and checkpoint tests, all of which passed. The log includes the test names and outcomes but not the checkout SHA or Node version; it is consistent with branch HEAD `8f63238a9713f182dc3950bb65ae9750d97a9862` and includes the latest needs-driven production test. Some legacy files report their own internal assertion counts in addition to the Node runner's reported total.
+
+The sole failure was `settlement.test.mjs:1190`, "shared household reserve rejects conflicting pantry identities and unbound checkout": missing expected `Invalid delivery stop` exception. Source inspection identified a test-fixture alias: both collection routes reference the same `hh` object, and structuredClone preserves shared object identity. Mutating the second route's household index also mutated the first; both became index 1, so the purported conflicting identities did not conflict. An adapted execution of the actual `normalizeMerchants` source reproduced acceptance of the aliased mutation and rejection of the corrected distinct-index mutation in both route orders, as well as rejection of conflicting pantry and missing-household variants. The correction at `5f162d2996c747ad1f93bce85edf723fa3c1d543` replaces only the second household binding, explicitly asserts distinct indices, and verifies reversed route order. No production settlement behavior was changed. This fixes the demonstrated test setup error, not general validation of household existence (which would require household authority). The corrected native suite has not yet been rerun; do not claim 599/599 until confirmed. No remote CI invoked.
+
+Rerun locally:
+```powershell
+git pull --ff-only
+node --test historical-simulator/settlement.test.mjs
+$tests = Get-ChildItem historical-simulator -Filter "*.test.mjs" -Recurse
+node --test $tests.FullName 2>&1 | Tee-Object -FilePath historical-engine-regression.txt
+```
+
+The native run substantially closes the prior integration verification backlog. Once the isolated test correction is confirmed, continue with production experience and upstream procurement using the existing authoritative economic mechanisms and shared activity competition.
