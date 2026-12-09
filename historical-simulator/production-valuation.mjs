@@ -3,7 +3,8 @@
 // the completion probability and context remain actor-attributed estimates.
 import {compileSubjectiveValuation} from "./subjective-valuation.mjs";
 const cmp=(a,b)=>a<b?-1:a>b?1:0;
-const equal=(a,b)=>JSON.stringify(a,(_,v)=>typeof v==="bigint"?["bigint",String(v)]:v)===JSON.stringify(b,(_,v)=>typeof v==="bigint"?["bigint",String(v)]:v);
+const canonical=v=>typeof v==="bigint"?["bigint",String(v)]:Array.isArray(v)?["array",v.map(canonical)]:v&&typeof v==="object"?["object",Object.keys(v).sort(cmp).map(k=>[k,canonical(v[k])])]:["scalar",v];
+const equal=(a,b)=>JSON.stringify(canonical(a))===JSON.stringify(canonical(b));
 const useId="productive-work";
 const lots=rows=>rows.map(x=>({unit:x.unit,quantity:x.quantity})).sort((a,b)=>cmp(a.unit,b.unit));
 function productionUse({costs,receive,duration,probabilityBps,evidence=[]}){
