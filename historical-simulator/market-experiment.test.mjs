@@ -1,0 +1,31 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {normalizeExperiment,runMarketExperiment,compareExperiments,referenceExperimentSuite} from "./market-experiment.mjs";
+test("experiment specification validates bounded sample times and outage intervals",()=>{
+ const checkpoints=[2n,4n,6n],raw={id:"control",checkpoints};
+ assert.deepEqual(normalizeExperiment(raw).checkpoints,checkpoints);
+ assert.throws(()=>normalizeExperiment({...raw,checkpoints:[4n,2n]}),/Invalid experiment checkpoints/);
+ assert.throws(()=>normalizeExperiment({...raw,outages:[{condition:"speech",from:2n,until:7n}]}),/Invalid experiment outage/);
+ assert.throws(()=>normalizeExperiment({...raw,outages:[{condition:"speech",from:1n,until:3n},{condition:"speech",from:2n,until:4n}]}),/Overlapping/);
+ assert.throws(()=>normalizeExperiment({...raw,market:{seed:false}}),/Invalid experiment specification/);
+ const suite=referenceExperimentSuite();assert.equal(new Set(suite.map(s=>s.id)).size,7);for(const s of suite)normalizeExperiment(s);
+});
+test("actual market experiment is invariant to scheduler slicing and checkpoint restoration",()=>{
+ const spec={id:"control",market:{productive:true,productionChoice:true,temporal:true,upstream:true,sourcing:true,renewable:true},checkpoints:[2n,4n,6n]};
+ const a=runMarketExperiment(spec),b=runMarketExperiment(spec,{budget:1,restoreAt:3n});
+ assert.deepEqual(a.samples,b.samples);assert.deepEqual(a.final,b.final);assert.deepEqual(a.learning,b.learning);
+ assert.ok(a.samples.every(s=>s.measurement.reconciled));assert.equal(a.samples.at(-1).measurement.requirements.observed,24);
+ assert.equal(a.samples.at(-1).measurement.extraction.completed,6);assert.equal(a.samples.at(-1).measurement.monetary.held,12n);
+ assert.equal(a.samples[2].interval.requirements.observed,8);
+ assert.ok(compareExperiments(a,b).rows.every(x=>x.unmet===0&&x.settled===0&&x.notesTransferred===0n));
+});
+test("settled-tick speech interruption suppresses exchange without blocking standing extraction",()=>{
+ const spec={id:"control",market:{productive:true,productionChoice:true,temporal:true,upstream:true,sourcing:true},checkpoints:[2n,4n,6n]};
+ const a=runMarketExperiment(spec),b=runMarketExperiment({...spec,id:"outage",outages:[{condition:"speech",from:2n,until:4n}]});
+ assert.deepEqual(b.interventions.map(({at,value})=>({at,value})),[{at:2n,value:false},{at:4n,value:true}]);
+ assert.equal(b.samples[2].interval.settled,0);assert.equal(b.samples[2].interval.extractionCompleted,2);
+ assert.equal(b.samples.at(-1).measurement.extraction.completed,a.samples.at(-1).measurement.extraction.completed);
+ assert.equal(b.samples.at(-1).measurement.requirements.observed,24);
+ assert.ok(b.samples.every(s=>s.measurement.reconciled));
+ const delta=compareExperiments(a,b);assert.equal(delta.rows.at(-1).extractionCompleted,0);
+});
