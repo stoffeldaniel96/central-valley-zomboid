@@ -17,10 +17,16 @@ function installEffortRecovery(scheduler,{ledger,commitments,decision,first=1n,e
   if(phase==="start"){
    schedule(id,task(actor,time+every,"start"));
    if(person.template!=="human"||!eligible.has(person.state)||state.busy||state.available===state.capacity||commitments.owner(actor)!==null||!commitments.canAcquire(actor,owner,p.restDuration+1n))return;
-   const revision=w.revision,assent=decision.decide({actor,at:time,state:structuredClone(state),profile:structuredClone(p)});
-   if(w.revision!==revision||typeof assent!=="boolean")throw Error("Invalid rest decision");
+   const revision=w.revision,choice=decision.decide({actor,at:time,state:structuredClone(state),profile:structuredClone(p)});
+   if(w.revision!==revision)throw Error("Invalid rest decision");
+   const request={actor,phase,start,assent:true};
+   let assent;
+   if(p.valuation){
+    if(!choice||typeof choice.assent!=="boolean"||Object.keys(choice).some(k=>!["assent","valuation"].includes(k))||choice.assent&&choice.valuation?.eligible!==true)throw Error("Invalid valued rest decision");
+    assent=choice.assent;if(assent)request.valuation=choice.valuation;
+   }else{if(typeof choice!=="boolean")throw Error("Invalid rest decision");assent=choice}
    if(!assent||!commitments.acquire(actor,owner,p.restDuration+1n))return;
-   try{const x=ledger.rest({actor,phase,start,assent:true},{expectedRevision:revision});schedule(id,task(actor,x.due,"finish",x.eventId))}catch(e){commitments.release(actor,owner);throw e}
+   try{const x=ledger.rest(request,{expectedRevision:revision});schedule(id,task(actor,x.due,"finish",x.eventId))}catch(e){commitments.release(actor,owner);throw e}
   }else{
    if(commitments.owner(actor)!==owner)return;
    try{
