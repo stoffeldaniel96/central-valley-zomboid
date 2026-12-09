@@ -81,8 +81,10 @@ function compileSubjectiveValuation(raw){
   }
   const useById=new Map();
   for(const u of bounded(input.uses,64)){
-   plain(u,["id","costs","outcomes","evidence","delay",...(timeline?["forecast"]:[])]);
+   plain(u,["id","costs","outcomes","evidence","delay",...(timeline?["forecast"]:[]),...(cashflow?["completionDelay"]:[])]);
    if(!token(u.id)||useById.has(u.id)||typeof u.delay!=="bigint"||u.delay<0n)throw Error("Duplicate or invalid prospective use");
+   const completion=u.completionDelay??u.delay;
+   if(typeof completion!=="bigint"||completion<u.delay)throw Error("Invalid prospective completion delay");
    const costs=lots(u.costs),outcomes=bounded(u.outcomes,8).map(o=>{
     plain(o,["probabilityBps","effects",...(cashflow?["costs","receive"]:[])]);if(!Number.isSafeInteger(o.probabilityBps)||o.probabilityBps<=0||o.probabilityBps>10000)throw Error("Invalid valuation outcome probability");
     plain(o.effects,[...units.keys()].filter(k=>!reserves.has(k)));
@@ -90,6 +92,7 @@ function compileSubjectiveValuation(raw){
     if(cashflow){
      const actual=o.costs===undefined?costs:lots(o.costs),receive=lots(o.receive??[]);
      if([...actual].some(([unit,n])=>!costs.has(unit)||n>costs.get(unit)))throw Error("Outcome cost exceeds prospective exposure");
+     if(completion>u.delay&&(actual.size!==costs.size||[...costs].some(([unit,n])=>actual.get(unit)!==n)))throw Error("Delayed work requires outcome-independent starting costs");
      return {probabilityBps:o.probabilityBps,effects,costs:actual,receive};
     }
     return {probabilityBps:o.probabilityBps,effects};
@@ -101,7 +104,7 @@ function compileSubjectiveValuation(raw){
     const p=Math.floor(f.arrivalBps*f.conditionalBps/10000);
     if(outcomes.length!==(p>0&&p<10000?2:1)||(p>0&&outcomes[0].probabilityBps!==p)||(p<10000&&(outcomes.at(-1).probabilityBps!==10000-p||Object.keys(outcomes.at(-1).effects).length||cashflow&&outcomes.at(-1).receive.size)))throw Error("Temporal opportunity forecast outcome mismatch");
    }
-   useById.set(u.id,{id:u.id,costs,outcomes,delay:u.delay,evidence:causes(u.evidence??[])});
+   useById.set(u.id,{id:u.id,costs,outcomes,delay:u.delay,completion,evidence:causes(u.evidence??[])});
   }
   const plans=[{id:"retain",uses:[]}],ids=new Set(["retain"]);
   for(const p of bounded(input.plans,64)){
@@ -119,7 +122,7 @@ function compileSubjectiveValuation(raw){
    const costs=new Map(),used=plan.uses.map(id=>useById.get(id));
    for(const u of used)for(const [unit,n] of u.costs)costs.set(unit,(costs.get(unit)??0n)+n);
    const row={id:plan.id,uses:plan.uses,costs:[...costs].sort(([a],[b])=>cmp(a,b)).map(([unit,quantity])=>({unit,quantity})),evidence:[...new Set(used.flatMap(u=>u.evidence))].sort(cmp)};
-   if(used.some(u=>u.delay>input.horizon))return {...row,status:"outside-horizon"};
+   if(used.some(u=>u.completion>input.horizon))return {...row,status:"outside-horizon"};
    if(!cashflow&&[...costs].some(([unit,n])=>available.get(unit)!==null&&available.get(unit)<n))return {...row,status:"unavailable"};
    const requiredUnits=new Set([...costs.keys(),...(cashflow?[...inflows.flatMap(i=>i.outcomes.flatMap(o=>[...o.receive.keys()])),...used.flatMap(u=>u.outcomes.flatMap(o=>[...o.receive.keys()]))]:[])]);
    if([...requiredUnits].some(unit=>available.get(unit)===null)||base.unknown.length)return {...row,status:"unknown"};
@@ -166,16 +169,23 @@ function compileSubjectiveValuation(raw){
    // Inflows become available before the same-delay use phase. Use outputs
    // become available only after that entire phase. Insufficient exposure
    // skips the action BEFORE its outcome is sampled.
-   const events=[...new Set([...timeline.map(p=>p.delay),...inflows.map(i=>i.delay),...used.map(u=>u.delay)])].sort(cmp);
+   const events=[...new Set([...timeline.map(p=>p.delay),...inflows.map(i=>i.delay),...used.flatMap(u=>[u.delay,u.completion])])].sort(cmp);
    const work=[...inflows,...used].reduce((n,u)=>n*u.outcomes.length,1);
    if(work>256)throw Error("Prospective outcome budget exceeded");
    const lotsView=m=>[...m].sort(([a],[b])=>cmp(a,b)).map(([unit,quantity])=>({unit,quantity}));
    const credit=(m,receipts)=>{for(const [unit,n] of receipts)m.set(unit,m.get(unit)+n)};
    const debit=(m,costs)=>{for(const [unit,n] of costs)m.set(unit,m.get(unit)-n)};
    const effectsAdd=(a,b)=>{const out={...a};for(const [k,v] of Object.entries(b))out[k]=finite((out[k]??0)+v.delta);return out};
-   let branches=[{probability:1,balances:new Map(available),pending:new Map(),effects:{},checkpoints:[],actions:[]}];
+   let branches=[{probability:1,balances:new Map(available),pending:new Map(),scheduled:[],effects:{},checkpoints:[],actions:[]}];
    const changes={};
    for(const delay of events){
+    // Completion receipts from earlier actions precede new starts.
+    branches=branches.map(b=>{
+     const due=b.scheduled.filter(s=>s.delay===delay);if(!due.length)return b;
+     const balances=new Map(b.balances);let effects=b.effects;
+     for(const s of due){credit(balances,s.receive);effects=effectsAdd(effects,s.effects)}
+     return {...b,balances,effects,scheduled:b.scheduled.filter(s=>s.delay!==delay),actions:[...b.actions,...due.map(s=>({id:s.id,kind:"completion",delay,outcome:s.outcome,receive:lotsView(s.receive)}))]};
+    });
     for(const i of inflows.filter(i=>i.delay===delay).sort((a,b)=>cmp(a.id,b.id))){
      branches=branches.flatMap(b=>i.outcomes.map((o,index)=>{
       const balances=new Map(b.balances);credit(balances,o.receive);
@@ -187,6 +197,7 @@ function compileSubjectiveValuation(raw){
       if([...u.costs].some(([unit,n])=>b.balances.get(unit)<n))return [{...b,actions:[...b.actions,{id:u.id,kind:"use",delay,status:"unfunded"}]}];
       return u.outcomes.map((o,index)=>{
        const balances=new Map(b.balances),pending=new Map(b.pending);debit(balances,o.costs);
+       if(u.completion>delay)return {...b,balances,pending,scheduled:[...b.scheduled,{id:u.id,delay:u.completion,outcome:index,receive:o.receive,effects:o.effects}],probability:b.probability*o.probabilityBps/10000,actions:[...b.actions,{id:u.id,kind:"use",delay,status:"attempted",completionDelay:u.completion,costs:lotsView(o.costs)}]};
        for(const [unit,n] of o.receive)pending.set(unit,(pending.get(unit)??0n)+n);
        return {...b,balances,pending,probability:b.probability*o.probabilityBps/10000,effects:effectsAdd(b.effects,o.effects),actions:[...b.actions,{id:u.id,kind:"use",delay,status:"attempted",outcome:index,costs:lotsView(o.costs),receive:lotsView(o.receive)}]};
       });
