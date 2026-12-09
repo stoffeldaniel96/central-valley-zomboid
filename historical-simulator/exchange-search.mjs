@@ -84,6 +84,30 @@ function buildTemporalProspectiveContext({experience,base,requirements=[],reserv
  const result=buildProspectiveContext({base:{...base,evidence:anchors},directUses:uses,maxUses});
  return {context:{...result.context,timeline:{...timeline,...(cashflow?{inflows:structuredClone(inflows)}:{})}},estimates};
 }
+// Receivable forecasts are scoped to explicit actor-known claim revisions.
+// No enumeration of other people's obligations or debtor balance inspection.
+// An outstanding title is evidence of a claim, not evidence of future cash.
+function projectKnownObligationReceipts({world,ledger,actor,at,horizon,claims}){
+ if(!ledger?.boundTo?.(world)||typeof ledger.obligation!=="function"||typeof actor!=="bigint"||actor<0n||world.time!==at||typeof at!=="bigint"||at<0n||!pos(horizon)||!Array.isArray(claims)||claims.length>8)throw Error("Invalid prospective receivable scope");
+ const ids=new Set(),references=new Set(),inflows=[],forecasts=[];
+ for(const c of sorted(claims)){
+  plain(c,["id","claim","knownEvent","expectedAt","amount","probabilityBps","evidence"]);
+  if(!token(c.id)||ids.has(c.id)||!(token(c.claim)||Number.isSafeInteger(c.claim)&&c.claim>0)||references.has(c.claim)||!Number.isSafeInteger(c.knownEvent)||c.knownEvent<1||typeof c.expectedAt!=="bigint"||c.expectedAt<at||!pos(c.amount)||!Number.isSafeInteger(c.probabilityBps)||c.probabilityBps<0||c.probabilityBps>10000||!Array.isArray(c.evidence??[])||(c.evidence??[]).some(n=>!Number.isSafeInteger(n)||n<1||n>world.eventCount))throw Error("Invalid prospective receivable forecast");
+  ids.add(c.id);references.add(c.claim);
+  const o=ledger.obligation(c.claim);
+  if(o.id!==c.claim||o.creditor!==actor||o.status!=="outstanding"||o.lastEvent!==c.knownEvent||o.lastEvent>world.eventCount||!pos(o.remaining)||c.amount>o.remaining||!token(o.unit))throw Error("Unknown, stale or unavailable receivable");
+  // Respect contractual eligibility without predicting timely settlement.
+  const earliest=o.effectiveDueAt??o.origin?.dueAt??o.earliestAt??o.issuedAt;
+  if(typeof earliest!=="bigint"||c.expectedAt<earliest||o.expiresAt!=null&&c.expectedAt>o.expiresAt)throw Error("Prospective receipt outside claim timing");
+  if(c.expectedAt>at+horizon)continue;
+  const evidence=[...new Set([o.lastEvent,...(c.evidence??[])])].sort(cmp);
+  if(evidence.length>64)throw Error("Prospective receivable evidence budget exceeded");
+  const delay=c.expectedAt-at,p=c.probabilityBps;
+  inflows.push({id:c.id,delay,outcomes:[...(p?[{probabilityBps:p,receive:[{unit:o.unit,quantity:c.amount}]}]:[]),...(p<10000?[{probabilityBps:10000-p,receive:[]}]:[])],evidence});
+  forecasts.push({id:c.id,claim:o.id,actor,unit:o.unit,amount:c.amount,remaining:o.remaining,knownEvent:o.lastEvent,earliestAt:earliest,expectedAt:c.expectedAt,probabilityBps:p,evidence});
+ }
+ return {inflows,forecasts};
+}
 function exchangeTerms(legs){
  const give=new Map(),receive=new Map();
  for(const {side,unit,amount} of legs){const target=side==="give"?give:receive;target.set(unit,(target.get(unit)??0n)+amount)}
@@ -198,4 +222,4 @@ function knownExchangeQuotes(experience,{actor,counterpart,region,purpose,at}){
  return experience.negotiationObservations(actor).filter(q=>q.direction==="received"&&["propose","counter"].includes(q.action)&&q.counterpart===counterpart&&q.region===region&&q.purpose===purpose&&q.sourceAt<=at);
 }
 
-export {buildRecurringTimeline,buildTemporalProspectiveContext,knownExchangeQuotes,rankNegotiatedOffers,buildProspectiveContext,constructExchangeOffers,evaluateProposal,composeValuedExchange};
+export {projectKnownObligationReceipts,buildRecurringTimeline,buildTemporalProspectiveContext,knownExchangeQuotes,rankNegotiatedOffers,buildProspectiveContext,constructExchangeOffers,evaluateProposal,composeValuedExchange};
