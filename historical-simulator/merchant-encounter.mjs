@@ -64,7 +64,7 @@ function merchantCheckoutProvider({world,ledger,id="economy.encounter-checkout.v
    if(d.method){const at=scenarioDate(s.era.calendar,world.time);if(at<d.method.introduced||d.method.withdrawn!==undefined&&at>=d.method.withdrawn)return null;}
    for(const a of ledger.citizenAssets(actor).accounts){
     if(a.unit!==t.unit||a.balance<d.amount||!a.signers.includes(actor))continue;
-    const c=d.unit.form==="claim"?credentials.get(a.id+"\\0"+actor)?.find(c=>!d.method||c.methods.includes(d.method.id)):null;
+    const c=d.unit.form==="claim"?credentials.get(a.id+"\0"+actor)?.find(c=>!d.method||c.methods.includes(d.method.id)):null;
     if(d.unit.form==="claim"&&!c)continue;
     const o={...t,buyer:actor,seller:contact.other,from:a.id,amount:d.amount,...(c?{credential:c.id}:{}),collection:slot.stock,...(slot.delivery?{delivery:slot.delivery}:{})};
     return {payload:{offer:t.id,terms:terms(o)},causes:[a.lastEvent].filter(Number.isSafeInteger)};
