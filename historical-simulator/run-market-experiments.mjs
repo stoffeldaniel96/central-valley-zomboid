@@ -2,12 +2,12 @@
 import {runMarketExperiment,referenceExperimentSuite,compareExperiments} from "./market-experiment.mjs";
 const args=process.argv.slice(2);
 if(args.includes("--help")){
- console.log("node historical-simulator/run-market-experiments.mjs [--horizon=36] [--scenario=renewable-valued-rest] [--budget=100] [--restore=12] [--service=prospective] [--diagnostics=decisions] [--pairing=rotated]");
+ console.log("node historical-simulator/run-market-experiments.mjs [--horizon=36] [--scenario=renewable-valued-rest] [--budget=100] [--restore=12] [--service=prospective] [--diagnostics=decisions] [--pairing=rotated] [--knowledge=production]");
  process.exit(0);
 }
 const options=new Map();
 for(const arg of args){
- const match=/^--(horizon|scenario|budget|restore|service|diagnostics|pairing)=(.+)$/.exec(arg);
+ const match=/^--(horizon|scenario|budget|restore|service|diagnostics|pairing|knowledge)=(.+)$/.exec(arg);
  if(!match||options.has(match[1]))throw Error("Invalid experiment CLI argument: "+arg);
  options.set(match[1],match[2]);
 }
@@ -31,6 +31,9 @@ if(diagnostics!==undefined&&diagnostics!=="decisions")throw Error("Unknown diagn
 const pairing=options.get("pairing");
 if(pairing!==undefined&&pairing!=="rotated")throw Error("Unknown encounter pairing policy");
 if(pairing)for(const spec of specs){spec.market.rotatedEncounters=true;spec.id+="-rotated"}
+const knowledge=options.get("knowledge");
+if(knowledge!==undefined&&knowledge!=="production")throw Error("Unknown production knowledge policy");
+if(knowledge)for(const spec of specs){spec.market.productionKnowledge=true;spec.id+="-production-knowledge"}
 const runs=[];
 for(const spec of specs){
  console.error("Running "+spec.id+" through tick "+horizon);
