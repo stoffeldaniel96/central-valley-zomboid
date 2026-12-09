@@ -837,7 +837,7 @@ class EconomicLedger{
    if(request.valuation===undefined){if(!preview)throw Error("Missing productive valuation proof")}
    else{
     const terms=rows=>rows.map(x=>({unit:this.#lookup(x.account).unit,quantity:x.quantity}));
-    const causes=verifyProductionValuation({definition:recipe.valuation,proof:request.valuation,actor:request.actor,subject,at,before,costs:terms(recipe.inputs),receive:terms(recipe.outputs),duration:recipe.duration});
+    const causes=verifyProductionValuation({definition:recipe.valuation,proof:request.valuation,actor:request.actor,subject,at,before,costs:terms(recipe.inputs),receive:terms(recipe.outputs),duration:recipe.duration,exclusive:recipe.exclusive===true});
     const forecast=plan.evidence.experience;
     if(forecast){
      const work=request.valuation.snapshot.uses.find(u=>u.id==="productive-work"),probability=work.outcomes.find(o=>o.receive?.length)?.probabilityBps??0;
