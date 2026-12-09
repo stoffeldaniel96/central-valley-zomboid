@@ -90,7 +90,11 @@ function rankNegotiatedOffers({experience,actor,counterpart,region,at,candidates
   }
   return {...c,forecast:{assentBps:a,settlementBps:b,expectedScore:c.appraisal.score*(a/10000)*(b/10000)}};
  }).sort((a,b)=>b.forecast.expectedScore-a.forecast.expectedScore||b.appraisal.score-a.appraisal.score||a.proposal.legs.length-b.proposal.legs.length||cmp(a.proposal.id,b.proposal.id));
- return {ranked,causes:[...causes].sort(cmp)};
+ const alternatives=ranked.map(c=>{
+  const terms=exchangeTerms(c.proposal.legs),{give,receive}=actor===c.proposal.buyer?terms:{give:terms.receive,receive:terms.give};
+  return {id:c.proposal.id,gain:c.appraisal.score,legCount:c.proposal.legs.length,give,receive,forecast:c.forecast};
+ });
+ return {ranked,alternatives,causes:[...causes].sort(cmp)};
 }
 
 export {rankNegotiatedOffers,buildProspectiveContext,constructExchangeOffers,evaluateProposal,composeValuedExchange};
