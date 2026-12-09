@@ -120,3 +120,55 @@ Next: bounded causal dependency graph and temporal feedback classification;
 distinguish dependency structure from execution, subjective forecast and
 authoritative resource dynamics. A forecast or graph edge alone must not
 grant future resources or guarantee another actor's assent.
+
+
+## Dynamic decision context and cache validity
+
+A perception, forecast, active motivation, or effective risk preference is
+an actor-attributed, time-scoped product of context, not a static trait.
+Distinguish relatively durable disposition and learned tendencies from
+changing beliefs, affect, physiological state, activated memories, goals,
+commitments, social context, available attention and perceived circumstances.
+These sources can interact causally: a current affective state can change
+memory retrieval or interpretation, which changes a belief and hence an
+anticipated need or effective tradeoff. Avoid an obligatory single final
+mood multiplier or independent additive modifiers. Mechanisms should remain
+replaceable by scenario and LOD; do not prescribe arbitrary mappings.
+
+Separate objective event history, remembered experience, currently retrieved
+memory, subjective interpretation, forecast and expressed rationale. Later
+retrieval or reinterpretation may differ from the original experience without
+rewriting it. A decision record must retain the actual contextual inputs,
+model/operator revisions, evidence and relevant stochastic realization used
+at its evaluation time. Retrospective explanations must distinguish
+replayed historical appraisal from a newly constructed explanation.
+
+Cache stable compiled operators, dependency structure, and derived contextual
+products separately. Reuse a contextual product only within its declared
+validity domain: relevant actor state/revisions, perceived observations,
+memory retrieval context, effective policies, time-dependent inputs, and
+dependency versions. Use scoped invalidation or explicit lazy recomputation,
+including elapsed-time transitions when no new event arrives. A stable
+authoritative world revision alone is insufficient; conversely, unrelated
+events should not force all cached evaluations to rebuild. Do not leak
+unobserved world changes through subjective cache invalidation. Memoization
+must preserve deterministic results for the same full inputs and never
+resample an already committed realization. Coarse populations may share
+contextual computations only where equivalence is warranted at the active
+LOD; individual refinement must preserve the established decision evidence.
+
+A pinned decision snapshot and a live decision context have distinct roles.
+The former enables replay; the latter generates the next appraisal. An
+ongoing commitment does not imply an unchanging motivation: reassessment
+may alter intentions, while cancellation or changed execution remains
+subject to its own feasibility and authoritative consequences.
+
+B3 should expose dependency provenance and time scope suitable for this
+architecture, without requiring the complete affective or autobiographical
+model. B5 must bind effective psychological preferences and forecasts to
+persistent and transient actor state, rather than treating the B2 compiled
+reference risk policy as an immutable lifelong disposition. Acceptance:
+identical external situations with different context may produce different
+decisions; identical full snapshots replay identically; irrelevant state
+changes preserve reusable products; relevant state or elapsed time expires
+them; replay remains valid after the actor's beliefs change.
