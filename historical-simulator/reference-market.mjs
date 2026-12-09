@@ -54,7 +54,7 @@ function createReferenceMarket({world=null,config=null,seed=true,learning=false,
   const network=new ResourceNetwork({world:w});
   for(const unit of ["bean-input","water-input"])network.addProduction({id:"reference.recharge-"+unit,inputs:[{region:"market",id:"reserve-"+unit,unit,perBatch:1n}],outputs:[{region:"market",id:"accessible-"+unit,unit,perBatch:1n,target:2n}],requirements:[{region:"market",id:"recharge-access",value:true}],maxBatches:1n,period:2n,first:1n,priority:-2});
   network.install(scheduler,{id:"reference.raw-recharge",resume:!seed});
-  installPhysicalProduction(scheduler,{id:"reference.extraction",ledger,cycles:["bean-input","water-input"].map(unit=>({recipe:"extract-"+unit,firstAt:1n,every:2n})),decision:extractionChoice?{configuration:()=>({version:1,kind:"reference extraction appraisal",horizon:4n,exchange:"own exact assent and settlement history",workExclusion:true}),decide:extractionDecision}:{configuration:()=>({version:1,kind:"reference standing extraction intent"}),decide:()=>true},priority:-1,seed,commitments});
+  installPhysicalProduction(scheduler,{id:"reference.extraction",ledger,cycles:["bean-input","water-input"].map(unit=>({recipe:"extract-"+unit,firstAt:1n,every:2n})),decision:extractionChoice?{configuration:()=>({version:1,kind:"reference extraction appraisal",horizon:4n,exchange:"own exact assent and settlement history",workExclusion:true,serviceAccounting:"future-requirements-v1"}),decide:extractionDecision}:{configuration:()=>({version:1,kind:"reference standing extraction intent"}),decide:()=>true},priority:-1,seed,commitments});
  }
  const demand=new Map();let cursor=0;
  function syncDemand(){
