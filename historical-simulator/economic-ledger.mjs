@@ -1,5 +1,5 @@
 import {normalizeEffort,ActivityEffort,restActivity} from "./activity-effort.mjs";
-import {verifyProductionValuation} from "./production-valuation.mjs";
+import {verifyProductionValuation,verifyRestValuation} from "./production-valuation.mjs";
 import {normalizePhysicalProduction,PhysicalProduction,startActivity,finishActivity} from "./physical-production.mjs";
 // H6I-B1: exact sparse quantity accounting, independent of geography and host.
 // Opening balances are authored commitments against explicit boundary accounts.
@@ -841,7 +841,9 @@ class EconomicLedger{
    if(request.valuation===undefined){if(!preview)throw Error("Missing productive valuation proof")}
    else{
     const terms=rows=>rows.map(x=>({unit:this.#lookup(x.account).unit,quantity:x.quantity}));
-    const causes=verifyProductionValuation({definition:recipe.valuation,proof:request.valuation,actor:request.actor,subject,at,before,costs:terms(recipe.inputs),receive:terms(recipe.outputs),duration:recipe.duration,exclusive:recipe.exclusive===true});
+    const causes=verifyProductionValuation({definition:recipe.valuation,proof:request.valuation,actor:request.actor,subject,at,before,costs:terms(recipe.inputs),receive:terms(recipe.outputs),duration:recipe.duration,exclusive:recipe.exclusive===true||recipe.effort!==undefined,effortCost:recipe.effort,effortState:recipe.effort===undefined?undefined:this.#effort.state(request.actor,at)});
+    const profile=this.#config.effort?.find(p=>p.actor===request.actor);
+    if(profile?.metric!==undefined&&request.valuation.snapshot.timeline.effort.metric!==profile.metric)throw Error("Productive effort metric mismatch");
     const forecast=plan.evidence.experience;
     if(forecast){
      const work=request.valuation.snapshot.uses.find(u=>u.id==="productive-work"),probability=work.outcomes.find(o=>o.receive?.length)?.probabilityBps??0;
@@ -869,27 +871,33 @@ class EconomicLedger{
   for(const x of plan.evidence.postings)this.#writePosting(x,e.id);
   this.#custody.applyTrade(plan.changes,e.id);this.#production.apply(plan,e.id);if(plan.evidence.effort)this.#effort.apply(plan.evidence.effort,e.id);
  }
- #restPlan(request,region,at){
+ #restPlan(request,region,at,before,subject){
   if(!this.#effort)throw Error("Effort not enabled");
   const change=this.#effort.rest(request,region,at);
-  return {version:1,source:this.#config.source,request:structuredClone(request),change};
+  const profile=this.#config.effort.find(p=>p.actor===request.actor),causes=change.prior===null?[]:[change.prior];
+  if(request.phase==="start"&&profile.valuation){
+   if(!request.valuation)throw Error("Missing rest valuation proof");
+   if(request.valuation.snapshot?.timeline?.effort?.metric!==profile.metric)throw Error("Rest effort metric mismatch");
+   causes.push(...verifyRestValuation({definition:profile.valuation,proof:request.valuation,actor:request.actor,subject,at,before,duration:profile.restDuration,recovery:profile.restRecovery,effortState:this.#effort.state(request.actor,at)}));
+  }else if(request.valuation!==undefined)throw Error("Unexpected rest valuation proof");
+  return {evidence:{version:1,source:this.#config.source,request:structuredClone(request),change},causes:unique(causes).sort(cmp)};
  }
  #applyRest(e){
   const p=e.evidence;if(e.kind!=="activity"||p?.version!==1||p.source!==this.#config.source)throw Error("Invalid rest journal");
   this.#participants(e,[p.request.actor]);
-  const plan=this.#restPlan(p.request,e.region,e.at);
+  const plan=this.#restPlan(p.request,e.region,e.at,e.id,this.#subject(e.template,e.state));
   const same=(a,b)=>JSON.stringify(a,(_,v)=>typeof v==="bigint"?["bigint",String(v)]:v)===JSON.stringify(b,(_,v)=>typeof v==="bigint"?["bigint",String(v)]:v);
-  if(!same(p,plan)||plan.change.prior!==null&&!e.causes.includes(plan.change.prior))throw Error("Rest replay mismatch");
-  this.#effort.apply(plan.change,e.id);
+  if(!same(p,plan.evidence)||plan.causes.some(c=>!e.causes.includes(c)))throw Error("Rest replay mismatch");
+  this.#effort.apply(plan.evidence.change,e.id);
  }
  effortState(actor){this.#sync();if(!this.#effort)throw Error("Effort not enabled");return this.#effort.state(integer(actor),this.#world.time)}
  rest(request,{expectedRevision}={}){
   const w=this.#world;if(expectedRevision!==w.revision)throw Error("Stale rest");
   this.#sync();const actor=request?.actor,p=w.locate(actor);
   if(p.template!=="human"||!eligible.includes(p.state))throw Error("Invalid resting individual");
-  const plan=this.#restPlan(request,p.region,w.time);
-  const e=w.recordParticipation({expectedRevision,region:p.region,activityId:restActivity,template:"human",state:p.state,ranges:[{start:actor,end:actor+1n}],reason:"Individual "+(request.phase==="start"?"commits to rest":"completes rest"),causes:plan.change.prior===null?[]:[plan.change.prior],evidence:plan});
-  this.#sync();return {eventId:e.id,due:plan.change.due};
+  const plan=this.#restPlan(request,p.region,w.time,w.eventCount+1,this.#subject(p.template,p.state));
+  const e=w.recordParticipation({expectedRevision,region:p.region,activityId:restActivity,template:"human",state:p.state,ranges:[{start:actor,end:actor+1n}],reason:"Individual "+(request.phase==="start"?"commits to rest":"completes rest"),causes:plan.causes,evidence:plan.evidence});
+  this.#sync();return {eventId:e.id,due:plan.evidence.change.due};
  }
  productionEstimate(actor,recipe){this.#sync();if(!this.#production)throw Error("Physical production not enabled");return this.#production.estimate(integer(actor),recipe,this.#world.time)}
  productionState(actor){this.#sync();if(!this.#production)throw Error("Physical production not enabled");return this.#production.state(integer(actor),this.#world.time)}
