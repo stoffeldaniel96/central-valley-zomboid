@@ -70,3 +70,13 @@ test("independent valuations admit barter when both parties benefit but reject m
  seller.uses.push(use("buy-water",[lot("note",4n)],{water:effect("liter",4)},10000));seller.plans.push({id:"meal-and-purchase",uses:["eat","buy-water"]});
  assert.equal(model.evaluate(seller).eligible,true);
 });
+
+test("uncertain future requirements give surplus instrumental value without a money force",()=>{
+ const m=compileSubjectiveValuation({version:1,id:"forecast-test",motivation:{version:1,id:"forecast-needs",forces:[{id:"food",metric:"food",unit:"meal",channel:"need",lower:4,scale:4}],activation:[{force:"food",above:0}],tradeoff:{channelWeights:{need:1}}},temporal:{version:2}});
+ const q={actor:0n,subject:{template:"human",state:"susceptible",tags:[]},at:0n,horizon:4n,holdings:[lot("note",0n)],measurements:{food:{unit:"meal",value:4}},uses:[{id:"buy",delay:3n,costs:[lot("note",1n)],outcomes:[{probabilityBps:10000,effects:{food:effect("meal",4)}}],evidence:[]}],plans:[{id:"purchase",uses:["buy"]}],offer:{give:[],receive:[lot("note",1n)]},evidence:[1],timeline:{checkpoints:[{delay:2n,weight:1,changes:{}},{delay:4n,weight:1,changes:{}}],needForecasts:[{id:"disruption",delay:3n,evidence:[1],outcomes:[{probabilityBps:2500,changes:{food:effect("meal",-4)}},{probabilityBps:7500,changes:{}}]}]}};
+ const v=m.evaluate(q);assert.equal(v.current.selected.score,0.125);assert.equal(v.candidate.selected.score,0);assert.equal(v.score,0.125);assert.equal(v.eligible,true);
+ assert.deepEqual(m.evaluate(v.snapshot),v);
+ const baseline=structuredClone(q);delete baseline.timeline.needForecasts;assert.equal(m.evaluate(baseline).score,0);
+ const bad=structuredClone(q);bad.timeline.needForecasts[0].evidence=[2];assert.throws(()=>m.evaluate(bad),/Missing prospective need causal evidence/);
+ const over=structuredClone(q);over.timeline.needForecasts=Array.from({length:5},(_,i)=>({id:"shock."+i,delay:3n,outcomes:Array.from({length:4},()=>({probabilityBps:2500,changes:{}}))}));assert.throws(()=>m.evaluate(over),/Prospective outcome budget exceeded/);
+});
