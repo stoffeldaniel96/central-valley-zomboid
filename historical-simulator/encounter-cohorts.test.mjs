@@ -8,7 +8,7 @@ import {createEncounterContext} from "./encounter-context.mjs";
 import {installSocietalDomains} from "./societal-domain.mjs";
 const U=1000000n,N=1000000000000n,range=n=>[{start:n,end:n+1n}];
 const role=(id,group)=>({id,group,template:"human",state:"susceptible",activity:id,mode:"walking"});
-const makeWorld=(n=N)=>{const w=new MacroWorld({id:"cohort",count:3n*n,initialState:"susceptible"});for(const [i,g] of ["buyers","workers","helpers"].entries())w.defineGroup({id:g,members:[{start:BigInt(i)*n,end:BigInt(i+1)*n}]});return w};
+const makeWorld=(n=N)=>{const w=new MacroWorld({id:"cohort",count:3n*n,initialState:"susceptible"});for(const [i,g] of ["buyers","workers","helpers"].entries())w.defineGroup({id:g,kind:"assignment",members:[{start:BigInt(i)*n,end:BigInt(i+1)*n}]});return w};
 const site=(id,roles,maxPairs)=>({id,region:"world",every:1n,roles,ratePerTick:U,maxPairs,areaSquareMeters:1n,saturationDensity:U});
 const sites=n=>[site("a-commerce",[role("buyer","buyers"),role("worker","workers")],n/2n),site("b-service",[role("buyer","buyers"),role("helper","helpers")],n)];
 const contacts=w=>w.events().filter(e=>e.interactionId==="reference.spatial-encounter.v2");
@@ -60,4 +60,19 @@ test("explicit identity policy overrides cohort discovery and pending dynamic re
  const b=fixture({world:MacroWorld.fromCheckpoint(a.w.checkpoint()),seed:false,explicit:true});b.s.restoreCheckpoint(a.s.checkpoint());
  a.s.advance(2n);while(!b.s.advance(2n,{budget:1}).complete){}
  assert.ok(decisions(a.w,"request").every(e=>e.evidence.exchange.actor!==0n));assert.deepEqual(a.w.checkpoint(),b.w.checkpoint());assert.deepEqual(a.s.checkpoint(),b.s.checkpoint());
+});
+
+test("checkpoint cannot omit a committed allocation at the active tick",()=>{
+ const w=makeWorld(12n),s=configure(w,{n:12n});let i=0;while(!contacts(w).length){s.advance(1n,{budget:1});assert.ok(++i<20)}
+ const cp=s.checkpoint(),r=cp.rules.find(r=>r.id==="reference.spatial-encounters");
+ r.state.allocations=[];r.state.allocationAt=null;
+ const b=configure(MacroWorld.fromCheckpoint(w.checkpoint()),{seed:false,n:12n});
+ assert.throws(()=>b.restoreCheckpoint(cp),/Incomplete current shared encounter allocation history/);
+});
+test("cohort role membership is rechecked after contact and before exact initiation",()=>{
+ const f=fixture(),w=f.w;let i=0;while(contacts(w).length<2){f.s.advance(1n,{budget:1});assert.ok(++i<100)}
+ const pending=f.s.pendingExplicit("reference.encounter-exchange").filter(t=>t.payload.stage==="request");assert.equal(pending.length,6);
+ const actor=pending[0].payload.actor;
+ w.commitGroupChange({expectedRevision:w.revision,region:"world",template:"human",states:["susceptible"],ranges:range(actor),kind:"assignment",fromGroup:"buyers",toGroup:null,reason:"Role ended after contact"});
+ f.s.advance(1n);assert.ok(!decisions(w,"request").some(e=>e.evidence.exchange.actor===actor));assert.equal(f.resolved.length,5);
 });

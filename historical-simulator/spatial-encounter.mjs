@@ -137,6 +137,7 @@ class ContextualSpatialEncounterSampler{
   const w=this.#world,c=this.#config,b=this.#window;
   if(w.revision!==expectedRevision)throw Error("Stale encounter revision");
   if(!Number.isSafeInteger(eventBudget)||eventBudget<0||eventBudget>100000||w.summary(c.region).children.length)throw Error("Invalid encounter boundary");
+  if(allocation!==null&&(!token(allocation.pool)||!token(allocation.scheduler)||!nat(allocation.remaining)||!Array.isArray(allocation.used)||!sameContext(union(allocation.used),allocation.used)||allocation.used.some(r=>r.end>w.total)||!Array.isArray(allocation.priorEvents)||allocation.priorEvents.length>256||allocation.priorEvents.some((id,i)=>!Number.isSafeInteger(id)||id<1||id>w.eventCount||i>0&&id<=allocation.priorEvents[i-1])))throw Error("Invalid encounter allocation input");
   const elapsed=w.time-b.at;
   if(elapsed<c.minimumOverlap)return {status:"overlap-too-short",work:0};
   const page=w.events(this.#cursor,eventBudget),departed=[],roleDepartures=[[],[]];
@@ -162,7 +163,7 @@ class ContextualSpatialEncounterSampler{
   let eventId=null;
   if(pairs){
    const selected=contextualPairs(...eligible,pairs,JSON.stringify([w.id,c.region,c.roles.map(r=>r.id),String(b.at),String(w.time),b.cursor]));
-   const e=w.commitInteraction({expectedRevision,region:c.region,interactionId:"reference.spatial-encounter.v2",batches:pairs,roles:c.roles.map((r,i)=>({id:i===0?"first":"second",template:r.template,state:r.state,count:pairs,ranges:selected[i]})),observation:true,...(allocation?{causes:allocation.priorEvents}:{}),reason:"Modeled contextual contact from continuous coarse co-occupancy",evidence:{spatialEncounter:{version:2,classification:"modeled-coarse-contact",opening:{at:b.at,eventCursor:b.cursor},closing:{at:w.time,eventCursor:this.#cursor},eligible:total,roleEligible:counts,capacity,pairs,...(allocation?{allocation:{pool:allocation.pool,remainingBefore:allocation.remaining,availableRoleEligible:available,priorEvents:allocation.priorEvents}}:{}),pairing:"parallel-role-rank",context:{roles:c.roles,elapsed,minimumOverlap:c.minimumOverlap,ratePerTick:c.ratePerTick,maxPairs:c.maxPairs,areaSquareMeters:c.areaSquareMeters,saturationDensity:c.saturationDensity,density,densityFactor,spatialOverlap:c.spatialOverlap,activityCompatibility:c.activityCompatibility,modeCompatibility:c.modeCompatibility,exposure}}}});
+   const e=w.commitInteraction({expectedRevision,region:c.region,interactionId:"reference.spatial-encounter.v2",batches:pairs,roles:c.roles.map((r,i)=>({id:i===0?"first":"second",template:r.template,state:r.state,count:pairs,ranges:selected[i]})),observation:true,...(allocation?{causes:allocation.priorEvents}:{}),reason:"Modeled contextual contact from continuous coarse co-occupancy",evidence:{spatialEncounter:{version:2,classification:"modeled-coarse-contact",opening:{at:b.at,eventCursor:b.cursor},closing:{at:w.time,eventCursor:this.#cursor},eligible:total,roleEligible:counts,capacity,pairs,...(allocation?{allocation:{pool:allocation.pool,scheduler:allocation.scheduler,remainingBefore:allocation.remaining,availableRoleEligible:available,priorEvents:allocation.priorEvents}}:{}),pairing:"parallel-role-rank",context:{roles:c.roles,elapsed,minimumOverlap:c.minimumOverlap,ratePerTick:c.ratePerTick,maxPairs:c.maxPairs,areaSquareMeters:c.areaSquareMeters,saturationDensity:c.saturationDensity,density,densityFactor,spatialOverlap:c.spatialOverlap,activityCompatibility:c.activityCompatibility,modeCompatibility:c.modeCompatibility,exposure}}}});
    eventId=e.id;
   }
   this.#window=contextualCapture(w,c);this.#cursor=this.#window.cursor;
@@ -196,7 +197,7 @@ function installSpatialEncounters(scheduler,{id="reference.spatial-encounters",s
  let poolAt=null;
  function pool(region){if(poolAt!==w.time){pools.clear();poolAt=w.time}let p=pools.get(region);if(!p){p={used:[],pairs:0n,events:[]};pools.set(region,p)}return p}
  function addAllocation(p,eventId,region){const e=w.events(eventId-1,1)[0],a=e?.evidence?.spatialEncounter?.allocation;
-  if(e?.region!==region||e.at!==poolAt||a?.pool!==poolConfig.id||!sameContext(a.priorEvents,p.events)||a.remainingBefore!==poolConfig.maxPairs-p.pairs||!pos(e.batches)||e.batches>poolConfig.maxPairs-p.pairs||e.causes.length!==p.events.length||!sameContext(e.causes,p.events))throw Error("Invalid shared encounter allocation history");
+  if(e?.region!==region||e.at!==poolAt||a?.pool!==poolConfig.id||a.scheduler!==id||!sameContext(a.priorEvents,p.events)||a.remainingBefore!==poolConfig.maxPairs-p.pairs||!pos(e.batches)||e.batches>poolConfig.maxPairs-p.pairs||e.causes.length!==p.events.length||!sameContext(e.causes,p.events))throw Error("Invalid shared encounter allocation history");
   const next=union([...p.used,...e.participants.flatMap(r=>r.ranges)]);if(size(next)!==size(p.used)+2n*e.batches)throw Error("Duplicate shared encounter participant");p.used=next;p.pairs+=e.batches;p.events.push(eventId);
  }
  for(const site of sites){
@@ -215,6 +216,16 @@ function installSpatialEncounters(scheduler,{id="reference.spatial-encounters",s
    if(raw.allocationAt!==null&&(!nat(raw.allocationAt)||raw.allocationAt>w.time)||!Array.isArray(raw.allocations)||raw.allocations.length>entries.size||raw.allocationAt===null&&raw.allocations.length)throw Error("Invalid shared encounter allocation checkpoint");
    poolAt=raw.allocationAt;const regions=new Set([...entries.values()].map(e=>e.sampler.configuration().region));
    for(const r of raw.allocations){if(!regions.has(r.region)||pools.has(r.region)||!Array.isArray(r.events)||r.events.length>entries.size||r.events.some((id,i)=>!Number.isSafeInteger(id)||id<1||id>w.eventCount||i>0&&id<=r.events[i-1]))throw Error("Invalid shared encounter allocation checkpoint");const p={used:[],pairs:0n,events:[]};for(const id of r.events)addAllocation(p,id,r.region);pools.set(r.region,p)}
+   // Only allocations at the current tick can constrain a resumed activation.
+   // Inspect that tick's authoritative suffix once at restore, not on dispatch.
+   const actual=[];
+   for(let end=w.eventCount;end>0;){
+    const start=Math.max(0,end-128),page=w.events(start,end-start);
+    for(let j=page.length-1;j>=0;j--){const e=page[j],a=e.evidence?.spatialEncounter?.allocation;if(e.at!==w.time)break;if(a?.pool===poolConfig.id&&a.scheduler===id)actual.push(e.id)}
+    if(!page.length||page[0].at!==w.time)break;end=start;
+   }
+   const recorded=poolAt===w.time?[...pools.values()].flatMap(p=>p.events).sort(cmp):[];
+   if(!sameContext(actual.sort(cmp),recorded))throw Error("Incomplete current shared encounter allocation history");
   }
   const seen=new Set();
   for(const r of raw.sites){const e=entries.get(r.key);if(!e||seen.has(r.key)||!nat(r.due)||r.due<w.time)throw Error("Invalid encounter scheduler site");seen.add(r.key);e.sampler.restore(r.sampler);e.due=r.due}
@@ -222,7 +233,7 @@ function installSpatialEncounters(scheduler,{id="reference.spatial-encounters",s
   const e=entries.get(activation.key);
   if(world!==w||!e||activation.payload!==activation.key||activation.source!=="explicit"||activation.priority!==priority||e.due!==time)throw Error("Invalid encounter activation");
   const region=e.sampler.configuration().region,p=poolConfig?pool(region):null;
-  const r=e.sampler.sample({expectedRevision:w.revision,eventBudget,...(p?{allocation:{pool:poolConfig.id,used:p.used,remaining:poolConfig.maxPairs-p.pairs,priorEvents:[...p.events]}}:{})});
+  const r=e.sampler.sample({expectedRevision:w.revision,eventBudget,...(p?{allocation:{pool:poolConfig.id,scheduler:id,used:p.used,remaining:poolConfig.maxPairs-p.pairs,priorEvents:[...p.events]}}:{})});
   if(p&&r.status==="committed")addAllocation(p,r.eventId,region);
   if(r.status!=="work-budget")e.due=time+e.every;
   schedule(id,task(activation.key,e.due));

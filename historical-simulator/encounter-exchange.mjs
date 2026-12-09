@@ -45,8 +45,9 @@ function installEncounterExchange(scheduler,{id="reference.encounter-exchange",a
  const cohortProfiles=[...roles.values()].sort((a,b)=>cmp(a.role,b.role));
  function profile(contact){
   const explicit=people.get(contact.actor);if(explicit)return explicit;
-  const c=roles.get(contact.role?.id);if(!c||c.group!==contact.role?.group||!w.groupMembershipBefore(c.group,contact.actor).member)return null;
-  return {...c,actor:contact.actor};
+  const c=roles.get(contact.role?.id);if(!c||c.group!==contact.role?.group)return null;
+  const membership=w.groupMembershipBefore(c.group,contact.actor);if(!membership.member)return null;
+  return {...c,actor:contact.actor,membershipEvent:membership.lastEvent};
  }
  const config={version:1,id,priority,...(roles.size?{cohorts:cohortProfiles,cohortBudget}:{}),actors:[...people.values()].sort((a,b)=>cmp(a.actor,b.actor)),templates:[...models.values()].sort((a,b)=>cmp(a.id,b.id)),...(encounterContext?{encounterContext:encounterContext.configuration()}:{}),...(persistent?{persistent:persistent.configuration()}:{}),providers:[...domains].sort(([a],[b])=>cmp(a,b)).map(([id,p])=>({id,configuration:p.configuration()}))};
  const configuration=()=>structuredClone(config);
@@ -62,6 +63,7 @@ function installEncounterExchange(scheduler,{id="reference.encounter-exchange",a
  function evaluate({actor,contact,actorProfile,stage,choices,revision,causes,request=null,capabilityStatus=null,perception=null,compatibility=null,capacity=null,capabilityEvidence=null,discovered=null}){
   const p=actorProfile,observed=p.pressureFields?persistent.read({actor,keys:p.pressureFields,expectedRevision:revision}):null,initial={...p.pressures,...observed?.values};
   if(observed)causes.push(...observed.causes);
+  if(Number.isSafeInteger(p.membershipEvent))causes.push(p.membershipEvent);
   // A named pressure belongs to the actor, not the provider or recipient.
   const metrics=Object.fromEntries(Object.keys(initial).map(k=>[k,{quantity:k,unit:"ratio",scale:U}]));
   const motivation={version:1,id:"reference.encounter-exchange-pressure",forces:Object.keys(initial).map(k=>({id:k,metric:k,unit:"ratio",channel:k,upper:0,scale:1})),activation:Object.keys(initial).map(k=>({force:k,above:0})),tradeoff:{channelWeights:Object.fromEntries(Object.keys(initial).map(k=>[k,1]))}};
@@ -82,7 +84,7 @@ function installEncounterExchange(scheduler,{id="reference.encounter-exchange",a
   const selected=decision.selected===null?null:composed.dispatch({decision,expectedRevision:revision});
   // The selected request is only an intention, and the selected response
   // is only consent to attempt fulfillment. Do not mutate pressure here.
-  const evidence={version:1,stage,actor,...(p.role?{cohort:{role:p.role,group:p.group}}:{}),other:contact.other,encounter:contact.eventId,request,...(capabilityStatus===null?{}:{capabilityStatus}),...(perception?{perception,delivery:selected?{received:perception.result.outbound.received,channel:perception.result.outbound.channel}:null}:{}),...(compatibility?{compatibility}:{}),...(discovered?{discovered}:{}),...(observed?{persistentPressures:observed.observations}:{}),...(capacity?{persistentCapability:capacity}:{}),...(capabilityEvidence?{capabilityEvidence}:{}),selected:selected?.id??null,...(selected?{binding:{provider:models.get(selected.id).provider,payload:structuredClone(selected.payload??models.get(selected.id).payload)}}:{}),decision,projection:structuredClone(input),classification:"modeled-choice-not-fulfilled"};
+  const evidence={version:1,stage,actor,...(p.role?{cohort:{role:p.role,group:p.group,membershipEvent:p.membershipEvent}}:{}),other:contact.other,encounter:contact.eventId,request,...(capabilityStatus===null?{}:{capabilityStatus}),...(perception?{perception,delivery:selected?{received:perception.result.outbound.received,channel:perception.result.outbound.channel}:null}:{}),...(compatibility?{compatibility}:{}),...(discovered?{discovered}:{}),...(observed?{persistentPressures:observed.observations}:{}),...(capacity?{persistentCapability:capacity}:{}),...(capabilityEvidence?{capabilityEvidence}:{}),selected:selected?.id??null,...(selected?{binding:{provider:models.get(selected.id).provider,payload:structuredClone(selected.payload??models.get(selected.id).payload)}}:{}),decision,projection:structuredClone(input),classification:"modeled-choice-not-fulfilled"};
   const e=record(actor,contact.region,revision,causes,evidence);return {event:e,selected};
  }
  scheduler.register({id,saveState:()=>({configuration:configuration()}),loadState(raw){if(canonical(raw?.configuration)!==canonical(config))throw Error("Incompatible encounter exchange checkpoint")},execute({world,time,activation,schedule}){
