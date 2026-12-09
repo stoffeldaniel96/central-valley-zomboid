@@ -1,3 +1,5 @@
+import {normalizeProductionAdvertisements,observeProductionAdvertisement} from "./production-knowledge.mjs";
+import {estimateObservedActivity} from "./contingent-experience.mjs";
 import {installEffortRecovery} from "./effort-activation.mjs";
 import {installResourceRenewal} from "./resource-renewal.mjs";
 import {ResourceNetwork} from "./network.mjs";
@@ -29,7 +31,8 @@ function openingConfig(temporal=false,productive=false,productionChoice=false,pr
 }
 const settings={version:1,actors:ids,topics:goods.map(unit=>({id:"buy-"+unit,region:"market",kind:"reciprocal",give:"note",receive:unit,quantity:1n})),samples:8,maxAgeTicks:12n,priorSuccess:1,priorFailure:1,reports:{weightBps:5000,maxHops:2}};
 const demandActivity="reference.market-demand.v1",consumeActivity="economy.physical-consumption.v1";
-function createReferenceMarket({world=null,config=null,seed=true,learning=false,generalization=null,variedQuantities=false,discoverQuotes=false,temporal=false,productive=false,productionChoice=false,productionLearning=false,upstream=false,sourcing=false,extractionChoice=false,renewable=false,renewalBudget=null,effort=false,effortChoice=false,prospectiveService=false,rotatedEncounters=false,trace=null}={}){
+function createReferenceMarket({world=null,config=null,seed=true,learning=false,generalization=null,variedQuantities=false,discoverQuotes=false,temporal=false,productive=false,productionChoice=false,productionLearning=false,upstream=false,sourcing=false,extractionChoice=false,renewable=false,renewalBudget=null,effort=false,effortChoice=false,prospectiveService=false,rotatedEncounters=false,productionKnowledge=false,trace=null}={}){
+ if(typeof productionKnowledge!=="boolean"||productionKnowledge&&!upstream)throw Error("Invalid reference production knowledge policy");
  if(typeof rotatedEncounters!=="boolean")throw Error("Invalid reference encounter pairing policy");
  if(trace!==null&&typeof trace!=="function")throw Error("Invalid reference trace");
  if(typeof prospectiveService!=="boolean"||prospectiveService&&!upstream)throw Error("Invalid reference prospective service policy");
@@ -209,7 +212,31 @@ function createReferenceMarket({world=null,config=null,seed=true,learning=false,
  const specialty=actor=>actor===2n?"water":"beans";
  const route=(id,side,unit,from,to,optional=false)=>({id,side,unit,from:account(unit,from),to:account(unit,to),min:1n,max:1n,step:1n,optional});
  const quantityMenu=(actor,routes)=>!variedQuantities?routes:routes.map(r=>r.unit!=="note"?r:{...r,max:actor>=2n?2n:1n,...(discoverQuotes?{discovery:{min:1n,max:2n,step:1n}}:{})});
- const provider={configuration:()=>({version:1,kind:"reference stock market",...(prospectiveService?{serviceAccounting:"future-requirements-v1"}:{}),settings:experience.configuration(),goods,period:2n,...(productionChoice?{productionChoice:true}:{}),...(upstream?{upstream:{version:1,allocation:renewable?"renewing environmental reserves":sourcing?"finite environmental reserves":"finite customer-held inputs",productionCadence:2n}}:{}),...(temporal?{temporal:{version:upstream?2:1,horizon:4n,arrivalBps:10000}}:{}),...(variedQuantities?{variedQuantities,discoverQuotes}:{})}),observe({actor,other,at}){
+ // Explicitly advertised reference capability terms, not a query of a
+ // counterpart's actual recipe, balances or private decisions.
+ const advertisements=productionKnowledge?normalizeProductionAdvertisements([
+  {actor:2n,mechanism:"water",region:"market",first:1n,every:2n,duration:1n,input:[{unit:"water-input",quantity:1n}],output:[{unit:"water",quantity:2n}]},
+  {actor:3n,mechanism:"beans",region:"market",first:1n,every:2n,duration:1n,input:[{unit:"bean-input",quantity:1n}],output:[{unit:"beans",quantity:2n}]}
+ ]):[];
+ const maxKnowledgeAge=12n;
+ // Speaker-side truthful cycle-result report. Cache only the completion
+ // index; the listener receives only requested results under the declared
+ // reporting policy, never underlying private postings or decisions.
+ let reportCursor=0;const completedCycles=new Map();
+ function reportCycles({actor,mechanism,region,at,encounter,cycles}){
+  if(!cycles.length)return [];
+  const page=w.mechanismEvents(reportCursor,["economy.production-finish.v1"]);
+  for(const e of page.events){const q=e.evidence?.request;if(q?.phase==="finish"&&q.actor>=2n)completedCycles.set([q.actor,q.recipe,e.region,e.at].join("@"),{event:e.id,at:e.at});}
+  reportCursor=page.next;
+  for(const [key,row] of completedCycles)if(at-row.at>maxKnowledgeAge)completedCycles.delete(key);
+  return cycles.flatMap(c=>{
+   const row=completedCycles.get([actor,mechanism,region,c.due].join("@"));
+   if(row&&row.event<encounter)return [{actor,mechanism,...c,outcome:"completed",event:row.event}];
+   // A due-tick report without a preceding completion is censored.
+   return c.due<at?[{actor,mechanism,...c,outcome:"failed",event:null}]:[];
+  });
+ }
+ const provider={configuration:()=>({version:1,kind:"reference stock market",...(productionKnowledge?{productionKnowledge:{version:1,advertisements,maxAge:maxKnowledgeAge,reportPolicy:"truthful-first-cycle-after-bilateral-input-delivery",prior:null}}:{}),...(prospectiveService?{serviceAccounting:"future-requirements-v1"}:{}),settings:experience.configuration(),goods,period:2n,...(productionChoice?{productionChoice:true}:{}),...(upstream?{upstream:{version:1,allocation:renewable?"renewing environmental reserves":sourcing?"finite environmental reserves":"finite customer-held inputs",productionCadence:2n}}:{}),...(temporal?{temporal:{version:upstream?2:1,horizon:4n,arrivalBps:10000}}:{}),...(variedQuantities?{variedQuantities,discoverQuotes}:{})}),observe({actor,other,at,region,perception:contactPerception}){
   if(commitments&&(commitments.owner(actor)!==null||commitments.owner(other)!==null))return null;
   syncDemand();const p=w.locate(actor),last=demand.get(actor),stock=(upstream?[...units,"bean-input","water-input"]:units).map(unit=>({unit,...held(actor,unit)}));
   const base={actor,subject:{template:p.template,state:p.state,tags:w.templates().find(t=>t.id===p.template).tags??[]},at,horizon:temporal?4n:2n,holdings:stock.map(({unit,quantity})=>({unit,quantity})),measurements:Object.fromEntries(goods.map(unit=>[unit,{unit:"lot",value:prospectiveService?2:last&&!last.served[unit]?0:1}])),evidence:[...new Set([...stock.map(x=>x.event),last?.event].filter(Number.isSafeInteger))].sort(cmp)};
@@ -236,7 +263,8 @@ function createReferenceMarket({world=null,config=null,seed=true,learning=false,
    const raw=product==="beans"?"bean-input":"water-input";
    routes.push(route("d-raw","give",raw,customer,supplier,true),route("e-pay-raw","receive","note",supplier,customer,true));
   }
-  return {context,routes:quantityMenu(actor,actor===customer?routes:routes.map(r=>({...r,side:r.side==="give"?"receive":"give"}))),purpose:"market-exchange",...(upstream?{maxCandidates:128}:{})};
+  const knowledge=productionKnowledge&&actor===customer?observeProductionAdvertisement({advertisements,perception:contactPerception,actor,counterpart:other,region,at,experience,reportCycles,maxAge:maxKnowledgeAge}).map(row=>({...row,estimate:estimateObservedActivity({actor,counterpart:other,mechanism:row.capability.mechanism,at,maxAge:maxKnowledgeAge,observations:row.observations})})):undefined;
+  return {context,routes:quantityMenu(actor,actor===customer?routes:routes.map(r=>({...r,side:r.side==="give"?"receive":"give"}))),purpose:"market-exchange",...(upstream?{maxCandidates:128}:{}),...(knowledge===undefined?{}:{knowledge})};
  }};
  const agency=installNegotiation(scheduler,{ledger,encounterContext:perception,provider,actors:ids.map(actor=>({actor,initiate:actor<3n})),maxRounds:4,roundCost:0.01,discoverQuotes,trace,...(learning?{experience}:{})});
  installSpatialEncounters(scheduler,{sites:[{id:"market",region:"market",every:1n,ratePerTick:U,maxPairs:2n,...(rotatedEncounters?{pairing:"triangular-role-rank-v1"}:{}),roles:[{id:"customer",template:"human",state:"susceptible",group:"customers",activity:"shopping",mode:"walking"},{id:"supplier",template:"human",state:"susceptible",group:"suppliers",activity:"service",mode:"stationary"}],areaSquareMeters:1n,saturationDensity:U},{id:"supplier-market",region:"market",every:1n,ratePerTick:U,maxPairs:1n,roles:[{id:"water-supplier",template:"human",state:"susceptible",group:"water-suppliers",activity:"supply",mode:"stationary"},{id:"bean-supplier",template:"human",state:"susceptible",group:"bean-suppliers",activity:"supply",mode:"stationary"}],areaSquareMeters:1n,saturationDensity:U}],agency,seed});
@@ -262,6 +290,6 @@ function createReferenceMarket({world=null,config=null,seed=true,learning=false,
   const learned=choices.filter(e=>e.evidence.negotiation.learning?.version===2);
   return {enabled:learning,choices:choices.length,learned:learned.length,experienceDriven:learned.filter(e=>e.evidence.negotiation.learning.causes.length>0).length,changedRanking:learned.filter(e=>{const p=e.evidence.negotiation.learning,independent=[...p.alternatives].sort((a,b)=>b.gain-a.gain||a.legCount-b.legCount||cmp(a.id,b.id))[0];return independent.id!==p.alternatives[0].id}).length,audit:experience.verifyNegotiationLearning(),...(discoverQuotes?{discoveredAlternatives:learned.reduce((n,e)=>n+(e.evidence.negotiation.learning.discovery?.length??0),0),discoveredSelections:learned.filter(e=>{const p=e.evidence.negotiation;return p.learning.discovery?.some(d=>d.id===p.proposal.id)}).length}:{})};
  }
- return {world:w,config,learning,variedQuantities,discoverQuotes,temporal,productive,productionChoice,productionLearning,upstream,sourcing,extractionChoice,renewable,renewalBudget,effort,effortChoice,prospectiveService,generalization:experience.configuration().generalization??null,ledger,experience,scheduler,summary,learningSummary};
+ return {world:w,config,learning,variedQuantities,discoverQuotes,temporal,productive,productionChoice,productionLearning,upstream,sourcing,extractionChoice,renewable,renewalBudget,effort,effortChoice,prospectiveService,...(productionKnowledge?{productionKnowledge:true}:{}),generalization:experience.configuration().generalization??null,ledger,experience,scheduler,summary,learningSummary};
 }
 export {createReferenceMarket};
