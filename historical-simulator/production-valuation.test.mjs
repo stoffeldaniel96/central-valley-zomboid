@@ -74,3 +74,41 @@ test("future productive use is actor-scoped, typed and bounded without reading a
  assert.throws(()=>projectKnownProductionUse({...args,recipe:{...recipe,receive:[lot("food",1n),lot("food",1n)]}}),/known productive lots/);
  const a=projectKnownProductionUse(args);a.costs[0].quantity=9n;assert.equal(projectKnownProductionUse(args).costs[0].quantity,1n);
 });
+
+test("exclusive work competes with immediate trade, and later trade can use completed extraction",()=>{
+ const {args}=fixture({stock:0n,raw:0n});
+ const context=args.context;
+ context.holdings.push(lot("note",1n));
+ const swap=(id,unit,delay,p)=>({id,delay,exclusive:true,costs:[lot(unit,1n)],outcomes:[...(p?[{probabilityBps:p,effects:{},receive:[lot("food",2n)]}]:[]),...(p<10000?[{probabilityBps:10000-p,effects:{},costs:[]}]:[])],evidence:[]});
+ context.uses.push(swap("trade-immediate","note",0n,10000),swap("trade-raw","raw",1n,10000));
+ const input={...args,context,costs:[],receive:[lot("raw",1n)],duration:1n,exclusive:true};
+ const p=assessProduction(input);
+ assert.equal(p.gain,0);assert.equal(p.eligible,false);
+ const v=compileSubjectiveValuation(definition).evaluate(p.snapshot);
+ const combined=v.current.plans.find(x=>x.uses.length===5);
+ assert.ok(combined.outcomes.every(o=>o.actions.some(a=>a.id==="trade-immediate"&&a.status==="committed-elsewhere")));
+ assert.ok(combined.outcomes.every(o=>o.actions.some(a=>a.id==="trade-raw"&&a.status==="attempted")));
+ context.holdings.find(x=>x.unit==="note").quantity=0n;
+ const scarce=assessProduction(input);
+ assert.equal(scarce.gain,1);assert.equal(scarce.eligible,true);
+ assert.deepEqual(verifyProductionValuation({definition,proof:scarce,actor:0n,subject,at:10n,costs:[],receive:input.receive,duration:1n,before:3,exclusive:true}),[1,2]);
+ assert.throws(()=>verifyProductionValuation({definition,proof:scarce,actor:0n,subject,at:10n,costs:[],receive:input.receive,duration:1n,before:3}),/terms mismatch/);
+ const failed=assessProduction({...input,probabilityBps:0});
+ assert.equal(failed.gain,0);assert.equal(failed.eligible,false);
+ const noTrade=structuredClone(input);noTrade.context.uses=noTrade.context.uses.filter(u=>u.id!=="trade-raw");
+ assert.equal(assessProduction(noTrade).eligible,false);
+});
+test("exclusive activity windows are branch-local and unfunded attempts do not occupy time",()=>{
+ const {args}=fixture({stock:0n,raw:1n}),context=args.context;
+ const work={id:"a-work",delay:0n,completionDelay:2n,exclusive:true,costs:[lot("raw",1n)],outcomes:[{probabilityBps:10000,effects:{},receive:[lot("food",1n)]}]};
+ const trade={id:"b-trade",delay:1n,exclusive:true,costs:[],outcomes:[{probabilityBps:10000,effects:{},receive:[lot("food",2n)]}]};
+ const atCompletion={...trade,id:"c-trade",delay:2n};
+ const v=compileSubjectiveValuation(definition),snapshot={...context,uses:[work,trade,atCompletion],plans:[{id:"all",uses:[work.id,trade.id,atCompletion.id]}],offer:{give:[],receive:[]}};
+ const actions=x=>v.evaluate(x).current.plans.find(p=>p.id==="all").outcomes[0].actions;
+ assert.equal(actions(snapshot).find(a=>a.id===trade.id).status,"committed-elsewhere");
+ assert.equal(actions(snapshot).find(a=>a.id===atCompletion.id).status,"attempted");
+ snapshot.holdings.find(x=>x.unit==="raw").quantity=0n;
+ assert.equal(actions(snapshot).find(a=>a.id===work.id).status,"unfunded");
+ assert.equal(actions(snapshot).find(a=>a.id===trade.id).status,"attempted");
+ const invalid=structuredClone(snapshot);invalid.uses[0].exclusive="true";assert.throws(()=>v.evaluate(invalid),/activity exclusivity/);
+});
