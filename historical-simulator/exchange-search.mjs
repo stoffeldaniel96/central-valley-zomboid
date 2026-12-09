@@ -27,6 +27,58 @@ function buildProspectiveContext({experience,base,directUses=[],exchangeUses=[],
  }
  return {context:{...structuredClone(base),uses,plans},estimates};
 }
+// Actor-attributed schedule of recurring service requirements. Dates are
+// absolute ticks; a deadline at the current tick must be explicitly pending.
+// These are prospective metric debits, not authoritative resource events.
+function buildRecurringTimeline({at,horizon,requirements=[],reserves=[]}){
+ if(typeof at!=="bigint"||at<0n||!pos(horizon)||!Array.isArray(requirements)||requirements.length>16||!Array.isArray(reserves)||reserves.length>16)throw Error("Invalid recurring timeline");
+ const points=new Map([[horizon,{delay:horizon,weight:1,changes:{}}]]),evidence=new Set(),ids=new Set();
+ for(const r of sorted(requirements)){
+  plain(r,["id","metric","unit","nextAt","every","delta","evidence"]);
+  if(![r.id,r.metric,r.unit].every(token)||ids.has(r.id)||["__proto__","constructor","prototype"].includes(r.metric)||typeof r.nextAt!=="bigint"||r.nextAt<at||!pos(r.every)||typeof r.delta!=="number"||!Number.isFinite(r.delta)||r.delta===0||!Array.isArray(r.evidence??[])||(r.evidence??[]).length>64||(r.evidence??[]).some(n=>!Number.isSafeInteger(n)||n<1))throw Error("Invalid recurring requirement");
+  ids.add(r.id);
+  for(let due=r.nextAt;due<=at+horizon;due+=r.every){
+   const delay=due-at,p=points.get(delay)??{delay,weight:1,changes:{}},old=p.changes[r.metric];
+   if(old&&old.unit!==r.unit)throw Error("Conflicting recurring requirement units");
+   const delta=(old?.delta??0)+r.delta;if(!Number.isFinite(delta))throw Error("Invalid recurring requirement delta");
+   p.changes[r.metric]={unit:r.unit,delta};points.set(delay,p);
+   if(points.size>8)throw Error("Recurring timeline checkpoint budget exceeded");
+   for(const id of r.evidence??[])evidence.add(id);
+  }
+ }
+ if(evidence.size>64)throw Error("Recurring timeline evidence budget exceeded");
+ return {timeline:{checkpoints:[...points.values()].sort((a,b)=>cmp(a.delay,b.delay)),reserves:structuredClone(reserves)},evidence:[...evidence].sort(cmp)};
+}
+// Each future opportunity occurrence is a distinct bounded use. Arrival
+// probability is conditional on the actor's authored/observed schedule;
+// the existing exchange estimate is conditional on attempting the exchange.
+// Costs are conservatively reserved even in a failed outcome, as in v1.
+function buildTemporalProspectiveContext({experience,base,requirements=[],reserves=[],directUses=[],opportunities=[],maxUses=6}){
+ if(!Number.isSafeInteger(maxUses)||maxUses<1||maxUses>6||!Array.isArray(directUses)||!Array.isArray(opportunities)||opportunities.length>6)throw Error("Temporal prospective search budget exceeded");
+ const {timeline,evidence}=buildRecurringTimeline({at:base.at,horizon:base.horizon,requirements,reserves});
+ const uses=structuredClone(directUses),estimates=[],ids=new Set();
+ for(const o of sorted(opportunities)){
+  plain(o,["id","topic","amount","firstDelay","every","count","arrivalBps","effects","evidence"]);
+  if(!token(o.id)||ids.has(o.id)||!token(o.topic)||!pos(o.amount)||typeof o.firstDelay!=="bigint"||o.firstDelay<0n||!pos(o.every)||!Number.isSafeInteger(o.count)||o.count<1||o.count>6||!Number.isSafeInteger(o.arrivalBps)||o.arrivalBps<0||o.arrivalBps>10000||!Array.isArray(o.evidence??[])||(o.evidence??[]).length>64||(o.evidence??[]).some(n=>!Number.isSafeInteger(n)||n<1))throw Error("Invalid temporal opportunity schedule");
+  ids.add(o.id);
+  for(let i=0;i<o.count;i++){
+   const delay=o.firstDelay+BigInt(i)*o.every;if(delay>base.horizon)break;
+   if(uses.length>=maxUses)throw Error("Temporal prospective search budget exceeded");
+   if(!experience)throw Error("Missing economic experience");
+   const row=estimatedExchangeUse(experience,{actor:base.actor,topic:o.topic,amount:o.amount,id:o.id+"."+i,delay,effects:o.effects});
+   if(row.estimate.asOf!==base.at)throw Error("Stale estimated exchange use");
+   const conditionalBps=row.estimate.probabilityBps,p=Math.floor(o.arrivalBps*conditionalBps/10000);
+   const anchors=[...new Set([...row.use.evidence,...(o.evidence??[])])].sort(cmp);
+   if(anchors.length>64)throw Error("Temporal opportunity evidence budget exceeded");
+   uses.push({...row.use,outcomes:[...(p?[{probabilityBps:p,effects:structuredClone(o.effects)}]:[]),...(p<10000?[{probabilityBps:10000-p,effects:{}}]:[])],evidence:anchors});
+   estimates.push({id:row.use.id,delay,arrivalBps:o.arrivalBps,conditionalBps,probabilityBps:p,estimate:row.estimate,evidence:anchors});
+  }
+ }
+ const anchors=[...new Set([...(base.evidence??[]),...evidence])].sort(cmp);
+ if(anchors.length>64)throw Error("Temporal timeline evidence budget exceeded");
+ const result=buildProspectiveContext({base:{...base,evidence:anchors},directUses:uses,maxUses});
+ return {context:{...result.context,timeline},estimates};
+}
 function exchangeTerms(legs){
  const give=new Map(),receive=new Map();
  for(const {side,unit,amount} of legs){const target=side==="give"?give:receive;target.set(unit,(target.get(unit)??0n)+amount)}
@@ -141,4 +193,4 @@ function knownExchangeQuotes(experience,{actor,counterpart,region,purpose,at}){
  return experience.negotiationObservations(actor).filter(q=>q.direction==="received"&&["propose","counter"].includes(q.action)&&q.counterpart===counterpart&&q.region===region&&q.purpose===purpose&&q.sourceAt<=at);
 }
 
-export {knownExchangeQuotes,rankNegotiatedOffers,buildProspectiveContext,constructExchangeOffers,evaluateProposal,composeValuedExchange};
+export {buildRecurringTimeline,buildTemporalProspectiveContext,knownExchangeQuotes,rankNegotiatedOffers,buildProspectiveContext,constructExchangeOffers,evaluateProposal,composeValuedExchange};
