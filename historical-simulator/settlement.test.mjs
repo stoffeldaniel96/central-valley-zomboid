@@ -1187,7 +1187,13 @@ test("shared household reserve rejects conflicting pantry identities and unbound
  const req={merchant:"shop",quantity:1n,buyerAssent:true,grant:"sale",offer:{buyer:0n,seller:2n,purpose:"unbound purchase",legs:[{from:"a",to:"receipt",amount:1n,terminal:"terminal",credential:"card.a"}],assessments:[{actor:2n,value:9000,basis:"reference"}]}};
  assert.throws(()=>l.checkout(req,{expectedRevision:w.revision}),/matching provisioning intent/);
  const c=structuredClone(config);c.settlement.merchants[0].collection[1].delivery.stops[1].stock="other-pantry";assert.throws(()=>new EconomicLedger(w,c),/Conflicting or oversized shared household reserve/);
- const d=structuredClone(config);d.settlement.merchants[0].collection[1].delivery.household.index=1n;assert.throws(()=>new EconomicLedger(w,d),/Invalid delivery stop/);
+ // structuredClone preserves shared object identity: replace the binding
+ // rather than mutating the aliased household used by both shoppers.
+ const d=structuredClone(config),routes=d.settlement.merchants[0].collection;
+ routes[1].delivery.household={...routes[1].delivery.household,index:1n};
+ assert.equal(routes[0].delivery.household.index,0n);assert.equal(routes[1].delivery.household.index,1n);
+ assert.throws(()=>new EconomicLedger(w,d),/Invalid delivery stop/);
+ routes.reverse();assert.throws(()=>new EconomicLedger(w,d),/Invalid delivery stop/);
  const e=structuredClone(config);delete e.settlement.merchants[0].collection[1].delivery.household;assert.throws(()=>new EconomicLedger(w,e),/Invalid delivery stop/);
 });
 test("multiple household shoppers can travel independently and restore mid-journey without duplicate fulfillment",()=>{
