@@ -10,10 +10,11 @@ const cmp=(a,b)=>a<b?-1:a>b?1:0,min=(a,b)=>a<b?a:b;
 const links=xs=>[...new Set(xs.filter(Number.isSafeInteger))].sort((a,b)=>a-b);
 const same=(a,b)=>JSON.stringify(a,(_,v)=>typeof v==="bigint"?String(v)+"n":v)===JSON.stringify(b,(_,v)=>typeof v==="bigint"?String(v)+"n":v);
 function normalizeJourney(raw){
- plain(raw,["id","binding","requirements","policy","tenderAccount","firstAt","idleTicks","stepTicks","maxQuantity","departureEvery","departureOffsets"]);
+ plain(raw,["id","binding","requirements","policy","tenderAccount","firstAt","idleTicks","stepTicks","maxQuantity","departureEvery","departureOffsets","encounterWaitTicks"]);
  const b=raw.binding;plain(b,["household","buyer","merchant","delivery"]);plain(b.household,["home","index"]);plain(b.delivery,["region","stock"]);
  plain(raw.policy,["motivation","bindings","tenderReserve"]);
  if(!token(raw.id)||!token(b.household.home)||typeof b.household.index!=="bigint"||b.household.index<0n||typeof b.buyer!=="bigint"||b.buyer<0n||!token(b.merchant)||!token(b.delivery.region)||!token(b.delivery.stock)||!token(raw.tenderAccount)||typeof raw.firstAt!=="bigint"||raw.firstAt<0n||!pos(raw.idleTicks)||!pos(raw.stepTicks)||!pos(raw.maxQuantity)||raw.maxQuantity>64n)throw Error("Invalid provisioning journey binding");
+ if(raw.encounterWaitTicks!==undefined&&(!pos(raw.encounterWaitTicks)||raw.encounterWaitTicks>10000n))throw Error("Invalid encounter shopping window");
  if(raw.departureEvery!==undefined&&(!pos(raw.departureEvery)||raw.departureEvery<raw.stepTicks))throw Error("Invalid recurring departure cadence");
  if(raw.departureOffsets!==undefined&&(!raw.departureEvery||!Array.isArray(raw.departureOffsets)||!raw.departureOffsets.length||raw.departureOffsets.length>32||raw.departureOffsets[0]!==0n||raw.departureOffsets.some((x,i,a)=>typeof x!=="bigint"||x<0n||x>=raw.departureEvery||i>0&&x-a[i-1]<raw.stepTicks)||raw.departureEvery-raw.departureOffsets.at(-1)<raw.stepTicks))throw Error("Invalid recurring departure offsets");
  return structuredClone({...raw,requirements:normalizeRequirements(raw.requirements)});
@@ -26,14 +27,15 @@ function nextProvisioningEncounter(c,time){
  for(const offset of c.departureOffsets??[0n])if(base+offset>time)return base+offset;
  return base+c.departureEvery;
 }
-function installProvisioningJourneys(scheduler,{households,ledger,journeys,offers,commitments=null,competition=null,observeArrival=null,reserveFor=null},{rule="household.provision",priority=10,seed=true}={}){
+function installProvisioningJourneys(scheduler,{households,ledger,journeys,offers=null,commitments=null,competition=null,observeArrival=null,reserveFor=null},{rule="household.provision",priority=10,seed=true}={}){
  if(reserveFor!==null&&typeof reserveFor!=="function")throw Error("Invalid purchase reserve provider");
  if(observeArrival!==null&&typeof observeArrival!=="function")throw Error("Invalid arrival observation provider");
  if(competition&&!commitments)throw Error("Activity competition requires commitments");
- if(!Array.isArray(journeys)||!journeys.length||journeys.length>4096||typeof offers!=="function"||!token(rule)||!Number.isSafeInteger(priority)||typeof seed!=="boolean")throw Error("Invalid provisioning journey provider");
+ if(!Array.isArray(journeys)||!journeys.length||journeys.length>4096||offers!==null&&typeof offers!=="function"||!token(rule)||!Number.isSafeInteger(priority)||typeof seed!=="boolean")throw Error("Invalid provisioning journey provider");
  const specs=new Map(),buyers=new Map(),stocks=new Map();
  for(const raw of journeys){
   const c=normalizeJourney(raw),b=c.binding,k=JSON.stringify([b.delivery.region,b.delivery.stock]),buyer=String(b.buyer);
+  if(c.encounterWaitTicks===undefined&&!offers)throw Error("Direct provisioning journey requires offer provider");
   const route=ledger.purchaseRoute(b.merchant,b.buyer,c.tenderAccount),prior=buyers.get(buyer),signature=JSON.stringify({household:b.household,delivery:b.delivery,requirements:c.requirements},(_,v)=>typeof v==="bigint"?String(v)+"n":v);
   if(specs.has(c.id)||seed&&c.firstAt<scheduler.time||prior&&(!competition||!route.sharedFinal||!prior.sharedFinal||prior.signature!==signature||prior.merchants.has(b.merchant))||stocks.has(k)&&stocks.get(k)!==buyer)throw Error("Duplicate or past provisioning journey");
   if(!prior)buyers.set(buyer,{sharedFinal:route.sharedFinal===true,signature,merchants:new Set([b.merchant])});else prior.merchants.add(b.merchant);stocks.set(k,buyer);specs.set(c.id,c);
@@ -75,7 +77,7 @@ function installProvisioningJourneys(scheduler,{households,ledger,journeys,offer
    if(!pending&&(!q.complete||!q.shortfall||ledger.account(c.tenderAccount).balance<route.quote.perLot))return idle();
    if(!edge(index,index-1))return idle();
    if(competition&&!competition.authorize(activation,b.buyer,owner))return idle();
-   if(commitments&&!commitments.acquire(b.buyer,owner,BigInt(2*home+1)*c.stepTicks))return idle();
+   if(commitments&&!commitments.acquire(b.buyer,owner,(BigInt(2*home+1)*c.stepTicks+(c.encounterWaitTicks??0n))))return idle();
    return move(index-1,"out");
   }
   if(p.mode==="out"){
@@ -84,6 +86,7 @@ function installProvisioningJourneys(scheduler,{households,ledger,journeys,offer
    if(index>0)return move(index-1,"out");
    if(observeArrival)observeArrival({world,buyer:b.buyer,merchant:b.merchant,journey:c.id});
    const q=planHouseholdPurchase({world,households,ledger},{binding:b,requirements:c.requirements,expectedRevision:world.revision});
+   if(c.encounterWaitTicks!==undefined)return {mode:"encounter",last:p.last,delay:c.encounterWaitTicks};
    if(q.complete&&q.shortfall>0n){
     const maximum=min(q.shortfall,min(route.carryLimit,c.maxQuantity)),revision=world.revision;
     const candidates=offers({world,journey:structuredClone(c),route:structuredClone(route),maximum});
@@ -105,6 +108,10 @@ function installProvisioningJourneys(scheduler,{households,ledger,journeys,offer
    }
    return next("back");
   }
+  if(p.mode==="encounter"){
+   if(index!==0||c.encounterWaitTicks===undefined)return idle();
+   return move(index+1,"back",min(current.amount,route.carryLimit));
+  }
   if(p.mode==="back"){
    if(index===home)return idle();
    return move(index+1,"back",min(current.amount,route.carryLimit));
@@ -118,11 +125,11 @@ function installProvisioningJourneys(scheduler,{households,ledger,journeys,offer
   const hh=households.household(b.household.home,b.household.index);if(!hh.members.some(m=>m.ordinal===actor&&m.age==="adult"))return null;
   const q=planHouseholdPurchase({world,households,ledger},{binding:b,requirements:c.requirements,expectedRevision:world.revision}),balance=ledger.account(c.tenderAccount).balance;
   if((q.routeOutstanding??q.outstanding)===0n&&(!q.complete||!q.shortfall||balance<route.quote.perLot))return null;
-  return {actor,owner:rule+":"+c.id,duration:BigInt(2*home+1)*c.stepTicks,weight:1,context:{kind:"provisioning",merchant:b.merchant,routeOutstanding:q.routeOutstanding??q.outstanding,target:q.target,available:q.available,outstanding:q.outstanding,shortfall:q.shortfall,balance,price:route.quote.perLot}};
+  return {actor,owner:rule+":"+c.id,duration:(BigInt(2*home+1)*c.stepTicks+(c.encounterWaitTicks??0n)),weight:1,context:{kind:"provisioning",merchant:b.merchant,routeOutstanding:q.routeOutstanding??q.outstanding,target:q.target,available:q.available,outstanding:q.outstanding,shortfall:q.shortfall,balance,price:route.quote.perLot}};
  });
  scheduler.register({id:rule,execute:({world,time,activation,schedule})=>{
   const c=specs.get(activation.key),p=activation.payload;
-  if(!c||!same(p?.config,c)||!["home","out","back"].includes(p.mode)||!(p.last===null||Number.isSafeInteger(p.last)&&p.last>0&&p.last<=world.eventCount))throw Error("Invalid provisioning activation payload");
+  if(!c||!same(p?.config,c)||!["home","out","back","encounter"].includes(p.mode)||p.mode==="encounter"&&c.encounterWaitTicks===undefined||!(p.last===null||Number.isSafeInteger(p.last)&&p.last>0&&p.last<=world.eventCount))throw Error("Invalid provisioning activation payload");
   const result=step(world,c,p,activation);
   if(result.mode==="home")commitments?.release(c.binding.buyer,rule+":"+c.id);
   schedule(rule,{key:c.id,at:time+result.delay,priority,payload:{config:c,mode:result.mode,last:result.last}});

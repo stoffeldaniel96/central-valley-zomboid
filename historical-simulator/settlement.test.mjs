@@ -15,6 +15,9 @@ import {installActivityCompetition} from "./activity-competition.mjs";
 import {ExperienceLedger} from "./experience-ledger.mjs";
 import {HouseholdConsumption,installHouseholdConsumption} from "./household-consumption.mjs";
 import {installProvisioningJourneys} from "./household-journeys.mjs";
+import {merchantCheckoutProvider} from "./merchant-encounter.mjs";
+import {installSocietalDomains} from "./societal-domain.mjs";
+import {installSpatialEncounters} from "./spatial-encounter.mjs";
 import {projectOccurrence} from "./history-model.mjs";
 const unit=(unit,form,denomination,issuer)=>({unit,form,denomination,issuer});
 const account=(id,owner,unit,opening)=>({id,owner:owner===null?{kind:"boundary",id:"opening"}:{kind:"individual",id:String(owner)},unit,opening,signers:owner===null?[]:[owner]});
@@ -851,7 +854,7 @@ test("explicit buyer refusal is not overwritten by modeled motivation",()=>{
  assert.equal(w.eventCount,before);
 });
 
-function journeyFixture(){
+function journeyFixture({encounter=false}={}){
  const {w,config}=deliveryFixture(),s=config.settlement;
  // Buyer and seller begin at the shop; move buyer and minor home
  // before the first scheduled trip. Opening cash and stock are finite.
@@ -864,13 +867,19 @@ function journeyFixture(){
  const binding={household:{home:"home-site",index:0n},buyer:0n,merchant:"shop",delivery:{region:"home-site",stock:"pantry.0"}};
  const requirements={version:1,source:"synthetic recurring resource needs",unit:"lot",horizonPeriods:1n,periodTicks:8n,rates:[{age:"adult",state:"susceptible",perPeriod:1n},{age:"minor",state:"susceptible",perPeriod:1n}]};
  const {motivation,bindings,tenderReserve}=purchasePolicy,policy={motivation,bindings,tenderReserve};
- const journey={id:"food",binding,requirements,policy,tenderAccount:"note.5.a",firstAt:1n,idleTicks:4n,stepTicks:1n,maxQuantity:2n};
+ const journey={id:"food",binding,requirements,policy,tenderAccount:"note.5.a",firstAt:1n,idleTicks:4n,stepTicks:1n,maxQuantity:2n,...(encounter?{encounterWaitTicks:1n}:{})};
+ if(encounter){w.defineGroup({id:"buyers",members:[{start:0n,end:1n}]});w.defineGroup({id:"sellers",members:[{start:1n,end:2n}]});}
  const make=(world=w,seed=true)=>{
   const households=new HouseholdIndex(world,data),ledger=new EconomicLedger(world,config),scheduler=new ActivationScheduler({world});
   const consumption=new HouseholdConsumption({world,households,bindings:[{id:"food",household:binding.household,delivery:binding.delivery,requirements,firstAt:8n}]});
   installHouseholdConsumption(scheduler,consumption,{seed});
-  installProvisioningJourneys(scheduler,{households,ledger,journeys:[journey],offers:({maximum})=>Array.from({length:Number(maximum)},(_,i)=>({id:String(i+1),request:merchantOrder(BigInt(i+1))}))},{seed});
-  return {ledger,scheduler,consumption};
+  if(encounter){
+   const U=1000000n,provider=merchantCheckoutProvider({world,ledger,households,householdDestinations:[{household:binding.household,delivery:binding.delivery,unit:"lot"}],templates:[1n,2n].map(quantity=>({id:"lot"+quantity,merchant:"shop",quantity,unit:"note.5",to:"note.5.b",assessment:9000,provisioning:{requirements,policy}}))});
+   const rolePairs=[{requester:"buyer",responder:"seller"}],agency=installSocietalDomains(scheduler,{domains:[{version:1,id:"food",offers:[1n,2n].map(quantity=>({id:"lot"+quantity,operator:provider.id,payload:{offer:"lot"+quantity},request:{need:"food",relief:quantity*500000n},response:{need:"income",relief:U},rolePairs}))}],operators:[provider],actors:[{actor:0n,requests:["food.lot1","food.lot2"],pressures:{food:U}},{actor:1n,requests:[],pressures:{income:U}}]});
+   installSpatialEncounters(scheduler,{sites:[{id:"shop",region:"shop-site",every:1n,ratePerTick:U,maxPairs:1n,roles:[{id:"buyer",template:"human",state:"susceptible",group:"buyers",activity:"shopping",mode:"walking"},{id:"seller",template:"human",state:"susceptible",group:"sellers",activity:"service",mode:"stationary"}],areaSquareMeters:1n,saturationDensity:U}],agency,seed});
+  }
+  installProvisioningJourneys(scheduler,{households,ledger,journeys:[journey],...(encounter?{}:{offers:({maximum})=>Array.from({length:Number(maximum)},(_,i)=>({id:String(i+1),request:merchantOrder(BigInt(i+1))}))})},{seed});
+  return {ledger,scheduler,consumption,households};
  };
  return {w,config,make};
 }
@@ -1076,4 +1085,30 @@ test("bilateral extensions preserve original terms, remaining principal and cred
  const c=amend(9n);assert.equal(c.obligation.remaining,1n);assert.equal(c.obligation.amendments,2);assert.throws(()=>amend(9n),/extension terms or assent/);
  const replay=new EconomicLedger(MacroWorld.fromCheckpoint(w.checkpoint()),config);assert.deepEqual(replay.obligation(id),l.obligation(id));assert.deepEqual(replay.stats(),l.stats());
  const cp=w.checkpoint();cp.events[c.eventId-1].evidence.change.principal=2n;assert.throws(()=>new EconomicLedger(MacroWorld.fromCheckpoint(cp),config).stats(),/Obligation extension replay mismatch/);
+});
+
+test("encounter-only provisioning journeys purchase, carry, consume and replenish without a direct sale",()=>{
+ const {w,config,make}=journeyFixture({encounter:true}),a=make();
+ a.scheduler.advance(8n);
+ assert.equal(w.resource("home-site","pantry.0").amount,0n);
+ assert.equal(a.ledger.account("note.5.a").balance,2n);
+ const cp=w.checkpoint(),child=MacroWorld.fromCheckpoint(cp),b=make(child,false);b.scheduler.restoreCheckpoint(a.scheduler.checkpoint());
+ a.scheduler.advance(24n);while(!b.scheduler.advance(24n,{budget:2}).complete){}
+ assert.deepEqual(child.checkpoint(),w.checkpoint());assert.deepEqual(b.ledger.stats(),a.ledger.stats());assert.deepEqual(b.consumption.verify(),a.consumption.verify());
+ const sales=w.events().filter(e=>e.interactionId==="economy.merchant-checkout.v1"),consumed=w.events().filter(e=>e.interactionId==="household.consumption.v1");
+ assert.equal(sales.reduce((n,e)=>n+e.evidence.request.quantity,0n),3n);
+ assert.equal(consumed.reduce((n,e)=>n+e.resources[0].debit,0n),3n);
+ assert.equal(w.resource("shop-site","shelf").amount,0n);assert.equal(a.ledger.account("note.5.a").balance,1n);
+ for(const e of sales){const link=e.evidence.request.encounterExchange;assert.ok(link);assert.deepEqual(link.payload.terms.intent,e.evidence.request.intent);assert.ok(e.causes.includes(link.responseEvent));}
+ assert.ok(w.events().some(e=>e.activityId==="household.provisioning-shortfall.v1"));
+ assert.deepEqual(new EconomicLedger(MacroWorld.fromCheckpoint(w.checkpoint()),config).stats(),a.ledger.stats());
+});
+test("membership loss after encounter request blocks household acquisition before settlement",()=>{
+ const {w,make}=journeyFixture({encounter:true}),a=make();let i=0;
+ while(!w.events().some(e=>e.evidence?.exchange?.stage==="request"&&e.evidence.exchange.selected)){a.scheduler.advance(5n,{budget:1});assert.ok(++i<100)}
+ a.households.commit({action:"leave",actor:0n},{expectedRevision:w.revision});
+ a.scheduler.advance(5n);
+ assert.equal(w.events().filter(e=>e.interactionId==="economy.merchant-checkout.v1").length,0);
+ assert.ok(w.events().some(e=>e.evidence?.exchange?.capabilityEvidence?.outcome==="household-binding-unavailable"));
+ assert.equal(a.ledger.account("note.5.a").balance,4n);
 });

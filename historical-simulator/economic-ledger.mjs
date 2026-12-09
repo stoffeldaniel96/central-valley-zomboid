@@ -488,7 +488,7 @@ class EconomicLedger{
   const exchange=request.encounterExchange===undefined?null:proveExchange(this.#world,{link:request.encounterExchange,requester:buyer,responder:seller,region,at:tick,before});
   if(exchange){
    const terms=exchange.link.payload.terms,pay=request.offer.legs[0];
-   if(!terms||terms.merchant!==m.id||terms.buyer!==buyer||terms.seller!==seller||terms.quantity!==amount||terms.from!==pay.from||terms.to!==pay.to||terms.amount!==integer(pay.amount)||["terminal","credential","method"].some(k=>terms[k]!==pay[k])||terms.grant!==request.grant||(terms.collection!==undefined&&(terms.collection!==slot.stock||!exactTerms(terms.delivery??null,slot.delivery??null))))throw Error("Merchant exchange terms mismatch");
+   if(!terms||terms.merchant!==m.id||terms.buyer!==buyer||terms.seller!==seller||terms.quantity!==amount||terms.from!==pay.from||terms.to!==pay.to||terms.amount!==integer(pay.amount)||["terminal","credential","method"].some(k=>terms[k]!==pay[k])||terms.grant!==request.grant||!exactTerms(terms.intent??null,request.intent??null)||(terms.collection!==undefined&&(terms.collection!==slot.stock||!exactTerms(terms.delivery??null,slot.delivery??null))))throw Error("Merchant exchange terms mismatch");
   }
   const organization=m.owner.kind==="organization"?m.owner.id:null,readCondition=(r,id)=>this.#world.conditionBefore(r,id,before);
   if(organization===null&&(m.owner.id!==String(seller)||request.grant!==undefined))throw Error("Invalid individual merchant authority");

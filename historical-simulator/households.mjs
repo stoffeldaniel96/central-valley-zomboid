@@ -25,6 +25,7 @@ class HouseholdIndex{
    this.#homes.set(id,{id,city:c.city,source:c.source,h,ga,gm,na,nm,adults,minors});
   }
  }
+ boundTo(world){return this.#world===world}
  get referenceDate(){return this.#referenceDate}
  baselineMembership(id){const b=this.#base(id);if(!b)return null;return {...b,kind:b.groupQuarters?"group-quarters":"household"}}
  baselineMembers(home,index){
