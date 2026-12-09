@@ -2,12 +2,12 @@
 import {runMarketExperiment,referenceExperimentSuite,compareExperiments} from "./market-experiment.mjs";
 const args=process.argv.slice(2);
 if(args.includes("--help")){
- console.log("node historical-simulator/run-market-experiments.mjs [--horizon=36] [--scenario=renewable-valued-rest] [--budget=100] [--restore=12]");
+ console.log("node historical-simulator/run-market-experiments.mjs [--horizon=36] [--scenario=renewable-valued-rest] [--budget=100] [--restore=12] [--service=prospective]");
  process.exit(0);
 }
 const options=new Map();
 for(const arg of args){
- const match=/^--(horizon|scenario|budget|restore)=(.+)$/.exec(arg);
+ const match=/^--(horizon|scenario|budget|restore|service)=(.+)$/.exec(arg);
  if(!match||options.has(match[1]))throw Error("Invalid experiment CLI argument: "+arg);
  options.set(match[1],match[2]);
 }
@@ -23,6 +23,9 @@ const disruption={from:horizon/3n,until:2n*horizon/3n};
 const budget=count("budget",Number.MAX_SAFE_INTEGER),restore=options.has("restore")?BigInt(count("restore",0)):null;
 const scenario=options.get("scenario"),specs=referenceExperimentSuite({checkpoints,disruption}).filter(s=>!scenario||s.id===scenario);
 if(!specs.length)throw Error("Unknown experiment scenario: "+scenario);
+const service=options.get("service");
+if(service!==undefined&&service!=="prospective")throw Error("Unknown service accounting policy");
+if(service)for(const spec of specs){spec.market.prospectiveService=true;spec.id+="-prospective-service"}
 const runs=[];
 for(const spec of specs){
  console.error("Running "+spec.id+" through tick "+horizon);
