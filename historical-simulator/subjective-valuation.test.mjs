@@ -80,3 +80,23 @@ test("uncertain future requirements give surplus instrumental value without a mo
  const bad=structuredClone(q);bad.timeline.needForecasts[0].evidence=[2];assert.throws(()=>m.evaluate(bad),/Missing prospective need causal evidence/);
  const over=structuredClone(q);over.timeline.needForecasts=Array.from({length:5},(_,i)=>({id:"shock."+i,delay:3n,outcomes:Array.from({length:4},()=>({probabilityBps:2500,changes:{}}))}));assert.throws(()=>m.evaluate(over),/Prospective outcome budget exceeded/);
 });
+
+test("downside sensitivity changes portfolio choice without changing forecasts or hard constraints",()=>{
+ const definition={version:1,id:"risk-test",motivation:{version:1,id:"risk-needs",forces:[{id:"food",metric:"food",unit:"meal",channel:"need",lower:4,scale:4}],activation:[{force:"food",above:0}],tradeoff:{channelWeights:{need:1}}},temporal:{version:2}};
+ const q={actor:0n,subject:{template:"human",state:"susceptible",tags:[]},at:0n,horizon:4n,holdings:[lot("note",0n)],measurements:{food:{unit:"meal",value:0}},uses:[{id:"risky",delay:1n,costs:[lot("note",1n)],outcomes:[{probabilityBps:9000,effects:{food:effect("meal",4)}},{probabilityBps:1000,effects:{}}],evidence:[]},{id:"safe",delay:1n,costs:[lot("note",1n)],outcomes:[{probabilityBps:10000,effects:{food:effect("meal",3)}}],evidence:[]}],plans:[{id:"risky-plan",uses:["risky"]},{id:"safe-plan",uses:["safe"]}],offer:{give:[],receive:[lot("note",1n)]},evidence:[],timeline:{checkpoints:[{delay:4n,weight:1,changes:{}}]}};
+ const mean=compileSubjectiveValuation(definition).evaluate(q);
+ assert.equal(mean.candidate.selected.id,"risky-plan");
+ const model=compileSubjectiveValuation({...definition,risk:{version:1,tailBps:2000,forceWeightsBps:{food:10000}}});
+ const v=model.evaluate(q),risky=v.candidate.plans.find(p=>p.id==="risky-plan").forces[0];
+ assert.equal(v.candidate.selected.id,"safe-plan");
+ assert.ok(Math.abs(risky.expectedPressure-0.1)<1e-12);
+ assert.ok(Math.abs(risky.tailPressure-0.5)<1e-12);
+ assert.equal(risky.worstPressure,1);assert.equal(v.score,0.75);
+ assert.deepEqual(compileSubjectiveValuation(model.definition).evaluate(v.snapshot),v);
+ const neutral=compileSubjectiveValuation({...definition,risk:{version:1,tailBps:2000,forceWeightsBps:{food:0}}}).evaluate(q);
+ assert.equal(neutral.score,mean.score);assert.equal(neutral.candidate.selected.id,mean.candidate.selected.id);
+ const restricted=compileSubjectiveValuation({...definition,motivation:{...definition.motivation,tradeoff:{channelWeights:{need:1},maxPressure:{food:0.4}}},risk:{version:1,tailBps:10000,forceWeightsBps:{food:0}}}).evaluate(q);
+ assert.deepEqual(restricted.candidate.plans.find(p=>p.id==="risky-plan").constraintFailures,["food"]);
+ assert.throws(()=>compileSubjectiveValuation({...definition,risk:{version:1,tailBps:0,forceWeightsBps:{food:10000}}}),/Invalid prospective risk policy/);
+ assert.throws(()=>compileSubjectiveValuation({...definition,risk:{version:1,tailBps:2000,forceWeightsBps:{food:10001}}}),/Invalid prospective risk weight/);
+});
