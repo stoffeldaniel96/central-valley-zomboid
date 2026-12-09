@@ -194,9 +194,9 @@ function compileSubjectiveValuation(raw){
     // Completion receipts from earlier actions precede new starts.
     branches=branches.map(b=>{
      const due=b.scheduled.filter(s=>s.delay===delay);if(!due.length)return b;
-     const balances=new Map(b.balances);let effects=b.effects,remaining=b.effort;
-     for(const s of due){credit(balances,s.receive);effects=effectsAdd(effects,s.effects);if(s.recovery){remaining=remaining+s.recovery>effort.capacity?effort.capacity:remaining+s.recovery}}
-     return {...b,balances,effects,...(effort?{effort:remaining}:{}),scheduled:b.scheduled.filter(s=>s.delay!==delay),actions:[...b.actions,...due.map(s=>({id:s.id,kind:"completion",delay,outcome:s.outcome,receive:lotsView(s.receive),...(s.recovery?{effortRecovery:s.recovery}:{})}))]};
+     const balances=new Map(b.balances);let effects=b.effects,remaining=b.effort,effortBusyUntil=b.effortBusyUntil;
+     for(const s of due){credit(balances,s.receive);effects=effectsAdd(effects,s.effects);if(s.recovery){remaining=remaining+s.recovery>effort.capacity?effort.capacity:remaining+s.recovery}else if(s.rest&&effortBusyUntil<delay+1n)effortBusyUntil=delay+1n}
+     return {...b,balances,effects,effortBusyUntil,...(effort?{effort:remaining}:{}),scheduled:b.scheduled.filter(s=>s.delay!==delay),actions:[...b.actions,...due.map(s=>({id:s.id,kind:"completion",delay,outcome:s.outcome,receive:lotsView(s.receive),...(s.recovery?{effortRecovery:s.recovery}:{})}))]};
     });
     for(const i of inflows.filter(i=>i.delay===delay).sort((a,b)=>cmp(a.id,b.id))){
      branches=branches.flatMap(b=>i.outcomes.map((o,index)=>{
@@ -216,7 +216,7 @@ function compileSubjectiveValuation(raw){
       const busyUntil=u.exclusive?(u.completion>delay?u.completion:delay+1n):b.busyUntil;
       return u.outcomes.map((o,index)=>{
        const balances=new Map(b.balances),pending=new Map(b.pending);debit(balances,o.costs);
-       if(u.completion>delay)return {...b,balances,pending,busyUntil,effortBusyUntil,...(effort?{effort:remaining}:{}),scheduled:[...b.scheduled,{id:u.id,delay:u.completion,outcome:index,receive:o.receive,effects:o.effects,recovery:o.recovery}],probability:b.probability*o.probabilityBps/10000,actions:[...b.actions,{id:u.id,kind:"use",delay,status:"attempted",completionDelay:u.completion,costs:lotsView(o.costs),...(u.effortCost?{effortCost:u.effortCost}:{})}]};
+       if(u.completion>delay)return {...b,balances,pending,busyUntil,effortBusyUntil,...(effort?{effort:remaining}:{}),scheduled:[...b.scheduled,{id:u.id,delay:u.completion,outcome:index,receive:o.receive,effects:o.effects,recovery:o.recovery,rest:u.effortRest}],probability:b.probability*o.probabilityBps/10000,actions:[...b.actions,{id:u.id,kind:"use",delay,status:"attempted",completionDelay:u.completion,costs:lotsView(o.costs),...(u.effortCost?{effortCost:u.effortCost}:{})}]};
        for(const [unit,n] of o.receive)pending.set(unit,(pending.get(unit)??0n)+n);
        return {...b,balances,pending,busyUntil,probability:b.probability*o.probabilityBps/10000,effects:effectsAdd(b.effects,o.effects),actions:[...b.actions,{id:u.id,kind:"use",delay,status:"attempted",outcome:index,costs:lotsView(o.costs),receive:lotsView(o.receive)}]};
       });
