@@ -12,7 +12,7 @@ function normalizePhysicalProduction(raw,accounts,settlement){
  if(!settlement?.custody||!Array.isArray(raw)||!raw.length||raw.length>4096)throw Error("Invalid physical production configuration");
  const byAccount=new Map(accounts.map(a=>[a.id,a])),units=new Set(settlement.units.filter(u=>u.form==="physical").map(u=>u.unit)),ids=new Set();
  return raw.map(r=>{
-  plain(r,["id","actor","region","duration","group","requires","inputs","outputs","valuation","experience","sources","exclusive"]);
+  plain(r,["id","actor","region","duration","group","requires","inputs","outputs","valuation","experience","sources","exclusive","effort"]);
   if(!token(r.id)||ids.has(r.id)||typeof r.actor!=="bigint"||r.actor<0n||!token(r.region)||!pos(r.duration)||r.group!==undefined&&!token(r.group)||!Array.isArray(r.requires)||r.requires.length>16)throw Error("Invalid physical production recipe");
   ids.add(r.id);
   const requirements=new Set(),requires=r.requires.map(q=>{
@@ -45,6 +45,7 @@ function normalizePhysicalProduction(raw,accounts,settlement){
    if(extracted.size!==outputs.length||outputs.some(x=>extracted.get(byAccount.get(x.account).unit)!==x.quantity))throw Error("Extraction must conserve exact sourced output units");
   }
   if(inputs.some(i=>outputs.some(o=>byAccount.get(i.account).unit===byAccount.get(o.account).unit)))throw Error("Production requires distinct input and output units");
+  if(r.effort!==undefined&&!pos(r.effort))throw Error("Invalid recipe effort");
   const valuation=r.valuation===undefined?null:compileSubjectiveValuation(r.valuation).definition;
   if(valuation&&valuation.temporal?.version!==2)throw Error("Productive valuation requires temporal v2");
   if(r.exclusive!==undefined&&(r.exclusive!==true||!valuation))throw Error("Exclusive productive appraisal requires valued recipe");
@@ -54,7 +55,7 @@ function normalizePhysicalProduction(raw,accounts,settlement){
    if(e.version!==1||!Number.isSafeInteger(e.samples)||e.samples<1||e.samples>16||!pos(e.maxAgeTicks)||[e.priorSuccess,e.priorFailure].some(n=>!Number.isSafeInteger(n)||n<1||n>1000))throw Error("Invalid production experience policy");
    experience={version:1,samples:e.samples,maxAgeTicks:e.maxAgeTicks,priorSuccess:e.priorSuccess,priorFailure:e.priorFailure};
   }
-  return {id:r.id,actor:r.actor,region:r.region,duration:r.duration,...(experience?{experience}:{}),...(sources?{sources}:{}),...(r.exclusive?{exclusive:true}:{}),...(valuation?{valuation}:{}),...(r.group===undefined?{}:{group:r.group}),requires,inputs,outputs};
+  return {id:r.id,actor:r.actor,region:r.region,duration:r.duration,...(r.effort===undefined?{}:{effort:r.effort}),...(experience?{experience}:{}),...(sources?{sources}:{}),...(r.exclusive?{exclusive:true}:{}),...(valuation?{valuation}:{}),...(r.group===undefined?{}:{group:r.group}),requires,inputs,outputs};
  }).sort((a,b)=>cmp(a.id,b.id));
 }
 class PhysicalProduction{
