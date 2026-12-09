@@ -67,8 +67,8 @@ test("independent unwilling seller, unaffordable buyer and costly candidate rema
 test("organizational receipts belong to the organization, current human grant is required",()=>{
  const a=fixture({organization:true});a.s.advance(2n);assert.equal(sales(a)[0].evidence.authority.actor,1n);assert.equal(a.l.account("cash.b").owner.kind,"organization");assert.equal(a.l.account("cash.b").balance,1n);
  const b=fixture({organization:true});let n=0;while(!choices(b,"request").length){b.s.advance(2n,{budget:1});assert.ok(++n<40)}
- b.w.commitGroupChange({expectedRevision:b.w.revision,region:"world",template:"human",states:["susceptible"],ranges:range(1n),kind:"grant",fromGroup:"sales",toGroup:null,reason:"Resignation"});
- b.s.advance(2n);assert.equal(choices(b,"response")[0].evidence.exchange.capabilityEvidence.outcome,"authority-unavailable");assert.equal(sales(b).length,0);assert.equal(b.l.account("cash.b").balance,0n);
+ const resignation=b.w.commitGroupChange({expectedRevision:b.w.revision,region:"world",template:"human",states:["susceptible"],ranges:range(1n),kind:"grant",fromGroup:"sales",toGroup:null,reason:"Resignation"});
+ b.s.advance(2n);assert.equal(choices(b,"response")[0].evidence.exchange.capabilityEvidence.outcome,"authority-unavailable");assert.ok(choices(b,"response")[0].causes.includes(resignation.id));assert.equal(sales(b).length,0);assert.equal(b.l.account("cash.b").balance,0n);
 });
 test("pending request checkpoint preserves transaction and cause chain under bounded scheduling",()=>{
  const a=fixture();let n=0;while(!choices(a,"request").length){a.s.advance(2n,{budget:1});assert.ok(++n<40)}
@@ -83,4 +83,16 @@ test("domain compilation rejects unknown payload, conflicting relief and burden,
  assert.throws(()=>compile([{...o,payload:{offer:"unknown"}}]),/Unknown merchant/);
  assert.throws(()=>compile([{...o,request:{need:"need",relief:U,burdens:{need:1n}}}]),/conflicts/);
  assert.throws(()=>compile([o,o]),/Invalid societal offer/);
+});
+
+test("ledger rejects a different otherwise affordable order against recorded encounter terms",()=>{
+ const f=fixture();f.s.advance(2n);
+ const saved=f.w.checkpoint(),sale=saved.events.at(-1);assert.equal(sale.interactionId,"economy.merchant-checkout.v1");
+ // Reconstruct a clean pre-effect checkpoint by interrupting at the response.
+ // The original checkout plan is admitted before the effect and replayed at that boundary.
+ const request=structuredClone(sale.evidence.request);
+ assert.equal(request.encounterExchange.payload.terms.quantity,1n);
+ const altered=structuredClone(saved);
+ const bad=altered.events.at(-1);bad.evidence.request.quantity=2n;bad.evidence.request.offer.legs[0].amount=2n;
+ assert.throws(()=>new EconomicLedger(MacroWorld.fromCheckpoint(altered),f.config).stats(),/exchange terms mismatch/);
 });

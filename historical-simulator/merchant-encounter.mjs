@@ -14,15 +14,22 @@ function merchantCheckoutProvider({world,ledger,id="economy.encounter-checkout.v
   if(!m||!m.collection.some(x=>x.buyer===o.buyer)||a?.owner.kind!=="individual"||a.owner.id!==String(o.buyer)||!b||b.owner.kind!==m.owner.kind||b.owner.id!==m.owner.id||a.unit!==b.unit||!m.prices.some(x=>x.unit===a.unit&&x.perLot*o.quantity===o.amount)||m.owner.kind==="individual"&&m.owner.id!==String(o.seller)||m.owner.kind==="organization"&&!o.grant)throw Error("Merchant offer does not match ledger configuration");
   rows.set(o.id,structuredClone(o));
  }
- function normalizePayload(p){if(!p||Object.keys(p).length!==1||!rows.has(p.offer))throw Error("Unknown merchant offer");return {offer:p.offer}}
+ function terms(o){return {merchant:o.merchant,buyer:o.buyer,seller:o.seller,quantity:o.quantity,from:o.from,to:o.to,amount:o.amount,...Object.fromEntries(["grant","terminal","credential","method"].filter(k=>o[k]!==undefined).map(k=>[k,o[k]]))}}
+ function normalizePayload(p){if(!p||!rows.has(p.offer)||Object.keys(p).some(k=>!["offer","terms"].includes(k)))throw Error("Unknown merchant offer");const normalized=terms(rows.get(p.offer));if(p.terms!==undefined&&!equal(p.terms,normalized))throw Error("Merchant offer terms mismatch");return {offer:p.offer,terms:normalized}}
  function order(o){return {merchant:o.merchant,quantity:o.quantity,buyerAssent:true,...(o.grant?{grant:o.grant}:{}),offer:{buyer:o.buyer,seller:o.seller,purpose:"Encounter merchant purchase",legs:[{from:o.from,to:o.to,amount:o.amount,...Object.fromEntries(["terminal","credential","method"].filter(k=>o[k]!==undefined).map(k=>[k,o[k]]))}],assessments:[{actor:o.seller,value:o.assessment,basis:"Configured tender assessment; independent response decision required"}]}}}
  function row(c){const o=rows.get(normalizePayload(c.payload).offer);return o.buyer===c.requester&&o.seller===c.responder?o:null}
  function assess(c){
   const o=row(c);if(!o)return {capability:null,causes:[],evidence:{outcome:"incompatible-offer"}};
   const request=order(o);
-  // Expected authority loss is a failed admission, not a simulation crash.
-  // Other malformed contracts or unexpected ledger failures propagate.
-  let p;try{p=ledger.previewCheckout(request,{expectedRevision:c.expectedRevision,includeCauses:true})}catch(e){if(/Economic authority unavailable|Actor lacks economic authority membership/.test(String(e)))return {capability:null,causes:[],evidence:{outcome:"authority-unavailable",reason:String(e)}};throw e}
+  if(o.grant){
+   const grant=config.settlement.authority?.find(g=>g.id===o.grant);
+   if(!grant)throw Error("Unknown configured merchant grant");
+   const members=[grant.group,grant.staffGroup].map(id=>({id,...world.groupMembershipBefore(id,o.seller)}));
+   const conditions=grant.requires.map(q=>({region:q.region,id:q.id,required:q.value,actual:world.conditionBefore(q.region,q.id)}));
+   const causes=[...new Set([...members.map(m=>m.lastEvent),...conditions.map(q=>q.actual?.lastEvent)].filter(Number.isSafeInteger))].sort((a,b)=>a-b);
+   if(members.some(m=>!m.member)||conditions.some(q=>q.actual?.value!==q.required))return {capability:null,causes,evidence:{outcome:"authority-unavailable",members,conditions}};
+  }
+  const p=ledger.previewCheckout(request,{expectedRevision:c.expectedRevision,includeCauses:true});
   return {capability:p.outcome==="settled"?{offer:o.id}:null,causes:p.causes,evidence:{outcome:p.outcome,issues:p.issues,decisions:p.decisions}};
  }
  return {id,normalizePayload,configuration:()=>({version:1,ledger:config,offers:[...rows.values()].sort((a,b)=>a.id<b.id?-1:a.id>b.id?1:0)}),
