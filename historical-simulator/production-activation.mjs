@@ -5,7 +5,7 @@ const pos=x=>typeof x==="bigint"&&x>0n;
 const cmp=(a,b)=>a<b?-1:a>b?1:0;
 const same=(a,b)=>JSON.stringify(a,(_,v)=>typeof v==="bigint"?["bigint",String(v)]:v)===JSON.stringify(b,(_,v)=>typeof v==="bigint"?["bigint",String(v)]:v);
 const eligible=new Set(["susceptible","resistant","incubating"]);
-const blocked=new Set(["Invalid physical production timing","Unsatisfied production condition","Missing production capability membership","Production dependency changed during work","Insufficient physical production inputs","Insufficient physical custody","Insufficient extraction stock"]);
+const blocked=new Set(["Invalid physical production timing","Unsatisfied production condition","Missing production capability membership","Production dependency changed during work","Insufficient physical production inputs","Insufficient physical custody","Insufficient extraction stock","Insufficient available effort","Effort activity already committed"]);
 function installPhysicalProduction(scheduler,{ledger,cycles,decision,id="reference.physical-production",priority=1,seed=true,commitments=null}){
  const w=scheduler.world;
  if(!ledger?.boundTo(w)||!token(id)||!Number.isSafeInteger(priority)||typeof seed!=="boolean"||!Array.isArray(cycles)||!cycles.length||cycles.length>4096||typeof decision?.configuration!=="function"||typeof decision?.decide!=="function")throw Error("Invalid physical production schedule");
