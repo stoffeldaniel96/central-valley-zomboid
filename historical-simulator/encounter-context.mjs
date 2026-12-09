@@ -38,10 +38,13 @@ function replayEncounterContext(input){
  };
  return {aware,awarenessScore,outbound:channel(actor,other),inbound:channel(other,actor)};
 }
-function createEncounterContext(world,{id="reference.encounter-context.v1",actors,sites,fallback=null,persistent=null}){
+function createEncounterContext(world,{id="reference.encounter-context.v1",actors,sites,fallback=null,persistent=null,cohorts=[]}){
  if(!world||!token(id)||!Array.isArray(actors)||actors.length>4096||!Array.isArray(sites)||!sites.length||sites.length>100000)throw Error("Invalid encounter context configuration");
  if(persistent!==null&&(!persistent.boundTo?.(world)||typeof persistent.prepare!=="function"||typeof persistent.read!=="function"||typeof persistent.configuration!=="function"))throw Error("Invalid persistent perception binding");
- const people=new Map(),locations=new Map();
+ const people=new Map(),locations=new Map(),roles=new Map();
+ if(!Array.isArray(cohorts)||cohorts.length>64)throw Error("Invalid perception cohorts");
+ for(const c of cohorts){if(!token(c?.role)||!token(c.group)||roles.has(c.role))throw Error("Invalid perception cohort");world.groupMembers(c.group);roles.set(c.role,{role:c.role,group:c.group,...profile(c)})}
+ function resolve(actor,role){const c=roles.get(role?.id);return people.get(actor)??(c&&c.group===role?.group&&world.groupMembershipBefore(c.group,actor).member?profile(c):null)}
  for(const a of actors){
   if(!actorId(a.actor)||a.actor>=world.total||people.has(a.actor))throw Error("Invalid encounter perception actor");
   people.set(a.actor,profile(a));
@@ -55,7 +58,7 @@ function createEncounterContext(world,{id="reference.encounter-context.v1",actor
   }).sort((a,b)=>cmp(a.id,b.id));
   locations.set(s.region,{region:s.region,visibility:s.visibility,awarenessThreshold:s.awarenessThreshold,receptionThreshold:s.receptionThreshold,sight:binding(s.sight),channels});
  }
- const config={version:1,id,actors:[...people].sort(([a],[b])=>cmp(a,b)).map(([actor,p])=>({actor,...p})),sites:[...locations.values()].sort((a,b)=>cmp(a.region,b.region)),fallback:unknown,...(persistent?{persistent:persistent.configuration()}: {})};
+ const config={version:1,id,actors:[...people].sort(([a],[b])=>cmp(a,b)).map(([actor,p])=>({actor,...p})),sites:[...locations.values()].sort((a,b)=>cmp(a.region,b.region)),fallback:unknown,...(roles.size?{cohorts:[...roles.values()].sort((a,b)=>cmp(a.role,b.role))}:{}),...(persistent?{persistent:persistent.configuration()}: {})};
  return {boundTo:w=>w===world,configuration:()=>structuredClone(config),...(persistent?{prepare:()=>persistent.prepare()}:{}),observe({eventId,actor,expectedRevision}){
   if(world.revision!==expectedRevision)throw Error("Stale encounter context revision");
   const contact=encounterPeer(world,{eventId,actor});
@@ -64,7 +67,7 @@ function createEncounterContext(world,{id="reference.encounter-context.v1",actor
   if(a.region!==contact.region||b.region!==contact.region)throw Error("Encounter context requires current co-location");
   const site=locations.get(contact.region)??{region:contact.region,visibility:0n,awarenessThreshold:U,receptionThreshold:U,sight:null,channels:[]};
   const own=persistent?.read({actor,keys:["attention","visibility"],expectedRevision}),peer=persistent?.read({actor:contact.other,keys:["attention","visibility"],expectedRevision});
-  const input={site,actor:{...(people.get(actor)??unknown),...own?.values},other:{...(people.get(contact.other)??unknown),...peer?.values},sight:condition(world,site.sight),channels:site.channels.map(c=>condition(world,c.condition))};
+  const input={site,actor:{...(resolve(actor,contact.role)??unknown),...own?.values},other:{...(resolve(contact.other,contact.otherRole)??unknown),...peer?.values},sight:condition(world,site.sight),channels:site.channels.map(c=>condition(world,c.condition))};
   const causes=[...new Set([...([input.sight,...input.channels].map(c=>c?.lastEvent)),...(own?.causes??[]),...(peer?.causes??[])].filter(Number.isSafeInteger))].sort(cmp);
   return structuredClone({version:1,model:id,classification:"modeled-perception-and-channel-attribution",eventId,actor,other:contact.other,at:world.time,revision:expectedRevision,input,result:replayEncounterContext(input),...(persistent?{persistent:{actor:own.observations,other:peer.observations}}:{}),causes});
  }};
