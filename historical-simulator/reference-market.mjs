@@ -66,11 +66,13 @@ function createReferenceMarket({world=null,config=null,seed=true,learning=false,
   const exchangeUses=goods.map(unit=>({id:"exchange-"+unit,topic:"buy-"+unit,amount:1n,delay:1n,effects:{[unit]:{unit:"lot",delta:1}}}));
   // Demand runs before encounters at even ticks. The next due date is
   // computed from the actor's known recurring requirement cadence.
+  // If the next contact is on a demand tick, its proceeds cannot serve
+  // that earlier demand; credit possible service no earlier than next tick.
   const next=2n-at%2n;
   const {context}=temporal?buildTemporalProspectiveContext({experience,base,
    requirements:goods.map(unit=>({id:"need-"+unit,metric:unit,unit:"lot",nextAt:at+next,every:2n,delta:-1,evidence:last?[last.event]:[]})),
    directUses:goods.flatMap(unit=>[next,next+2n].map((delay,i)=>({id:"consume-"+unit+"-"+i,costs:[{unit,quantity:1n}],delay,outcomes:[{probabilityBps:10000,effects:{[unit]:{unit:"lot",delta:1}}}],evidence:[]}))),
-   opportunities:goods.map(unit=>({id:"exchange-"+unit,topic:"buy-"+unit,amount:1n,firstDelay:next,every:2n,count:1,arrivalBps:10000,effects:{[unit]:{unit:"lot",delta:1}},evidence:[]}))
+   opportunities:goods.map(unit=>({id:"exchange-"+unit,topic:"buy-"+unit,amount:1n,firstDelay:next===1n?2n:1n,every:2n,count:1,arrivalBps:10000,effects:{[unit]:{unit:"lot",delta:1}},evidence:[]}))
   }):buildProspectiveContext({experience,base,directUses,exchangeUses});
   if(actor>=2n&&other>=2n){
    const routes=[route("a-own-product","give",specialty(actor),actor,other,true),route("b-other-product","receive",specialty(other),other,actor,true),route("c-pay","give","note",actor,other,true),route("d-receive-pay","receive","note",other,actor,true)];
