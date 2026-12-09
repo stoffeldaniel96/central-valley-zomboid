@@ -1,0 +1,83 @@
+import {createReferenceMarket} from "./reference-market.mjs";
+import {MacroWorld} from "./macro-world.mjs";
+import {measureReferenceMarket,intervalMeasurement} from "./market-measurement.mjs";
+const cmp=(a,b)=>a<b?-1:a>b?1:0;
+const tick=x=>typeof x==="bigint"&&x>=0n;
+const token=x=>typeof x==="string"&&/^[a-z][a-z0-9-]{0,63}$/.test(x);
+const plain=(x,keys)=>{if(!x||typeof x!=="object"||Array.isArray(x)||Object.keys(x).some(k=>!keys.includes(k)))throw Error("Invalid experiment specification")};
+const flags=["learning","variedQuantities","discoverQuotes","temporal","productive","productionChoice","productionLearning","upstream","sourcing","extractionChoice","renewable","effort","effortChoice"];
+function normalizeExperiment(raw){
+ plain(raw,["id","market","checkpoints","outages"]);
+ if(!token(raw.id)||!Array.isArray(raw.checkpoints)||!raw.checkpoints.length||raw.checkpoints.length>64||raw.checkpoints.some((t,i)=>!tick(t)||t===0n||t>1000n||i&&t<=raw.checkpoints[i-1]))throw Error("Invalid experiment checkpoints");
+ const market=raw.market??{};plain(market,[...flags,"renewalBudget","generalization"]);
+ for(const k of flags)if(market[k]!==undefined&&typeof market[k]!=="boolean")throw Error("Invalid market flag");
+ if(market.renewalBudget!==undefined&&market.renewalBudget!==null&&!tick(market.renewalBudget))throw Error("Invalid renewal budget");
+ const horizon=raw.checkpoints.at(-1),outages=raw.outages??[];
+ if(!Array.isArray(outages)||outages.length>32)throw Error("Invalid experiment outages");
+ const normalized=outages.map(o=>{
+  plain(o,["condition","from","until"]);
+  if(!["speech","production-access","extraction-access","recharge-access","renewal-access"].includes(o.condition)||!tick(o.from)||!tick(o.until)||o.from>=o.until||o.until>horizon)throw Error("Invalid experiment outage");
+  return {...o};
+ }).sort((a,b)=>cmp(a.condition,b.condition)||cmp(a.from,b.from));
+ for(let i=1;i<normalized.length;i++)if(normalized[i].condition===normalized[i-1].condition&&normalized[i].from<=normalized[i-1].until)throw Error("Overlapping or adjacent experiment outages");
+ return {version:1,id:raw.id,market:structuredClone(market),checkpoints:[...raw.checkpoints],outages:normalized};
+}
+function advance(m,target,budget){
+ let units=0,activations=0,clockJumps=0,commits=0;
+ while(true){
+  const x=m.scheduler.advance(target,{budget});units+=x.units;activations+=x.activations;clockJumps+=x.clockJumps;commits+=x.commits;
+  if(x.complete)return {units,activations,clockJumps,commits};
+  if(!x.units)throw Error("Experiment scheduler made no progress");
+ }
+}
+function restoreMarket(m,market){
+ const copy=createReferenceMarket({...market,world:MacroWorld.fromCheckpoint(m.world.checkpoint()),config:m.config,seed:false});
+ copy.scheduler.restoreCheckpoint(m.scheduler.checkpoint());return copy;
+}
+function runMarketExperiment(raw,{budget=Number.MAX_SAFE_INTEGER,restoreAt=null}={}){
+ const spec=normalizeExperiment(raw);
+ if(!Number.isSafeInteger(budget)||budget<1||restoreAt!==null&&(!tick(restoreAt)||restoreAt>spec.checkpoints.at(-1)))throw Error("Invalid experiment execution policy");
+ let m=createReferenceMarket(spec.market);
+ const openingSources={};
+ if(m.sourcing)for(const unit of ["bean-input","water-input"])openingSources[unit]=m.world.resource("market","reserve-"+unit).amount+m.world.resource("market","accessible-"+unit).amount;
+ for(const o of spec.outages)if(m.world.condition("market",o.condition)?.value!==true)throw Error("Unavailable experiment outage condition: "+o.condition);
+ const changes=spec.outages.flatMap(o=>[{at:o.from,condition:o.condition,value:false},{at:o.until,condition:o.condition,value:true}]).sort((a,b)=>cmp(a.at,b.at)||cmp(a.condition,b.condition));
+ const points=[...new Set([0n,...spec.checkpoints,...changes.map(c=>c.at),...(restoreAt===null?[]:[restoreAt])])].sort(cmp);
+ const samples=[],interventions=[],execution={units:0,activations:0,clockJumps:0,commits:0};
+ let previous=null;
+ for(const at of points){
+  const x=advance(m,at,budget);for(const k of Object.keys(execution))execution[k]+=x[k];
+  // Interventions occur AFTER all activations at this tick. They affect
+  // subsequent ticks only; no retroactive missed-cycle compensation.
+  for(const c of changes.filter(c=>c.at===at)){
+   const e=m.world.setCondition({region:"market",id:c.condition,value:c.value,reason:"Experiment "+spec.id+" "+(c.value?"restore ":"interrupt ")+c.condition});
+   interventions.push({...c,event:e.id});
+  }
+  if(at===restoreAt)m=restoreMarket(m,spec.market);
+  if(at!==0n&&!spec.checkpoints.includes(at))continue;
+  const summary=m.summary(),measurement=measureReferenceMarket({events:m.world.events(),summary,config:m.config,openingSources});
+  if(!measurement.reconciled)throw Error("Experiment conservation mismatch at "+at+": "+spec.id);
+  samples.push({at,summary,measurement,interval:previous===null?null:intervalMeasurement(previous,measurement)});
+  previous=measurement;
+ }
+ return {version:1,spec,openingSources,interventions,samples,execution,learning:m.learningSummary(),final:{world:m.world.checkpoint(),scheduler:m.scheduler.checkpoint()}};
+}
+function compareExperiments(a,b){
+ if(a.samples.length!==b.samples.length||a.samples.some((s,i)=>s.at!==b.samples[i].at))throw Error("Incompatible experiment sample times");
+ return {control:a.spec.id,variant:b.spec.id,rows:a.samples.map((s,i)=>{
+  const x=s.measurement,y=b.samples[i].measurement;
+  return {at:s.at,fulfilled:y.requirements.fulfilled-x.requirements.fulfilled,unmet:y.requirements.unmet-x.requirements.unmet,settled:(y.settlements.settled??0)-(x.settlements.settled??0),notesTransferred:y.monetary.transferred-x.monetary.transferred,productionCompleted:y.production.completed-x.production.completed,extractionCompleted:y.extraction.completed-x.extraction.completed,restCompleted:y.recovery.completed-x.recovery.completed};
+ })};
+}
+function referenceExperimentSuite({checkpoints=[4n,12n,24n,36n],disruption={from:12n,until:24n}}={}){
+ const base={productive:true,productionChoice:true,temporal:true,upstream:true,sourcing:true};
+ return [
+  {id:"finite-standing",market:base,checkpoints},
+  {id:"renewable-standing",market:{...base,renewable:true},checkpoints},
+  {id:"renewable-motivated",market:{...base,renewable:true,extractionChoice:true,productionLearning:true,learning:true},checkpoints},
+  {id:"renewable-threshold-rest",market:{...base,renewable:true,extractionChoice:true,productionLearning:true,learning:true,effort:true},checkpoints},
+  {id:"renewable-valued-rest",market:{...base,renewable:true,extractionChoice:true,productionLearning:true,learning:true,effort:true,effortChoice:true},checkpoints},
+  ...(disruption===null?[]:[{id:"renewable-valued-rest-outage",market:{...base,renewable:true,extractionChoice:true,productionLearning:true,learning:true,effort:true,effortChoice:true},checkpoints,outages:[{condition:"speech",...disruption}]}])
+ ];
+}
+export {normalizeExperiment,runMarketExperiment,compareExperiments,referenceExperimentSuite};
