@@ -1,6 +1,7 @@
 // H6I-B1: exact sparse quantity accounting, independent of geography and host.
 // Opening balances are authored commitments against explicit boundary accounts.
 // A quantity account is not physical title, possession, or an autonomous agent.
+import {proveExchange} from "./encounter-exchange-evidence.mjs";
 import {normalizeSettlement,planSettlement} from "./settlement.mjs";
 import {AssetCustody} from "./asset-custody.mjs";
 import {DeferredPayments} from "./deferred-payment.mjs";
@@ -478,11 +479,12 @@ class EconomicLedger{
   this.#services.applyEarn(plan);this.#deferred.applyIssue(plan.obligation);
  }
  #merchantPlan(request,region,tick,before,subjectFor){
-  plain(request,["merchant","quantity","offer","buyerAssent","grant","intent","journeyEvent"]);
+  plain(request,["merchant","quantity","offer","buyerAssent","grant","intent","journeyEvent","encounterExchange"]);
   const s=this.#config.settlement,m=s?.merchants?.find(x=>x.id===request.merchant),amount=integer(request.quantity);
   if(!m||m.region!==region||amount<=0n||request.buyerAssent!==true||request.offer?.legs?.length!==1)throw Error("Invalid merchant checkout or buyer assent");
   const buyer=integer(request.offer.buyer),seller=integer(request.offer.seller),slot=m.collection.find(x=>x.buyer===buyer);
   if(!slot)throw Error("No exact buyer collection binding");
+  const exchange=request.encounterExchange===undefined?null:proveExchange(this.#world,{link:request.encounterExchange,requester:buyer,responder:seller,region,at:tick,before});
   const organization=m.owner.kind==="organization"?m.owner.id:null,readCondition=(r,id)=>this.#world.conditionBefore(r,id,before);
   if(organization===null&&(m.owner.id!==String(seller)||request.grant!==undefined))throw Error("Invalid individual merchant authority");
   const authority=organization===null?null:this.#authority(request.grant,organization,seller,region,"sale",before,readCondition);
@@ -518,8 +520,8 @@ class EconomicLedger{
   const transfers=settled?[{from:stock.id,to:collection.id,unit:m.unit,amount}]:[];
   const resources=settled?[{region,id:stock.id,unit:m.unit,before:stock.amount,after:stock.amount-amount,debit:amount,credit:0n},{region,id:collection.id,unit:m.unit,before:collection.amount,after:collection.amount+amount,debit:0n,credit:amount}]:[];
   const offer={buyer,seller,purpose:plan.purpose,legs:plan.legs,assessments:plan.assessments,...(plan.bundleAssessments.length?{bundleAssessments:plan.bundleAssessments}:{})};
-  const evidence={version:1,source:this.#config.source,actors:plan.actors,request:{merchant:m.id,quantity:amount,offer,buyerAssent:true,...(authority?{grant:authority.grant}:{}),...(intention?{intent:intention.policy}:{}),...(journeyCause===null?{}:{journeyEvent:journeyCause})},...(authority?{authority}:{}),...(price.calibration?{quote:price}:{}),...(intention?{intention}:{}),stock,collection,outcome,issues,decisions:plan.decisions,checks:plan.checks,methodEvidence:plan.methodEvidence,custodyEvidence:plan.custodyEvidence,postings};
-  const causes=unique([...this.#tradeCauses(plan),stock.lastEvent,collection.lastEvent,...(intention?.stocks.map(s=>s.lastEvent)??[]),membershipCause,journeyCause,...(authority?.causes??[])].filter(Number.isSafeInteger)).sort((a,b)=>a-b);
+  const evidence={version:1,source:this.#config.source,actors:plan.actors,request:{merchant:m.id,quantity:amount,offer,buyerAssent:true,...(authority?{grant:authority.grant}:{}),...(intention?{intent:intention.policy}:{}),...(journeyCause===null?{}:{journeyEvent:journeyCause}),...(exchange?{encounterExchange:exchange.link}:{})},...(authority?{authority}:{}),...(price.calibration?{quote:price}:{}),...(intention?{intention}:{}),stock,collection,outcome,issues,decisions:plan.decisions,checks:plan.checks,methodEvidence:plan.methodEvidence,custodyEvidence:plan.custodyEvidence,postings};
+  const causes=unique([...this.#tradeCauses(plan),stock.lastEvent,collection.lastEvent,...(intention?.stocks.map(s=>s.lastEvent)??[]),membershipCause,journeyCause,...(exchange?.causes??[]),...(authority?.causes??[])].filter(Number.isSafeInteger)).sort((a,b)=>a-b);
   return {evidence,causes,transfers,resources,custodyChanges};
  }
  #applyMerchant(e){
@@ -540,14 +542,14 @@ class EconomicLedger{
   const result=this.#merchantPlan(request,region,w.time,w.eventCount+1,actor=>{const e=people[actors.indexOf(actor)];return this.#subject(e.template,e.state)});
   return {result,region,actors,people};
  }
- previewCheckout(request,{expectedRevision}={}){
+ previewCheckout(request,{expectedRevision,includeCauses=false}={}){
   const {result}=this.#checkoutPlan(request,expectedRevision),p=result.evidence;
-  return structuredClone({revision:expectedRevision,outcome:p.outcome,issues:p.issues,intention:p.intention??null,decisions:p.decisions});
+  return structuredClone({revision:expectedRevision,outcome:p.outcome,issues:p.issues,intention:p.intention??null,decisions:p.decisions,...(includeCauses?{causes:result.causes}:{})});
  }
- checkout(request,{expectedRevision,causes=[]}={}){
+ checkout(request,{expectedRevision}={}){
   const w=this.#world,{result,region,actors,people}=this.#checkoutPlan(request,expectedRevision);
   if(result.evidence.intention&&!result.evidence.intention.eligible)throw Error("Purchase intent does not authorize checkout");
-  const e=w.commitInteraction({expectedRevision,region,interactionId:merchantMechanism,batches:1n,observation:true,roles:people.map((p,i)=>({id:"party."+i,template:"human",state:p.state,count:1n,ranges:[{start:actors[i],end:actors[i]+1n}]})),localTransfers:result.transfers,reason:result.evidence.outcome==="settled"?"Individuals settle tender and allocate finite merchandise for collection":"Merchant checkout does not settle",causes:[...result.causes,...causes],evidence:result.evidence});
+  const e=w.commitInteraction({expectedRevision,region,interactionId:merchantMechanism,batches:1n,observation:true,roles:people.map((p,i)=>({id:"party."+i,template:"human",state:p.state,count:1n,ranges:[{start:actors[i],end:actors[i]+1n}]})),localTransfers:result.transfers,reason:result.evidence.outcome==="settled"?"Individuals settle tender and allocate finite merchandise for collection":"Merchant checkout does not settle",causes:result.causes,evidence:result.evidence});
   this.#sync();return {eventId:e.id,outcome:result.evidence.outcome,issues:structuredClone(result.evidence.issues),postings:structuredClone(result.evidence.postings),resources:structuredClone(e.resources)};
  }
  #procurementBinding(id){
