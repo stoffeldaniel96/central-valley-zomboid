@@ -81,8 +81,9 @@ function compileSubjectiveValuation(raw){
   }
   const useById=new Map();
   for(const u of bounded(input.uses,64)){
-   plain(u,["id","costs","outcomes","evidence","delay",...(timeline?["forecast"]:[]),...(cashflow?["completionDelay"]:[])]);
+   plain(u,["id","costs","outcomes","evidence","delay",...(timeline?["forecast"]:[]),...(cashflow?["completionDelay","exclusive"]:[])]);
    if(!token(u.id)||useById.has(u.id)||typeof u.delay!=="bigint"||u.delay<0n)throw Error("Duplicate or invalid prospective use");
+   if(u.exclusive!==undefined&&typeof u.exclusive!=="boolean")throw Error("Invalid prospective activity exclusivity");
    const completion=u.completionDelay??u.delay;
    if(typeof completion!=="bigint"||completion<u.delay)throw Error("Invalid prospective completion delay");
    const costs=lots(u.costs),outcomes=bounded(u.outcomes,8).map(o=>{
@@ -104,7 +105,7 @@ function compileSubjectiveValuation(raw){
     const p=Math.floor(f.arrivalBps*f.conditionalBps/10000);
     if(outcomes.length!==(p>0&&p<10000?2:1)||(p>0&&outcomes[0].probabilityBps!==p)||(p<10000&&(outcomes.at(-1).probabilityBps!==10000-p||Object.keys(outcomes.at(-1).effects).length||cashflow&&outcomes.at(-1).receive.size)))throw Error("Temporal opportunity forecast outcome mismatch");
    }
-   useById.set(u.id,{id:u.id,costs,outcomes,delay:u.delay,completion,evidence:causes(u.evidence??[])});
+   useById.set(u.id,{id:u.id,costs,outcomes,delay:u.delay,completion,exclusive:u.exclusive===true,evidence:causes(u.evidence??[])});
   }
   const plans=[{id:"retain",uses:[]}],ids=new Set(["retain"]);
   for(const p of bounded(input.plans,64)){
@@ -176,7 +177,7 @@ function compileSubjectiveValuation(raw){
    const credit=(m,receipts)=>{for(const [unit,n] of receipts)m.set(unit,m.get(unit)+n)};
    const debit=(m,costs)=>{for(const [unit,n] of costs)m.set(unit,m.get(unit)-n)};
    const effectsAdd=(a,b)=>{const out={...a};for(const [k,v] of Object.entries(b))out[k]=finite((out[k]??0)+v.delta);return out};
-   let branches=[{probability:1,balances:new Map(available),pending:new Map(),scheduled:[],effects:{},checkpoints:[],actions:[]}];
+   let branches=[{probability:1,balances:new Map(available),pending:new Map(),scheduled:[],busyUntil:0n,effects:{},checkpoints:[],actions:[]}];
    const changes={};
    for(const delay of events){
     // Completion receipts from earlier actions precede new starts.
@@ -194,12 +195,14 @@ function compileSubjectiveValuation(raw){
     }
     for(const u of used.filter(u=>u.delay===delay).sort((a,b)=>cmp(a.id,b.id))){
      branches=branches.flatMap(b=>{
+      if(u.exclusive&&delay<b.busyUntil)return [{...b,actions:[...b.actions,{id:u.id,kind:"use",delay,status:"committed-elsewhere"}]}];
       if([...u.costs].some(([unit,n])=>b.balances.get(unit)<n))return [{...b,actions:[...b.actions,{id:u.id,kind:"use",delay,status:"unfunded"}]}];
+      const busyUntil=u.exclusive?(u.completion>delay?u.completion:delay+1n):b.busyUntil;
       return u.outcomes.map((o,index)=>{
        const balances=new Map(b.balances),pending=new Map(b.pending);debit(balances,o.costs);
-       if(u.completion>delay)return {...b,balances,pending,scheduled:[...b.scheduled,{id:u.id,delay:u.completion,outcome:index,receive:o.receive,effects:o.effects}],probability:b.probability*o.probabilityBps/10000,actions:[...b.actions,{id:u.id,kind:"use",delay,status:"attempted",completionDelay:u.completion,costs:lotsView(o.costs)}]};
+       if(u.completion>delay)return {...b,balances,pending,busyUntil,scheduled:[...b.scheduled,{id:u.id,delay:u.completion,outcome:index,receive:o.receive,effects:o.effects}],probability:b.probability*o.probabilityBps/10000,actions:[...b.actions,{id:u.id,kind:"use",delay,status:"attempted",completionDelay:u.completion,costs:lotsView(o.costs)}]};
        for(const [unit,n] of o.receive)pending.set(unit,(pending.get(unit)??0n)+n);
-       return {...b,balances,pending,probability:b.probability*o.probabilityBps/10000,effects:effectsAdd(b.effects,o.effects),actions:[...b.actions,{id:u.id,kind:"use",delay,status:"attempted",outcome:index,costs:lotsView(o.costs),receive:lotsView(o.receive)}]};
+       return {...b,balances,pending,busyUntil,probability:b.probability*o.probabilityBps/10000,effects:effectsAdd(b.effects,o.effects),actions:[...b.actions,{id:u.id,kind:"use",delay,status:"attempted",outcome:index,costs:lotsView(o.costs),receive:lotsView(o.receive)}]};
       });
      });
     }
