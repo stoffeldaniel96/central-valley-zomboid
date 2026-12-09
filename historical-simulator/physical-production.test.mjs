@@ -1,0 +1,59 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {AssetCustody} from "./asset-custody.mjs";
+import {normalizePhysicalProduction,PhysicalProduction} from "./physical-production.mjs";
+import {installPhysicalProduction} from "./production-activation.mjs";
+function fixture(){
+ const accounts=[{id:"raw",owner:{kind:"individual",id:"0"},unit:"raw",opening:3n,signers:[0n]},{id:"raw.boundary",owner:{kind:"boundary",id:"source"},unit:"raw",opening:-3n,signers:[]},{id:"goods",owner:{kind:"individual",id:"0"},unit:"goods",opening:0n,signers:[0n]},{id:"goods.boundary",owner:{kind:"boundary",id:"source"},unit:"goods",opening:0n,signers:[]}];
+ const profile={units:[{unit:"raw",form:"physical"},{unit:"goods",form:"physical"}],credentials:[],custody:{sites:[],initial:[]}};
+ const recipe={id:"make",actor:0n,region:"market",duration:2n,group:"workers",requires:[{region:"market",id:"power",value:true}],inputs:[{account:"raw",boundary:"raw.boundary",quantity:1n}],outputs:[{account:"goods",boundary:"goods.boundary",quantity:2n}]};
+ const recipes=normalizePhysicalProduction([recipe],accounts,profile),production=new PhysicalProduction(recipes),custody=new AssetCustody(profile),balances=new Map(accounts.map(a=>[a.id,{...a,balance:a.opening,lastEvent:null}]));
+ const account=id=>balances.get(id),world={time:1n,eventCount:0,revision:0,conditionBefore:()=>({region:"market",id:"power",value:true,lastEvent:null}),groupMembershipBefore:()=>({member:true,lastEvent:null}),locate:()=>({template:"human",state:"susceptible",region:"market"}),summary:()=>({}),groupMembers:()=>[{start:0n,end:1n}],condition:()=>({value:true})};
+ const request=(phase,start=null)=>({actor:0n,recipe:"make",phase,start,assent:true});
+ const plan=q=>production.plan(q,{world,region:"market",at:world.time,before:world.eventCount+1,account,custody,source:"fixture"});
+ const apply=q=>{const p=plan(q),id=++world.eventCount;world.revision++;for(const x of p.evidence.postings){const a=account(x.account);a.balance=x.after;a.lastEvent=id}custody.applyTrade(p.changes,id);production.apply(p,id);return {eventId:id,due:p.evidence.due,postings:p.evidence.postings,plan:p}};
+ const ledger={configuration:{production:recipes},boundTo:w=>w===world,previewProduction:q=>plan(q).evidence,producePhysical:apply};
+ return {accounts,profile,recipe,recipes,production,custody,account,world,request,plan,apply,ledger};
+}
+test("start consumes exact held input, completion credits output only at due time",()=>{
+ const f=fixture(),start=f.apply(f.request("start"));
+ assert.equal(f.account("raw").balance,2n);assert.equal(f.account("goods").balance,0n);assert.equal(start.due,3n);
+ assert.equal(f.custody.state({kind:"account",id:"raw"},f.account).quantity,2n);
+ assert.throws(()=>f.plan(f.request("start")),/timing/);assert.throws(()=>f.plan(f.request("finish",start.eventId)),/timing/);
+ f.world.time=3n;const end=f.apply(f.request("finish",start.eventId));
+ assert.equal(f.account("goods").balance,2n);assert.equal(f.account("goods.boundary").balance,-2n);
+ assert.equal(f.custody.state({kind:"account",id:"goods"},f.account).lots[0].amount,2n);
+ assert.ok(end.plan.causes.includes(start.eventId));assert.equal(f.production.state(0n,3n),null);
+ assert.throws(()=>f.plan(f.request("finish",start.eventId)),/timing/);
+});
+test("condition or capability revision interrupts work; expired inputs are not refunded",()=>{
+ const f=fixture(),start=f.apply(f.request("start"));f.world.time=3n;
+ f.world.conditionBefore=()=>({region:"market",id:"power",value:true,lastEvent:2});
+ assert.throws(()=>f.plan(f.request("finish",start.eventId)),/changed during work/);
+ assert.equal(f.account("goods").balance,0n);f.world.time=4n;
+ assert.equal(f.production.state(0n,4n).status,"expired");
+ f.apply(f.request("start"));assert.equal(f.account("raw").balance,1n);
+ const g=fixture(),a=g.apply(g.request("start"));g.world.time=3n;g.world.groupMembershipBefore=()=>({member:false,lastEvent:2});
+ assert.throws(()=>g.plan(g.request("finish",a.eventId)),/capability/);
+});
+test("recipe authority, finite inputs, custody and preview purity",()=>{
+ const f=fixture();const preview=f.plan(f.request("start"));
+ assert.equal(f.account("raw").balance,3n);assert.equal(f.production.state(0n,1n),null);assert.equal(preview.evidence.postings.length,2);
+ assert.throws(()=>f.plan({...f.request("start"),actor:1n}),/authority/);
+ assert.throws(()=>normalizePhysicalProduction([{...f.recipe,inputs:[]}],f.accounts,f.profile),/finite inputs/);
+ assert.throws(()=>normalizePhysicalProduction([{...f.recipe,outputs:[{account:"raw",boundary:"raw.boundary",quantity:1n}]}],f.accounts,f.profile),/distinct/);
+ const state=f.custody.state({kind:"account",id:"raw"},f.account);
+ f.custody.applyTrade([{asset:state.asset,lots:[{holder:{kind:"person",id:1n},amount:3n}]}],1);
+ assert.throws(()=>f.plan(f.request("start")),/Insufficient physical custody/);
+});
+test("scheduled completion honors explicit decision and finite production cadence",()=>{
+ const f=fixture(),queue=[],rules=new Map(),scheduler={world:f.world,register:r=>rules.set(r.id,r),schedule:(id,task)=>queue.push({id,task})};
+ const installed=installPhysicalProduction(scheduler,{ledger:f.ledger,cycles:[{recipe:"make",firstAt:1n,every:3n}],decision:{configuration:()=>({version:1}),decide:({at})=>at!==4n}});
+ const advance=t=>{while(queue.length){queue.sort((a,b)=>a.task.at<b.task.at?-1:a.task.at>b.task.at?1:a.task.priority-b.task.priority);const next=queue[0];if(next.task.at>t)break;queue.shift();f.world.time=next.task.at;rules.get(next.id).execute({world:f.world,time:f.world.time,activation:next.task,schedule:scheduler.schedule})}f.world.time=t};
+ advance(1n);assert.equal(f.account("raw").balance,2n);assert.equal(f.account("goods").balance,0n);
+ advance(3n);assert.equal(f.account("goods").balance,2n);
+ advance(6n);assert.equal(f.account("raw").balance,2n);
+ advance(9n);assert.equal(f.account("raw").balance,1n);assert.equal(f.account("goods").balance,4n);
+ assert.deepEqual(rules.values().next().value.saveState(),installed.configuration());
+ assert.throws(()=>rules.values().next().value.loadState({version:0}),/checkpoint/);
+});
