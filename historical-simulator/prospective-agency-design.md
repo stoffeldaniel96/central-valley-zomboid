@@ -1,0 +1,87 @@
+# Prospective agency: second-order effects and causal feedback
+
+Design constraints recorded 2026-12-09. This document extends the prospective
+motivation roadmap; it is not an implemented contract.
+
+## Separate world dynamics, beliefs and valuation
+
+An asset, relationship, capability, or activity may both enable an objective
+and create new constraints or motivations. Model the underlying causal
+mechanisms independently of the actor's valuation:
+
+- Authoritative lifecycle: elapsed time, condition, quantity, exposure,
+  deterioration, preservation, repair, disposal, and actual resource flows.
+- Actor-attributed forecast: perceived rates and uncertainty, anticipated
+  obligations, awareness of capacity, possible maintenance or mitigation.
+- Motivation: satisfaction or pressure arising from anticipated outcomes,
+  including direct preferences for accumulation, security, control or status.
+- Opportunity generation: feasible alternatives, including maintain, preserve,
+  share, sell, abandon, substitute, increase capacity, or accept a risk.
+
+An actor can ignore or misunderstand a real cost; the authoritative process
+still operates. A feared cost can motivate action even when the underlying
+hazard is absent. Do not equate objective cost with subjective pressure.
+
+## Carrying consequences
+
+A resource may occupy volume, mass, land, time, labor, capital, custody or
+other constrained capacity. Its condition or usefulness may change with time,
+environment, use, neglect and protective interventions. Possession can expose
+an actor to contingent risks or impose contractual, social or institutional
+obligations. Some costs are incurred per lot, others per storage location,
+threshold, event, or period; some capacity is already paid for. Do not assume
+all holdings incur proportional costs or monetary charges.
+
+Distinguish usable quantity, physical condition, quality and title. Forecasts
+can reduce expected usability without destroying actual inventory. Actual
+losses require authoritative events with the appropriate conservation boundary.
+A transfer cannot erase condition, elapsed age, or attached obligations by
+default. Actors can jointly own or share custody/capacity under explicit rules.
+
+Avoid duplicate accounting: a forecast storage payment consumes purchasing
+power; its subsequent impact on opportunities should not also be represented
+as an arbitrary equivalent motivation penalty. Distinct mechanisms may create
+additional pressure (e.g. anxiety about a legitimate obligation).
+
+Second-order effects need not be economic: maintaining a skill requires
+practice; a relationship can create obligations or expose someone to stress;
+a security measure can restrict mobility. Forecasted changes may both improve
+and impair different motivational channels.
+
+## Recursive concerns and feedback
+
+Allow instrumental dependencies to generate additional requirements and
+opportunities. Permit cyclic and pathological behavior where explicable by
+mechanisms, including inaccurate beliefs or evolving aspirations. Distinguish
+time-delayed feedback from instantaneous algebraic cycles. For the latter,
+use an explicitly bounded solver where supported, otherwise return an
+unresolved dependency with provenance; never silently fabricate convergence.
+Bound depth, branching, work and horizon independently of psychological
+complexity. A cycle does not supply assets or establish value merely by
+revisiting a node. Avoid resource reuse within a portfolio; correlated
+outcomes require joint or explicitly conditional representation.
+
+## Implementation ordering
+
+1. Verify the existing B1 uncertain future motivational forecast regression.
+2. B2: configurable downside sensitivity and temporal forecast evaluation.
+3. B3: bounded causal dependency graphs with typed enabling and adverse
+   effects, cycle classification and provenance.
+4. B3 extension: introduce a minimal condition/capacity/carrying-cost
+   forecast adapter. Reuse exact resource and activity accounting; start
+   with controlled perishability, finite storage and maintenance examples.
+   Physical mechanisms and forecast operators should be independently
+   replaceable by scenario and LOD. Do not commit an arbitrary universal
+   carrying-cost coefficient.
+5. B4: contingent inter-agent opportunities, including adverse consequences
+   and competing plans; B5: persistent psychological preferences.
+6. B6: reference-market ablations; preserve the rotated standing positive
+   control and test independently. Do not tune to a predetermined price,
+   fulfillment rate or forced inventory optimum.
+
+Acceptance examples: identical lots decay differently under different
+environments; preservation uses real resources; storage expansion changes
+feasibility, not intrinsic utility; a free unused storage slot has no
+invented marginal rent; a forecasted loss does not mutate title; a mistaken
+belief can produce hoarding; delayed feedback can amplify or settle;
+bounded unresolved cycles remain distinguishable from zero value.
