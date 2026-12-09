@@ -10,7 +10,7 @@ import {RecurringObligations} from "./recurring-expenses.mjs";
 import {proveEconomicAuthority} from "./economic-authority.mjs";
 import {assessMethod} from "./transaction-era.mjs";
 import {evaluatePurchaseIntent} from "./purchase-opportunities.mjs";
-const mechanism="economy.exchange.v1",tradeMechanism="economy.settlement.v1",custodyMechanism="economy.custody.v1",clearingMechanism="economy.clearing.v1",repaymentMechanism="economy.repayment.v1",agreementMechanism="economy.service-agreement.v1",earnMechanism="economy.service-earned.v1",recurringAgreementMechanism="economy.recurring-agreement.v1",recurringDueMechanism="economy.recurring-due.v1",merchantMechanism="economy.merchant-checkout.v1",procurementMechanism="economy.procurement.v1",creditProcurementMechanism="economy.credit-procurement.v1",extensionMechanism="economy.obligation-extension.v1",deliveryMechanism="economy.merchant-delivery.v1",distributionMechanism="economy.claim-distribution.v1",debitMechanism="economy.claim-collection.v1",eligible=["susceptible","resistant","incubating"];
+const mechanism="economy.exchange.v1",tradeMechanism="economy.settlement.v1",custodyMechanism="economy.custody.v1",clearingMechanism="economy.clearing.v1",repaymentMechanism="economy.repayment.v1",agreementMechanism="economy.service-agreement.v1",earnMechanism="economy.service-earned.v1",recurringAgreementMechanism="economy.recurring-agreement.v1",recurringDueMechanism="economy.recurring-due.v1",merchantMechanism="economy.merchant-checkout.v1",procurementMechanism="economy.procurement.v1",creditProcurementMechanism="economy.credit-procurement.v1",extensionMechanism="economy.obligation-extension.v1",deliveryMechanism="economy.merchant-delivery.v1",distributionMechanism="economy.claim-distribution.v1",debitMechanism="economy.claim-collection.v1",consumptionMechanism="economy.physical-consumption.v1",eligible=["susceptible","resistant","incubating"];
 const kinds=["individual","household","organization","public","boundary"];
 const validId=x=>typeof x==="string"&&x.trim()===x&&x.length>0&&x.length<=200;
 const plain=(x,keys)=>{if(!x||typeof x!=="object"||Array.isArray(x)||Object.keys(x).some(k=>!keys.includes(k)))throw Error("Invalid economic contract")};
@@ -178,7 +178,7 @@ function normalizeCollections(raw,pools,accounts,s){
  }).sort((a,b)=>cmp(a.id,b.id));
 }
 function normalizeEconomy(raw){
- plain(raw,["version","source","accounts","settlement","pools","distributions","collections"]);
+ plain(raw,["version","source","accounts","settlement","pools","distributions","collections","consumables"]);
  if(raw.version!==1||!validId(raw.source)||!Array.isArray(raw.accounts)||!raw.accounts.length||raw.accounts.length>100000)throw Error("Invalid economy baseline");
  const ids=new Set(),totals=new Map();
  const accounts=raw.accounts.map(x=>{
@@ -202,7 +202,14 @@ function normalizeEconomy(raw){
  }
  if([...totals.values()].some(n=>n!==0n))throw Error("Opening balances require explicit balanced boundary accounts per unit");
  const settlement=raw.settlement===undefined?null:normalizeSettlement(raw.settlement,accounts,{poolUnits:pools.map(p=>p.unit),resolveAccount:id=>virtualAccount(poolMap,id)});
- return {version:1,source:raw.source,accounts,...(pools.length?{pools}:{}),...(settlement?{settlement}:{}),...(raw.distributions===undefined?{}:{distributions:normalizeDistributions(raw.distributions,poolMap,accounts,settlement)}),...(raw.collections===undefined?{}:{collections:normalizeCollections(raw.collections,poolMap,accounts,settlement)})};
+ const consumables=raw.consumables===undefined?[]:raw.consumables;
+ if(!Array.isArray(consumables)||consumables.length>256||consumables.length&& !settlement?.custody)throw Error("Invalid physical consumption configuration");
+ const consumedUnits=new Set(),consumption=consumables.map(x=>{
+  plain(x,["unit","boundary"]);const a=accounts.find(a=>a.id===x.boundary);
+  if(consumedUnits.has(x.unit)||settlement?.units.find(u=>u.unit===x.unit)?.form!=="physical"||a?.owner.kind!=="boundary"||a.unit!==x.unit)throw Error("Invalid physical consumption boundary");
+  consumedUnits.add(x.unit);return {unit:x.unit,boundary:x.boundary};
+ }).sort((a,b)=>cmp(a.unit,b.unit));
+ return {version:1,source:raw.source,accounts,...(consumption.length?{consumables:consumption}:{}),...(pools.length?{pools}:{}),...(settlement?{settlement}:{}),...(raw.distributions===undefined?{}:{distributions:normalizeDistributions(raw.distributions,poolMap,accounts,settlement)}),...(raw.collections===undefined?{}:{collections:normalizeCollections(raw.collections,poolMap,accounts,settlement)})};
 }
 class EconomicLedger{
  #world;#config;#accounts=new Map();#personalAccounts=new Map();#householdReserves=new Map();#pools=new Map();#credits=new Map();#distributed=new Set();#collected=new Set();#cursor=0;#transactions=0;#attempts=0;#refused=0;#infeasible=0;#custody=null;#deferred=null;#services=null;#recurring=null;#tradeCredit=new Map();
@@ -818,7 +825,31 @@ class EconomicLedger{
   const e=w.recordParticipation({expectedRevision,region:person.region,activityId:debitMechanism,template:"human",state:person.state,ranges:[{start:actor,end:actor+1n}],reason:"Authorized individual collects standing mandated claims from financially qualified prior participants",causes:plan.causes,evidence:plan.evidence});
   this.#sync();return {eventId:e.id,posting:structuredClone(plan.evidence.posting),debit:structuredClone(plan.evidence.debit),excludedCount:plan.evidence.excludedCount,unaffordableCount:plan.evidence.qualification.counts.unaffordable};
  }
- #sync(){const r=this.#world.mechanismEvents(this.#cursor,[mechanism,tradeMechanism,custodyMechanism,clearingMechanism,repaymentMechanism,agreementMechanism,earnMechanism,recurringAgreementMechanism,recurringDueMechanism,merchantMechanism,procurementMechanism,creditProcurementMechanism,extensionMechanism,deliveryMechanism,distributionMechanism,debitMechanism,...(this.#services?.automaticMechanisms??[])]);for(const e of r.events){if(e.interactionId===tradeMechanism)this.#applyTrade(e);else if((e.activityId??e.interactionId)===custodyMechanism)this.#applyCustody(e);else if(e.activityId===clearingMechanism)this.#applyClearing(e);else if(e.interactionId===repaymentMechanism)this.#applyRepayment(e);else if(e.interactionId===agreementMechanism)this.#applyAgreement(e);else if(e.activityId===earnMechanism)this.#applyEarned(e);else if(e.interactionId===recurringAgreementMechanism)this.#applyRecurringAgreement(e);else if(e.activityId===recurringDueMechanism)this.#applyRecurringDue(e);else if(e.interactionId===merchantMechanism)this.#applyMerchant(e);else if(e.interactionId===procurementMechanism)this.#applyProcurement(e);else if(e.interactionId===creditProcurementMechanism)this.#applyCreditProcurement(e);else if(e.interactionId===extensionMechanism)this.#applyExtension(e);else if(e.movementId===deliveryMechanism)this.#applyDelivery(e);else if(e.activityId===distributionMechanism)this.#applyDistribution(e);else if(e.activityId===debitMechanism)this.#applyCollection(e);else if(this.#services?.automaticMechanisms.includes(e.activityId??e.interactionId??e.flowId??e.opportunity?.id)){for(const plan of this.#services.accrue(e))this.#deferred.applyIssue(plan.obligation)}else {if(this.#config.settlement)throw Error("Abstract exchange cannot bypass settlement");this.#apply(e)}this.#cursor=e.id}this.#cursor=r.next}
+ #sync(){const r=this.#world.mechanismEvents(this.#cursor,[mechanism,tradeMechanism,consumptionMechanism,custodyMechanism,clearingMechanism,repaymentMechanism,agreementMechanism,earnMechanism,recurringAgreementMechanism,recurringDueMechanism,merchantMechanism,procurementMechanism,creditProcurementMechanism,extensionMechanism,deliveryMechanism,distributionMechanism,debitMechanism,...(this.#services?.automaticMechanisms??[])]);for(const e of r.events){if(e.interactionId===tradeMechanism)this.#applyTrade(e);else if(e.activityId===consumptionMechanism)this.#applyPhysicalConsumption(e);else if((e.activityId??e.interactionId)===custodyMechanism)this.#applyCustody(e);else if(e.activityId===clearingMechanism)this.#applyClearing(e);else if(e.interactionId===repaymentMechanism)this.#applyRepayment(e);else if(e.interactionId===agreementMechanism)this.#applyAgreement(e);else if(e.activityId===earnMechanism)this.#applyEarned(e);else if(e.interactionId===recurringAgreementMechanism)this.#applyRecurringAgreement(e);else if(e.activityId===recurringDueMechanism)this.#applyRecurringDue(e);else if(e.interactionId===merchantMechanism)this.#applyMerchant(e);else if(e.interactionId===procurementMechanism)this.#applyProcurement(e);else if(e.interactionId===creditProcurementMechanism)this.#applyCreditProcurement(e);else if(e.interactionId===extensionMechanism)this.#applyExtension(e);else if(e.movementId===deliveryMechanism)this.#applyDelivery(e);else if(e.activityId===distributionMechanism)this.#applyDistribution(e);else if(e.activityId===debitMechanism)this.#applyCollection(e);else if(this.#services?.automaticMechanisms.includes(e.activityId??e.interactionId??e.flowId??e.opportunity?.id)){for(const plan of this.#services.accrue(e))this.#deferred.applyIssue(plan.obligation)}else {if(this.#config.settlement)throw Error("Abstract exchange cannot bypass settlement");this.#apply(e)}this.#cursor=e.id}this.#cursor=r.next}
+ #physicalConsumptionPlan(request){
+  plain(request,["actor","account","quantity","assent"]);const actor=integer(request.actor),quantity=integer(request.quantity),a=this.#lookup(request.account),binding=this.#config.consumables?.find(x=>x.unit===a.unit);
+  if(!binding||request.assent!==true||actor<0n||quantity<=0n||a.owner.kind!=="individual"||a.owner.id!==String(actor)||!a.signers.includes(actor)||a.balance<quantity)throw Error("Invalid physical consumption request");
+  const b=this.#lookup(binding.boundary);if(b.balance+quantity>0n)throw Error("Physical consumption exceeds boundary quantity");
+  const change=this.#custody.consume(a.id,actor,quantity,id=>this.#lookup(id));
+  const postings=[{account:a.id,unit:a.unit,signer:actor,delta:-quantity,before:a.balance,after:a.balance-quantity},{account:b.id,unit:b.unit,signer:actor,delta:quantity,before:b.balance,after:b.balance+quantity}].sort((a,b)=>cmp(a.account,b.account));
+  return {change,causes:unique([a.lastEvent,b.lastEvent,change.prior].filter(Number.isSafeInteger)).sort(cmp),evidence:{version:1,source:this.#config.source,request:{actor,account:a.id,quantity,assent:true},postings,custody:{asset:change.asset,lots:change.lots,prior:change.prior}}};
+ }
+ #applyPhysicalConsumption(e){
+  const p=e.evidence;if(e.kind!=="activity"||p?.version!==1||p.source!==this.#config.source)throw Error("Invalid physical consumption journal");
+  this.#participants(e,[p.request.actor]);const plan=this.#physicalConsumptionPlan(p.request);
+  const equal=(a,b)=>JSON.stringify(a,(_,v)=>typeof v==="bigint"?String(v)+"n":v)===JSON.stringify(b,(_,v)=>typeof v==="bigint"?String(v)+"n":v);
+  if(!equal(p,plan.evidence)||plan.causes.some(c=>!e.causes.includes(c)))throw Error("Physical consumption replay mismatch");
+  for(const x of plan.evidence.postings)this.#writePosting(x,e.id);
+  this.#custody.applyTrade([plan.change],e.id);
+ }
+ consumePhysical(request,{expectedRevision}={}){
+  const w=this.#world;if(expectedRevision!==w.revision)throw Error("Stale physical consumption");
+  this.#sync();const actor=integer(request?.actor),person=w.locate(actor);
+  if(person.template!=="human"||!eligible.includes(person.state))throw Error("Invalid consuming individual");
+  const plan=this.#physicalConsumptionPlan(request);
+  const e=w.recordParticipation({expectedRevision,region:person.region,activityId:consumptionMechanism,template:"human",state:person.state,ranges:[{start:actor,end:actor+1n}],reason:"Individual consumes owned and physically held resource",causes:plan.causes,evidence:plan.evidence});
+  this.#sync();return {eventId:e.id,postings:structuredClone(plan.evidence.postings)};
+ }
  serviceContract(id){this.#sync();if(!this.#services)throw Error("Service contracts not enabled");return this.#services.state(id)}
  obligation(id){this.#sync();if(!this.#deferred)throw Error("Deferred payment profile not enabled");return this.#deferred.state(id)}
  custodyState(asset){this.#sync();if(!this.#custody)throw Error("Custody profile not enabled");return this.#custody.state(asset,id=>this.#lookup(id))}

@@ -96,6 +96,11 @@ class AssetCustody{
   const states=assets.map(a=>this.#lots(a,account)),held=this.#amount(states[0].lots,person(sender)),needed=unit.form==="physical"?amount:1n;
   return {assets:states.map(s=>({asset:s.asset,lastEvent:s.lastEvent})),held,needed,available:held>=needed};
  }
+ consume(id,actor,amount,account){
+  const state=this.#lots({kind:"account",id},account);
+  if(state.titleOwner!==actor||amount<=0n)throw Error("Invalid physical consumption custody");
+  return {asset:state.asset,prior:state.lastEvent,lots:this.#shift(state.lots,person(actor),-amount)};
+ }
  trade(legs,account){
   const changes=[];
   for(const leg of legs){
