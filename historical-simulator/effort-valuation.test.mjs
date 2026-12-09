@@ -12,13 +12,16 @@ function evaluate(c,uses){return model.evaluate({...c,uses,plans:[{id:"all",uses
 test("branch-local recovery enables later effort-bound work only on successful completion",()=>{
  const c=context(),rest=recoveryUse({duration:1n,recovery:2n,probabilityBps:5000});
  const x=evaluate(c,[rest,work(),meal]);assert.equal(x.outcomes.length,2);
- const yes=x.outcomes.find(o=>o.actions.some(a=>a.id==="work"&&a.status==="attempted")),no=x.outcomes.find(o=>o.actions.some(a=>a.id==="work"&&a.status==="insufficient-effort"));
+ const yes=x.outcomes.find(o=>o.actions.some(a=>a.id==="work"&&a.status==="attempted")),no=x.outcomes.find(o=>o.actions.some(a=>a.id==="work"&&a.status==="committed-elsewhere"));
  assert.ok(yes&&no);assert.equal(yes.probability,0.5);assert.equal(no.probability,0.5);
  assert.equal(yes.effort,1n);assert.equal(no.effort,1n);
  assert.equal(yes.checkpoints[0].effort,1n); // recovery then work debit
  assert.equal(yes.holdings.find(h=>h.unit==="raw").quantity,0n);assert.equal(no.holdings.find(h=>h.unit==="raw").quantity,1n);
  assert.equal(no.actions.find(a=>a.id==="meal").status,"unfunded");
  assert.equal(evaluate(c,[work(),meal]).outcomes[0].actions[0].status,"insufficient-effort");
+ const after=evaluate(c,[rest,work(2n)]).outcomes;
+ assert.ok(after.some(o=>o.actions.some(a=>a.id==="work"&&a.status==="insufficient-effort")));
+ assert.ok(after.some(o=>o.actions.some(a=>a.id==="work"&&a.status==="attempted")));
  assert.equal(evaluate(context(null),[rest,work()]).status,"unknown");
  const forged=structuredClone(c);forged.timeline.checkpoints[0].changes.effort={unit:"effort",delta:5};
  assert.throws(()=>evaluate(forged,[rest]),/Invalid subjective valuation contract/);
