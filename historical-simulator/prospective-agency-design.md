@@ -307,3 +307,56 @@ Next: extend carrying consequences with explicitly timed compulsory
 resource exposures and conditional consequences, then build actor-known
 contingent inter-agent opportunities on the same branch accounting.
 Keep actor forecasts and execution authority separate.
+
+
+## B3d recurring carrying exposures
+
+The optional carrying forecast now accepts up to 16 exposure schedules
+and 64 expanded occurrences within the horizon (at most 32 per schedule).
+Each schedule specifies an explicit holding trigger and positive minimum,
+first delay, recurrence interval, count, priority, and resource costs as
+fixed plus per-trigger-unit exact BigInt quantities. Each occurrence reads
+the then-current projected holdings, not the original inventory. A missing
+trigger skips that exposure. Paid/unpaid outcomes may specify distinct
+quantity-conserving condition-class conversions. A multi-resource payment
+is atomic: insufficient holdings debit nothing. No automatic borrowing,
+partial payment, arrears, refund, or contractual settlement is inferred.
+
+At each due tick, existing condition transitions run first, followed by
+completion receipts and inflows, then carrying exposures, then discretionary
+activity starts. Lower explicit numeric priorities execute first; coincident
+exposures with equal priorities are rejected rather than ordered by arbitrary
+IDs. This is an authored reference service/payment policy, not a general
+agent choice to honor a debt or a universal physical event ordering.
+Conditional conversions read post-payment opening holdings, with no
+same-exposure cascade. Separate exposures may interact through successive
+balances. Capacity checks remain at the post-activity boundary. The actor
+can plan to earn, acquire, consume or dispose ahead of a deadline, and a
+same-tick prior receipt can fund the due exposure. The evaluator records
+each occurrence, trigger, exact due/paid lots, status, conversions and
+evidence. Unknown required holdings fail closed; omitted exposures preserve
+previous scenario behavior.
+
+Disposal does not automatically imply the loss of every associated
+capability: the scenario must bind the separate physical consequence
+(e.g. moving preserved inventory to an uncooled class when a refrigerator
+is relinquished). Likewise, an unpaid bill is not inherently a loss of
+service; the authored unpaid conversion expresses that specific forecast.
+The implementation is deterministic conditional forecast accounting, not
+authoritative billing, physical maintenance, stochastic outages or
+contract enforcement. No existing market scenario enables it.
+
+Three new actual-source regression bodies cover recurring resource
+competition and subsequent decay, trigger disposal and deadline receipts,
+explicit priority and atomic multi-resource failure. Combined focused
+suites passed 26/26 in adapted V8 (11 subjective valuation, 5 structural
+dependency, 3 executable dependency, 7 carrying forecast). Native Node
+verification remains outstanding; the adapter uses a plain-data clone and
+assertion shim. No remote CI invoked.
+
+Next B4: actor-attributed contingent inter-agent activity chains. Preserve
+the distinction between perceived opportunity and authoritative assent,
+capacity, commitments and execution. Begin with a bounded conditional
+exchange/manufacturing/reacquisition chain, and compare the reference
+market against the existing rotated standing and motivated controls without
+tuning preferences or imposing target circulation.
