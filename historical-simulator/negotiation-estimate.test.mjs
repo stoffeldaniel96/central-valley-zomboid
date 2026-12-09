@@ -71,3 +71,35 @@ test("real actor-local observations change eligible offer ranking without modify
  const other=fixture();assert.equal(rank(other.experience).ranked[0].proposal.id,"cheap");
  assert.equal(candidates[0].proposal.id,"cheap");assert.throws(()=>rankNegotiatedOffers({experience:x,actor:0n,counterpart:1n,region:"market",at:2n,candidates}),/Stale/);
 });
+
+function learnedFixture(){
+ const f=fixture(),x=f.experience,p=f.proposal(1n),c=f.contact(),a=f.turn(c,0n,"propose",null,1,p),b=f.turn(c,1n,"refuse",a,2,p);
+ const candidates=[{proposal:{...p,id:"cheap"},appraisal:{eligible:true,score:1}},{proposal:{...f.proposal(2n),id:"alternative"},appraisal:{eligible:true,score:0.9}}];
+ const rank=rankNegotiatedOffers({experience:x,actor:0n,counterpart:1n,region:"market",at:1n,candidates}),selected=rank.ranked[0];
+ const c2=f.contact(),q=f.turn(c2,0n,"propose",null,1,selected.proposal),event=f.events[q-1],proof={version:2,policy:"expected-immediate-exchange-gain",window:x.negotiationLearningWindow(),candidateCount:candidates.length,gain:selected.appraisal.score,forecast:selected.forecast,alternatives:rank.alternatives,causes:rank.causes};
+ event.evidence.negotiation.learning=structuredClone(proof);event.causes.push(...proof.causes);
+ return {...f,proof,event,q,c2,selected,a,b};
+}
+test("learning replay uses the exact pre-event history even within the same tick",()=>{
+ const f=learnedFixture(),x=f.experience;
+ assert.deepEqual(x.verifyNegotiationLearning(),{verified:1,legacy:0,otherPolicy:0});
+ const accept=f.turn(f.c2,1n,"accept",f.q,2,f.selected.proposal);f.settle(f.c2,accept,f.selected.proposal,"settled");
+ assert.equal(x.estimateNegotiation(0n,f.query(2n)).assent.probabilityBps,6666);
+ assert.deepEqual(x.verifyNegotiationLearning(),{verified:1,legacy:0,otherPolicy:0});
+ const rebuilt=new EconomicExperience(f.world,f.ledger,f.settings);
+ assert.deepEqual(rebuilt.verifyNegotiationLearning(),{verified:1,legacy:0,otherPolicy:0});
+ assert.deepEqual(new EconomicExperience(f.world,f.ledger,{...f.settings,samples:4}).verifyNegotiationLearning(),{verified:0,legacy:0,otherPolicy:1});
+});
+test("historical learning replay rejects changed forecasts, ordering, selected terms and causal evidence",()=>{
+ for(const mutate of [
+  p=>p.alternatives[1].forecast.assentBps=5000,
+  p=>p.alternatives.reverse(),
+  p=>p.alternatives[0].give[0].quantity=3n,
+  p=>p.causes=[],
+  p=>p.forecast.expectedScore=9,
+  p=>p.alternatives[1].id=p.alternatives[0].id
+ ]){
+  const f=learnedFixture();mutate(f.event.evidence.negotiation.learning);
+  assert.throws(()=>new EconomicExperience(f.world,f.ledger,f.settings).verifyNegotiationLearning(),/Negotiation learning replay mismatch/);
+ }
+});
