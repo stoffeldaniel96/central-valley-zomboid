@@ -13,7 +13,7 @@ const cmp=(a,b)=>a<b?-1:a>b?1:0;
 const links=xs=>[...new Set(xs)].sort(cmp);
 const same=(a,b)=>JSON.stringify(a,(_,v)=>typeof v==="bigint"?String(v)+"n":v)===JSON.stringify(b,(_,v)=>typeof v==="bigint"?String(v)+"n":v);
 function normalizeEconomicExperience(raw){
- plain(raw,["version","actors","topics","samples","maxAgeTicks","priorSuccess","priorFailure","reports"]);
+ plain(raw,["version","actors","topics","samples","maxAgeTicks","priorSuccess","priorFailure","reports","generalization"]);
  if(raw.version!==1||!Array.isArray(raw.actors)||!raw.actors.length||raw.actors.length>4096||!Array.isArray(raw.topics)||!raw.topics.length||raw.topics.length>128||!int(raw.samples,1,16)||!pos(raw.maxAgeTicks)||!int(raw.priorSuccess,1,1000)||!int(raw.priorFailure,1,1000))throw Error("Invalid economic experience configuration");
  const actors=[...raw.actors].sort(cmp);if(actors.some((a,i)=>typeof a!=="bigint"||a<0n||i&&a===actors[i-1]))throw Error("Invalid economic experience actors");
  const ids=new Set(),keys=new Set(),topics=raw.topics.map(t=>{
@@ -23,7 +23,12 @@ function normalizeEconomicExperience(raw){
   ids.add(t.id);keys.add(key);return {...t};
  }).sort((a,b)=>cmp(a.id,b.id));
  let reports;if(raw.reports!==undefined){plain(raw.reports,["weightBps","maxHops"]);if(!int(raw.reports.weightBps,1,10000)||!int(raw.reports.maxHops,1,8))throw Error("Invalid economic report policy");reports={...raw.reports}}
- return {version:1,actors,topics,samples:raw.samples,maxAgeTicks:raw.maxAgeTicks,priorSuccess:raw.priorSuccess,priorFailure:raw.priorFailure,...(reports?{reports}:{})};
+ let generalization;if(raw.generalization!==undefined){
+  const g=plain(raw.generalization,["quantityDistanceBps","nearbyWeightBps","otherCounterpartWeightBps"]);
+  if(!int(g.quantityDistanceBps,1,9999)||!int(g.nearbyWeightBps,1,9999)||!int(g.otherCounterpartWeightBps,0,9999))throw Error("Invalid negotiation generalization policy");
+  generalization={...g};
+ }
+ return {version:1,actors,topics,samples:raw.samples,maxAgeTicks:raw.maxAgeTicks,priorSuccess:raw.priorSuccess,priorFailure:raw.priorFailure,...(reports?{reports}:{}),...(generalization?{generalization}:{})};
 }
 // Public negotiation evidence is separate from executed exchange experience.
 const turnActivity="economy.negotiation-turn.v1";
@@ -176,7 +181,7 @@ class EconomicExperience{
   return this.#estimateNegotiationAt(actor,{region,counterpart,give,receive},this.#world.time,this.#negotiationRows,this.#negotiationOutcomes);
  }
  negotiationLearningWindow(){
-  const {samples,maxAgeTicks,priorSuccess,priorFailure}=this.#config;return {samples,maxAgeTicks,priorSuccess,priorFailure};
+  const {samples,maxAgeTicks,priorSuccess,priorFailure}=this.#config;return {samples,maxAgeTicks,priorSuccess,priorFailure,...(this.#config.generalization?{generalization:structuredClone(this.#config.generalization)}:{})};
  }
  verifyNegotiationLearning(){
   this.#syncNegotiations();return {verified:this.#learningVerified,legacy:this.#learningLegacy,otherPolicy:this.#learningOtherPolicy};
@@ -208,7 +213,8 @@ class EconomicExperience{
  }
  #estimateNegotiationAt(actor,{region,counterpart,give,receive},at,rows,history){
   const scope=x=>x.region===region&&(counterpart===undefined||x.counterpart===counterpart),exact=x=>samePublic(x.give,give)&&samePublic(x.receive,receive);
-  const messages=this.#recentNegotiation(rows,actor,at).filter(scope),outcomes=this.#recentNegotiation(history,actor,at).filter(scope).filter(exact);
+  const localMessages=this.#recentNegotiation(rows,actor,at).filter(x=>x.region===region),localOutcomes=this.#recentNegotiation(history,actor,at).filter(x=>x.region===region);
+  const messages=localMessages.filter(scope),outcomes=localOutcomes.filter(scope).filter(exact);
   const quotes=messages.filter(x=>x.direction==="received"&&["propose","counter"].includes(x.action)&&samePublic(x.receive,receive)&&samePublic(x.give.map(y=>y.unit),give.map(y=>y.unit)));
   const sent=new Map(messages.filter(x=>x.direction==="sent"&&["propose","counter"].includes(x.action)).map(x=>[x.sourceEvent,x]));
   const replies=messages.filter(x=>x.direction==="received"&&(["accept","refuse"].includes(x.action)&&exact(x)||x.action==="counter"&&sent.has(x.replyTo)&&exact(sent.get(x.replyTo))));
@@ -221,10 +227,69 @@ class EconomicExperience{
   // acceptance of the offered terms either. Silence is censored.
   const assentCauses=links(replies.flatMap(x=>[x.sourceEvent,x.replyTo]));
   const settlementCauses=links(outcomes.filter(x=>x.outcome!=="issued").flatMap(x=>[x.sourceEvent,x.acceptEvent,x.quoteEvent]));
-  return structuredClone({actor,region,...(counterpart===undefined?{}:{counterpart}),give,receive,asOf:at,prior,
+  const base={actor,region,...(counterpart===undefined?{}:{counterpart}),give,receive,asOf:at,prior,
    quotes:{observations:quotes,causes:links(quotes.map(x=>x.sourceEvent))},
    assent:{accepted:accepted.length,refused:refused.length,countered:countered.length,probabilityBps:estimate(accepted.length,refused.length+countered.length),causes:assentCauses},
-   settlement:{settled,infeasible,refused:settlementRefused,issued,probabilityBps:estimate(settled,infeasible+settlementRefused),causes:settlementCauses,observations:outcomes}});
+   settlement:{settled,infeasible,refused:settlementRefused,issued,probabilityBps:estimate(settled,infeasible+settlementRefused),causes:settlementCauses,observations:outcomes}};
+  if(this.#config.generalization)this.#generalize(base,localMessages,localOutcomes);
+  return structuredClone(base);
+ }
+ // Similarity is deliberately conservative: same direction and unit
+ // composition, maximum relative quantity distance, no price conversion.
+ // A different known counterpart is a separate discounted inference.
+ #generalize(base,messages,outcomes){
+  const g=this.#config.generalization;
+  const distance=(a,b)=>{
+   if(a.length!==b.length||a.some((x,i)=>x.unit!==b[i].unit))return null;
+   let d=0n;
+   for(let i=0;i<a.length;i++){
+    const x=a[i].quantity,y=b[i].quantity,max=x>y?x:y,delta=x>y?x-y:y-x;
+    // Round distance up, so distinct huge integer amounts never become exact.
+    const r=(delta*10000n+max-1n)/max;if(r>d)d=r;
+   }
+   return Number(d);
+  };
+  const weight=x=>{
+   const a=distance(base.give,x.give),b=distance(base.receive,x.receive);
+   if(a===null||b===null)return null;
+   const d=Math.max(a,b),other=base.counterpart!==undefined&&base.counterpart!==x.counterpart;
+   if(d>g.quantityDistanceBps||other&&!g.otherCounterpartWeightBps)return null;
+   // No monotonic willingness assumption; nearby success/failure is only
+   // evidence of similar behavior, not proof about a better/worse offer.
+   let w=d?Math.floor(g.nearbyWeightBps*(g.quantityDistanceBps+1-d)/(g.quantityDistanceBps+1)):10000;
+   if(other)w=Math.floor(w*g.otherCounterpartWeightBps/10000);
+   return w?{weightBps:w,distanceBps:d,otherCounterpart:other,classification:d||other?"inferred":"direct"}:null;
+  };
+  const sent=new Map(messages.filter(x=>x.direction==="sent"&&["propose","counter"].includes(x.action)).map(x=>[x.sourceEvent,x]));
+  const responses=[];
+  for(const x of messages){
+   if(x.direction!=="received"||!["accept","refuse","counter"].includes(x.action))continue;
+   const terms=x.action==="counter"?sent.get(x.replyTo):x;if(!terms)continue;
+   const w=weight(terms);if(!w)continue;
+   responses.push({sourceEvent:x.sourceEvent,quoteEvent:x.replyTo,counterpart:x.counterpart,sourceAt:x.sourceAt,action:x.action,give:terms.give,receive:terms.receive,...w,causes:links([x.sourceEvent,x.replyTo])});
+  }
+  const attempts=[];
+  for(const x of outcomes){
+   if(x.outcome==="issued")continue;
+   const w=weight(x);if(!w)continue;
+   attempts.push({sourceEvent:x.sourceEvent,quoteEvent:x.quoteEvent,counterpart:x.counterpart,sourceAt:x.sourceAt,outcome:x.outcome,give:x.give,receive:x.receive,...w,causes:links([x.sourceEvent,x.acceptEvent,x.quoteEvent])});
+  }
+  const apply=(target,observations,success)=>{
+   let yes=0,no=0,directWeightBps=0,inferredWeightBps=0;
+   for(const x of observations){
+    if(success(x))yes+=x.weightBps;else no+=x.weightBps;
+    if(x.classification==="direct")directWeightBps+=x.weightBps;else inferredWeightBps+=x.weightBps;
+   }
+   const a=BigInt(base.prior.success)*10000n+BigInt(yes),b=BigInt(base.prior.failure)*10000n+BigInt(no);
+   target.exactProbabilityBps=target.probabilityBps;
+   target.probabilityBps=Number(10000n*a/(a+b));
+   target.support={directWeightBps,inferredWeightBps,successWeightBps:yes,failureWeightBps:no,priorWeightBps:(base.prior.success+base.prior.failure)*10000};
+   target.inferences=observations.filter(x=>x.classification==="inferred");
+   target.causes=links(observations.flatMap(x=>x.causes));
+  };
+  apply(base.assent,responses,x=>x.action==="accept");
+  apply(base.settlement,attempts,x=>x.outcome==="settled");
+  base.generalization=structuredClone(g);
  }
  #deferredMethods=new Set();
  #reportPlan({from,to,topic,sourceEvent},at,direct,heard){
