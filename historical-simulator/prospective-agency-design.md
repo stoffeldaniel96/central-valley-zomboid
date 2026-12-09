@@ -483,3 +483,67 @@ the negotiation provider; include available local input/stock evidence,
 arrival schedules and forecast provenance. Run controlled comparison
 against the rotated standing and motivated baselines before changing
 motivation weights, prices, output quantities or other parameters.
+
+
+## B4c1 reference production knowledge
+
+production-knowledge.mjs implements a bounded reference communication
+policy: explicitly advertised production inputs, outputs and cycle
+schedules become known at a directed contact only if the modeled
+inbound channel is received. The advertisement is an authored public
+claim, not a read of the counterparty's actual private recipe or stock.
+The provider receives the existing replayable perception snapshot.
+The advertisement adapter checks actor/counterpart/time scope and
+replays the perception result; no new journal effects are authorized.
+
+The listener's own settled negotiated outcomes identify prior deliveries
+covering the advertised input bundle. Multiple deliveries preceding
+the same advertised cycle are deduplicated. At a subsequent received
+contact, the supplier-side truthful reporting policy can communicate the
+result of the first advertised cycle after each qualifying delivery.
+Completed reports carry the production completion event reference;
+an explicit failure report is permitted only after its deadline.
+Absent reports remain unknown, not failures. The reference speaker
+reports cycle results, not private balances, holdings, appraisals,
+commitments or reasons for failure. A temporal association between a
+delivery and a later completion does not establish that the delivered
+material was used or that the delivery caused the completion.
+This small reference policy uses a bounded recent completion index
+derived from the journal at the speaker-side boundary. No generalized
+public observability, independent truthfulness model, or persistent
+autobiographical receipt store is implemented. Repeatedly hearing an
+old result does not refresh its source-time evidence window.
+
+The optional productionKnowledge flag (requires upstream) pins the
+advertisements, twelve-tick observation window, no-prior estimator and
+truthful reporting policy in the negotiation provider configuration.
+When decision diagnostics are enabled, customer negotiation menu rows
+include knowledge with capability, advertisement, observations,
+evidence and the completion estimate. The estimator preserves report
+and source-event provenance and distinguishes unknown from zero.
+This is a diagnostic-only ablation: no knowledge-derived stage is yet
+added to a valuation menu and no actor's decision should change.
+The CLI switch --knowledge=production adds the flag and -know suffix.
+
+Three actual-source production-knowledge tests passed, and the focused
+adapted V8 total is 37/37. The pure perception replay function was
+loaded from source, with the unused spatial adapter stubbed to fail
+if invoked; structuredClone and Node assertions were adapted as in
+previous increments. The new full reference experiment regression
+asserts unchanged authoritative world and samples versus the rotated
+standing control, actual completed-cycle knowledge, and checkpoint/
+budget diagnostic parity. This full-engine test remains unexecuted in
+native Node. No remote CI was used.
+
+Next B4c2: infer or declare a separate future encounter/arrival
+forecast from actor-available observations; resolve the difference
+between a predicted completion boundary and a later purchasing
+opportunity. The current four-tick horizon can exclude a real
+reacquisition route when demand precedes the next encounter. Do not
+treat the public schedule of production as proof of contact or
+availability. Add candidate-specific enabling stages and purchase
+plans without silently removing competing existing opportunities.
+Use an explicit prior-only comparison if no qualifying cycle evidence
+exists; do not conceal that assumption as observed experience.
+Run the knowledge diagnostic first, then compare the integrated
+forecast ablations against rotated standing and motivated controls.
