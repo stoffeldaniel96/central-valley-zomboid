@@ -33,7 +33,7 @@ if(pairing!==undefined&&pairing!=="rotated")throw Error("Unknown encounter pairi
 if(pairing)for(const spec of specs){spec.market.rotatedEncounters=true;spec.id+="-rotated"}
 const knowledge=options.get("knowledge");
 if(knowledge!==undefined&&knowledge!=="production")throw Error("Unknown production knowledge policy");
-if(knowledge)for(const spec of specs){spec.market.productionKnowledge=true;spec.id+="-production-knowledge"}
+if(knowledge)for(const spec of specs){spec.market.productionKnowledge=true;spec.id+="-know"}
 const runs=[];
 for(const spec of specs){
  console.error("Running "+spec.id+" through tick "+horizon);
