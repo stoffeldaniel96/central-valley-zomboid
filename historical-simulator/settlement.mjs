@@ -3,6 +3,7 @@
 // Digital units are claims; credentials and terminals are distinct fixtures.
 // No automatic conversion, universal currency, issuer omniscience or agency
 // for account-holding structures.
+import {compileSubjectiveValuation} from "./subjective-valuation.mjs";
 import {normalizeMotivation,compileMotivation} from "./motivation-template.mjs";
 import {normalizeEra,assessMethod} from "./transaction-era.mjs";
 import {normalizeCustody} from "./asset-custody.mjs";
@@ -44,9 +45,10 @@ function normalizeSettlement(raw,accounts,{poolUnits=[],resolveAccount=()=>null}
   credentialIds.add(x.id);return {id:x.id,account:x.account,holder,...methodBindings(x.methods,[a.unit])};
  }).sort((a,b)=>cmp(a.id,b.id));
  const actors=new Set(),acceptance=raw.acceptance.map(x=>{
-  plain(x,["actor","minimum","motivation"]);const actor=integer(x.actor);
+  plain(x,["actor","minimum","motivation","valuation"]);const actor=integer(x.actor);
   if(actor<0n||actors.has(actor))throw Error("Duplicate acceptance policy");actors.add(actor);
-  if((x.minimum===undefined)===(x.motivation===undefined))throw Error("Acceptance requires exactly one threshold or motivation policy");
+  if([x.minimum,x.motivation,x.valuation].filter(v=>v!==undefined).length!==1)throw Error("Acceptance requires exactly one threshold or motivation policy");
+  if(x.valuation!==undefined){if(!raw.custody)throw Error("Prospective valuation requires physical custody");return {actor,valuation:compileSubjectiveValuation(x.valuation).definition}}
   return x.motivation===undefined?{actor,minimum:rating(x.minimum)}:{actor,motivation:normalizeMotivation(x.motivation)};
  }).sort((a,b)=>cmp(a.actor,b.actor));
  const custody=raw.custody===undefined?null:normalizeCustody(raw.custody,accounts,units,credentials);
@@ -123,11 +125,22 @@ function normalizeMeasurements(raw,motivation){
  }));
 }
 function planSettlement(profile,request,account,region,readCondition,subjectFor,tick,checkCustody,documentEvent,mode="exchange",organization=null){
- plain(request,["buyer","seller","legs","assessments","bundleAssessments","purpose"]);
+ plain(request,["buyer","seller","legs","assessments","bundleAssessments","valuationAssessments","purpose"]);
  const buyer=integer(request.buyer),seller=integer(request.seller);
  if(buyer===seller||!valid(request.purpose)||!Array.isArray(request.legs)||request.legs.length<(mode==="exchange"?2:1)||request.legs.length>16||!Array.isArray(request.assessments)||request.assessments.length!==request.legs.length)throw Error("Invalid bilateral offer");
  const actors=[buyer,seller].sort(cmp),used=new Set(),directions=new Set(),legs=[],postings=[],checks=[],decisions=[],issues=[],assessments=[],bundleAssessments=[],methodEvidence=[],custodyEvidence=[];let deferredLeg=null;const deferredCauses=[];
- const bundled=new Map();
+ const bundled=new Map(),valuations=new Map(),valuationAssessments=[],valuationCauses=[],actorPolicies=actors.map(a=>profile.acceptance.find(p=>p.actor===a));
+ const prospective=actorPolicies.some(p=>p?.valuation);
+ if(prospective&&(mode!=="exchange"||!actorPolicies.every(p=>p?.valuation)||!profile.custody))throw Error("Prospective acceptance requires both reciprocal parties and custody");
+ if(request.valuationAssessments!==undefined&&(!prospective||!Array.isArray(request.valuationAssessments)||request.valuationAssessments.length!==2))throw Error("Invalid prospective assessments");
+ for(const q of request.valuationAssessments??[]){
+  plain(q,["actor","snapshot","assent"]);const actor=integer(q.actor);
+  if(!actors.includes(actor)||valuations.has(actor)||typeof q.assent!=="boolean")throw Error("Invalid independent prospective assessment");
+  valuations.set(actor,q);
+ }
+ if(prospective&&valuations.size!==2)throw Error("Missing independent prospective assessments");
+ const net=new Map(actors.map(a=>[a,{give:new Map(),receive:new Map()}]));
+ const accumulate=(actor,side,unit,amount)=>{const m=net.get(actor)[side];m.set(unit,(m.get(unit)??0n)+amount)};
  if(request.bundleAssessments!==undefined&&!Array.isArray(request.bundleAssessments))throw Error("Invalid bundle assessments");
  for(const q of request.bundleAssessments??[]){
   plain(q,["actor","current","after","basis"]);const actor=integer(q.actor);
@@ -174,9 +187,12 @@ function planSettlement(profile,request,account,region,readCondition,subjectFor,
    custodyEvidence.push({leg:i,...result});
    if(!result.available)issues.push({leg:i,reason:unit.form==="physical"?"physical-tender-not-held":"credential-not-held"});
   }
+  if(prospective){if(deferred)throw Error("Prospective acceptance requires immediate exchange");accumulate(sender,"give",a.unit,amount);accumulate(recipient,"receive",a.unit,amount)}
   const assessment=request.assessments[i],policy=profile.acceptance.find(p=>p.actor===recipient);
   if(!policy)throw Error("Missing recipient-specific acceptance policy");
-  if(policy.motivation){
+  if(policy.valuation){
+   if(assessment!==null)throw Error("Prospective policy requires whole-offer valuation, not per-leg rating");assessments.push(null);
+  }else if(policy.motivation){
    if(assessment!==null||!bundled.has(recipient))throw Error("Force policy requires whole-offer assessment, not per-leg rating");
    assessments.push(null);
   }else{
@@ -204,7 +220,19 @@ function planSettlement(profile,request,account,region,readCondition,subjectFor,
   decisions.push({scope:"bundle",actor,basis:q.basis,accepted:projection.eligible,projection});
  }
  if(bundled.size!==bundleAssessments.length)throw Error("Unexpected bundle assessment");
+ if(prospective)for(const actor of actors){
+  const q=valuations.get(actor),subject=subjectFor(actor),snapshot=q.snapshot,definition=profile.acceptance.find(p=>p.actor===actor).valuation;
+  if(snapshot?.actor!==actor||snapshot.at!==tick||snapshot.subject?.template!==subject.template||snapshot.subject?.state!==subject.state||JSON.stringify([...(snapshot.subject?.tags??[])].sort())!==JSON.stringify([...(subject.tags??[])].sort()))throw Error("Prospective valuation actor, subject or time mismatch");
+  for(const side of ["give","receive"]){
+   const actual=net.get(actor)[side],rows=snapshot.offer?.[side];
+   if(!Array.isArray(rows)||rows.length!==actual.size||new Set(rows.map(x=>x.unit)).size!==actual.size||rows.some(x=>actual.get(x.unit)!==x.quantity))throw Error("Prospective valuation terms mismatch");
+  }
+  const projection=compileSubjectiveValuation(definition).evaluate(snapshot);
+  valuationCauses.push(...projection.evidence,...snapshot.uses.flatMap(u=>u.evidence??[]));
+  valuationAssessments.push({actor,snapshot:projection.snapshot,assent:q.assent});
+  decisions.push({scope:"prospective",actor,assent:q.assent,accepted:q.assent&&projection.eligible,projection});
+ }
  const feasible=issues.length===0,accepted=decisions.every(x=>x.accepted);
- return {buyer,seller,actors,legs,decisions,checks,issues,feasible,accepted,outcome:!feasible?"infeasible":!accepted?"refused":deferredLeg?"issued":"settled",purpose:request.purpose,postings,assessments,bundleAssessments,methodEvidence,custodyEvidence,deferredLeg,deferredCauses};
+ return {buyer,seller,actors,legs,decisions,checks,issues,feasible,accepted,outcome:!feasible?"infeasible":!accepted?"refused":deferredLeg?"issued":"settled",purpose:request.purpose,postings,assessments,bundleAssessments,valuationAssessments,valuationCauses:[...new Set(valuationCauses)].sort(cmp),methodEvidence,custodyEvidence,deferredLeg,deferredCauses};
 }
 export {normalizeSettlement,planSettlement};
