@@ -119,7 +119,12 @@ function createReferenceMarket({world=null,config=null,seed=true,learning=false,
    return {id,delay,exclusive:true,costs:[{unit:give,quantity:1n}],outcomes:[...(probabilityBps?[{probabilityBps,effects:{},receive:[{unit:product,quantity:1n}]}]:[]),...(probabilityBps<10000?[{probabilityBps:10000-probabilityBps,effects:{},costs:[]}]:[])],evidence};
   };
   const speech=w.condition("market","speech"),anchors=[...new Set([speech?.lastEvent,...preview.conditions.map(q=>q.lastEvent),preview.membership?.lastEvent,...(preview.experience?.causes??[]),...(r.sources??[]).map(q=>w.resourceLastEvent(q.region,q.id))].filter(Number.isSafeInteger))].sort(cmp);
-  const base={actor,subject:{template:p.template,state:p.state,tags:w.templates().find(t=>t.id===p.template).tags??[]},at,horizon:4n,holdings:stock.map(({unit,quantity})=>({unit,quantity})),measurements:Object.fromEntries(goods.map(unit=>[unit,{unit:"lot",value:last&&!last.served[unit]?0:1}])),evidence:[...new Set([...stock.map(x=>x.event),last?.event,...anchors].filter(Number.isSafeInteger))].sort(cmp)};
+  // This reference metric measures upcoming service fulfillment, not
+  // accumulated physiological debt. Begin at the target (2); each future
+  // due requirement debits one and each actual projected meal restores one.
+  // Past missed meals remain historical evidence, not an additional debit
+  // that clips all marginal future relief at maximum pressure.
+  const base={actor,subject:{template:p.template,state:p.state,tags:w.templates().find(t=>t.id===p.template).tags??[]},at,horizon:4n,holdings:stock.map(({unit,quantity})=>({unit,quantity})),measurements:Object.fromEntries(goods.map(unit=>[unit,{unit:"lot",value:2}])),evidence:[...new Set([...stock.map(x=>x.event),last?.event,...anchors].filter(Number.isSafeInteger))].sort(cmp)};
   const directUses=[[product,next],[product,next+2n],[alternate,next+2n]].map(([unit,delay],i)=>({id:"consume-"+i,costs:[{unit,quantity:1n}],delay,outcomes:[{probabilityBps:10000,effects:{[unit]:{unit:"lot",delta:1}}}],evidence:[]}));
   if(speech?.value){
    directUses.push(forecast("trade-immediate","note",0n));
