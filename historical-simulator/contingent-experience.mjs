@@ -11,12 +11,14 @@ function estimateObservedActivity({actor,counterpart,mechanism,at,maxAge,observa
  for(const o of observations){
   if(o.observer!==actor||!nat(o.actor)||o.actor===actor||!token(o.mechanism)||!nat(o.observedAt)||o.observedAt>at||!Number.isSafeInteger(o.event)||o.event<1||seen.has(o.event)||!["completed","failed","unknown"].includes(o.outcome))throw Error("Invalid actor-attributed activity observation");
   seen.add(o.event);
-  if(o.actor===counterpart&&o.mechanism===mechanism&&at-o.observedAt<=maxAge)rows.push({...o});
+  const sourceAt=o.sourceAt??o.observedAt,causes=o.causes??[o.event];
+  if(!nat(sourceAt)||sourceAt>o.observedAt||!Array.isArray(causes)||causes.length>64||!causes.includes(o.event)||causes.some(n=>!Number.isSafeInteger(n)||n<1))throw Error("Invalid activity observation provenance");
+  if(o.actor===counterpart&&o.mechanism===mechanism&&at-sourceAt<=maxAge)rows.push({...o,causes:[...new Set(causes)].sort(cmp)});
  }
  rows.sort((a,b)=>cmp(a.event,b.event));
  const completed=rows.filter(o=>o.outcome==="completed").length,failed=rows.filter(o=>o.outcome==="failed").length,unknown=rows.length-completed-failed;
  const yes=completed+(prior?.success??0),no=failed+(prior?.failure??0);
- return {actor,counterpart,mechanism,asOf:at,completed,failed,unknown,prior:prior?{...prior}:null,probabilityBps:yes+no?Number(10000n*BigInt(yes)/BigInt(yes+no)):null,causes:rows.map(o=>o.event)};
+ return {actor,counterpart,mechanism,asOf:at,completed,failed,unknown,prior:prior?{...prior}:null,probabilityBps:yes+no?Number(10000n*BigInt(yes)/BigInt(yes+no)):null,causes:[...new Set(rows.flatMap(o=>o.causes))].sort(cmp)};
 }
 // The exchange estimate is a conditional probability of assent followed
 // by settlement given an attempted exchange, not a stock observation.
