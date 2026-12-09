@@ -29,3 +29,17 @@ test("settled-tick speech interruption suppresses exchange without blocking stan
  assert.ok(b.samples.every(s=>s.measurement.reconciled));
  const delta=compareExperiments(a,b);assert.equal(delta.rows.at(-1).extractionCompleted,0);
 });
+
+test("decision diagnostics retain appraisals without changing authoritative execution",()=>{
+ const spec={id:"trace",market:{productive:true,productionChoice:true,temporal:true,upstream:true,sourcing:true,renewable:true,prospectiveService:true},checkpoints:[2n,4n,6n]};
+ const a=runMarketExperiment(spec),b=runMarketExperiment(spec,{diagnostics:true}),c=runMarketExperiment(spec,{diagnostics:true,budget:1,restoreAt:4n});
+ const {diagnostics,...report}=b;
+ assert.deepEqual(report,a);assert.deepEqual(c.diagnostics,diagnostics);assert.deepEqual(c.final,a.final);
+ assert.equal(diagnostics.version,1);
+ assert.ok(diagnostics.traces.some(t=>t.kind==="negotiation"&&t.stage==="menu"));
+ assert.ok(diagnostics.traces.some(t=>t.kind==="negotiation"&&t.stage==="search"&&t.candidates.length));
+ assert.ok(diagnostics.traces.some(t=>t.kind==="negotiation"&&t.stage==="received"));
+ assert.ok(diagnostics.traces.some(t=>t.kind==="production"&&t.stage==="blocked"));
+ assert.ok(diagnostics.traces.some(t=>t.kind==="production"&&t.stage==="choice"));
+ assert.throws(()=>runMarketExperiment(spec,{diagnostics:"yes"}),/Invalid experiment diagnostics policy/);
+});
