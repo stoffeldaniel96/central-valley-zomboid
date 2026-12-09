@@ -11,6 +11,7 @@ function normalizeExperiment(raw){
  if(!token(raw.id)||!Array.isArray(raw.checkpoints)||!raw.checkpoints.length||raw.checkpoints.length>64||raw.checkpoints.some((t,i)=>!tick(t)||t===0n||t>1000n||i&&t<=raw.checkpoints[i-1]))throw Error("Invalid experiment checkpoints");
  const market=raw.market??{};plain(market,[...flags,"renewalBudget","generalization"]);
  for(const k of flags)if(market[k]!==undefined&&typeof market[k]!=="boolean")throw Error("Invalid market flag");
+ if(market.generalization!==undefined&&market.generalization!==null&&(typeof market.generalization!=="object"||Array.isArray(market.generalization)))throw Error("Invalid market generalization");
  if(market.renewalBudget!==undefined&&market.renewalBudget!==null&&!tick(market.renewalBudget))throw Error("Invalid renewal budget");
  const horizon=raw.checkpoints.at(-1),outages=raw.outages??[];
  if(!Array.isArray(outages)||outages.length>32)throw Error("Invalid experiment outages");
@@ -74,7 +75,8 @@ function referenceExperimentSuite({checkpoints=[4n,12n,24n,36n],disruption={from
  return [
   {id:"finite-standing",market:base,checkpoints},
   {id:"renewable-standing",market:{...base,renewable:true},checkpoints},
-  {id:"renewable-motivated",market:{...base,renewable:true,extractionChoice:true,productionLearning:true,learning:true},checkpoints},
+  {id:"renewable-motivated",market:{...base,renewable:true,extractionChoice:true},checkpoints},
+  {id:"renewable-learning",market:{...base,renewable:true,extractionChoice:true,productionLearning:true,learning:true},checkpoints},
   {id:"renewable-threshold-rest",market:{...base,renewable:true,extractionChoice:true,productionLearning:true,learning:true,effort:true},checkpoints},
   {id:"renewable-valued-rest",market:{...base,renewable:true,extractionChoice:true,productionLearning:true,learning:true,effort:true,effortChoice:true},checkpoints},
   ...(disruption===null?[]:[{id:"renewable-valued-rest-outage",market:{...base,renewable:true,extractionChoice:true,productionLearning:true,learning:true,effort:true,effortChoice:true},checkpoints,outages:[{condition:"speech",...disruption}]}])
