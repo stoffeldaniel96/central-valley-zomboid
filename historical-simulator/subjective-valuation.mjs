@@ -4,7 +4,7 @@ import {normalizeMotivation} from "./motivation-template.mjs";
 import {ForceRegistry} from "./forces.mjs";
 import {normalizeForceTradeoff,scoreForceComparison} from "./opportunities.mjs";
 import {normalizeCarryingForecast,applyCarryingTransitions,applyCarryingExposures,measureCarryingCapacity} from "./carrying-forecast.mjs";
-import {normalizeExternalActivities,normalizeExternalGates,missingExternalGates,advanceExternalActivity} from "./contingent-forecast.mjs";
+import {normalizeExternalActivities,normalizeExternalGates,missingExternalGates,advanceExternalActivity,normalizeExternalClaims} from "./contingent-forecast.mjs";
 const token=x=>typeof x==="string"&&/^[a-zA-Z][a-zA-Z0-9._:-]{0,127}$/.test(x)&&!["constructor","prototype","__proto__"].includes(x);
 const cmp=(a,b)=>a<b?-1:a>b?1:0;
 const plain=(x,keys)=>{if(!x||typeof x!=="object"||Array.isArray(x)||Object.keys(x).some(k=>!keys.includes(k)))throw Error("Invalid subjective valuation contract");return x};
@@ -122,7 +122,7 @@ function compileSubjectiveValuation(raw){
   const externalById=new Map(externalActivities.map(s=>[s.id,s]));
   const useById=new Map();
   for(const u of bounded(input.uses,64)){
-   plain(u,["id","costs","outcomes","evidence","delay",...(timeline?["forecast"]:[]),...(cashflow?["completionDelay","exclusive","effortCost","effortRest","requires","requiresExternal"]:[])]);
+   plain(u,["id","costs","outcomes","evidence","delay",...(timeline?["forecast"]:[]),...(cashflow?["completionDelay","exclusive","effortCost","effortRest","requires","requiresExternal","externalClaims"]:[])]);
    if(!token(u.id)||useById.has(u.id)||typeof u.delay!=="bigint"||u.delay<0n)throw Error("Duplicate or invalid prospective use");
    if(u.exclusive!==undefined&&typeof u.exclusive!=="boolean")throw Error("Invalid prospective activity exclusivity");
    const completion=u.completionDelay??u.delay;
@@ -151,7 +151,7 @@ function compileSubjectiveValuation(raw){
     const p=Math.floor(f.arrivalBps*f.conditionalBps/10000);
     if(outcomes.length!==(p>0&&p<10000?2:1)||(p>0&&outcomes[0].probabilityBps!==p)||(p<10000&&(outcomes.at(-1).probabilityBps!==10000-p||Object.keys(outcomes.at(-1).effects).length||cashflow&&(outcomes.at(-1).receive.size||outcomes.at(-1).recovery))))throw Error("Temporal opportunity forecast outcome mismatch");
    }
-   useById.set(u.id,{id:u.id,costs,outcomes,delay:u.delay,completion,exclusive:u.exclusive===true,effortCost,effortRest:u.effortRest===true,effortBound:effortCost>0n||u.effortRest===true,evidence:causes(u.evidence??[]),requires:u.requires??[],requiresExternal:u.requiresExternal??[]});
+   useById.set(u.id,{id:u.id,costs,outcomes,delay:u.delay,completion,exclusive:u.exclusive===true,effortCost,effortRest:u.effortRest===true,effortBound:effortCost>0n||u.effortRest===true,evidence:causes(u.evidence??[]),requires:u.requires??[],requiresExternal:u.requiresExternal??[],externalClaims:u.externalClaims??[]});
   }
   // AND of OR clauses over explicit completed activity outcomes. A skipped
   // or unselected use cannot satisfy a clause. Same-phase instantaneous
@@ -173,13 +173,18 @@ function compileSubjectiveValuation(raw){
    });
   }
   for(const s of externalActivities)s.requires=normalizeExternalGates(s.requires,{delay:s.delay,uses:useById,stages:externalById});
-  for(const u of useById.values())u.requiresExternal=normalizeExternalGates(u.requiresExternal,{delay:u.delay,uses:useById,stages:externalById,externalOnly:true});
+  for(const u of useById.values()){
+   u.requiresExternal=normalizeExternalGates(u.requiresExternal,{delay:u.delay,uses:useById,stages:externalById,externalOnly:true});
+   u.externalClaims=normalizeExternalClaims(u.externalClaims,{delay:u.delay,stages:externalById,outcomes:u.outcomes});
+   if(u.externalClaims.length&&u.completion!==u.delay)throw Error("External stock claim requires immediate exchange");
+  }
   const plans=[{id:"retain",uses:[]}],ids=new Set(["retain"]);
   for(const p of bounded(input.plans,64)){
    plain(p,["id","uses"]);if(!token(p.id)||ids.has(p.id)||!Array.isArray(p.uses)||!p.uses.length||p.uses.length>8||new Set(p.uses).size!==p.uses.length||p.uses.some(id=>!useById.has(id)))throw Error("Invalid prospective portfolio");
    ids.add(p.id);plans.push({id:p.id,uses:[...p.uses].sort(cmp)});
   }
-  plain(input.offer,["give","receive"]);
+  plain(input.offer,["give","receive",...(cashflow?["counterpart"]:[])]);
+  if(input.offer.counterpart!==undefined&&(typeof input.offer.counterpart!=="bigint"||input.offer.counterpart<0n||input.offer.counterpart===input.actor))throw Error("Invalid prospective offer counterpart");
   const give=lots(input.offer.give),receive=lots(input.offer.receive);
   const after=new Map(balances);let offerStatus="available";
   for(const [unit,n] of give){const b=balances.get(unit);if(b===null){if(offerStatus!=="insufficient")offerStatus="unknown"}else if(b<n)offerStatus="insufficient";else after.set(unit,b-n)}
@@ -272,6 +277,7 @@ function compileSubjectiveValuation(raw){
       if(missing.length)return [{...b,actions:[...b.actions,{id:u.id,kind:"use",delay,status:"prerequisite-unsatisfied",clauses:missing.map(x=>x.index)}]}];
       const externalMissing=missingExternalGates(u.requiresExternal,b.actions,delay);
       if(externalMissing.length)return [{...b,actions:[...b.actions,{id:u.id,kind:"use",delay,status:"external-prerequisite-unsatisfied",clauses:externalMissing}]}];
+      if(u.externalClaims.some(c=>(b.externalStock?.get(c.stage+"@"+c.unit)??0n)<c.quantity))return [{...b,actions:[...b.actions,{id:u.id,kind:"use",delay,status:"external-stock-insufficient"}]}];
       if(u.effortBound&&delay<b.effortBusyUntil)return [{...b,actions:[...b.actions,{id:u.id,kind:"use",delay,status:"committed-elsewhere"}]}];
       if(u.exclusive&&delay<b.busyUntil)return [{...b,actions:[...b.actions,{id:u.id,kind:"use",delay,status:"committed-elsewhere"}]}];
       if([...u.costs].some(([unit,n])=>b.balances.get(unit)<n))return [{...b,actions:[...b.actions,{id:u.id,kind:"use",delay,status:"unfunded"}]}];
@@ -283,8 +289,10 @@ function compileSubjectiveValuation(raw){
       return u.outcomes.map((o,index)=>{
        const balances=new Map(b.balances),pending=new Map(b.pending);debit(balances,o.costs);
        if(u.completion>delay)return {...b,balances,pending,busyUntil,effortBusyUntil,...(effort?{effort:remaining}:{}),scheduled:[...b.scheduled,{id:u.id,delay:u.completion,outcome:index,receive:o.receive,effects:o.effects,recovery:o.recovery,rest:u.effortRest}],probability:b.probability*o.probabilityBps/10000,actions:[...b.actions,{id:u.id,kind:"use",delay,status:"attempted",completionDelay:u.completion,costs:lotsView(o.costs),...(u.effortCost?{effortCost:u.effortCost}:{})}]};
+       const externalStock=u.externalClaims.length?new Map(b.externalStock):null;
+       for(const c of u.externalClaims)if(o.receive.has(c.unit)){const key=c.stage+"@"+c.unit;externalStock.set(key,externalStock.get(key)-c.quantity)}
        for(const [unit,n] of o.receive)pending.set(unit,(pending.get(unit)??0n)+n);
-       return {...b,balances,pending,busyUntil,probability:b.probability*o.probabilityBps/10000,effects:effectsAdd(b.effects,o.effects),actions:[...b.actions,{id:u.id,kind:"use",delay,status:"attempted",outcome:index,costs:lotsView(o.costs),receive:lotsView(o.receive)}]};
+       return {...b,balances,pending,busyUntil,...(externalStock?{externalStock}:{}),probability:b.probability*o.probabilityBps/10000,effects:effectsAdd(b.effects,o.effects),actions:[...b.actions,{id:u.id,kind:"use",delay,status:"attempted",outcome:index,costs:lotsView(o.costs),receive:lotsView(o.receive)}]};
       });
      });
     }
@@ -323,7 +331,7 @@ function compileSubjectiveValuation(raw){
    const score=finite(forces.reduce((n,f)=>n+f.pressure*f.weight*(policy.weights?.[f.channel]??1),0));
    const constraintFailures=Object.entries(policy.limits).filter(([id,limit])=>!worst.has(id)||worst.get(id)>limit+1e-12).map(([id])=>id);
    if(carrying)for(const pool of carrying.pools)if(branches.some(b=>b.capacityChecks.some(c=>c.pools.some(p=>p.id===pool.id&&p.excess>0n))))constraintFailures.push("capacity:"+pool.id);
-   const outcomes=branches.map(b=>({probability:b.probability,effects:b.effects,checkpoints:b.checkpoints,actions:b.actions,holdings:lotsView(b.balances),...(effort?{effort:b.effort}:{}),...(carrying?{capacityChecks:b.capacityChecks}:{})}));
+   const outcomes=branches.map(b=>({probability:b.probability,effects:b.effects,checkpoints:b.checkpoints,actions:b.actions,holdings:lotsView(b.balances),...(effort?{effort:b.effort}:{}),...(carrying?{capacityChecks:b.capacityChecks}:{}),...(b.externalStock?{externalStock:[...b.externalStock].sort(([a],[b])=>cmp(a,b)).map(([key,quantity])=>({key,quantity}))}:{})}));
    return {...row,status:"estimated",score,forces,constraintFailures,outcomes};
   }
   function portfolio(available,realizedOffer=null){
@@ -333,7 +341,7 @@ function compileSubjectiveValuation(raw){
    known.sort((a,b)=>Number(!!a.constraintFailures.length)-Number(!!b.constraintFailures.length)||a.score-b.score||cmp(a.id,b.id));
    return {complete:!unknown&&known.length>0,selected:known[0]??null,plans:rows};
   }
-  const current=portfolio(balances),candidate=offerStatus==="available"?portfolio(after,{give,receive}):null;
+  const current=portfolio(balances),candidate=offerStatus==="available"?portfolio(after,{give,receive,counterpart:input.offer.counterpart}):null;
   let comparison=null,score=null,reasons=[];
   if(offerStatus!=="available")reasons.push("perceived outgoing holdings "+offerStatus);
   else if(!current.complete||!candidate.complete)reasons.push("unknown prospective valuation");
