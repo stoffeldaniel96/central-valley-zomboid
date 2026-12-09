@@ -53,12 +53,12 @@ function buildRecurringTimeline({at,horizon,requirements=[],reserves=[]}){
 // probability is conditional on the actor's authored/observed schedule;
 // the existing exchange estimate is conditional on attempting the exchange.
 // Costs are conservatively reserved even in a failed outcome, as in v1.
-function buildTemporalProspectiveContext({experience,base,requirements=[],reserves=[],directUses=[],opportunities=[],maxUses=6}){
- if(!Number.isSafeInteger(maxUses)||maxUses<1||maxUses>6||!Array.isArray(directUses)||!Array.isArray(opportunities)||opportunities.length>6)throw Error("Temporal prospective search budget exceeded");
+function buildTemporalProspectiveContext({experience,base,requirements=[],reserves=[],directUses=[],opportunities=[],maxUses=6,cashflow=false,inflows=[]}){
+ if(typeof cashflow!=="boolean"||!Array.isArray(inflows)||inflows.length>8||!cashflow&&inflows.length||!Number.isSafeInteger(maxUses)||maxUses<1||maxUses>6||!Array.isArray(directUses)||!Array.isArray(opportunities)||opportunities.length>6)throw Error("Temporal prospective search budget exceeded");
  const {timeline,evidence}=buildRecurringTimeline({at:base.at,horizon:base.horizon,requirements,reserves});
  const uses=structuredClone(directUses),estimates=[],ids=new Set();
  for(const o of sorted(opportunities)){
-  plain(o,["id","topic","amount","firstDelay","every","count","arrivalBps","effects","evidence"]);
+  plain(o,["id","topic","amount","firstDelay","every","count","arrivalBps","effects","evidence",...(cashflow?["receive"]:[])]);
   if(!token(o.id)||ids.has(o.id)||!token(o.topic)||!pos(o.amount)||typeof o.firstDelay!=="bigint"||o.firstDelay<0n||!pos(o.every)||!Number.isSafeInteger(o.count)||o.count<1||o.count>6||!Number.isSafeInteger(o.arrivalBps)||o.arrivalBps<0||o.arrivalBps>10000||!Array.isArray(o.evidence??[])||(o.evidence??[]).length>64||(o.evidence??[]).some(n=>!Number.isSafeInteger(n)||n<1))throw Error("Invalid temporal opportunity schedule");
   ids.add(o.id);
   for(let i=0;i<o.count;i++){
@@ -70,14 +70,19 @@ function buildTemporalProspectiveContext({experience,base,requirements=[],reserv
    const conditionalBps=row.estimate.probabilityBps,p=Math.floor(o.arrivalBps*conditionalBps/10000);
    const anchors=[...new Set([...row.use.evidence,...(o.evidence??[])])].sort(cmp);
    if(anchors.length>64)throw Error("Temporal opportunity evidence budget exceeded");
-   uses.push({...row.use,outcomes:[...(p?[{probabilityBps:p,effects:structuredClone(o.effects)}]:[]),...(p<10000?[{probabilityBps:10000-p,effects:{}}]:[])],evidence:anchors,forecast:{version:1,arrivalBps:o.arrivalBps,conditionalBps,topic:o.topic}});
+   uses.push({...row.use,outcomes:[...(p?[{probabilityBps:p,effects:structuredClone(o.effects),...(cashflow?{receive:structuredClone(o.receive??[])}:{})}]:[]),...(p<10000?[{probabilityBps:10000-p,effects:{},...(cashflow?{costs:[],receive:[]}:{})}]:[])],evidence:anchors,forecast:{version:1,arrivalBps:o.arrivalBps,conditionalBps,topic:o.topic}});
    estimates.push({id:row.use.id,delay,arrivalBps:o.arrivalBps,conditionalBps,probabilityBps:p,estimate:row.estimate,evidence:anchors});
   }
  }
- const anchors=[...new Set([...(base.evidence??[]),...evidence])].sort(cmp);
+ const inflowEvidence=[];
+ for(const i of inflows){
+  if(!Array.isArray(i?.evidence??[])||(i.evidence??[]).length>64||(i.evidence??[]).some(n=>!Number.isSafeInteger(n)||n<1))throw Error("Invalid prospective inflow evidence");
+  inflowEvidence.push(...(i.evidence??[]));
+ }
+ const anchors=[...new Set([...(base.evidence??[]),...evidence,...inflowEvidence])].sort(cmp);
  if(anchors.length>64)throw Error("Temporal timeline evidence budget exceeded");
  const result=buildProspectiveContext({base:{...base,evidence:anchors},directUses:uses,maxUses});
- return {context:{...result.context,timeline},estimates};
+ return {context:{...result.context,timeline:{...timeline,...(cashflow?{inflows:structuredClone(inflows)}:{})}},estimates};
 }
 function exchangeTerms(legs){
  const give=new Map(),receive=new Map();
