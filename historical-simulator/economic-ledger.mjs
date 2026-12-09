@@ -219,6 +219,7 @@ class EconomicLedger{
  }
  for(const x of this.#config.accounts)this.#accounts.set(x.id,{...x,balance:x.opening,lastEvent:null});if(this.#config.settlement?.custody)this.#custody=new AssetCustody(this.#config.settlement);if(this.#config.settlement?.deferred)this.#deferred=new DeferredPayments(this.#config.settlement);if(this.#config.settlement?.deferred?.services)this.#services=new ServiceContracts(this.#config.settlement.deferred.services);if(this.#config.settlement?.deferred?.recurring)this.#recurring=new RecurringObligations(this.#config.settlement.units)}
  get configuration(){return structuredClone(this.#config)}
+ boundTo(world){return this.#world===world}
  #plan(raw,actors){
   if(!Array.isArray(raw)||raw.length<2||raw.length>64||!Array.isArray(actors)||!actors.length||actors.length>32||unique(actors).length!==actors.length||actors.some(a=>typeof a!=="bigint"||a<0n))throw Error("Invalid economic participants or postings");
   const ids=new Set(),totals=new Map(),used=new Set(),postings=[];
@@ -543,10 +544,10 @@ class EconomicLedger{
   const {result}=this.#checkoutPlan(request,expectedRevision),p=result.evidence;
   return structuredClone({revision:expectedRevision,outcome:p.outcome,issues:p.issues,intention:p.intention??null,decisions:p.decisions});
  }
- checkout(request,{expectedRevision}={}){
+ checkout(request,{expectedRevision,causes=[]}={}){
   const w=this.#world,{result,region,actors,people}=this.#checkoutPlan(request,expectedRevision);
   if(result.evidence.intention&&!result.evidence.intention.eligible)throw Error("Purchase intent does not authorize checkout");
-  const e=w.commitInteraction({expectedRevision,region,interactionId:merchantMechanism,batches:1n,observation:true,roles:people.map((p,i)=>({id:"party."+i,template:"human",state:p.state,count:1n,ranges:[{start:actors[i],end:actors[i]+1n}]})),localTransfers:result.transfers,reason:result.evidence.outcome==="settled"?"Individuals settle tender and allocate finite merchandise for collection":"Merchant checkout does not settle",causes:result.causes,evidence:result.evidence});
+  const e=w.commitInteraction({expectedRevision,region,interactionId:merchantMechanism,batches:1n,observation:true,roles:people.map((p,i)=>({id:"party."+i,template:"human",state:p.state,count:1n,ranges:[{start:actors[i],end:actors[i]+1n}]})),localTransfers:result.transfers,reason:result.evidence.outcome==="settled"?"Individuals settle tender and allocate finite merchandise for collection":"Merchant checkout does not settle",causes:[...result.causes,...causes],evidence:result.evidence});
   this.#sync();return {eventId:e.id,outcome:result.evidence.outcome,issues:structuredClone(result.evidence.issues),postings:structuredClone(result.evidence.postings),resources:structuredClone(e.resources)};
  }
  #procurementBinding(id){

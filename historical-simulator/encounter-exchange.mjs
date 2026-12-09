@@ -27,6 +27,7 @@ function installEncounterExchange(scheduler,{id="reference.encounter-exchange",a
   if(!token(t.id)||models.has(t.id)||!domains.has(t.provider)||!token(t.need)||!token(t.responseNeed)||!t.payload||typeof t.payload!=="object"||Array.isArray(t.payload)||!nat(t.expectedRelief)||t.expectedRelief>U||!nat(t.responseRelief)||t.responseRelief>U)throw Error("Invalid exchange template");
   if(t.rolePairs!==undefined&&(!Array.isArray(t.rolePairs)||!t.rolePairs.length||t.rolePairs.length>32||t.rolePairs.some(p=>!token(p?.requester)||!token(p?.responder))))throw Error("Invalid exchange role compatibility");
   if(t.responseMinimum!==undefined&&(!t.responseMinimum||typeof t.responseMinimum!=="object"||Array.isArray(t.responseMinimum)||!Object.keys(t.responseMinimum).length||Object.keys(t.responseMinimum).length>32||Object.entries(t.responseMinimum).some(([k,v])=>!token(k)||!nat(v)||v>U)))throw Error("Invalid exchange capability minimum");
+  for(const [burdens,need] of [[t.requestBurdens,t.need],[t.responseBurdens,t.responseNeed]])if(burdens!==undefined&&(!burdens||typeof burdens!=="object"||Array.isArray(burdens)||Object.keys(burdens).length>32||Object.hasOwn(burdens,need)||Object.entries(burdens).some(([k,v])=>!token(k)||!nat(v)||v>U)))throw Error("Invalid exchange projected burdens");
   models.set(t.id,structuredClone(t));
  }
  for(const a of actors){
@@ -54,8 +55,10 @@ function installEncounterExchange(scheduler,{id="reference.encounter-exchange",a
   const registry=createOpportunityRegistry();
   for(const c of choices){
    if(!Object.hasOwn(initial,c.need))continue;
-   const relief=initial[c.need]<c.relief?initial[c.need]:c.relief;
-   registry.register({id:c.id,discover:()=>({choices:[{id:c.id,costs:{}}],roots:{[c.id]:c.id},actions:[{id:c.id,ticks:1,minimum:{},delta:{[c.need]:-relief},requires:[]}]}),execute:()=>c});
+   if(Object.keys(c.burdens??{}).some(k=>!Object.hasOwn(initial,k)))continue;
+   const relief=initial[c.need]<c.relief?initial[c.need]:c.relief,delta={[c.need]:-relief};
+   for(const [k,v] of Object.entries(c.burdens??{}))delta[k]=v<U-initial[k]?v:U-initial[k];
+   registry.register({id:c.id,discover:()=>({choices:[{id:c.id,costs:{}}],roots:{[c.id]:c.id},actions:[{id:c.id,ticks:1,minimum:{},delta,requires:[]}]}),execute:()=>c});
   }
   const limits={horizonTicks:1,discountTicks:1,maxDepth:1,maxNodes:64};
   const composed=Object.keys(initial).length?registry.compose({world:w,actor,initial,metrics,context:{encounter:contact.eventId,stage}}):{choices:[],graph:null};
@@ -101,7 +104,7 @@ function installEncounterExchange(scheduler,{id="reference.encounter-exchange",a
     if(w.revision!==revision)throw Error("Request context mutated world");
     if(opening===null)continue;
     if(!Array.isArray(opening.causes)||opening.causes.length>64||opening.causes.some(i=>!Number.isSafeInteger(i)||i<1||i>w.eventCount))throw Error("Invalid request context evidence");
-    causes.push(...opening.causes);choices.push({id:t.id,need:t.need,relief:t.expectedRelief});
+    causes.push(...opening.causes);choices.push({id:t.id,need:t.need,relief:t.expectedRelief,...(t.requestBurdens?{burdens:t.requestBurdens}:{})});
    }
    const {event,selected}=evaluate({actor,contact,stage,choices,revision,causes,perception,compatibility:compatibility.length?compatibility:null});
    if(selected&&(!perception||perception.result.outbound.received)&&people.has(contact.other))schedule(id,task("response",event.id,contact.other,time));
@@ -111,7 +114,7 @@ function installEncounterExchange(scheduler,{id="reference.encounter-exchange",a
    const capacity=minimum?{minimum,observations:observed?.observations??[],admitted:Object.entries(minimum).every(([k,v])=>observed&&Object.hasOwn(observed.values,k)&&observed.values[k]>=v)}:null;
    const capability=capacity&&!capacity.admitted?null:provider.capability(context);
    if(w.revision!==revision)throw Error("Capability preview mutated world");
-   const choices=capability===null?[]:[{id:t.id,need:t.responseNeed,relief:t.responseRelief}];
+   const choices=capability===null?[]:[{id:t.id,need:t.responseNeed,relief:t.responseRelief,...(t.responseBurdens?{burdens:t.responseBurdens}:{})}];
    const {event,selected}=evaluate({actor,contact,stage,choices,revision,causes:[contact.eventId,eventId,...contextCauses,...(observed?.causes??[])],request:eventId,perception,capacity,capabilityStatus:capacity&&!capacity.admitted?"persistent-minimum-not-met":capability===null?"unavailable":"available"});
    if(selected&&(!perception||perception.result.outbound.received)){
     // Separate effect authority; existing response is not evidence of
