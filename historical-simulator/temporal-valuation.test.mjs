@@ -41,6 +41,10 @@ test("future arrival and conditional exchange success are distinct, with conserv
  const v=model().evaluate({...result.context,offer:{give:[],receive:[lot("note",1n)]}});
  assert.equal(v.candidate.plans.find(p=>p.uses.length===2).status,"unavailable");assert.ok(v.eligible);
  assert.equal(v.candidate.selected.outcomes.length,2);
+ assert.deepEqual(v.snapshot.uses[0].forecast,{version:1,arrivalBps:5000,conditionalBps:5000,topic:"food"});
+ const changed=structuredClone(v.snapshot);changed.uses[0].forecast.arrivalBps=10000;
+ assert.throws(()=>model().evaluate(changed),/forecast outcome mismatch/);
+ assert.deepEqual(model().evaluate(v.snapshot),v);
 });
 test("temporal schema is opt-in, typed and bounded",()=>{
  const m=model(),x=q();const missing=structuredClone(x);delete missing.timeline;assert.throws(()=>m.evaluate(missing),/contract/);
