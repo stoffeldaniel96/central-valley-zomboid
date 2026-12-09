@@ -2651,3 +2651,6 @@ node --test $tests.FullName 2>&1 | Tee-Object -FilePath historical-engine-regres
 ```
 
 The native run substantially closes the prior integration verification backlog. Once the isolated test correction is confirmed, continue with production experience and upstream procurement using the existing authoritative economic mechanisms and shared activity competition.
+
+
+Native confirmation (2026-12-09): the user's second full Windows Node regression log, `historical-engine-regression(1).txt`, reports **599/599 passed**, zero failures, cancelled, skipped or todo, in 10942.4368 ms. The corrected shared household reserve regression passes along with all previously outstanding native economic and production integration tests. This establishes the clean native regression baseline for the tested source (consistent with `19c37d09d2f9b0eb92d0f0492d2f376eaec73b8d`; the log itself does not print HEAD or Node version). No remote CI was used. Continue production experience, upstream procurement and shared activity competition; use periodic user-run native regression checks for subsequent increments. This is regression acceptance, not proof of complete H6 feature coverage or historical calibration.
