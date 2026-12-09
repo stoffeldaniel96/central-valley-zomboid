@@ -7,9 +7,9 @@ const canonical=v=>typeof v==="bigint"?["bigint",String(v)]:Array.isArray(v)?["a
 const equal=(a,b)=>JSON.stringify(canonical(a))===JSON.stringify(canonical(b));
 const useId="productive-work";
 const lots=rows=>rows.map(x=>({unit:x.unit,quantity:x.quantity})).sort((a,b)=>cmp(a.unit,b.unit));
-function productionUse({costs,receive,duration,probabilityBps,evidence=[],id=useId,delay=0n}){
- if(typeof duration!=="bigint"||duration<=0n||typeof delay!=="bigint"||delay<0n||typeof id!=="string"||!/^[a-zA-Z][a-zA-Z0-9._:-]{0,127}$/.test(id)||!Number.isSafeInteger(probabilityBps)||probabilityBps<0||probabilityBps>10000)throw Error("Invalid productive forecast");
- return {id,delay,completionDelay:delay+duration,costs:lots(costs),outcomes:[...(probabilityBps?[{probabilityBps,effects:{},receive:lots(receive)}]:[]),...(probabilityBps<10000?[{probabilityBps:10000-probabilityBps,effects:{}}]:[])],evidence:[...new Set(evidence)].sort(cmp)};
+function productionUse({costs,receive,duration,probabilityBps,evidence=[],id=useId,delay=0n,exclusive=false}){
+ if(typeof exclusive!=="boolean"||typeof duration!=="bigint"||duration<=0n||typeof delay!=="bigint"||delay<0n||typeof id!=="string"||!/^[a-zA-Z][a-zA-Z0-9._:-]{0,127}$/.test(id)||!Number.isSafeInteger(probabilityBps)||probabilityBps<0||probabilityBps>10000)throw Error("Invalid productive forecast");
+ return {id,delay,completionDelay:delay+duration,...(exclusive?{exclusive:true}:{}),costs:lots(costs),outcomes:[...(probabilityBps?[{probabilityBps,effects:{},receive:lots(receive)}]:[]),...(probabilityBps<10000?[{probabilityBps:10000-probabilityBps,effects:{}}]:[])],evidence:[...new Set(evidence)].sort(cmp)};
 }
 // Translate an explicitly known recipe into a future use. This is deliberately
 // independent of current input feasibility: an incoming offer may enable it.
@@ -22,10 +22,10 @@ function projectKnownProductionUse({actor,at,horizon,recipe,startAt,probabilityB
  if(startAt+recipe.duration>at+horizon)return null;
  return productionUse({id:"future-work:"+recipe.id,delay:startAt-at,duration:recipe.duration,costs:recipe.costs,receive:recipe.receive,probabilityBps,evidence});
 }
-function assessProduction({definition,context,costs,receive,duration,probabilityBps,evidence=[]}){
+function assessProduction({definition,context,costs,receive,duration,probabilityBps,evidence=[],exclusive=false}){
  const model=compileSubjectiveValuation(definition);
  if(model.definition.temporal?.version!==2||context.offer!==undefined||!Array.isArray(context.uses)||context.uses.length>5||context.uses.some(u=>u.id===useId)||context.plans!==undefined)throw Error("Invalid productive valuation context");
- const use=productionUse({costs,receive,duration,probabilityBps,evidence}),uses=[...structuredClone(context.uses),use].sort((a,b)=>cmp(a.id,b.id));
+ const use=productionUse({costs,receive,duration,probabilityBps,evidence,exclusive}),uses=[...structuredClone(context.uses),use].sort((a,b)=>cmp(a.id,b.id));
  const plans=[];
  for(let mask=1;mask<2**uses.length;mask++)plans.push({id:"production-plan."+String(mask).padStart(2,"0"),uses:uses.filter((_,i)=>mask&(1<<i)).map(u=>u.id)});
  const snapshot={...structuredClone(context),uses,plans,offer:{give:[],receive:[]}};
@@ -43,14 +43,14 @@ function evaluateProductionSnapshot(model,snapshot){
  const eligible=complete&&!!work&&(!retain||gain>model.definition.minimumGain);
  return {version:1,snapshot:v.snapshot,retain:retain?{id:retain.id,score:retain.score}:null,work:work?{id:work.id,score:work.score}:null,gain,eligible};
 }
-function verifyProductionValuation({definition,proof,actor,subject,at,costs,receive,duration,before}){
+function verifyProductionValuation({definition,proof,actor,subject,at,costs,receive,duration,before,exclusive=false}){
  if(!proof||proof.version!==1||!proof.snapshot||proof.snapshot.actor!==actor||proof.snapshot.at!==at||!equal(proof.snapshot.subject,subject))throw Error("Invalid productive valuation attribution");
  const snap=proof.snapshot,work=snap.uses.find(u=>u.id===useId);
  const probabilityBps=work?.outcomes?.find(o=>o.receive?.length)?.probabilityBps??0;
- const expected=productionUse({costs,receive,duration,probabilityBps,evidence:work?.evidence??[]});
+ const expected=productionUse({costs,receive,duration,probabilityBps,evidence:work?.evidence??[],exclusive});
  if(!equal(work,expected))throw Error("Productive valuation terms mismatch");
  const {offer,plans,uses,...base}=snap;
- const actual=assessProduction({definition,context:{...base,uses:uses.filter(u=>u.id!==useId)},costs,receive,duration,probabilityBps,evidence:work.evidence});
+ const actual=assessProduction({definition,context:{...base,uses:uses.filter(u=>u.id!==useId)},costs,receive,duration,probabilityBps,evidence:work.evidence,exclusive});
  const causes=[...new Set([...(snap.evidence??[]),...snap.uses.flatMap(u=>u.evidence??[])])].sort(cmp);
  if(causes.some(n=>!Number.isSafeInteger(n)||n<1||n>=before)||!actual.eligible||!equal(proof,actual))throw Error("Productive valuation replay mismatch");
  return causes;
