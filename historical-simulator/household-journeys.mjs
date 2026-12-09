@@ -36,10 +36,10 @@ function installProvisioningJourneys(scheduler,{households,ledger,journeys,offer
  for(const raw of journeys){
   const c=normalizeJourney(raw),b=c.binding,k=JSON.stringify([b.delivery.region,b.delivery.stock]),buyer=String(b.buyer);
   if(c.encounterWaitTicks===undefined&&!offers)throw Error("Direct provisioning journey requires offer provider");
-  const route=ledger.purchaseRoute(b.merchant,b.buyer,c.tenderAccount),prior=buyers.get(buyer),signature=JSON.stringify({household:b.household,delivery:b.delivery,requirements:c.requirements},(_,v)=>typeof v==="bigint"?String(v)+"n":v);
-  if(specs.has(c.id)||seed&&c.firstAt<scheduler.time||prior&&(!competition||!route.sharedFinal||!prior.sharedFinal||prior.signature!==signature||prior.merchants.has(b.merchant))||stocks.has(k)&&stocks.get(k)!==buyer)throw Error("Duplicate or past provisioning journey");
-  if(!prior)buyers.set(buyer,{sharedFinal:route.sharedFinal===true,signature,merchants:new Set([b.merchant])});else prior.merchants.add(b.merchant);stocks.set(k,buyer);specs.set(c.id,c);
-  if(route.unit!==c.requirements.unit||route.stops.at(-1).region!==b.delivery.region||route.stops.at(-1).stock!==b.delivery.stock)throw Error("Journey does not match bound delivery route");
+  const route=ledger.purchaseRoute(b.merchant,b.buyer,c.tenderAccount),prior=buyers.get(buyer),stockPrior=stocks.get(k),signature=JSON.stringify({household:b.household,delivery:b.delivery,requirements:c.requirements},(_,v)=>typeof v==="bigint"?String(v)+"n":v);
+  if(specs.has(c.id)||seed&&c.firstAt<scheduler.time||prior&&(!competition||!route.sharedFinal||!prior.sharedFinal||prior.signature!==signature||prior.merchants.has(b.merchant))||stockPrior&&stockPrior.buyer!==buyer&&(!route.household||!stockPrior.household||stockPrior.signature!==signature))throw Error("Duplicate or past provisioning journey");
+  if(!prior)buyers.set(buyer,{sharedFinal:route.sharedFinal===true,signature,merchants:new Set([b.merchant])});else prior.merchants.add(b.merchant);stocks.set(k,{buyer,household:route.household??null,signature});specs.set(c.id,c);
+  if(route.household&&(route.household.home!==b.household.home||route.household.index!==b.household.index)||route.unit!==c.requirements.unit||route.stops.at(-1).region!==b.delivery.region||route.stops.at(-1).stock!==b.delivery.stock)throw Error("Journey does not match bound delivery route");
  }
  function step(world,c,p,activation){
   const b=c.binding,owner=rule+":"+c.id,person=world.locate(b.buyer),route=ledger.purchaseRoute(b.merchant,b.buyer,c.tenderAccount),state=ledger.deliveryState(b.merchant,b.buyer),index=route.stops.findIndex(s=>s.region===person.region),home=route.stops.length-1;

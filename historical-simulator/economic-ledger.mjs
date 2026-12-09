@@ -205,9 +205,13 @@ function normalizeEconomy(raw){
  return {version:1,source:raw.source,accounts,...(pools.length?{pools}:{}),...(settlement?{settlement}:{}),...(raw.distributions===undefined?{}:{distributions:normalizeDistributions(raw.distributions,poolMap,accounts,settlement)}),...(raw.collections===undefined?{}:{collections:normalizeCollections(raw.collections,poolMap,accounts,settlement)})};
 }
 class EconomicLedger{
- #world;#config;#accounts=new Map();#personalAccounts=new Map();#pools=new Map();#credits=new Map();#distributed=new Set();#collected=new Set();#cursor=0;#transactions=0;#attempts=0;#refused=0;#infeasible=0;#custody=null;#deferred=null;#services=null;#recurring=null;#tradeCredit=new Map();
+ #world;#config;#accounts=new Map();#personalAccounts=new Map();#householdReserves=new Map();#pools=new Map();#credits=new Map();#distributed=new Set();#collected=new Set();#cursor=0;#transactions=0;#attempts=0;#refused=0;#infeasible=0;#custody=null;#deferred=null;#services=null;#recurring=null;#tradeCredit=new Map();
  constructor(world,raw){this.#world=world;this.#config=normalizeEconomy(raw);
  for(const p of this.#config.pools??[])this.#pools.set(p.id,p);
+ for(const m of this.#config.settlement?.merchants??[])for(const c of m.collection)if(c.delivery?.household){
+  const h=c.delivery.household,k=JSON.stringify([h.home,String(h.index),m.unit]),r=this.#householdReserves.get(k)??[];
+  r.push({merchant:m.id,buyer:c.buyer,upstream:[{region:m.region,stock:c.stock},...c.delivery.stops.slice(0,-1)]});this.#householdReserves.set(k,r);
+ }
  if(this.#pools.size){
   // Validate human identity coverage using compressed ranges once, not one
   // lookup per citizen. Baseline membership is by identity, not current site.
@@ -500,6 +504,7 @@ class EconomicLedger{
   if(!stock||!collection||stock.unit!==m.unit||collection.unit!==m.unit)throw Error("Missing authoritative merchant stock binding");
   const intention=request.intent===undefined?null:evaluatePurchaseIntent(request.intent,{quantity:amount,price:price.perLot,balance:from.balance,subject:subjectFor(buyer),stocks:this.#purchaseReserveStocks(m,slot,before)});
   const provisioning=intention?.policy.provisioning;
+  if(slot.delivery?.household&&(!provisioning||!exactTerms(slot.delivery.household,provisioning.household)))throw Error("Shared household checkout requires matching provisioning intent");
   let journeyCause=null;
   if(request.journeyEvent!==undefined){
    const id=request.journeyEvent;
@@ -667,9 +672,12 @@ class EconomicLedger{
  }
  #purchaseReserveStocks(m,slot,before){
   const stops=slot.delivery?.stops??[],final=stops.at(-1),route=[{region:m.region,stock:slot.stock},...stops],others=[];
-  if(slot.delivery?.sharedFinal)for(const other of this.#config.settlement.merchants){
+  if(slot.delivery?.household){
+   const h=slot.delivery.household,k=JSON.stringify([h.home,String(h.index),m.unit]);
+   for(const entry of this.#householdReserves.get(k)??[])if(entry.merchant!==m.id||entry.buyer!==slot.buyer)others.push(...entry.upstream);
+  }else if(slot.delivery?.sharedFinal)for(const other of this.#config.settlement.merchants){
    if(other.id===m.id||other.unit!==m.unit)continue;
-   const c=other.collection.find(x=>x.buyer===slot.buyer&&x.delivery?.sharedFinal),end=c?.delivery.stops.at(-1);
+   const c=other.collection.find(x=>x.buyer===slot.buyer&&x.delivery?.sharedFinal&&!x.delivery.household),end=c?.delivery.stops.at(-1);
    if(end?.region===final.region&&end.stock===final.stock)others.push({region:other.region,stock:c.stock},...c.delivery.stops.slice(0,-1));
   }
   return [...others,...route].map(s=>{const v=this.#world.resourceBefore(s.region,s.stock,before);if(!v||v.unit!==m.unit)throw Error("Missing purchase reserve stock");return v});
@@ -701,11 +709,11 @@ class EconomicLedger{
  purchaseRoute(merchant,buyer,tenderAccount){
   this.#sync();const id=integer(buyer),{m,slot,route}=this.#deliveryRoute(merchant,id),a=this.#lookup(tenderAccount),quote=m.prices.find(x=>x.unit===a.unit);
   if(a.owner.kind!=="individual"||a.owner.id!==String(id)||!quote)throw Error("Invalid purchase route tender account");
-  return structuredClone({merchant:m.id,buyer:id,unit:m.unit,carryLimit:slot.delivery.carryLimit,stops:route,quote,...(slot.delivery.sharedFinal?{sharedFinal:true}:{})});
+  return structuredClone({merchant:m.id,buyer:id,unit:m.unit,carryLimit:slot.delivery.carryLimit,stops:route,quote,...(slot.delivery.sharedFinal?{sharedFinal:true}:{}),...(slot.delivery.household?{household:slot.delivery.household}:{})});
  }
  deliveryState(merchant,buyer){
   this.#sync();const {m,slot,route}=this.#deliveryRoute(merchant,integer(buyer));
-  return {merchant:m.id,buyer:slot.buyer,unit:m.unit,carryLimit:slot.delivery.carryLimit,location:this.#world.locate(slot.buyer).region,stocks:route.map(s=>{const v=this.#world.resourceBefore(s.region,s.stock);if(!v||v.unit!==m.unit)throw Error("Missing delivery stock");return v}),...(slot.delivery.sharedFinal?{reserveStocks:this.#purchaseReserveStocks(m,slot,this.#world.eventCount+1)}:{})};
+  return {merchant:m.id,buyer:slot.buyer,unit:m.unit,carryLimit:slot.delivery.carryLimit,location:this.#world.locate(slot.buyer).region,...(slot.delivery.household?{household:structuredClone(slot.delivery.household)}:{}),stocks:route.map(s=>{const v=this.#world.resourceBefore(s.region,s.stock);if(!v||v.unit!==m.unit)throw Error("Missing delivery stock");return v}),...(slot.delivery.sharedFinal?{reserveStocks:this.#purchaseReserveStocks(m,slot,this.#world.eventCount+1)}:{})};
  }
  carryPurchase(request,{expectedRevision}={}){
   const w=this.#world;if(expectedRevision!==w.revision)throw Error("Stale purchased cargo transfer");

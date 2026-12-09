@@ -50,7 +50,7 @@ function merchantCheckoutProvider({world,ledger,id="economy.encounter-checkout.v
  function provision(d,actor,slot,a){
   const spec=d.template.provisioning;if(!spec)return null;
   const hh=households.locate(actor),destination=hh?.kind==="household"?destinations.get(hhKey(hh,spec.requirements.unit)):null,end=slot.delivery?.stops.at(-1);
-  if(!destination||!hh.members.some(m=>m.ordinal===actor&&m.age==="adult")||!end||end.region!==destination.delivery.region||end.stock!==destination.delivery.stock||d.template.quantity>slot.delivery.carryLimit)return {eligible:false,causes:[hh?.lastMembershipEvent].filter(Number.isSafeInteger),reason:"household-binding-unavailable"};
+  if(!destination||slot.delivery?.household&&!equal(slot.delivery.household,destination.household)||!hh.members.some(m=>m.ordinal===actor&&m.age==="adult")||!end||end.region!==destination.delivery.region||end.stock!==destination.delivery.stock||d.template.quantity>slot.delivery.carryLimit)return {eligible:false,causes:[hh?.lastMembershipEvent].filter(Number.isSafeInteger),reason:"household-binding-unavailable"};
   const binding={household:destination.household,buyer:actor,merchant:d.merchant.id,delivery:destination.delivery};
   const plan=planHouseholdPurchase({world,households,ledger},{binding,requirements:spec.requirements,expectedRevision:world.revision});
   const route=ledger.deliveryState(d.merchant.id,actor),stocks=route.reserveStocks??route.stocks;
@@ -68,7 +68,7 @@ function merchantCheckoutProvider({world,ledger,id="economy.encounter-checkout.v
   let intent;
   if(t.provisioning){
    const raw=q.intent,derived=deriveProvisionTarget(raw?.provisioning),destination=destinations.get(hhKey(derived.snapshot.household,t.provisioning.requirements.unit)),end=slot.delivery?.stops.at(-1);
-   if(!destination||!end||end.region!==destination.delivery.region||end.stock!==destination.delivery.stock||!derived.complete||derived.target<=0n||derived.snapshot.buyer!==q.buyer||derived.snapshot.merchant!==t.merchant||!equal(derived.snapshot.delivery,destination.delivery)||!equal(derived.snapshot.requirements,t.provisioning.requirements))throw Error("Invalid resolved household intent");
+   if(!destination||slot.delivery?.household&&!equal(slot.delivery.household,destination.household)||!end||end.region!==destination.delivery.region||end.stock!==destination.delivery.stock||!derived.complete||derived.target<=0n||derived.snapshot.buyer!==q.buyer||derived.snapshot.merchant!==t.merchant||!equal(derived.snapshot.delivery,destination.delivery)||!equal(derived.snapshot.requirements,t.provisioning.requirements))throw Error("Invalid resolved household intent");
    intent={version:1,...t.provisioning.policy,target:derived.target,provisioning:derived.snapshot};
    if(!equal(raw,intent))throw Error("Merchant household intent mismatch");
   }
@@ -108,7 +108,7 @@ function merchantCheckoutProvider({world,ledger,id="economy.encounter-checkout.v
    if(world.revision!==expectedRevision)throw Error("Stale merchant opportunity");
    const p=normalizePayload(payload),d=dynamic.get(p.offer);if(!d)return {payload:p,causes:[]};
    if(p.terms!==undefined)throw Error("Dynamic opportunity must start with public template");
-   const t=d.template,slot=d.slots.get(actor);if(!slot||actor===contact.other||contact.region!==d.merchant.region)return null;
+   const t=d.template,slot=d.slots.get(actor);if(!slot||slot.delivery?.household&&!t.provisioning||actor===contact.other||contact.region!==d.merchant.region)return null;
    if(d.method){const at=scenarioDate(s.era.calendar,world.time);if(at<d.method.introduced||d.method.withdrawn!==undefined&&at>=d.method.withdrawn)return null;}
    for(const a of ledger.citizenAssets(actor).accounts){
     if(a.unit!==t.unit||a.balance<d.amount||!a.signers.includes(actor))continue;
