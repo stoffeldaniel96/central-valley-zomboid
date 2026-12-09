@@ -1,0 +1,38 @@
+// Native Node entry point. Reports diagnostics, not prices or calibrated targets.
+import {runMarketExperiment,referenceExperimentSuite,compareExperiments} from "./market-experiment.mjs";
+const args=process.argv.slice(2);
+if(args.includes("--help")){
+ console.log("node historical-simulator/run-market-experiments.mjs [--horizon=36] [--scenario=renewable-valued-rest] [--budget=100] [--restore=12]");
+ process.exit(0);
+}
+const options=new Map();
+for(const arg of args){
+ const match=/^--(horizon|scenario|budget|restore)=(.+)$/.exec(arg);
+ if(!match||options.has(match[1]))throw Error("Invalid experiment CLI argument: "+arg);
+ options.set(match[1],match[2]);
+}
+const count=(key,fallback)=>{
+ const v=options.get(key);if(v===undefined)return fallback;
+ if(!/^\d+$/.test(v)||!Number.isSafeInteger(Number(v)))throw Error("Invalid "+key);
+ return Number(v);
+};
+const horizon=BigInt(count("horizon",36));
+if(horizon<4n||horizon>1000n)throw Error("Horizon must be 4..1000 ticks");
+const checkpoints=[...new Set([horizon/4n,horizon/2n,3n*horizon/4n,horizon])];
+const disruption={from:horizon/3n,until:2n*horizon/3n};
+const budget=count("budget",Number.MAX_SAFE_INTEGER),restore=options.has("restore")?BigInt(count("restore",0)):null;
+const scenario=options.get("scenario"),specs=referenceExperimentSuite({checkpoints,disruption}).filter(s=>!scenario||s.id===scenario);
+if(!specs.length)throw Error("Unknown experiment scenario: "+scenario);
+const runs=[];
+for(const spec of specs){
+ console.error("Running "+spec.id+" through tick "+horizon);
+ const result=runMarketExperiment(spec,{budget,restoreAt:restore});
+ // Full checkpoint is available through the library API, but excluded
+ // from this compact diagnostic report (can be much larger than samples).
+ const {final,...report}=result;runs.push(report);
+ const m=report.samples.at(-1).measurement;
+ console.error(spec.id+": fulfilled "+m.requirements.fulfilled+"/"+m.requirements.observed+", settled "+(m.settlements.settled??0)+", extraction "+m.extraction.completed+", production "+m.production.completed+", recovery "+m.recovery.completed);
+}
+const comparisons=[];
+for(let i=1;i<runs.length;i++)comparisons.push(compareExperiments(runs[i-1],runs[i]));
+console.log(JSON.stringify({version:1,encoding:"BigInt values use decimal strings; counts and rates use JSON numbers",horizon,checkpoints,runs,comparisons},(_,v)=>typeof v==="bigint"?v.toString():v,2));
