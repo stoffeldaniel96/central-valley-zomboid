@@ -278,8 +278,13 @@ test("recharge outage and interrupted extraction do not create raw material or r
  advance(m,5n);
  for(const unit of ["bean-input","water-input"])assert.deepEqual(m.summary().sources[unit],{reserve:11n,accessible:0n,committed:1n,extracted:0n,pendingOrLost:1n});
  w.setCondition({region:"market",id:"recharge-access",value:true,reason:"recharge restored"});
+ // Tick 5's scheduled recharge was already processed during the outage.
+ // Restoration at that settled boundary cannot retroactively run it.
  advance(m,8n);
+ for(const unit of ["bean-input","water-input"])assert.deepEqual(m.summary().sources[unit],{reserve:10n,accessible:0n,committed:2n,extracted:1n,pendingOrLost:1n});
+ advance(m,10n);
  for(const unit of ["bean-input","water-input"])assert.deepEqual(m.summary().sources[unit],{reserve:9n,accessible:0n,committed:3n,extracted:2n,pendingOrLost:1n});
+ for(const unit of ["bean-input","water-input"])assert.deepEqual(w.events().filter(e=>e.flowId==="reference.recharge-"+unit).map(e=>e.at),[1n,7n,9n]);
  assert.ok(m.summary().conservation.every(u=>u.held+u.boundary===0n));
 });
 
@@ -305,6 +310,7 @@ test("motivated extraction requires useful prospective trade, not simply accessi
  for(const e of starts){
   const proof=e.evidence.request.valuation;
   assert.ok(proof.eligible&&proof.gain>0);
+  assert.deepEqual(proof.snapshot.measurements,{beans:{unit:"lot",value:2},water:{unit:"lot",value:2}});
   assert.equal(proof.snapshot.uses.find(u=>u.id==="productive-work").exclusive,true);
   assert.ok(proof.snapshot.uses.some(u=>u.id==="trade-raw"));
   assert.ok(proof.snapshot.uses.some(u=>u.id==="trade-immediate"));
