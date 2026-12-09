@@ -73,4 +73,24 @@ function composeValuedExchange({proposal,buyerModel,buyerContext,sellerModel,sel
  const legs=proposal.legs.map(({id,side,unit,...leg})=>leg);
  return {request:{buyer:proposal.buyer,seller:proposal.seller,purpose:proposal.purpose,legs,assessments:legs.map(()=>null),valuationAssessments:[{actor:proposal.buyer,snapshot:a.snapshot,assent:buyerAssent},{actor:proposal.seller,snapshot:b.snapshot,assent:sellerAssent}]},buyer:a,seller:b};
 }
-export {buildProspectiveContext,constructExchangeOffers,evaluateProposal,composeValuedExchange};
+// Reference learned ranking: only eligible, independently appraised
+// alternatives enter. Response and immediate settlement are distinct
+// empirical stages, with explicit priors for unseen terms.
+function rankNegotiatedOffers({experience,actor,counterpart,region,at,candidates}){
+ if(typeof experience?.estimateNegotiation!=="function"||!Array.isArray(candidates)||candidates.length>128||typeof actor!=="bigint"||typeof counterpart!=="bigint"||actor===counterpart||!token(region)||typeof at!=="bigint")throw Error("Invalid learned offer ranking");
+ const causes=new Set(),ranked=candidates.map(c=>{
+  if(!c.appraisal?.eligible||!Number.isFinite(c.appraisal.score)||c.appraisal.score<=0||![c.proposal.buyer,c.proposal.seller].includes(actor)||![c.proposal.buyer,c.proposal.seller].includes(counterpart))throw Error("Invalid learned offer candidate");
+  const terms=exchangeTerms(c.proposal.legs),{give,receive}=actor===c.proposal.buyer?terms:{give:terms.receive,receive:terms.give};
+  const e=experience.estimateNegotiation(actor,{counterpart,region,give,receive});
+  if(e.actor!==actor||e.counterpart!==counterpart||e.region!==region||e.asOf!==at)throw Error("Stale or foreign negotiation estimate");
+  const a=e.assent.probabilityBps,b=e.settlement.probabilityBps;
+  if([a,b].some(x=>!Number.isSafeInteger(x)||x<0||x>10000))throw Error("Invalid negotiation probability");
+  for(const id of [...e.assent.causes,...e.settlement.causes]){
+   if(!Number.isSafeInteger(id)||id<1)throw Error("Invalid learned offer evidence");causes.add(id);
+  }
+  return {...c,forecast:{assentBps:a,settlementBps:b,expectedScore:c.appraisal.score*(a/10000)*(b/10000)}};
+ }).sort((a,b)=>b.forecast.expectedScore-a.forecast.expectedScore||b.appraisal.score-a.appraisal.score||a.proposal.legs.length-b.proposal.legs.length||cmp(a.proposal.id,b.proposal.id));
+ return {ranked,causes:[...causes].sort(cmp)};
+}
+
+export {rankNegotiatedOffers,buildProspectiveContext,constructExchangeOffers,evaluateProposal,composeValuedExchange};
