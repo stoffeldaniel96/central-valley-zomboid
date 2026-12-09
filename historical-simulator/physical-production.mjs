@@ -12,7 +12,7 @@ function normalizePhysicalProduction(raw,accounts,settlement){
  if(!settlement?.custody||!Array.isArray(raw)||!raw.length||raw.length>4096)throw Error("Invalid physical production configuration");
  const byAccount=new Map(accounts.map(a=>[a.id,a])),units=new Set(settlement.units.filter(u=>u.form==="physical").map(u=>u.unit)),ids=new Set();
  return raw.map(r=>{
-  plain(r,["id","actor","region","duration","group","requires","inputs","outputs","valuation"]);
+  plain(r,["id","actor","region","duration","group","requires","inputs","outputs","valuation","experience"]);
   if(!token(r.id)||ids.has(r.id)||typeof r.actor!=="bigint"||r.actor<0n||!token(r.region)||!pos(r.duration)||r.group!==undefined&&!token(r.group)||!Array.isArray(r.requires)||r.requires.length>16)throw Error("Invalid physical production recipe");
   ids.add(r.id);
   const requirements=new Set(),requires=r.requires.map(q=>{
@@ -33,12 +33,31 @@ function normalizePhysicalProduction(raw,accounts,settlement){
   if(inputs.some(i=>outputs.some(o=>byAccount.get(i.account).unit===byAccount.get(o.account).unit)))throw Error("Production requires distinct input and output units");
   const valuation=r.valuation===undefined?null:compileSubjectiveValuation(r.valuation).definition;
   if(valuation&&valuation.temporal?.version!==2)throw Error("Productive valuation requires temporal v2");
-  return {id:r.id,actor:r.actor,region:r.region,duration:r.duration,...(valuation?{valuation}:{}),...(r.group===undefined?{}:{group:r.group}),requires,inputs,outputs};
+  let experience=null;
+  if(r.experience!==undefined){
+   const e=r.experience;plain(e,["version","samples","maxAgeTicks","priorSuccess","priorFailure"]);
+   if(e.version!==1||!Number.isSafeInteger(e.samples)||e.samples<1||e.samples>16||!pos(e.maxAgeTicks)||[e.priorSuccess,e.priorFailure].some(n=>!Number.isSafeInteger(n)||n<1||n>1000))throw Error("Invalid production experience policy");
+   experience={version:1,samples:e.samples,maxAgeTicks:e.maxAgeTicks,priorSuccess:e.priorSuccess,priorFailure:e.priorFailure};
+  }
+  return {id:r.id,actor:r.actor,region:r.region,duration:r.duration,...(experience?{experience}:{}),...(valuation?{valuation}:{}),...(r.group===undefined?{}:{group:r.group}),requires,inputs,outputs};
  }).sort((a,b)=>cmp(a.id,b.id));
 }
 class PhysicalProduction{
- #recipes;#active=new Map();
+ #recipes;#active=new Map();#history=new Map();
  constructor(recipes){this.#recipes=new Map(recipes.map(r=>[r.id,r]))}
+ #expired(p){return {startEvent:p.event,due:p.due,resolvedAt:p.due+1n,outcome:"missed-completion",completionEvent:null}}
+ #remember(recipe,row){
+  const policy=this.#recipes.get(recipe).experience;if(!policy)return;
+  this.#history.set(recipe,[...(this.#history.get(recipe)??[]),row].slice(-policy.samples));
+ }
+ estimate(actor,recipe,at){
+  const r=this.#recipes.get(recipe),policy=r?.experience;
+  if(!policy||actor!==r.actor||typeof at!=="bigint"||at<0n)throw Error("Invalid production experience scope");
+  const active=this.#active.get(actor);
+  const observations=[...(this.#history.get(recipe)??[]),...(active?.recipe===recipe&&at>active.due?[this.#expired(active)]:[])].filter(o=>o.resolvedAt<=at&&at-o.resolvedAt<=policy.maxAgeTicks).slice(-policy.samples);
+  const completed=observations.filter(o=>o.outcome==="completed").length,missed=observations.length-completed;
+  return structuredClone({version:1,actor,recipe,asOf:at,policy,completed,missed,probabilityBps:Math.floor(10000*(policy.priorSuccess+completed)/(policy.priorSuccess+policy.priorFailure+completed+missed)),observations,causes:links(observations.flatMap(o=>[o.startEvent,o.completionEvent]))});
+ }
  state(actor,at){const p=this.#active.get(actor);return p?structuredClone({...p,status:at>p.due?"expired":"active"}):null}
  plan(request,{world,region,at,before,account,custody,source}){
   plain(request,["actor","recipe","phase","start","assent","valuation"]);
@@ -64,12 +83,20 @@ class PhysicalProduction{
    postings.push({account:a.id,unit:a.unit,signer:actor,delta,before:a.balance,after:a.balance+delta},{account:b.id,unit:b.unit,signer:actor,delta:-delta,before:b.balance,after:b.balance-delta});
   }
   const due=phase==="start"?at+r.duration:prior.due;
-  return {evidence:{version:1,source,request:{actor,recipe:r.id,phase,start:request.start,assent:true,...(request.valuation===undefined?{}:{valuation:structuredClone(request.valuation)})},due,conditions,membership,postings:postings.sort((a,b)=>cmp(a.account,b.account)),custody:changes},changes,causes:links(causes)};
+  const experience=phase==="start"&&r.experience?this.estimate(actor,r.id,at):null;
+  if(experience)causes.push(...experience.causes);
+  return {evidence:{version:1,source,request:{actor,recipe:r.id,phase,start:request.start,assent:true,...(request.valuation===undefined?{}:{valuation:structuredClone(request.valuation)})},due,conditions,membership,...(experience?{experience}:{}),postings:postings.sort((a,b)=>cmp(a.account,b.account)),custody:changes},changes,causes:links(causes)};
  }
  apply(plan,event){
   const p=plan.evidence,q=p.request;
-  if(q.phase==="start")this.#active.set(q.actor,{recipe:q.recipe,event,due:p.due,conditions:p.conditions,membership:p.membership});
-  else this.#active.delete(q.actor);
+  const prior=this.#active.get(q.actor);
+  if(q.phase==="start"){
+   if(prior)this.#remember(prior.recipe,this.#expired(prior));
+   this.#active.set(q.actor,{recipe:q.recipe,event,due:p.due,conditions:p.conditions,membership:p.membership});
+  }else{
+   this.#remember(q.recipe,{startEvent:prior.event,due:p.due,resolvedAt:p.due,outcome:"completed",completionEvent:event});
+   this.#active.delete(q.actor);
+  }
  }
 }
 export {normalizePhysicalProduction,PhysicalProduction,startActivity,finishActivity};
