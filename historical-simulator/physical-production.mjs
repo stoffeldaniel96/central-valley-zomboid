@@ -1,3 +1,4 @@
+import {compileSubjectiveValuation} from "./subjective-valuation.mjs";
 // Personally titled physical production; plans are pure until a validated
 // ledger activity applies them. Stock recipes in MacroWorld remain separate.
 const cmp=(a,b)=>a<b?-1:a>b?1:0;
@@ -11,7 +12,7 @@ function normalizePhysicalProduction(raw,accounts,settlement){
  if(!settlement?.custody||!Array.isArray(raw)||!raw.length||raw.length>4096)throw Error("Invalid physical production configuration");
  const byAccount=new Map(accounts.map(a=>[a.id,a])),units=new Set(settlement.units.filter(u=>u.form==="physical").map(u=>u.unit)),ids=new Set();
  return raw.map(r=>{
-  plain(r,["id","actor","region","duration","group","requires","inputs","outputs"]);
+  plain(r,["id","actor","region","duration","group","requires","inputs","outputs","valuation"]);
   if(!token(r.id)||ids.has(r.id)||typeof r.actor!=="bigint"||r.actor<0n||!token(r.region)||!pos(r.duration)||r.group!==undefined&&!token(r.group)||!Array.isArray(r.requires)||r.requires.length>16)throw Error("Invalid physical production recipe");
   ids.add(r.id);
   const requirements=new Set(),requires=r.requires.map(q=>{
@@ -30,7 +31,9 @@ function normalizePhysicalProduction(raw,accounts,settlement){
   };
   const inputs=lines(r.inputs),outputs=lines(r.outputs);
   if(inputs.some(i=>outputs.some(o=>byAccount.get(i.account).unit===byAccount.get(o.account).unit)))throw Error("Production requires distinct input and output units");
-  return {id:r.id,actor:r.actor,region:r.region,duration:r.duration,...(r.group===undefined?{}:{group:r.group}),requires,inputs,outputs};
+  const valuation=r.valuation===undefined?null:compileSubjectiveValuation(r.valuation).definition;
+  if(valuation&&valuation.temporal?.version!==2)throw Error("Productive valuation requires temporal v2");
+  return {id:r.id,actor:r.actor,region:r.region,duration:r.duration,...(valuation?{valuation}:{}),...(r.group===undefined?{}:{group:r.group}),requires,inputs,outputs};
  }).sort((a,b)=>cmp(a.id,b.id));
 }
 class PhysicalProduction{
@@ -38,7 +41,7 @@ class PhysicalProduction{
  constructor(recipes){this.#recipes=new Map(recipes.map(r=>[r.id,r]))}
  state(actor,at){const p=this.#active.get(actor);return p?structuredClone({...p,status:at>p.due?"expired":"active"}):null}
  plan(request,{world,region,at,before,account,custody,source}){
-  plain(request,["actor","recipe","phase","start","assent"]);
+  plain(request,["actor","recipe","phase","start","assent","valuation"]);
   const r=this.#recipes.get(request.recipe),actor=request.actor,phase=request.phase;
   if(!r||actor!==r.actor||region!==r.region||request.assent!==true||!["start","finish"].includes(phase))throw Error("Invalid physical production authority");
   const prior=this.#active.get(actor);
@@ -61,7 +64,7 @@ class PhysicalProduction{
    postings.push({account:a.id,unit:a.unit,signer:actor,delta,before:a.balance,after:a.balance+delta},{account:b.id,unit:b.unit,signer:actor,delta:-delta,before:b.balance,after:b.balance-delta});
   }
   const due=phase==="start"?at+r.duration:prior.due;
-  return {evidence:{version:1,source,request:{actor,recipe:r.id,phase,start:request.start,assent:true},due,conditions,membership,postings:postings.sort((a,b)=>cmp(a.account,b.account)),custody:changes},changes,causes:links(causes)};
+  return {evidence:{version:1,source,request:{actor,recipe:r.id,phase,start:request.start,assent:true,...(request.valuation===undefined?{}:{valuation:structuredClone(request.valuation)})},due,conditions,membership,postings:postings.sort((a,b)=>cmp(a.account,b.account)),custody:changes},changes,causes:links(causes)};
  }
  apply(plan,event){
   const p=plan.evidence,q=p.request;
