@@ -43,3 +43,12 @@ test("decision diagnostics retain appraisals without changing authoritative exec
  assert.ok(diagnostics.traces.some(t=>t.kind==="production"&&t.stage==="choice"));
  assert.throws(()=>runMarketExperiment(spec,{diagnostics:"yes"}),/Invalid experiment diagnostics policy/);
 });
+
+test("rotated reference market exposes both raw suppliers to compatible manufacturers",()=>{
+ const spec={id:"rotated",market:{productive:true,productionChoice:true,temporal:true,upstream:true,sourcing:true,renewable:true,prospectiveService:true,rotatedEncounters:true},checkpoints:[2n,4n,6n]};
+ const a=runMarketExperiment(spec,{diagnostics:true}),b=runMarketExperiment(spec,{diagnostics:true,budget:1,restoreAt:4n});
+ assert.deepEqual(a.diagnostics,b.diagnostics);assert.deepEqual(a.final,b.final);assert.deepEqual(a.samples,b.samples);
+ const contacts=a.diagnostics.traces.filter(t=>t.kind==="negotiation"&&t.stage==="menu");
+ for(const [actor,other] of [[0n,3n],[1n,2n],[0n,2n],[1n,3n]])assert.ok(contacts.some(t=>t.actor===actor&&t.other===other&&t.at%2n===0n),"missing available counterpart "+actor+"/"+other);
+ assert.ok(a.samples.every(s=>s.measurement.reconciled));
+});
