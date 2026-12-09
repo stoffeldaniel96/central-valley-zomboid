@@ -5,7 +5,7 @@ import {EconomicLedger} from "./economic-ledger.mjs";
 import {createReferenceMarket} from "./reference-market.mjs";
 import {projectOccurrence} from "./history-model.mjs";
 const consumption="economy.physical-consumption.v1";
-const restore=m=>{const copy=createReferenceMarket({world:MacroWorld.fromCheckpoint(m.world.checkpoint()),config:m.config,seed:false,learning:m.learning});copy.scheduler.restoreCheckpoint(m.scheduler.checkpoint());return copy};
+const restore=m=>{const copy=createReferenceMarket({world:MacroWorld.fromCheckpoint(m.world.checkpoint()),config:m.config,seed:false,learning:m.learning,generalization:m.generalization});copy.scheduler.restoreCheckpoint(m.scheduler.checkpoint());return copy};
 const advance=(m,t,budget)=>{while(!m.scheduler.advance(t,budget===undefined?{}:{budget}).complete){}};
 const isolate=m=>m.world.transferRanges({expectedRevision:m.world.revision,from:"market",to:"isolated",template:"human",state:"susceptible",ranges:[{start:3n,end:4n}],reason:"supplier isolation"});
 test("physical consumption debits title and custody, conserves with a typed boundary and rejects invalid requests",()=>{
@@ -77,4 +77,18 @@ test("adaptive market checkpoint, activation budgets and supply disruption retai
  assert.equal(disrupted.summary().conservation.find(u=>u.unit==="note").held,12n);
  const wrong=createReferenceMarket({world:MacroWorld.fromCheckpoint(a.world.checkpoint()),config:a.config,seed:false,learning:false});
  assert.throws(()=>wrong.scheduler.restoreCheckpoint(a.scheduler.checkpoint()),/checkpoint|configuration/i);
+});
+
+test("generalizing market variant pins its inference policy and preserves exact historical replay",()=>{
+ const generalization={quantityDistanceBps:5000,nearbyWeightBps:5000,otherCounterpartWeightBps:2500};
+ const a=createReferenceMarket({learning:true,generalization});advance(a,2n);const b=restore(a);
+ advance(a,8n);advance(b,8n,1);
+ assert.deepEqual(a.world.checkpoint(),b.world.checkpoint());assert.deepEqual(a.scheduler.checkpoint(),b.scheduler.checkpoint());
+ assert.deepEqual(a.learningSummary(),b.learningSummary());assert.equal(a.learningSummary().audit.verified,a.learningSummary().choices);
+ assert.ok(a.summary().conservation.every(u=>u.held+u.boundary===0n));
+ const learned=a.world.events().filter(e=>e.evidence?.negotiation?.learning);
+ assert.ok(learned.length>0);assert.ok(learned.every(e=>e.evidence.negotiation.learning.window.generalization.otherCounterpartWeightBps===2500));
+ const wrong=createReferenceMarket({world:MacroWorld.fromCheckpoint(a.world.checkpoint()),config:a.config,seed:false,learning:true});
+ assert.throws(()=>wrong.scheduler.restoreCheckpoint(a.scheduler.checkpoint()),/checkpoint|configuration/i);
+ assert.throws(()=>createReferenceMarket({generalization}),/learning policy/);
 });
