@@ -223,6 +223,7 @@ function planSettlement(profile,request,account,region,readCondition,subjectFor,
  if(bundled.size!==bundleAssessments.length)throw Error("Unexpected bundle assessment");
  if(prospective)for(const actor of actors){
   const q=valuations.get(actor),subject=subjectFor(actor),snapshot=q.snapshot,definition=profile.acceptance.find(p=>p.actor===actor).valuation;
+  if(snapshot?.offer?.counterpart!==undefined&&snapshot.offer.counterpart!==actors.find(a=>a!==actor))throw Error("Prospective valuation counterpart mismatch");
   if(snapshot?.actor!==actor||snapshot.at!==tick||snapshot.subject?.template!==subject.template||snapshot.subject?.state!==subject.state||JSON.stringify([...(snapshot.subject?.tags??[])].sort())!==JSON.stringify([...(subject.tags??[])].sort()))throw Error("Prospective valuation actor, subject or time mismatch");
   for(const side of ["give","receive"]){
    const actual=net.get(actor)[side],rows=snapshot.offer?.[side];
