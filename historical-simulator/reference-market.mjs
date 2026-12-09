@@ -1,4 +1,4 @@
-import {assessProduction} from "./production-valuation.mjs";
+import {assessProduction,projectKnownProductionUse} from "./production-valuation.mjs";
 import {installActivityCommitments} from "./activity-commitments.mjs";
 import {installPhysicalProduction} from "./production-activation.mjs";
 // A deliberately small closed stock market: finite opening assets, recurrent
@@ -15,17 +15,17 @@ const U=1000000n,units=["note","beans","water"],goods=["beans","water"],ids=[0n,
 const account=(unit,actor)=>unit+"."+actor;
 const model={version:1,id:"market-needs",minimumGain:0.1,motivation:{version:1,id:"market-demand",forces:goods.map(unit=>({id:unit,metric:unit,unit:"lot",channel:"need",lower:2,scale:2})),activation:goods.map(force=>({force,above:0})),tradeoff:{channelWeights:{need:1}}}};
 const initial={note:[6n,6n,0n,0n],beans:[3n,0n,0n,8n],water:[0n,3n,8n,0n]};
-function openingConfig(temporal=false,productive=false,productionChoice=false,productionLearning=false){
+function openingConfig(temporal=false,productive=false,productionChoice=false,productionLearning=false,upstream=false){
  const valuation={...(productionChoice?{valuation:{...model,temporal:{version:2}}}:{}),...(productionLearning?{experience:{version:1,samples:8,maxAgeTicks:24n,priorSuccess:2,priorFailure:1}}:{})};
- const opening=productive?{...initial,"bean-input":[0n,0n,0n,12n],"water-input":[0n,0n,12n,0n]}:initial;
+ const opening=productive?{...initial,"bean-input":upstream?[6n,6n,0n,0n]:[0n,0n,0n,12n],"water-input":upstream?[6n,6n,0n,0n]:[0n,0n,12n,0n]}:initial;
  const allUnits=Object.keys(opening);
  const accounts=allUnits.flatMap(unit=>[...ids.map(actor=>({id:account(unit,actor),owner:{kind:"individual",id:String(actor)},unit,opening:opening[unit][Number(actor)],signers:[actor]})),{id:unit+".boundary",owner:{kind:"boundary",id:"opening-and-consumption"},unit,opening:-opening[unit].reduce((a,b)=>a+b,0n),signers:[]}]);
- return {version:1,source:"synthetic closed reference stock market",accounts,consumables:goods.map(unit=>({unit,boundary:unit+".boundary"})),...(productive?{production:[{id:"beans",actor:3n,region:"market",duration:1n,...valuation,group:"bean-suppliers",requires:[{region:"market",id:"production-access",value:true}],inputs:[{account:"bean-input.3",boundary:"bean-input.boundary",quantity:1n}],outputs:[{account:"beans.3",boundary:"beans.boundary",quantity:2n}]},{id:"water",actor:2n,region:"market",duration:1n,...valuation,group:"water-suppliers",requires:[{region:"market",id:"production-access",value:true}],inputs:[{account:"water-input.2",boundary:"water-input.boundary",quantity:1n}],outputs:[{account:"water.2",boundary:"water.boundary",quantity:2n}]}]}:{}),settlement:{version:1,units:allUnits.map(unit=>({unit,form:"physical",denomination:unit==="note"?"reference-note":unit,issuer:"reference"})),terminals:[],credentials:[],acceptance:ids.map(actor=>({actor,valuation:temporal?{...model,temporal:{version:1}}:model,negotiationRequired:true})),custody:{version:1,sites:[],initial:[]}}};
+ return {version:1,source:"synthetic closed reference stock market",accounts,consumables:goods.map(unit=>({unit,boundary:unit+".boundary"})),...(productive?{production:[{id:"beans",actor:3n,region:"market",duration:1n,...valuation,group:"bean-suppliers",requires:[{region:"market",id:"production-access",value:true}],inputs:[{account:"bean-input.3",boundary:"bean-input.boundary",quantity:1n}],outputs:[{account:"beans.3",boundary:"beans.boundary",quantity:2n}]},{id:"water",actor:2n,region:"market",duration:1n,...valuation,group:"water-suppliers",requires:[{region:"market",id:"production-access",value:true}],inputs:[{account:"water-input.2",boundary:"water-input.boundary",quantity:1n}],outputs:[{account:"water.2",boundary:"water.boundary",quantity:2n}]}]}:{}),settlement:{version:1,units:allUnits.map(unit=>({unit,form:"physical",denomination:unit==="note"?"reference-note":unit,issuer:"reference"})),terminals:[],credentials:[],acceptance:ids.map(actor=>({actor,valuation:temporal?{...model,temporal:{version:upstream?2:1}}:model,negotiationRequired:true})),custody:{version:1,sites:[],initial:[]}}};
 }
 const settings={version:1,actors:ids,topics:goods.map(unit=>({id:"buy-"+unit,region:"market",kind:"reciprocal",give:"note",receive:unit,quantity:1n})),samples:8,maxAgeTicks:12n,priorSuccess:1,priorFailure:1,reports:{weightBps:5000,maxHops:2}};
 const demandActivity="reference.market-demand.v1",consumeActivity="economy.physical-consumption.v1";
-function createReferenceMarket({world=null,config=null,seed=true,learning=false,generalization=null,variedQuantities=false,discoverQuotes=false,temporal=false,productive=false,productionChoice=false,productionLearning=false}={}){
- if(typeof productionLearning!=="boolean"||productionLearning&&!productive||typeof productionChoice!=="boolean"||productionChoice&&!productive||typeof productive!=="boolean"||typeof temporal!=="boolean"||typeof learning!=="boolean"||typeof variedQuantities!=="boolean"||typeof discoverQuotes!=="boolean"||generalization!==null&&!learning||discoverQuotes&&(!learning||!variedQuantities))throw Error("Invalid reference market learning policy");
+function createReferenceMarket({world=null,config=null,seed=true,learning=false,generalization=null,variedQuantities=false,discoverQuotes=false,temporal=false,productive=false,productionChoice=false,productionLearning=false,upstream=false}={}){
+ if(typeof upstream!=="boolean"||upstream&&(!productive||!productionChoice||!temporal)||typeof productionLearning!=="boolean"||productionLearning&&!productive||typeof productionChoice!=="boolean"||productionChoice&&!productive||typeof productive!=="boolean"||typeof temporal!=="boolean"||typeof learning!=="boolean"||typeof variedQuantities!=="boolean"||typeof discoverQuotes!=="boolean"||generalization!==null&&!learning||discoverQuotes&&(!learning||!variedQuantities))throw Error("Invalid reference market learning policy");
  if(!world){
   world=new MacroWorld({id:"reference-stock-market",count:4n,initialState:"susceptible"});
   world.partition("world",[{id:"market",count:4n},{id:"isolated",count:0n}]);
@@ -34,9 +34,9 @@ function createReferenceMarket({world=null,config=null,seed=true,learning=false,
   world.defineCondition({region:"market",id:"speech",value:true});
   if(productive)world.defineCondition({region:"market",id:"production-access",value:true});
  }
- config??=openingConfig(temporal,productive,productionChoice,productionLearning);
+ config??=openingConfig(temporal,productive,productionChoice,productionLearning,upstream);
  if(!!config.production!==productive||config.production?.some(r=>!!r.valuation!==productionChoice||!!r.experience!==productionLearning))throw Error("Incompatible reference market production policy");
- if(config.settlement.acceptance.some(p=>!!p.valuation?.temporal!==temporal))throw Error("Incompatible reference market temporal valuation policy");
+ if(config.settlement.acceptance.some(p=>(p.valuation?.temporal?.version??0)!==(temporal?(upstream?2:1):0)))throw Error("Incompatible reference market temporal valuation policy");
  const w=world,ledger=new EconomicLedger(w,config),experience=new EconomicExperience(w,ledger,{...settings,...(generalization===null?{}:{generalization})}),scheduler=new ActivationScheduler({world:w});
  const commitments=productionChoice?installActivityCommitments(scheduler):null;
  if(productive)installPhysicalProduction(scheduler,{ledger,cycles:[{recipe:"beans",firstAt:1n,every:2n},{recipe:"water",firstAt:1n,every:2n}],decision:productionChoice?{configuration:()=>({version:1,kind:"reference temporal productive appraisal",horizon:4n,...(productionLearning?{completion:"actor-local-history"}:{completionBps:10000})}),decide:productiveDecision}:{configuration:()=>({version:1,kind:"reference standing productive intent"}),decide:()=>true},priority:-1,seed,commitments});
@@ -67,6 +67,29 @@ function createReferenceMarket({world=null,config=null,seed=true,learning=false,
   const valuation=assessProduction({definition:r.valuation,context:menu,costs:terms(r.inputs),receive:terms(r.outputs),duration:r.duration,probabilityBps:preview.experience?.probabilityBps??10000,evidence:[...new Set([...(preview.experience?.causes??[]),...preview.conditions.map(q=>q.lastEvent),preview.membership?.lastEvent,...preview.custody.map(x=>x.prior)].filter(Number.isSafeInteger))].sort(cmp)});
   return {assent:valuation.eligible,valuation};
  }
+ // Input trades may enable a later work cycle. Only the actor's own
+ // declared recipe, locally available conditions and own history are used.
+ // No inspection of the counterparty's stock or private willingness.
+ function upstreamContext(base,last){
+  const actor=base.actor,at=base.at,next=2n-at%2n;
+  const uses=goods.flatMap(unit=>[next,next+2n].map((delay,i)=>({id:"consume-"+unit+"-"+i,costs:[{unit,quantity:1n}],delay,outcomes:[{probabilityBps:10000,effects:{[unit]:{unit:"lot",delta:1}}}],evidence:[]})));
+  const recipe=config.production.find(r=>r.actor===actor);
+  if(recipe){
+   const membership=recipe.group===undefined?null:w.groupMembershipBefore(recipe.group,actor,w.eventCount+1);
+   const conditions=recipe.requires.map(q=>({expected:q.value,actual:w.condition(q.region,q.id)}));
+   if((!membership||membership.member)&&conditions.every(q=>q.actual?.value===q.expected)){
+    const forecast=productionLearning?ledger.productionEstimate(actor,recipe.id):null;
+    const terms=rows=>rows.map(x=>({unit:config.accounts.find(a=>a.id===x.account).unit,quantity:x.quantity}));
+    const future=projectKnownProductionUse({actor,at,horizon:base.horizon,recipe:{id:recipe.id,actor,duration:recipe.duration,costs:terms(recipe.inputs),receive:terms(recipe.outputs)},startAt:at+(at%2n===0n?1n:2n),probabilityBps:forecast?.probabilityBps??10000,evidence:[...new Set([...(forecast?.causes??[]),membership?.lastEvent,...conditions.map(q=>q.actual.lastEvent)].filter(Number.isSafeInteger))].sort(cmp)});
+    if(future)uses.push(future);
+   }
+  }
+  const prospectiveGoods=recipe?goods.filter(unit=>unit!==recipe.id):goods;
+  return buildTemporalProspectiveContext({experience,base,cashflow:true,directUses:uses,
+   requirements:goods.map(unit=>({id:"need-"+unit,metric:unit,unit:"lot",nextAt:at+next,every:2n,delta:-1,evidence:last?[last.event]:[]})),
+   opportunities:prospectiveGoods.map(unit=>({id:"exchange-"+unit,topic:"buy-"+unit,amount:1n,firstDelay:next===1n?2n:1n,every:2n,count:1,arrivalBps:10000,effects:{[unit]:{unit:"lot",delta:1}},evidence:[]}))
+  }).context;
+ }
  const demandRule="reference.market-consumption";
  scheduler.register({id:demandRule,saveState:()=>({version:1,every:2n}),loadState:s=>{if(s?.version!==1||s.every!==2n)throw Error("Incompatible market demand checkpoint")},execute({time,activation,schedule}){
   const {actor}=activation.payload,p=w.locate(actor),served={},causes=[];
@@ -87,9 +110,9 @@ function createReferenceMarket({world=null,config=null,seed=true,learning=false,
  const specialty=actor=>actor===2n?"water":"beans";
  const route=(id,side,unit,from,to,optional=false)=>({id,side,unit,from:account(unit,from),to:account(unit,to),min:1n,max:1n,step:1n,optional});
  const quantityMenu=(actor,routes)=>!variedQuantities?routes:routes.map(r=>r.unit!=="note"?r:{...r,max:actor>=2n?2n:1n,...(discoverQuotes?{discovery:{min:1n,max:2n,step:1n}}:{})});
- const provider={configuration:()=>({version:1,kind:"reference stock market",settings:experience.configuration(),goods,period:2n,...(productionChoice?{productionChoice:true}:{}),...(temporal?{temporal:{version:1,horizon:4n,arrivalBps:10000}}:{}),...(variedQuantities?{variedQuantities,discoverQuotes}:{})}),observe({actor,other,at}){
+ const provider={configuration:()=>({version:1,kind:"reference stock market",settings:experience.configuration(),goods,period:2n,...(productionChoice?{productionChoice:true}:{}),...(upstream?{upstream:{version:1,allocation:"finite customer-held inputs",productionCadence:2n}}:{}),...(temporal?{temporal:{version:upstream?2:1,horizon:4n,arrivalBps:10000}}:{}),...(variedQuantities?{variedQuantities,discoverQuotes}:{})}),observe({actor,other,at}){
   if(commitments&&(commitments.owner(actor)!==null||commitments.owner(other)!==null))return null;
-  syncDemand();const p=w.locate(actor),last=demand.get(actor),stock=units.map(unit=>({unit,...held(actor,unit)}));
+  syncDemand();const p=w.locate(actor),last=demand.get(actor),stock=(upstream?[...units,"bean-input","water-input"]:units).map(unit=>({unit,...held(actor,unit)}));
   const base={actor,subject:{template:p.template,state:p.state,tags:w.templates().find(t=>t.id===p.template).tags??[]},at,horizon:temporal?4n:2n,holdings:stock.map(({unit,quantity})=>({unit,quantity})),measurements:Object.fromEntries(goods.map(unit=>[unit,{unit:"lot",value:last&&!last.served[unit]?0:1}])),evidence:[...new Set([...stock.map(x=>x.event),last?.event].filter(Number.isSafeInteger))].sort(cmp)};
   const directUses=goods.flatMap(unit=>[1n,2n].map(quantity=>({id:"use-"+unit+"-"+quantity,costs:[{unit,quantity}],delay:0n,outcomes:[{probabilityBps:10000,effects:{[unit]:{unit:"lot",delta:Number(quantity)}}}],evidence:[]})));
   const exchangeUses=goods.map(unit=>({id:"exchange-"+unit,topic:"buy-"+unit,amount:1n,delay:1n,effects:{[unit]:{unit:"lot",delta:1}}}));
@@ -98,7 +121,7 @@ function createReferenceMarket({world=null,config=null,seed=true,learning=false,
   // If the next contact is on a demand tick, its proceeds cannot serve
   // that earlier demand; credit possible service no earlier than next tick.
   const next=2n-at%2n;
-  const {context}=temporal?buildTemporalProspectiveContext({experience,base,
+  const {context}=upstream?{context:upstreamContext(base,last)}:temporal?buildTemporalProspectiveContext({experience,base,
    requirements:goods.map(unit=>({id:"need-"+unit,metric:unit,unit:"lot",nextAt:at+next,every:2n,delta:-1,evidence:last?[last.event]:[]})),
    directUses:goods.flatMap(unit=>[next,next+2n].map((delay,i)=>({id:"consume-"+unit+"-"+i,costs:[{unit,quantity:1n}],delay,outcomes:[{probabilityBps:10000,effects:{[unit]:{unit:"lot",delta:1}}}],evidence:[]}))),
    opportunities:goods.map(unit=>({id:"exchange-"+unit,topic:"buy-"+unit,amount:1n,firstDelay:next===1n?2n:1n,every:2n,count:1,arrivalBps:10000,effects:{[unit]:{unit:"lot",delta:1}},evidence:[]}))
@@ -109,8 +132,12 @@ function createReferenceMarket({world=null,config=null,seed=true,learning=false,
   }
   const customer=actor<2n?actor:other,supplier=actor<2n?other:actor,product=specialty(supplier),alternate=product==="beans"?"water":"beans";
   if(customer>=2n||supplier<2n)return null;
-  const routes=[route("a-note","give","note",customer,supplier,true),route("b-barter","give",alternate,customer,supplier,true),route("c-product","receive",product,supplier,customer)];
-  return {context,routes:quantityMenu(actor,actor===customer?routes:routes.map(r=>({...r,side:r.side==="give"?"receive":"give"}))),purpose:"market-exchange"};
+  const routes=[route("a-note","give","note",customer,supplier,true),route("b-barter","give",alternate,customer,supplier,true),route("c-product","receive",product,supplier,customer,upstream)];
+  if(upstream){
+   const raw=product==="beans"?"bean-input":"water-input";
+   routes.push(route("d-raw","give",raw,customer,supplier,true),route("e-pay-raw","receive","note",supplier,customer,true));
+  }
+  return {context,routes:quantityMenu(actor,actor===customer?routes:routes.map(r=>({...r,side:r.side==="give"?"receive":"give"}))),purpose:"market-exchange",...(upstream?{maxCandidates:128}:{})};
  }};
  const agency=installNegotiation(scheduler,{ledger,encounterContext:perception,provider,actors:ids.map(actor=>({actor,initiate:actor<3n})),maxRounds:4,roundCost:0.01,discoverQuotes,...(learning?{experience}:{})});
  installSpatialEncounters(scheduler,{sites:[{id:"market",region:"market",every:1n,ratePerTick:U,maxPairs:2n,roles:[{id:"customer",template:"human",state:"susceptible",group:"customers",activity:"shopping",mode:"walking"},{id:"supplier",template:"human",state:"susceptible",group:"suppliers",activity:"service",mode:"stationary"}],areaSquareMeters:1n,saturationDensity:U},{id:"supplier-market",region:"market",every:1n,ratePerTick:U,maxPairs:1n,roles:[{id:"water-supplier",template:"human",state:"susceptible",group:"water-suppliers",activity:"supply",mode:"stationary"},{id:"bean-supplier",template:"human",state:"susceptible",group:"bean-suppliers",activity:"supply",mode:"stationary"}],areaSquareMeters:1n,saturationDensity:U}],agency,seed});
@@ -124,6 +151,6 @@ function createReferenceMarket({world=null,config=null,seed=true,learning=false,
   const learned=choices.filter(e=>e.evidence.negotiation.learning?.version===2);
   return {enabled:learning,choices:choices.length,learned:learned.length,experienceDriven:learned.filter(e=>e.evidence.negotiation.learning.causes.length>0).length,changedRanking:learned.filter(e=>{const p=e.evidence.negotiation.learning,independent=[...p.alternatives].sort((a,b)=>b.gain-a.gain||a.legCount-b.legCount||cmp(a.id,b.id))[0];return independent.id!==p.alternatives[0].id}).length,audit:experience.verifyNegotiationLearning(),...(discoverQuotes?{discoveredAlternatives:learned.reduce((n,e)=>n+(e.evidence.negotiation.learning.discovery?.length??0),0),discoveredSelections:learned.filter(e=>{const p=e.evidence.negotiation;return p.learning.discovery?.some(d=>d.id===p.proposal.id)}).length}:{})};
  }
- return {world:w,config,learning,variedQuantities,discoverQuotes,temporal,productive,productionChoice,productionLearning,generalization:experience.configuration().generalization??null,ledger,experience,scheduler,summary,learningSummary};
+ return {world:w,config,learning,variedQuantities,discoverQuotes,temporal,productive,productionChoice,productionLearning,upstream,generalization:experience.configuration().generalization??null,ledger,experience,scheduler,summary,learningSummary};
 }
 export {createReferenceMarket};
