@@ -6,7 +6,7 @@ import {createReferenceMarket} from "./reference-market.mjs";
 import {assessProduction} from "./production-valuation.mjs";
 import {projectOccurrence} from "./history-model.mjs";
 const consumption="economy.physical-consumption.v1";
-const restore=m=>{const copy=createReferenceMarket({world:MacroWorld.fromCheckpoint(m.world.checkpoint()),config:m.config,seed:false,learning:m.learning,generalization:m.generalization,variedQuantities:m.variedQuantities,discoverQuotes:m.discoverQuotes,temporal:m.temporal,productive:m.productive,productionChoice:m.productionChoice,productionLearning:m.productionLearning,upstream:m.upstream,sourcing:m.sourcing,extractionChoice:m.extractionChoice,renewable:m.renewable,renewalBudget:m.renewalBudget,effort:m.effort,effortChoice:m.effortChoice});copy.scheduler.restoreCheckpoint(m.scheduler.checkpoint());return copy};
+const restore=m=>{const copy=createReferenceMarket({world:MacroWorld.fromCheckpoint(m.world.checkpoint()),config:m.config,seed:false,learning:m.learning,generalization:m.generalization,variedQuantities:m.variedQuantities,discoverQuotes:m.discoverQuotes,temporal:m.temporal,productive:m.productive,productionChoice:m.productionChoice,productionLearning:m.productionLearning,upstream:m.upstream,sourcing:m.sourcing,extractionChoice:m.extractionChoice,renewable:m.renewable,renewalBudget:m.renewalBudget,effort:m.effort,effortChoice:m.effortChoice,prospectiveService:m.prospectiveService});copy.scheduler.restoreCheckpoint(m.scheduler.checkpoint());return copy};
 const advance=(m,t,budget)=>{while(!m.scheduler.advance(t,budget===undefined?{}:{budget}).complete){}};
 const isolate=m=>m.world.transferRanges({expectedRevision:m.world.revision,from:"market",to:"isolated",template:"human",state:"susceptible",ranges:[{start:3n,end:4n}],reason:"supplier isolation"});
 test("physical consumption debits title and custody, conserves with a typed boundary and rejects invalid requests",()=>{
@@ -432,4 +432,16 @@ test("valued recovery restores a fatigued supplier before useful later productio
  const badWork=w.checkpoint();badWork.events[work.id-1].evidence.request.valuation.snapshot.uses.find(u=>u.id==="productive-work").effortCost=1n;
  assert.throws(()=>new EconomicLedger(MacroWorld.fromCheckpoint(badWork),m.config).verifyHistory(),/Productive valuation terms mismatch/);
  assert.ok(m.summary().conservation.every(u=>u.held+u.boundary===0n));
+});
+
+test("prospective service accounting is a separate checkpoint-bound experimental policy",()=>{
+ const options={productive:true,productionChoice:true,temporal:true,upstream:true,prospectiveService:true};
+ const m=createReferenceMarket(options);
+ advance(m,4n);const copy=restore(m);
+ advance(m,6n);advance(copy,6n,1);
+ assert.deepEqual(m.world.checkpoint(),copy.world.checkpoint());
+ assert.deepEqual(m.scheduler.checkpoint(),copy.scheduler.checkpoint());
+ assert.ok(m.summary().conservation.every(u=>u.held+u.boundary===0n));
+ const legacy=createReferenceMarket({...options,prospectiveService:false,world:MacroWorld.fromCheckpoint(m.world.checkpoint()),config:m.config,seed:false});
+ assert.throws(()=>legacy.scheduler.restoreCheckpoint(m.scheduler.checkpoint()),/incompatible/i);
 });
