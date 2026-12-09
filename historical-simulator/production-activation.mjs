@@ -6,8 +6,9 @@ const cmp=(a,b)=>a<b?-1:a>b?1:0;
 const same=(a,b)=>JSON.stringify(a,(_,v)=>typeof v==="bigint"?["bigint",String(v)]:v)===JSON.stringify(b,(_,v)=>typeof v==="bigint"?["bigint",String(v)]:v);
 const eligible=new Set(["susceptible","resistant","incubating"]);
 const blocked=new Set(["Invalid physical production timing","Unsatisfied production condition","Missing production capability membership","Production dependency changed during work","Insufficient physical production inputs","Insufficient physical custody","Insufficient extraction stock","Insufficient available effort","Effort activity already committed"]);
-function installPhysicalProduction(scheduler,{ledger,cycles,decision,id="reference.physical-production",priority=1,seed=true,commitments=null}){
+function installPhysicalProduction(scheduler,{ledger,cycles,decision,id="reference.physical-production",priority=1,seed=true,commitments=null,trace=null}){
  const w=scheduler.world;
+ if(trace!==null&&typeof trace!=="function")throw Error("Invalid production trace");
  if(!ledger?.boundTo(w)||!token(id)||!Number.isSafeInteger(priority)||typeof seed!=="boolean"||!Array.isArray(cycles)||!cycles.length||cycles.length>4096||typeof decision?.configuration!=="function"||typeof decision?.decide!=="function")throw Error("Invalid physical production schedule");
  if(commitments!==null&&["owner","canAcquire","acquire","release"].some(k=>typeof commitments[k]!=="function"))throw Error("Invalid production commitment binding");
  const recipes=new Map((ledger.configuration.production??[]).map(r=>[r.id,r])),specs=new Map();
@@ -23,8 +24,8 @@ function installPhysicalProduction(scheduler,{ledger,cycles,decision,id="referen
  }
  const config={version:1,cycles:[...specs.values()].sort((a,b)=>cmp(a.recipe,b.recipe)),recipes:[...recipes.values()].sort((a,b)=>cmp(a.id,b.id)),decision:structuredClone(decision.configuration()),priority,...(commitments?{commitments:true}:{})};
  const task=(s,at,phase,start=null)=>({key:phase+":"+s.recipe,at,priority,payload:{recipe:s.recipe,phase,start}});
- function feasible(request){
-  try{return ledger.previewProduction(request)}catch(e){if(blocked.has(e.message))return null;throw e}
+ function feasible(request,onBlocked){
+  try{return ledger.previewProduction(request)}catch(e){if(blocked.has(e.message)){onBlocked(e.message);return null}throw e}
  }
  scheduler.register({id,saveState:()=>structuredClone(config),loadState:s=>{if(!same(s,config))throw Error("Incompatible physical production checkpoint")},execute({world,time,activation,schedule}){
   const {recipe,phase,start}=activation.payload,s=specs.get(recipe);
@@ -33,15 +34,17 @@ function installPhysicalProduction(scheduler,{ledger,cycles,decision,id="referen
   if(beginning<s.firstAt||(beginning-s.firstAt)%s.every!==0n||phase==="start"&&start!==null||phase==="finish"&&(!Number.isSafeInteger(start)||start<1||start>w.eventCount))throw Error("Invalid production activation timing");
   if(phase==="start")schedule(id,task(s,time+s.every,"start"));
   const owner=id+":"+recipe,release=()=>commitments?.release(s.actor,owner);
-  if(commitments&&(phase==="start"?commitments.owner(s.actor)!==null||!commitments.canAcquire(s.actor,owner,s.duration+1n):commitments.owner(s.actor)!==owner))return;
+  const emit=(stage,data)=>{if(trace)trace(structuredClone({kind:"production",at:time,actor:s.actor,recipe,phase,stage,...data}))};
+  if(commitments&&(phase==="start"?commitments.owner(s.actor)!==null||!commitments.canAcquire(s.actor,owner,s.duration+1n):commitments.owner(s.actor)!==owner)){emit("blocked",{reason:"activity-commitment"});return}
   const p=w.locate(s.actor);
   if(p.template!=="human"||!eligible.has(p.state)||p.region!==s.region){if(phase==="finish")release();return}
-  const request={actor:s.actor,recipe,phase,start,assent:true},preview=feasible(request);
+  const request={actor:s.actor,recipe,phase,start,assent:true},preview=feasible(request,reason=>emit("blocked",{reason}));
   if(!preview){if(phase==="finish")release();return}
   const revision=w.revision;
   if(phase==="start"){
    const choice=decision.decide({actor:s.actor,recipe,at:time,preview:structuredClone(preview)});
    if(w.revision!==revision)throw Error("Production decision mutated world");
+   emit("choice",{choice});
    if(recipes.get(recipe).valuation){
     if(!choice||typeof choice.assent!=="boolean"||Object.keys(choice).some(k=>!["assent","valuation"].includes(k))||choice.assent&&choice.valuation?.eligible!==true)throw Error("Explicit valued production decision required");
     if(!choice.assent)return;
