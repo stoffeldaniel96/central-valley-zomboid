@@ -253,3 +253,57 @@ prerequisites. The adapter uses a plain-data structuredClone replacement
 and assertion shim; native Node remains outstanding. No market scenario
 uses these bindings yet. Next B3c: condition, decay, capacity and carrying
 consequences, with a forecast adapter distinct from authoritative lifecycle.
+
+
+## B3c condition and carrying forecasts
+
+`carrying-forecast.mjs` normalizes optional temporal cashflow v2
+`timeline.carrying` (version 1): up to 32 dated condition-class
+conversions and 16 shared capacity pools. Conversions move an explicit
+rational fraction of a projected opening holding to another disjoint
+holding class. Numerator, denominator, quantity and capacity are BigInts.
+Same-phase conversions read the opening balances and apply net deltas,
+with one outgoing conversion per source per tick. They run before new
+completion receipts and inflows; newly arrived material is not exposed
+to the already elapsed interval. Fractional lots round down; the
+reference operator has no residual accumulator or continuous aging
+model. Scenario/LOD authors must choose consistent class units and
+granularity. A conversion conserves the sum of its represented quantities;
+the operator does not authenticate physical material identity or assert
+general mass conservation across arbitrary units.
+
+Capacity pools have fixed capacity plus capacity contributed by explicit
+holdings; occupancy is the sum of exact per-unit contributions from all
+included classes. Projected branches check occupancy at tick zero and
+every scheduled forecast/activity/checkpoint boundary after the tick's
+receipt and activity phase. Transient within-phase occupancy and capacity
+reservation during unfinished work are not represented. A positive
+overflow is an explicit hard portfolio constraint, not automatic
+disposal, extra storage, or a psychological penalty. Existing spare
+capacity has no invented marginal rent. Expansion, preservation and
+disposal can be supplied as ordinary resource-funded activities.
+Unknown required holdings fail closed. Evidence is checked against the
+actor's snapshot and replay preserves the original carrying contract.
+
+These are conditional actor-attributed inventory forecasts; no
+authoritative ledger, title, physical storage, or environmental condition
+is mutated. Real condition/location class ownership, age transfer,
+maintenance and destruction events require later authoritative bindings.
+The operator does not yet implement compulsory recurring carrying
+payments, contingent failure from nonpayment, stochastic decay or a
+general physical maintenance simulator. These must not be replaced with
+arbitrary motivation penalties. Existing reference markets omit the
+optional policy and remain unchanged.
+
+Four new actual-source carrying test bodies passed in adapted V8,
+covering preservation expenditure, conserved condition conversions,
+shared capacity, expansion/disposal, unknown holdings, delayed receipts
+and replay. Combined focused suites: 23/23 (11 subjective valuation,
+5 causal dependency, 3 executable dependency, 4 carrying). Native Node
+verification remains outstanding. The adapter used a plain-data
+structuredClone substitute and assertion shim, not remote CI.
+
+Next: extend carrying consequences with explicitly timed compulsory
+resource exposures and conditional consequences, then build actor-known
+contingent inter-agent opportunities on the same branch accounting.
+Keep actor forecasts and execution authority separate.
