@@ -18,8 +18,8 @@ function openingConfig(){
 }
 const settings={version:1,actors:ids,topics:goods.map(unit=>({id:"buy-"+unit,region:"market",kind:"reciprocal",give:"note",receive:unit,quantity:1n})),samples:8,maxAgeTicks:12n,priorSuccess:1,priorFailure:1,reports:{weightBps:5000,maxHops:2}};
 const demandActivity="reference.market-demand.v1",consumeActivity="economy.physical-consumption.v1";
-function createReferenceMarket({world=null,config=null,seed=true,learning=false}={}){
- if(typeof learning!=="boolean")throw Error("Invalid reference market learning policy");
+function createReferenceMarket({world=null,config=null,seed=true,learning=false,generalization=null}={}){
+ if(typeof learning!=="boolean"||generalization!==null&&!learning)throw Error("Invalid reference market learning policy");
  if(!world){
   world=new MacroWorld({id:"reference-stock-market",count:4n,initialState:"susceptible"});
   world.partition("world",[{id:"market",count:4n},{id:"isolated",count:0n}]);
@@ -28,7 +28,7 @@ function createReferenceMarket({world=null,config=null,seed=true,learning=false}
   world.defineCondition({region:"market",id:"speech",value:true});
  }
  config??=openingConfig();
- const w=world,ledger=new EconomicLedger(w,config),experience=new EconomicExperience(w,ledger,settings),scheduler=new ActivationScheduler({world:w});
+ const w=world,ledger=new EconomicLedger(w,config),experience=new EconomicExperience(w,ledger,{...settings,...(generalization===null?{}:{generalization})}),scheduler=new ActivationScheduler({world:w});
  const demand=new Map();let cursor=0;
  function syncDemand(){
   const result=w.mechanismEvents(cursor,[demandActivity]);
@@ -57,7 +57,7 @@ function createReferenceMarket({world=null,config=null,seed=true,learning=false}
  // money or their declared alternate commodity, suppliers their specialty.
  const specialty=actor=>actor===2n?"water":"beans";
  const route=(id,side,unit,from,to,optional=false)=>({id,side,unit,from:account(unit,from),to:account(unit,to),min:1n,max:1n,step:1n,optional});
- const provider={configuration:()=>({version:1,kind:"reference stock market",settings,goods,period:2n}),observe({actor,other,at}){
+ const provider={configuration:()=>({version:1,kind:"reference stock market",settings:experience.configuration(),goods,period:2n}),observe({actor,other,at}){
   syncDemand();const p=w.locate(actor),last=demand.get(actor),stock=units.map(unit=>({unit,...held(actor,unit)}));
   const base={actor,subject:{template:p.template,state:p.state,tags:w.templates().find(t=>t.id===p.template).tags??[]},at,horizon:2n,holdings:stock.map(({unit,quantity})=>({unit,quantity})),measurements:Object.fromEntries(goods.map(unit=>[unit,{unit:"lot",value:last&&!last.served[unit]?0:1}])),evidence:[...new Set([...stock.map(x=>x.event),last?.event].filter(Number.isSafeInteger))].sort(cmp)};
   const directUses=goods.flatMap(unit=>[1n,2n].map(quantity=>({id:"use-"+unit+"-"+quantity,costs:[{unit,quantity}],delay:0n,outcomes:[{probabilityBps:10000,effects:{[unit]:{unit:"lot",delta:Number(quantity)}}}],evidence:[]})));
@@ -84,6 +84,6 @@ function createReferenceMarket({world=null,config=null,seed=true,learning=false}
   const learned=choices.filter(e=>e.evidence.negotiation.learning?.version===2);
   return {enabled:learning,choices:choices.length,learned:learned.length,experienceDriven:learned.filter(e=>e.evidence.negotiation.learning.causes.length>0).length,changedRanking:learned.filter(e=>{const p=e.evidence.negotiation.learning,independent=[...p.alternatives].sort((a,b)=>b.gain-a.gain||a.legCount-b.legCount||cmp(a.id,b.id))[0];return independent.id!==p.alternatives[0].id}).length,audit:experience.verifyNegotiationLearning()};
  }
- return {world:w,config,learning,ledger,experience,scheduler,summary,learningSummary};
+ return {world:w,config,learning,generalization:experience.configuration().generalization??null,ledger,experience,scheduler,summary,learningSummary};
 }
 export {createReferenceMarket};
