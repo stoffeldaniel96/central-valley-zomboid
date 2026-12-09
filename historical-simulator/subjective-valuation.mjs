@@ -39,22 +39,28 @@ function compileSubjectiveValuation(raw){
    balances.set(h.unit,h.quantity===null?null:quantity(h.quantity));
   }
   const cashflow=definition.temporal?.version===2;
-  let timeline=null,reserves=new Map(),inflows=[];
+  let timeline=null,reserves=new Map(),inflows=[],effort=null;
+  const effortValue=n=>n===null?null:{unit:units.get(effort.metric),value:Number(n)};
   function reserveValue(binding,available){
    const n=available.get(binding.holding);
    return n===null?null:{unit:units.get(binding.metric),value:Number(n>binding.cap?binding.cap:n)};
   }
   if(definition.temporal){
-   plain(input.timeline,["checkpoints","reserves",...(cashflow?["inflows"]:[])]);
+   plain(input.timeline,["checkpoints","reserves",...(cashflow?["inflows","effort"]:[])]);
    for(const r of bounded(input.timeline.reserves??[],16)){
     plain(r,["metric","holding","cap"]);
     if(!units.has(r.metric)||!balances.has(r.holding)||reserves.has(r.metric)||typeof r.cap!=="bigint"||r.cap<=0n||r.cap>BigInt(Number.MAX_SAFE_INTEGER)||metrics.get(r.metric)!==null)throw Error("Invalid temporal reserve binding");
     reserves.set(r.metric,{...r});metrics.set(r.metric,reserveValue(r,balances));
    }
+   if(input.timeline.effort!==undefined){
+    const e=plain(input.timeline.effort,["capacity","available","metric"]);
+    if(typeof e.capacity!=="bigint"||e.capacity<=0n||e.capacity>BigInt(Number.MAX_SAFE_INTEGER)||e.available!==null&&(typeof e.available!=="bigint"||e.available<0n||e.available>e.capacity)||e.metric!==undefined&&(!units.has(e.metric)||reserves.has(e.metric)||metrics.get(e.metric)!==null))throw Error("Invalid prospective effort balance");
+    effort={...e};if(e.metric!==undefined)metrics.set(e.metric,effortValue(e.available));
+   }
    timeline=bounded(input.timeline.checkpoints,8).map((p,i,all)=>{
     plain(p,["delay","weight","changes"]);
     if(typeof p.delay!=="bigint"||p.delay<0n||p.delay>input.horizon||i&&p.delay<=all[i-1].delay||!Number.isSafeInteger(p.weight)||p.weight<1||p.weight>10000)throw Error("Invalid temporal checkpoint");
-    plain(p.changes,[...units.keys()].filter(k=>!reserves.has(k)));
+    plain(p.changes,[...units.keys()].filter(k=>!reserves.has(k)&&k!==effort?.metric));
     const changes=Object.fromEntries(Object.entries(p.changes).map(([k,v])=>{plain(v,["unit","delta"]);if(v.unit!==units.get(k))throw Error("Incompatible temporal change unit");return [k,finite(v.delta)]}));
     return {delay:p.delay,weight:p.weight,changes};
    });
@@ -81,20 +87,24 @@ function compileSubjectiveValuation(raw){
   }
   const useById=new Map();
   for(const u of bounded(input.uses,64)){
-   plain(u,["id","costs","outcomes","evidence","delay",...(timeline?["forecast"]:[]),...(cashflow?["completionDelay","exclusive"]:[])]);
+   plain(u,["id","costs","outcomes","evidence","delay",...(timeline?["forecast"]:[]),...(cashflow?["completionDelay","exclusive","effortCost"]:[])]);
    if(!token(u.id)||useById.has(u.id)||typeof u.delay!=="bigint"||u.delay<0n)throw Error("Duplicate or invalid prospective use");
    if(u.exclusive!==undefined&&typeof u.exclusive!=="boolean")throw Error("Invalid prospective activity exclusivity");
    const completion=u.completionDelay??u.delay;
    if(typeof completion!=="bigint"||completion<u.delay)throw Error("Invalid prospective completion delay");
+   const effortCost=u.effortCost===undefined?0n:quantity(u.effortCost);
+   if(u.effortCost!==undefined&&(!effort||!u.exclusive||!effortCost||effortCost>effort.capacity||completion===u.delay))throw Error("Invalid prospective effort cost");
    const costs=lots(u.costs),outcomes=bounded(u.outcomes,8).map(o=>{
-    plain(o,["probabilityBps","effects",...(cashflow?["costs","receive"]:[])]);if(!Number.isSafeInteger(o.probabilityBps)||o.probabilityBps<=0||o.probabilityBps>10000)throw Error("Invalid valuation outcome probability");
-    plain(o.effects,[...units.keys()].filter(k=>!reserves.has(k)));
+    plain(o,["probabilityBps","effects",...(cashflow?["costs","receive","effortRecovery"]:[])]);if(!Number.isSafeInteger(o.probabilityBps)||o.probabilityBps<=0||o.probabilityBps>10000)throw Error("Invalid valuation outcome probability");
+    plain(o.effects,[...units.keys()].filter(k=>!reserves.has(k)&&k!==effort?.metric));
     const effects=Object.fromEntries(Object.entries(o.effects).map(([k,v])=>{plain(v,["unit","delta"]);if(v.unit!==units.get(k))throw Error("Incompatible prospective effect unit");return [k,{unit:v.unit,delta:finite(v.delta)}]}));
     if(cashflow){
      const actual=o.costs===undefined?costs:lots(o.costs),receive=lots(o.receive??[]);
      if([...actual].some(([unit,n])=>!costs.has(unit)||n>costs.get(unit)))throw Error("Outcome cost exceeds prospective exposure");
      if(completion>u.delay&&(actual.size!==costs.size||[...costs].some(([unit,n])=>actual.get(unit)!==n)))throw Error("Delayed work requires outcome-independent starting costs");
-     return {probabilityBps:o.probabilityBps,effects,costs:actual,receive};
+     const recovery=o.effortRecovery===undefined?0n:quantity(o.effortRecovery);
+     if(o.effortRecovery!==undefined&&(!effort||!u.exclusive||!recovery||recovery>effort.capacity||completion===u.delay||effortCost))throw Error("Invalid prospective effort recovery");
+     return {probabilityBps:o.probabilityBps,effects,costs:actual,receive,recovery};
     }
     return {probabilityBps:o.probabilityBps,effects};
    });
@@ -105,7 +115,7 @@ function compileSubjectiveValuation(raw){
     const p=Math.floor(f.arrivalBps*f.conditionalBps/10000);
     if(outcomes.length!==(p>0&&p<10000?2:1)||(p>0&&outcomes[0].probabilityBps!==p)||(p<10000&&(outcomes.at(-1).probabilityBps!==10000-p||Object.keys(outcomes.at(-1).effects).length||cashflow&&outcomes.at(-1).receive.size)))throw Error("Temporal opportunity forecast outcome mismatch");
    }
-   useById.set(u.id,{id:u.id,costs,outcomes,delay:u.delay,completion,exclusive:u.exclusive===true,evidence:causes(u.evidence??[])});
+   useById.set(u.id,{id:u.id,costs,outcomes,delay:u.delay,completion,exclusive:u.exclusive===true,effortCost,effortBound:effortCost>0n||outcomes.some(o=>o.recovery>0n),evidence:causes(u.evidence??[])});
   }
   const plans=[{id:"retain",uses:[]}],ids=new Set(["retain"]);
   for(const p of bounded(input.plans,64)){
@@ -126,7 +136,7 @@ function compileSubjectiveValuation(raw){
    if(used.some(u=>u.completion>input.horizon))return {...row,status:"outside-horizon"};
    if(!cashflow&&[...costs].some(([unit,n])=>available.get(unit)!==null&&available.get(unit)<n))return {...row,status:"unavailable"};
    const requiredUnits=new Set([...costs.keys(),...(cashflow?[...inflows.flatMap(i=>i.outcomes.flatMap(o=>[...o.receive.keys()])),...used.flatMap(u=>u.outcomes.flatMap(o=>[...o.receive.keys()]))]:[])]);
-   if([...requiredUnits].some(unit=>available.get(unit)===null)||base.unknown.length)return {...row,status:"unknown"};
+   if([...requiredUnits].some(unit=>available.get(unit)===null)||base.unknown.length||effort?.available===null&&used.some(u=>u.effortBound))return {...row,status:"unknown"};
    if(cashflow)return assessCashflow(row,used,available);
    // Independent outcomes are an explicit reference assumption. Correlated
    // uses must be represented as one joint use/outcome distribution.
@@ -177,15 +187,15 @@ function compileSubjectiveValuation(raw){
    const credit=(m,receipts)=>{for(const [unit,n] of receipts)m.set(unit,m.get(unit)+n)};
    const debit=(m,costs)=>{for(const [unit,n] of costs)m.set(unit,m.get(unit)-n)};
    const effectsAdd=(a,b)=>{const out={...a};for(const [k,v] of Object.entries(b))out[k]=finite((out[k]??0)+v.delta);return out};
-   let branches=[{probability:1,balances:new Map(available),pending:new Map(),scheduled:[],busyUntil:0n,effects:{},checkpoints:[],actions:[]}];
+   let branches=[{probability:1,balances:new Map(available),pending:new Map(),scheduled:[],busyUntil:0n,effortBusyUntil:0n,...(effort?{effort:effort.available}:{}),effects:{},checkpoints:[],actions:[]}];
    const changes={};
    for(const delay of events){
     // Completion receipts from earlier actions precede new starts.
     branches=branches.map(b=>{
      const due=b.scheduled.filter(s=>s.delay===delay);if(!due.length)return b;
-     const balances=new Map(b.balances);let effects=b.effects;
-     for(const s of due){credit(balances,s.receive);effects=effectsAdd(effects,s.effects)}
-     return {...b,balances,effects,scheduled:b.scheduled.filter(s=>s.delay!==delay),actions:[...b.actions,...due.map(s=>({id:s.id,kind:"completion",delay,outcome:s.outcome,receive:lotsView(s.receive)}))]};
+     const balances=new Map(b.balances);let effects=b.effects,remaining=b.effort;
+     for(const s of due){credit(balances,s.receive);effects=effectsAdd(effects,s.effects);if(s.recovery){remaining=remaining+s.recovery>effort.capacity?effort.capacity:remaining+s.recovery}}
+     return {...b,balances,effects,...(effort?{effort:remaining}:{}),scheduled:b.scheduled.filter(s=>s.delay!==delay),actions:[...b.actions,...due.map(s=>({id:s.id,kind:"completion",delay,outcome:s.outcome,receive:lotsView(s.receive),...(s.recovery?{effortRecovery:s.recovery}:{})}))]};
     });
     for(const i of inflows.filter(i=>i.delay===delay).sort((a,b)=>cmp(a.id,b.id))){
      branches=branches.flatMap(b=>i.outcomes.map((o,index)=>{
@@ -195,12 +205,16 @@ function compileSubjectiveValuation(raw){
     }
     for(const u of used.filter(u=>u.delay===delay).sort((a,b)=>cmp(a.id,b.id))){
      branches=branches.flatMap(b=>{
+      if(u.effortBound&&delay<b.effortBusyUntil)return [{...b,actions:[...b.actions,{id:u.id,kind:"use",delay,status:"committed-elsewhere"}]}];
       if(u.exclusive&&delay<b.busyUntil)return [{...b,actions:[...b.actions,{id:u.id,kind:"use",delay,status:"committed-elsewhere"}]}];
       if([...u.costs].some(([unit,n])=>b.balances.get(unit)<n))return [{...b,actions:[...b.actions,{id:u.id,kind:"use",delay,status:"unfunded"}]}];
+      if(u.effortCost&&b.effort<u.effortCost)return [{...b,actions:[...b.actions,{id:u.id,kind:"use",delay,status:"insufficient-effort"}]}];
+      const effortBusyUntil=u.effortCost?u.completion+1n:u.effortBound?u.completion:b.effortBusyUntil;
+      const remaining=u.effortCost?b.effort-u.effortCost:b.effort;
       const busyUntil=u.exclusive?(u.completion>delay?u.completion:delay+1n):b.busyUntil;
       return u.outcomes.map((o,index)=>{
        const balances=new Map(b.balances),pending=new Map(b.pending);debit(balances,o.costs);
-       if(u.completion>delay)return {...b,balances,pending,busyUntil,scheduled:[...b.scheduled,{id:u.id,delay:u.completion,outcome:index,receive:o.receive,effects:o.effects}],probability:b.probability*o.probabilityBps/10000,actions:[...b.actions,{id:u.id,kind:"use",delay,status:"attempted",completionDelay:u.completion,costs:lotsView(o.costs)}]};
+       if(u.completion>delay)return {...b,balances,pending,busyUntil,effortBusyUntil,...(effort?{effort:remaining}:{}),scheduled:[...b.scheduled,{id:u.id,delay:u.completion,outcome:index,receive:o.receive,effects:o.effects,recovery:o.recovery}],probability:b.probability*o.probabilityBps/10000,actions:[...b.actions,{id:u.id,kind:"use",delay,status:"attempted",completionDelay:u.completion,costs:lotsView(o.costs),...(u.effortCost?{effortCost:u.effortCost}:{})}]};
        for(const [unit,n] of o.receive)pending.set(unit,(pending.get(unit)??0n)+n);
        return {...b,balances,pending,busyUntil,probability:b.probability*o.probabilityBps/10000,effects:effectsAdd(b.effects,o.effects),actions:[...b.actions,{id:u.id,kind:"use",delay,status:"attempted",outcome:index,costs:lotsView(o.costs),receive:lotsView(o.receive)}]};
       });
@@ -210,9 +224,9 @@ function compileSubjectiveValuation(raw){
     const point=timeline.find(p=>p.delay===delay);if(!point)continue;
     for(const [k,delta] of Object.entries(point.changes))changes[k]=finite((changes[k]??0)+delta);
     branches=branches.map(b=>{
-     const projected=Object.fromEntries([...metrics].map(([k,v])=>[k,reserves.has(k)?reserveValue(reserves.get(k),b.balances):v===null?null:{unit:v.unit,value:finite(v.value+(changes[k]??0)+(b.effects[k]??0))}]));
+     const projected=Object.fromEntries([...metrics].map(([k,v])=>[k,reserves.has(k)?reserveValue(reserves.get(k),b.balances):k===effort?.metric?effortValue(b.effort):v===null?null:{unit:v.unit,value:finite(v.value+(changes[k]??0)+(b.effects[k]??0))}]));
      const result=registry.evaluate(input.subject,projected);
-     return {...b,checkpoints:[...b.checkpoints,{delay,weight:point.weight,holdings:lotsView(b.balances),forces:result.forces}]};
+     return {...b,checkpoints:[...b.checkpoints,{delay,weight:point.weight,holdings:lotsView(b.balances),...(effort?{effort:b.effort}:{}),forces:result.forces}]};
     });
    }
    const means=new Map(applicable.map(f=>[f.id,0])),worst=new Map(applicable.map(f=>[f.id,0]));
@@ -220,7 +234,7 @@ function compileSubjectiveValuation(raw){
    const forces=applicable.map(f=>({forceId:f.id,channel:f.channel,weight:f.weight,pressure:finite(means.get(f.id)),worstPressure:worst.get(f.id)}));
    const score=finite(forces.reduce((n,f)=>n+f.pressure*f.weight*(policy.weights?.[f.channel]??1),0));
    const constraintFailures=Object.entries(policy.limits).filter(([id,limit])=>!worst.has(id)||worst.get(id)>limit+1e-12).map(([id])=>id);
-   const outcomes=branches.map(b=>({probability:b.probability,effects:b.effects,checkpoints:b.checkpoints,actions:b.actions,holdings:lotsView(b.balances)}));
+   const outcomes=branches.map(b=>({probability:b.probability,effects:b.effects,checkpoints:b.checkpoints,actions:b.actions,holdings:lotsView(b.balances),...(effort?{effort:b.effort}:{})}));
    return {...row,status:"estimated",score,forces,constraintFailures,outcomes};
   }
   function portfolio(available){
