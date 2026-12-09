@@ -226,6 +226,8 @@ class EconomicLedger{
  for(const x of this.#config.accounts){this.#accounts.set(x.id,{...x,balance:x.opening,lastEvent:null});if(x.owner.kind==="individual"){const ids=this.#personalAccounts.get(x.owner.id)??[];ids.push(x.id);this.#personalAccounts.set(x.owner.id,ids)}}if(this.#config.settlement?.custody)this.#custody=new AssetCustody(this.#config.settlement);if(this.#config.settlement?.deferred)this.#deferred=new DeferredPayments(this.#config.settlement);if(this.#config.settlement?.deferred?.services)this.#services=new ServiceContracts(this.#config.settlement.deferred.services);if(this.#config.settlement?.deferred?.recurring)this.#recurring=new RecurringObligations(this.#config.settlement.units)}
  get configuration(){return structuredClone(this.#config)}
  boundTo(world){return this.#world===world}
+ // Validate authoritative history without scanning aggregate account totals.
+ verifyHistory(){this.#sync();return this.#cursor}
  #plan(raw,actors){
   if(!Array.isArray(raw)||raw.length<2||raw.length>64||!Array.isArray(actors)||!actors.length||actors.length>32||unique(actors).length!==actors.length||actors.some(a=>typeof a!=="bigint"||a<0n))throw Error("Invalid economic participants or postings");
   const ids=new Set(),totals=new Map(),used=new Set(),postings=[];
