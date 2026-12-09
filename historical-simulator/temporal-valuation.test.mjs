@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {compileSubjectiveValuation} from "./subjective-valuation.mjs";
 import {buildRecurringTimeline,buildTemporalProspectiveContext} from "./exchange-search.mjs";
 const lot=(unit,quantity)=>({unit,quantity}),effect=(unit,delta)=>({unit,delta});
-const model=({reserve=false,limit=false}={})=>compileSubjectiveValuation({version:1,id:"temporal",temporal:{version:1},motivation:{version:1,id:"requirements",forces:[{id:"food",metric:"food",unit:"meal",channel:"need",lower:1,scale:1},...(reserve?[{id:"buffer",metric:"buffer",unit:"note",channel:"reserve",lower:2,scale:2}]:[])],activation:[{force:"food",above:0}],tradeoff:{channelWeights:{need:1,...(reserve?{reserve:1}:{})},...(limit?{maxPressure:{food:0.5}}:{})}}});
+const model=({reserve=false,limit=false,version=1}={})=>compileSubjectiveValuation({version:1,id:"temporal",temporal:{version},motivation:{version:1,id:"requirements",forces:[{id:"food",metric:"food",unit:"meal",channel:"need",lower:1,scale:1},...(reserve?[{id:"buffer",metric:"buffer",unit:"note",channel:"reserve",lower:2,scale:2}]:[])],activation:[{force:"food",above:0}],tradeoff:{channelWeights:{need:1,...(reserve?{reserve:1}:{})},...(limit?{maxPressure:{food:0.5}}:{})}}});
 const requirement={id:"meals",metric:"food",unit:"meal",nextAt:12n,every:2n,delta:-1,evidence:[1]};
 const q=(delay=0n)=>({actor:0n,subject:{template:"human",state:"susceptible"},at:10n,horizon:4n,holdings:[lot("note",0n)],measurements:{food:{unit:"meal",value:1}},uses:[{id:"meal",costs:[lot("note",1n)],delay,outcomes:[{probabilityBps:10000,effects:{food:effect("meal",2)}}],evidence:[2]}],plans:[{id:"purchase",uses:["meal"]}],offer:{give:[],receive:[lot("note",1n)]},evidence:[1],timeline:buildRecurringTimeline({at:10n,horizon:4n,requirements:[requirement]}).timeline});
 test("late service does not retrospectively satisfy earlier deadlines",()=>{
@@ -51,4 +51,53 @@ test("temporal schema is opt-in, typed and bounded",()=>{
  const bad=structuredClone(x);bad.timeline.checkpoints[1].delay=3n;assert.throws(()=>m.evaluate(bad),/include horizon/);
  const invalid=structuredClone(x);invalid.timeline.checkpoints[0].changes.food.unit="liter";assert.throws(()=>m.evaluate(invalid),/Incompatible temporal change/);
  const prior=compileSubjectiveValuation({...m.definition,temporal:undefined});assert.throws(()=>prior.evaluate(x),/requires temporal valuation policy/);
+});
+
+const inflow=(delay,p=10000,amount=1n)=>({id:"income",delay,outcomes:[{probabilityBps:p,receive:[lot("note",amount)]},...(p<10000?[{probabilityBps:10000-p,receive:[]}]:[])],evidence:[3]});
+function cashflow({delay=2n,receiptDelay=2n,p=10000}={}){
+ const x=q(delay);x.offer={give:[],receive:[]};x.evidence=[1,3];x.timeline.inflows=[inflow(receiptDelay,p)];return x;
+}
+test("prospective income funds only expenditures at or after its realization",()=>{
+ const m=model({version:2}),early=m.evaluate(cashflow()),late=m.evaluate(cashflow({receiptDelay:4n}));
+ assert.equal(early.current.selected.id,"purchase");assert.equal(early.current.selected.score,0);
+ const failed=late.current.plans.find(p=>p.id==="purchase").outcomes[0];
+ assert.equal(failed.actions.find(a=>a.id==="meal").status,"unfunded");assert.deepEqual(failed.holdings,[lot("note",1n)]);
+ assert.equal(late.current.selected.score,1);
+ assert.deepEqual(m.evaluate(early.snapshot),early);
+});
+test("uncertain income branches before affordability and does not create negative assets",()=>{
+ const m=model({version:2}),x=cashflow({p:5000}),v=m.evaluate(x),plan=v.current.plans.find(p=>p.id==="purchase");
+ assert.equal(plan.outcomes.length,2);assert.equal(plan.score,0.5);
+ assert.deepEqual(plan.outcomes.map(o=>o.probability),[0.5,0.5]);assert.deepEqual(plan.outcomes.map(o=>o.actions.at(-1).status),["attempted","unfunded"]);
+ assert.ok(plan.outcomes.every(o=>o.checkpoints.every(c=>c.holdings.every(h=>h.quantity>=0n))));
+ const without=structuredClone(x);without.evidence=[1];assert.throws(()=>m.evaluate(without),/Missing prospective inflow causal evidence/);
+});
+test("outcome-dependent costs preserve refunds and only realized receipts enable later use",()=>{
+ const m=model({version:2}),x=cashflow({receiptDelay:0n});
+ x.uses=[{id:"a-attempt",delay:1n,costs:[lot("note",1n)],outcomes:[{probabilityBps:5000,effects:{},receive:[lot("beans",1n)]},{probabilityBps:5000,effects:{},costs:[]}],evidence:[]},
+ {id:"b-fallback",delay:2n,costs:[lot("note",1n)],outcomes:[{probabilityBps:10000,effects:{food:effect("meal",2)}}]},
+ {id:"c-consume",delay:2n,costs:[lot("beans",1n)],outcomes:[{probabilityBps:10000,effects:{food:effect("meal",2)}}]}];
+ x.holdings.push(lot("beans",0n));x.plans=[{id:"contingent",uses:x.uses.map(u=>u.id)}];
+ const v=m.evaluate(x),plan=v.current.selected;
+ assert.equal(plan.id,"contingent");assert.equal(plan.score,0);assert.equal(plan.outcomes.length,2);
+ assert.deepEqual(plan.outcomes.map(o=>o.actions.filter(a=>a.kind==="use").map(a=>a.status)),[["attempted","unfunded","attempted"],["attempted","attempted","unfunded"]]);
+ assert.ok(plan.outcomes.every(o=>o.holdings.every(h=>h.quantity===0n)));
+ const bad=structuredClone(x);bad.uses[0].outcomes[0].costs=[lot("note",2n)];assert.throws(()=>m.evaluate(bad),/exceeds prospective exposure/);
+});
+test("simultaneous use receipts cannot finance another use in the same phase",()=>{
+ const m=model({version:2}),x=cashflow({receiptDelay:0n});
+ x.holdings.push(lot("beans",0n));x.uses=[{id:"a-purchase",delay:2n,costs:[lot("note",1n)],outcomes:[{probabilityBps:10000,effects:{},receive:[lot("beans",1n)]}]},{id:"b-consume",delay:2n,costs:[lot("beans",1n)],outcomes:[{probabilityBps:10000,effects:{food:effect("meal",2)}}]}];x.plans=[{id:"combined",uses:["a-purchase","b-consume"]}];
+ const early=m.evaluate(x).current.plans.find(p=>p.id==="combined");assert.equal(early.score,1);assert.equal(early.outcomes[0].actions.at(-1).status,"unfunded");
+ x.uses[1].delay=3n;const later=m.evaluate(x).current.plans.find(p=>p.id==="combined");assert.equal(later.score,0.5);assert.equal(later.outcomes[0].actions.at(-1).status,"attempted");
+});
+test("cashflow builder retains explicit receipt forecasts, failed attempt costs and causal anchors",()=>{
+ const experience={estimate:(actor,topic,amount)=>({actor,topic:{id:topic,give:"note"},amount,asOf:10n,probabilityBps:5000,causes:[2]})};
+ const {uses,plans,offer,timeline,...base}=q();base.holdings.push(lot("beans",0n));
+ const result=buildTemporalProspectiveContext({experience,base,cashflow:true,inflows:[inflow(1n)],requirements:[requirement],opportunities:[{id:"purchase",topic:"food",amount:1n,firstDelay:2n,every:2n,count:1,arrivalBps:5000,effects:{},receive:[lot("beans",1n)],evidence:[4]}]});
+ assert.deepEqual(result.context.evidence,[1,3]);assert.deepEqual(result.context.uses[0].outcomes[0].receive,[lot("beans",1n)]);assert.deepEqual(result.context.uses[0].outcomes[1].costs,[]);
+ const x={...result.context,offer:{give:[],receive:[]}};const m=model({version:2}),v=m.evaluate(x);
+ const plan=v.current.plans.find(p=>p.uses.length===1);
+ assert.deepEqual(plan.outcomes.map(o=>o.holdings),[[lot("beans",1n),lot("note",0n)],[lot("beans",0n),lot("note",1n)]]);
+ assert.deepEqual(m.evaluate(v.snapshot),v);
+ assert.throws(()=>model().evaluate(x),/contract/);
 });
