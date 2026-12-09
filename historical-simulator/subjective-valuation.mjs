@@ -3,6 +3,7 @@
 import {normalizeMotivation} from "./motivation-template.mjs";
 import {ForceRegistry} from "./forces.mjs";
 import {normalizeForceTradeoff,scoreForceComparison} from "./opportunities.mjs";
+import {normalizeCarryingForecast,applyCarryingTransitions,measureCarryingCapacity} from "./carrying-forecast.mjs";
 const token=x=>typeof x==="string"&&/^[a-zA-Z][a-zA-Z0-9._:-]{0,127}$/.test(x)&&!["constructor","prototype","__proto__"].includes(x);
 const cmp=(a,b)=>a<b?-1:a>b?1:0;
 const plain=(x,keys)=>{if(!x||typeof x!=="object"||Array.isArray(x)||Object.keys(x).some(k=>!keys.includes(k)))throw Error("Invalid subjective valuation contract");return x};
@@ -47,14 +48,15 @@ function compileSubjectiveValuation(raw){
    balances.set(h.unit,h.quantity===null?null:quantity(h.quantity));
   }
   const cashflow=definition.temporal?.version===2;
-  let timeline=null,reserves=new Map(),inflows=[],needForecasts=[],effort=null;
+  let timeline=null,reserves=new Map(),inflows=[],needForecasts=[],effort=null,carrying=null;
   const effortValue=n=>n===null?null:{unit:units.get(effort.metric),value:Number(n)};
   function reserveValue(binding,available){
    const n=available.get(binding.holding);
    return n===null?null:{unit:units.get(binding.metric),value:Number(n>binding.cap?binding.cap:n)};
   }
   if(definition.temporal){
-   plain(input.timeline,["checkpoints","reserves",...(cashflow?["inflows","effort","needForecasts"]:[])]);
+   plain(input.timeline,["checkpoints","reserves",...(cashflow?["inflows","effort","needForecasts","carrying"]:[])]);
+   if(input.timeline.carrying!==undefined)carrying=normalizeCarryingForecast(input.timeline.carrying,{horizon:input.horizon,balances,evidence});
    for(const r of bounded(input.timeline.reserves??[],16)){
     plain(r,["metric","holding","cap"]);
     if(!units.has(r.metric)||!balances.has(r.holding)||reserves.has(r.metric)||typeof r.cap!=="bigint"||r.cap<=0n||r.cap>BigInt(Number.MAX_SAFE_INTEGER)||metrics.get(r.metric)!==null)throw Error("Invalid temporal reserve binding");
@@ -185,7 +187,7 @@ function compileSubjectiveValuation(raw){
    const row={id:plan.id,uses:plan.uses,costs:[...costs].sort(([a],[b])=>cmp(a,b)).map(([unit,quantity])=>({unit,quantity})),evidence:[...new Set(used.flatMap(u=>u.evidence))].sort(cmp)};
    if(used.some(u=>u.completion>input.horizon))return {...row,status:"outside-horizon"};
    if(!cashflow&&[...costs].some(([unit,n])=>available.get(unit)!==null&&available.get(unit)<n))return {...row,status:"unavailable"};
-   const requiredUnits=new Set([...costs.keys(),...(cashflow?[...inflows.flatMap(i=>i.outcomes.flatMap(o=>[...o.receive.keys()])),...used.flatMap(u=>u.outcomes.flatMap(o=>[...o.receive.keys()]))]:[])]);
+   const requiredUnits=new Set([...costs.keys(),...(carrying?.units??[]),...(cashflow?[...inflows.flatMap(i=>i.outcomes.flatMap(o=>[...o.receive.keys()])),...used.flatMap(u=>u.outcomes.flatMap(o=>[...o.receive.keys()]))]:[])]);
    if([...requiredUnits].some(unit=>available.get(unit)===null)||base.unknown.length||effort?.available===null&&used.some(u=>u.effortBound))return {...row,status:"unknown"};
    if(cashflow)return assessCashflow(row,used,available);
    // Independent outcomes are an explicit reference assumption. Correlated
@@ -230,16 +232,18 @@ function compileSubjectiveValuation(raw){
    // Inflows become available before the same-delay use phase. Use outputs
    // become available only after that entire phase. Insufficient exposure
    // skips the action BEFORE its outcome is sampled.
-   const events=[...new Set([...timeline.map(p=>p.delay),...inflows.map(i=>i.delay),...needForecasts.map(f=>f.delay),...used.flatMap(u=>[u.delay,u.completion])])].sort(cmp);
+   const events=[...new Set([...timeline.map(p=>p.delay),...inflows.map(i=>i.delay),...needForecasts.map(f=>f.delay),...(carrying?[0n,...carrying.transitions.map(r=>r.delay)]:[]),...used.flatMap(u=>[u.delay,u.completion])])].sort(cmp);
    const work=[...inflows,...needForecasts,...used].reduce((n,u)=>n*u.outcomes.length,1);
    if(work>256)throw Error("Prospective outcome budget exceeded");
    const lotsView=m=>[...m].sort(([a],[b])=>cmp(a,b)).map(([unit,quantity])=>({unit,quantity}));
    const credit=(m,receipts)=>{for(const [unit,n] of receipts)m.set(unit,m.get(unit)+n)};
    const debit=(m,costs)=>{for(const [unit,n] of costs)m.set(unit,m.get(unit)-n)};
    const effectsAdd=(a,b)=>{const out={...a};for(const [k,v] of Object.entries(b))out[k]=finite((out[k]??0)+v.delta);return out};
-   let branches=[{probability:1,balances:new Map(available),pending:new Map(),scheduled:[],busyUntil:0n,effortBusyUntil:0n,...(effort?{effort:effort.available}:{}),effects:{},checkpoints:[],actions:[]}];
+   let branches=[{probability:1,balances:new Map(available),pending:new Map(),scheduled:[],busyUntil:0n,effortBusyUntil:0n,...(effort?{effort:effort.available}:{}),effects:{},checkpoints:[],actions:[],...(carrying?{capacityChecks:[]}: {})}];
    const changes={};
    for(const delay of events){
+    // Condition changes apply to opening inventory before new receipts.
+    if(carrying&&carrying.transitions.some(r=>r.delay===delay))branches=branches.map(b=>{const next=applyCarryingTransitions(carrying,delay,b.balances);return {...b,balances:next.balances,actions:[...b.actions,...next.actions]}});
     // Completion receipts from earlier actions precede new starts.
     branches=branches.map(b=>{
      const due=b.scheduled.filter(s=>s.delay===delay);if(!due.length)return b;
@@ -274,6 +278,7 @@ function compileSubjectiveValuation(raw){
      });
     }
     branches=branches.map(b=>{const balances=new Map(b.balances);credit(balances,b.pending);return {...b,balances,pending:new Map()}});
+    if(carrying)branches=branches.map(b=>({...b,capacityChecks:[...b.capacityChecks,{delay,pools:measureCarryingCapacity(carrying,b.balances)}]}));
     // Forecast changes persist through subsequent checkpoints. They do not
     // consume inventory or create title, and cannot recursively invoke evaluation.
     for(const f of needForecasts.filter(f=>f.delay===delay).sort((a,b)=>cmp(a.id,b.id))){
@@ -306,7 +311,8 @@ function compileSubjectiveValuation(raw){
    });
    const score=finite(forces.reduce((n,f)=>n+f.pressure*f.weight*(policy.weights?.[f.channel]??1),0));
    const constraintFailures=Object.entries(policy.limits).filter(([id,limit])=>!worst.has(id)||worst.get(id)>limit+1e-12).map(([id])=>id);
-   const outcomes=branches.map(b=>({probability:b.probability,effects:b.effects,checkpoints:b.checkpoints,actions:b.actions,holdings:lotsView(b.balances),...(effort?{effort:b.effort}:{})}));
+   if(carrying)for(const pool of carrying.pools)if(branches.some(b=>b.capacityChecks.some(c=>c.pools.some(p=>p.id===pool.id&&p.excess>0n))))constraintFailures.push("capacity:"+pool.id);
+   const outcomes=branches.map(b=>({probability:b.probability,effects:b.effects,checkpoints:b.checkpoints,actions:b.actions,holdings:lotsView(b.balances),...(effort?{effort:b.effort}:{}),...(carrying?{capacityChecks:b.capacityChecks}:{})}));
    return {...row,status:"estimated",score,forces,constraintFailures,outcomes};
   }
   function portfolio(available){
@@ -330,7 +336,8 @@ function compileSubjectiveValuation(raw){
    });
    comparison={complete:true,forces,channelScores:Object.fromEntries(channels)};
    const assessment=scoreForceComparison(comparison,policy);score=finite(assessment.score);reasons=[...assessment.reasons];
-   if(candidate.selected.constraintFailures.length)reasons.push("prospective outcome violates pressure constraint");
+   if(candidate.selected.constraintFailures.some(id=>!carrying||!id.startsWith("capacity:")||Object.hasOwn(policy.limits,id)))reasons.push("prospective outcome violates pressure constraint");
+   if(carrying&&candidate.selected.constraintFailures.some(id=>id.startsWith("capacity:")))reasons.push("prospective outcome exceeds carrying capacity");
    if(score<=minimumGain)reasons.push("below minimum valuation gain");
   }
   return {model:structuredClone(definition),actor:input.actor,at:input.at,horizon:input.horizon,evidence,snapshot:structuredClone(input),offer:structuredClone(input.offer),offerStatus,current,candidate,comparison,score,eligible:reasons.length===0,reasons};
