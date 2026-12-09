@@ -1,11 +1,15 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {normalizeEffort,ActivityEffort} from "./activity-effort.mjs";
+import {ActivityCommitments} from "./activity-commitments.mjs";
+import {installEffortRecovery} from "./effort-activation.mjs";
 const profile={actor:0n,capacity:3n,initial:3n,restDuration:2n,restRecovery:2n};
 const recipe={id:"work",actor:0n,effort:2n,duration:1n};
 const request=(phase,start=null)=>({actor:0n,phase,start,assent:true});
 test("effort is a nonlethal finite capacity shared by work and completed rest",()=>{
  const e=new ActivityEffort(normalizeEffort([profile],[recipe]));
+ assert.throws(()=>e.work(0n,{...recipe,effort:-1n},1n),/Invalid effort work/);
+ assert.throws(()=>e.work(0n,{...recipe,actor:1n},1n),/Invalid effort work/);
  const work=e.work(0n,recipe,1n);assert.equal(e.state(0n,1n).available,3n);
  e.apply(work,1);assert.equal(e.state(0n,1n).available,1n);
  assert.throws(()=>e.work(0n,recipe,2n),/already committed/);
@@ -35,4 +39,20 @@ test("missed rest does not restore effort; later recovery is bounded and isolate
  assert.throws(()=>normalizeEffort([profile],[{...recipe,effort:4n}]),/Invalid recipe effort binding/);
  assert.throws(()=>normalizeEffort([profile],[{...recipe,effort:undefined}]),/Invalid recipe effort binding/);
  assert.throws(()=>normalizeEffort([profile],[{...recipe,actor:1n}]),/Invalid recipe effort binding/);
+});
+
+test("recovery adapter respects protected commitments and releases interrupted rest",()=>{
+ const profiles=normalizeEffort([{...profile,initial:1n}],[recipe]),effort=new ActivityEffort(profiles);
+ let region="home",event=0;
+ const w={time:0n,revision:0,locate:()=>({template:"human",state:"susceptible",region})},commitments=new ActivityCommitments(w);
+ commitments.protect({actor:0n,owner:"other",first:1n,every:100n,duration:1n,until:2n});
+ const ledger={boundTo:x=>x===w,configuration:{effort:profiles},effortState:actor=>effort.state(actor,w.time),rest:(req,{expectedRevision})=>{assert.equal(expectedRevision,w.revision);const c=effort.rest(req,region,w.time);effort.apply(c,++event);w.revision++;return {eventId:event,due:c.due}}};
+ const queue=[],rules=new Map(),scheduler={world:w,register:r=>rules.set(r.id,r),schedule:(id,t)=>queue.push({id,t})};
+ installEffortRecovery(scheduler,{ledger,commitments,decision:{configuration:()=>({version:1}),decide:()=>true}});
+ const advance=target=>{while(queue.length){queue.sort((a,b)=>a.t.at<b.t.at?-1:a.t.at>b.t.at?1:a.t.key<b.t.key?-1:a.t.key>b.t.key?1:0);const next=queue[0];if(next.t.at>target)break;queue.shift();w.time=next.t.at;rules.get(next.id).execute({time:w.time,activation:next.t,schedule:scheduler.schedule})}w.time=target};
+ advance(1n);assert.equal(event,0);
+ advance(2n);assert.equal(event,1);assert.equal(commitments.owner(0n),"activity.effort-recovery:0");
+ region="away";advance(4n);assert.equal(effort.state(0n,w.time).available,1n);assert.equal(commitments.owner(0n),null);
+ advance(5n);assert.equal(event,2);assert.equal(effort.state(0n,w.time).busy.region,"away");
+ advance(7n);assert.equal(effort.state(0n,w.time).available,3n);assert.equal(commitments.owner(0n),null);
 });
