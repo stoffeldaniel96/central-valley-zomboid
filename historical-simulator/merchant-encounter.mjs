@@ -25,7 +25,7 @@ function merchantCheckoutProvider({world,ledger,id="economy.encounter-checkout.v
    const grant=config.settlement.authority?.find(g=>g.id===o.grant);
    if(!grant)throw Error("Unknown configured merchant grant");
    const members=[grant.group,grant.staffGroup].map(id=>({id,...world.groupMembershipBefore(id,o.seller)}));
-   const conditions=grant.requires.map(q=>({region:q.region,id:q.id,required:q.value,actual:world.conditionBefore(q.region,q.id)}));
+   const conditions=grant.requires.map(q=>({region:q.region,id:q.id,required:q.value,actual:world.conditionBefore(q.region,q.id,world.eventCount+1)}));
    const causes=[...new Set([...members.map(m=>m.lastEvent),...conditions.map(q=>q.actual?.lastEvent)].filter(Number.isSafeInteger))].sort((a,b)=>a-b);
    if(members.some(m=>!m.member)||conditions.some(q=>q.actual?.value!==q.required))return {capability:null,causes,evidence:{outcome:"authority-unavailable",members,conditions}};
   }
