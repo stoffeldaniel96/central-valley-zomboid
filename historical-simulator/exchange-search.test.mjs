@@ -134,3 +134,38 @@ test("independent counteroffer can substitute mixed consideration rather than si
  const f=negotiationFixture({mixed:true});f.scheduler.advance(1n);
  const ts=turns(f.w),sale=sales(f.w)[0];assert.equal(ts[0].evidence.negotiation.proposal.legs.length,2);assert.equal(ts[1].evidence.negotiation.action,"counter");assert.equal(ts[1].evidence.negotiation.proposal.legs.length,3);assert.equal(sale.evidence.outcome,"settled");assert.equal(f.ledger.account("beans.1").balance,1n);assert.equal(f.ledger.account("note.1").balance,1n);
 });
+
+test("communicated offers and refusals are bounded actor-relative knowledge, not completed exchanges",()=>{
+ const f=negotiationFixture({maxRounds:2});f.scheduler.advance(1n);
+ const ts=turns(f.w),x=f.experience;
+ const buyer=x.negotiationObservations(0n),seller=x.negotiationObservations(1n);
+ assert.deepEqual(buyer.map(o=>[o.action,o.direction,o.sourceEvent,o.quoteEvent]),[["propose","sent",ts[0].id,ts[0].id],["refuse","received",ts[1].id,ts[0].id]]);
+ assert.deepEqual(buyer[0].give,[{unit:"note",quantity:1n}]);assert.deepEqual(seller[0].receive,buyer[0].give);
+ assert.equal(buyer[1].counterpart,1n);assert.ok(buyer.every(o=>!Object.hasOwn(o,"snapshot")&&!Object.hasOwn(o,"perception")));
+ assert.deepEqual(x.negotiationObservations(2n),[]);assert.deepEqual(x.negotiationObservations(3n),[]);
+ assert.equal(x.estimate(0n,"buy-water",1n).directSamples,0);assert.equal(x.estimate(0n,"buy-water",1n).price.median,null);
+ const copy=negotiationFixture({world:MacroWorld.fromCheckpoint(f.w.checkpoint()),config:f.config,seed:false});
+ assert.deepEqual(copy.experience.negotiationObservations(0n),buyer);
+ const bad=f.w.checkpoint();bad.events[ts[1].id-1].evidence.negotiation.proposal.legs[0].amount=9n;
+ assert.throws(()=>negotiationFixture({world:MacroWorld.fromCheckpoint(bad),config:f.config,seed:false}).experience.negotiationObservations(0n),/Negotiation observation replay mismatch/);
+ f.w.advanceLifecycle(22n);assert.deepEqual(x.negotiationObservations(0n),[]);
+});
+test("counteroffer and assent preserve exact mixed bundles without leaking private valuation",()=>{
+ const f=negotiationFixture({mixed:true});f.scheduler.advance(1n);
+ const ts=turns(f.w),rows=f.experience.negotiationObservations(0n);
+ assert.deepEqual(rows.map(o=>o.action),["propose","counter","accept"]);
+ assert.equal(rows[1].quoteEvent,ts[1].id);assert.equal(rows[2].quoteEvent,ts[1].id);
+ assert.deepEqual(rows[1].give,[{unit:"beans",quantity:1n},{unit:"note",quantity:1n}]);
+ assert.deepEqual(rows[2].give,rows[1].give);assert.deepEqual(rows[1].receive,[{unit:"water",quantity:1n}]);
+ assert.deepEqual(f.experience.negotiationObservations(1n)[1].receive,rows[1].give);
+ assert.equal(sales(f.w).length,1);
+});
+test("communication interruption does not manufacture a received refusal or absent-opportunity observation",()=>{
+ const f=negotiationFixture();let n=0;
+ while(!turns(f.w).length){f.scheduler.advance(1n,{budget:1});assert.ok(++n<30)}
+ const before=f.experience.negotiationObservations(0n);assert.equal(before.length,1);
+ f.w.setCondition({region:"world",id:"speech",value:false,reason:"communication interruption"});f.scheduler.advance(1n);
+ assert.deepEqual(f.experience.negotiationObservations(0n),before);
+ assert.deepEqual(f.experience.negotiationObservations(1n).map(o=>o.action),["propose"]);
+ assert.equal(sales(f.w).length,0);
+});
