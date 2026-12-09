@@ -101,7 +101,7 @@ class EconomicExperience{
   for(const x of exact)if(x.settled)a+=BigInt(x.weightBps);else b+=BigInt(x.weightBps);
   const prices=weighted.filter(x=>x.settled).sort((a,b)=>cmp(a.amount,b.amount)||cmp(a.sourceEvent,b.sourceEvent)),total=prices.reduce((n,x)=>n+x.weightBps,0);
   const quantile=p=>{let cumulative=0;for(const x of prices){cumulative+=x.weightBps;if(cumulative*100>=total*p)return x.amount}return null};
-  return structuredClone({actor,topic:t,asOf,amount,probabilityBps:Number(10000n*a/(a+b)),directSamples:exact.filter(x=>!x.hops).length,reportSamples:exact.filter(x=>x.hops).length,price:{samples:prices.length,low:quantile(25),median:quantile(50),high:quantile(75)},observations:weighted,causes:links(exact.flatMap(x=>[x.sourceEvent,x.heardEvent]))});
+  return structuredClone({actor,topic:t,asOf,amount,probabilityBps:Number(10000n*a/(a+b)),directSamples:exact.filter(x=>!x.hops).length,reportSamples:exact.filter(x=>x.hops).length,prior:{success:this.#config.priorSuccess,failure:this.#config.priorFailure},policy:{samples:this.#config.samples,maxAgeTicks:this.#config.maxAgeTicks,...(this.#config.reports?{reports:this.#config.reports}:{})},price:{samples:prices.length,low:quantile(25),median:quantile(50),high:quantile(75),causes:links(prices.flatMap(x=>[x.sourceEvent,x.heardEvent]))},observations:weighted,causes:links(exact.flatMap(x=>[x.sourceEvent,x.heardEvent]))});
  }
 }
 // The use remains hypothetical. A checkout is allocation, not actual

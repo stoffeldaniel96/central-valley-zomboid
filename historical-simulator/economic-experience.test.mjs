@@ -23,7 +23,7 @@ test("economic observations distinguish quote, actual settlement, quantity and p
  assert.equal(x.estimate(0n,"water",2n).probabilityBps,5000);assert.equal(x.estimate(0n,"water",2n).price.median,null);
  const a=attempt(),b=attempt(4n),c=attempt(2n,1000);
  assert.equal(a.outcome,"settled");assert.equal(c.outcome,"refused");
- const v=x.estimate(0n,"water",2n);assert.equal(v.probabilityBps,5000);assert.equal(v.directSamples,2);assert.deepEqual(v.causes,[a.eventId,c.eventId]);assert.equal(v.price.samples,2);assert.equal(v.price.low,2n);assert.equal(v.price.high,4n);
+ const v=x.estimate(0n,"water",2n);assert.equal(v.probabilityBps,5000);assert.equal(v.directSamples,2);assert.deepEqual(v.causes,[a.eventId,c.eventId]);assert.equal(v.price.samples,2);assert.equal(v.price.low,2n);assert.equal(v.price.high,4n);assert.deepEqual(v.price.causes,[a.eventId,b.eventId]);assert.deepEqual(v.prior,{success:1,failure:1});
  assert.equal(x.estimate(0n,"water",4n).probabilityBps,6666);assert.equal(x.estimate(0n,"water",3n).probabilityBps,5000);
  assert.equal(x.estimate(2n,"water",2n).directSamples,0);assert.equal(x.estimate(2n,"water",2n).price.median,null);
  assert.equal(x.estimate(1n,"notes",1n).directSamples,2);
@@ -69,4 +69,15 @@ test("observed trading failures alter prospective tender utility without a curre
 test("estimation authenticates underlying economic history before exposing observations",()=>{
  const {w,config,attempt}=fixture();const a=attempt(),cp=w.checkpoint();cp.events[a.eventId-1].evidence.outcome="refused";
  const broken=fixture(MacroWorld.fromCheckpoint(cp),config);assert.throws(()=>broken.experience.estimate(0n,"water",2n),/Settlement replay mismatch/);
+});
+
+test("price observations preserve exact large nominal amounts and do not treat refused quotes as realized prices",()=>{
+ const initial=fixture(),config=structuredClone(initial.config),amount=900719925474099300n;
+ config.accounts.find(a=>a.id==="note.a").opening=amount*3n;config.accounts.find(a=>a.id==="note.source").opening=-amount*3n;
+ const {experience:x,attempt}=fixture(null,config);
+ const a=attempt(amount),b=attempt(amount+1n),c=attempt(amount-1n,1000);
+ const v=x.estimate(0n,"water",amount);
+ assert.equal(v.price.low,amount);assert.equal(v.price.high,amount+1n);assert.deepEqual(v.price.causes,[a.eventId,b.eventId]);assert.equal(v.observations.find(o=>o.sourceEvent===c.eventId).amount,amount-1n);
+ assert.deepEqual(v.causes,[a.eventId]);assert.equal(v.probabilityBps,6666);
+ assert.equal(x.estimate(0n,"water",amount-1n).probabilityBps,3333);
 });
