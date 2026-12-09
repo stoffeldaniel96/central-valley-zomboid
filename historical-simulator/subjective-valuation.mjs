@@ -11,15 +11,16 @@ const finite=x=>{if(typeof x!=="number"||!Number.isFinite(x))throw Error("Invali
 const causes=x=>{if(!Array.isArray(x)||x.length>64||x.some(n=>!Number.isSafeInteger(n)||n<1)||new Set(x).size!==x.length)throw Error("Invalid valuation evidence");return [...x].sort(cmp)};
 const bounded=(x,max)=>{if(!Array.isArray(x)||x.length>max)throw Error("Invalid bounded valuation alternatives");return x};
 function compileSubjectiveValuation(raw){
- plain(raw,["version","id","motivation","minimumGain"]);
+ plain(raw,["version","id","motivation","minimumGain","temporal"]);
  if(raw.version!==1||!token(raw.id))throw Error("Invalid valuation model identity");
  const minimumGain=finite(raw.minimumGain??0);if(minimumGain<0)throw Error("Invalid valuation minimum gain");
  const motivation=normalizeMotivation(raw.motivation),policy=normalizeForceTradeoff(motivation.tradeoff),registry=new ForceRegistry();
  for(const f of motivation.forces)registry.register(f);
  const units=new Map(motivation.forces.map(f=>[f.metric,f.unit]));
- const definition={version:1,id:raw.id,motivation,minimumGain};
+ if(raw.temporal!==undefined&&(plain(raw.temporal,["version"]).version!==1))throw Error("Invalid temporal valuation policy");
+ const definition={version:1,id:raw.id,motivation,minimumGain,...(raw.temporal?{temporal:{version:1}}:{})};
  function evaluate(input){
-  plain(input,["actor","subject","at","horizon","holdings","measurements","uses","plans","offer","evidence"]);
+  plain(input,["actor","subject","at","horizon","holdings","measurements","uses","plans","offer","evidence","timeline"]);
   if(typeof input.actor!=="bigint"||input.actor<0n||typeof input.at!=="bigint"||input.at<0n||typeof input.horizon!=="bigint"||input.horizon<=0n)throw Error("Invalid valuation actor or horizon");
   plain(input.subject,["template","state","tags"]);
   const applicable=registry.applicable(input.subject);
@@ -37,6 +38,27 @@ function compileSubjectiveValuation(raw){
    plain(h,["unit","quantity"]);if(!token(h.unit)||balances.has(h.unit))throw Error("Duplicate or invalid valuation holding");
    balances.set(h.unit,h.quantity===null?null:quantity(h.quantity));
   }
+  let timeline=null,reserves=new Map();
+  function reserveValue(binding,available){
+   const n=available.get(binding.holding);
+   return n===null?null:{unit:units.get(binding.metric),value:Number(n>binding.cap?binding.cap:n)};
+  }
+  if(definition.temporal){
+   plain(input.timeline,["checkpoints","reserves"]);
+   for(const r of bounded(input.timeline.reserves??[],16)){
+    plain(r,["metric","holding","cap"]);
+    if(!units.has(r.metric)||!balances.has(r.holding)||reserves.has(r.metric)||typeof r.cap!=="bigint"||r.cap<=0n||r.cap>BigInt(Number.MAX_SAFE_INTEGER)||metrics.get(r.metric)!==null)throw Error("Invalid temporal reserve binding");
+    reserves.set(r.metric,{...r});metrics.set(r.metric,reserveValue(r,balances));
+   }
+   timeline=bounded(input.timeline.checkpoints,8).map((p,i,all)=>{
+    plain(p,["delay","weight","changes"]);
+    if(typeof p.delay!=="bigint"||p.delay<0n||p.delay>input.horizon||i&&p.delay<=all[i-1].delay||!Number.isSafeInteger(p.weight)||p.weight<1||p.weight>10000)throw Error("Invalid temporal checkpoint");
+    plain(p.changes,[...units.keys()].filter(k=>!reserves.has(k)));
+    const changes=Object.fromEntries(Object.entries(p.changes).map(([k,v])=>{plain(v,["unit","delta"]);if(v.unit!==units.get(k))throw Error("Incompatible temporal change unit");return [k,finite(v.delta)]}));
+    return {delay:p.delay,weight:p.weight,changes};
+   });
+   if(!timeline.length||timeline.at(-1).delay!==input.horizon)throw Error("Temporal checkpoints must include horizon");
+  }else if(input.timeline!==undefined)throw Error("Temporal input requires temporal valuation policy");
   function lots(rows){
    const m=new Map();for(const x of bounded(rows,128)){plain(x,["unit","quantity"]);if(!balances.has(x.unit)||m.has(x.unit)||quantity(x.quantity)===0n)throw Error("Unknown or duplicate valuation lot");m.set(x.unit,x.quantity)}return m;
   }
@@ -46,7 +68,7 @@ function compileSubjectiveValuation(raw){
    if(!token(u.id)||useById.has(u.id)||typeof u.delay!=="bigint"||u.delay<0n)throw Error("Duplicate or invalid prospective use");
    const costs=lots(u.costs),outcomes=bounded(u.outcomes,8).map(o=>{
     plain(o,["probabilityBps","effects"]);if(!Number.isSafeInteger(o.probabilityBps)||o.probabilityBps<=0||o.probabilityBps>10000)throw Error("Invalid valuation outcome probability");
-    plain(o.effects,[...units.keys()]);
+    plain(o.effects,[...units.keys()].filter(k=>!reserves.has(k)));
     const effects=Object.fromEntries(Object.entries(o.effects).map(([k,v])=>{plain(v,["unit","delta"]);if(v.unit!==units.get(k))throw Error("Incompatible prospective effect unit");return [k,{unit:v.unit,delta:finite(v.delta)}]}));
     return {probabilityBps:o.probabilityBps,effects};
    });
@@ -64,6 +86,7 @@ function compileSubjectiveValuation(raw){
   for(const [unit,n] of give){const b=balances.get(unit);if(b===null){if(offerStatus!=="insufficient")offerStatus="unknown"}else if(b<n)offerStatus="insufficient";else after.set(unit,b-n)}
   for(const [unit,n] of receive){const b=after.get(unit);if(b!==null)after.set(unit,b+n)}
   const observed=Object.fromEntries(metrics),base=registry.evaluate(input.subject,observed);
+  const totalWeight=timeline?.reduce((n,p)=>n+p.weight,0)??1;
   function assess(plan,available){
    const costs=new Map(),used=plan.uses.map(id=>useById.get(id));
    for(const u of used)for(const [unit,n] of u.costs)costs.set(unit,(costs.get(unit)??0n)+n);
@@ -73,16 +96,31 @@ function compileSubjectiveValuation(raw){
    if([...costs].some(([unit])=>available.get(unit)===null)||base.unknown.length)return {...row,status:"unknown"};
    // Independent outcomes are an explicit reference assumption. Correlated
    // uses must be represented as one joint use/outcome distribution.
-   let outcomes=[{probability:1,effects:{}}];
+   let outcomes=[{probability:1,effects:{},...(timeline?{scheduled:[]}:{})}];
    for(const u of used){
     if(outcomes.length*u.outcomes.length>256)throw Error("Prospective outcome budget exceeded");
     outcomes=outcomes.flatMap(a=>u.outcomes.map(b=>{
      const effects={...a.effects};for(const [k,v] of Object.entries(b.effects))effects[k]=finite((effects[k]??0)+v.delta);
-     return {probability:a.probability*b.probabilityBps/10000,effects};
+     return {probability:a.probability*b.probabilityBps/10000,effects,...(timeline?{scheduled:[...a.scheduled,{delay:u.delay,effects:b.effects}]}:{})};
     }));
    }
    const means=new Map(applicable.map(f=>[f.id,0])),worst=new Map(applicable.map(f=>[f.id,0]));
    const evaluated=outcomes.map(o=>{
+    if(timeline){
+     const changes={},checkpoints=[];
+     for(const point of timeline){
+      for(const [k,delta] of Object.entries(point.changes))changes[k]=finite((changes[k]??0)+delta);
+      const effects={...changes};
+      for(const u of o.scheduled)if(u.delay<=point.delay)for(const [k,v] of Object.entries(u.effects))effects[k]=finite((effects[k]??0)+v.delta);
+      const remaining=new Map(available);
+      for(const u of used)if(u.delay<=point.delay)for(const [unit,n] of u.costs)remaining.set(unit,remaining.get(unit)-n);
+      const projected=Object.fromEntries([...metrics].map(([k,v])=>[k,reserves.has(k)?reserveValue(reserves.get(k),remaining):v===null?null:{unit:v.unit,value:finite(v.value+(effects[k]??0))}]));
+      const result=registry.evaluate(input.subject,projected);
+      for(const f of result.forces){means.set(f.forceId,means.get(f.forceId)+o.probability*(point.weight/totalWeight)*f.pressure);worst.set(f.forceId,Math.max(worst.get(f.forceId),f.pressure))}
+      checkpoints.push({delay:point.delay,weight:point.weight,forces:result.forces});
+     }
+     return {probability:o.probability,effects:o.effects,checkpoints};
+    }
     const projected=Object.fromEntries([...metrics].map(([k,v])=>[k,v===null?null:{unit:v.unit,value:finite(v.value+(o.effects[k]??0))}]));
     const result=registry.evaluate(input.subject,projected);
     for(const f of result.forces){means.set(f.forceId,means.get(f.forceId)+o.probability*f.pressure);worst.set(f.forceId,Math.max(worst.get(f.forceId),f.pressure))}
