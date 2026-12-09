@@ -211,3 +211,45 @@ and storage feasibility without turning structural dependencies into
 unconditional future receipts or duplicating inventory. Keep the
 structural graph distinct from the executable mechanisms and pinned
 decision snapshot.
+
+
+## B3b executable activity dependency bindings
+
+Temporal cashflow v2 uses may now declare optional `requires` as an AND
+of OR groups. Each alternative names a prior use and a nonempty set of
+acceptable outcome indices, optionally with a causal edge ID. A selected
+use starts only when every clause has a completed qualifying outcome in
+that forecast branch. An unselected, skipped, unfunded or unsuccessful
+prerequisite cannot satisfy the clause. Instantaneous uses must complete
+in a strictly earlier phase/tick than their dependent; delayed completion
+may precede a new start at the same tick under the existing completion
+phase. A failed gate logs prerequisite-unsatisfied and the failed clause
+indices, without spending resources or sampling that use's outcome.
+The legacy no-gate path retains its scoring and result shape.
+
+`dependency-valuation.mjs` exposes `bindDependencyUses`, a bounded
+adapter (six supplied activity occurrences) which verifies actor/context
+validity, graph edge identity and direction, explicit enabling/requiring
+relation, occurrence timing including edge lag after predecessor completion,
+and outcome indices. Bindings refer to activity nodes; resource feasibility
+remains with exact evaluator cashflow. Graph and edge evidence is included
+in contextual evidence; the adapter returns the normalized graph and supplied
+bindings as a separate provenance receipt. The evaluator snapshot pins the
+actual outcome gates, not the complete graph receipt; callers wishing to
+audit the graph derivation must preserve that receipt alongside the snapshot.
+Only explicitly bound edges impose activity gates. The adapter does not
+infer AND/OR semantics or missing requirements from topology. It enumerates
+bounded subsets, omitting those with no selected alternative for a required
+clause. The evaluator resolves resource competition and uncertain outcomes.
+This is scheduled conditional execution, not an adaptive search policy
+choosing fresh plans after each branch, or a simulation of other actors.
+
+Actual-source adapted V8 execution: 19/19 test bodies across causal-dependency,
+subjective-valuation and dependency-valuation suites, including three new
+binding tests. Tests cover AND/OR completion gates, failed-branch fuel
+retention, competition for one note, deterministic replay, stale context,
+edge identity, lag, outcome bounds, instantaneous recursion and unselected
+prerequisites. The adapter uses a plain-data structuredClone replacement
+and assertion shim; native Node remains outstanding. No market scenario
+uses these bindings yet. Next B3c: condition, decay, capacity and carrying
+consequences, with a forecast adapter distinct from authoritative lifecycle.
