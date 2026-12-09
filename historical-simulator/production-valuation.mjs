@@ -7,9 +7,20 @@ const canonical=v=>typeof v==="bigint"?["bigint",String(v)]:Array.isArray(v)?["a
 const equal=(a,b)=>JSON.stringify(canonical(a))===JSON.stringify(canonical(b));
 const useId="productive-work";
 const lots=rows=>rows.map(x=>({unit:x.unit,quantity:x.quantity})).sort((a,b)=>cmp(a.unit,b.unit));
-function productionUse({costs,receive,duration,probabilityBps,evidence=[]}){
- if(typeof duration!=="bigint"||duration<=0n||!Number.isSafeInteger(probabilityBps)||probabilityBps<0||probabilityBps>10000)throw Error("Invalid productive forecast");
- return {id:useId,delay:0n,completionDelay:duration,costs:lots(costs),outcomes:[...(probabilityBps?[{probabilityBps,effects:{},receive:lots(receive)}]:[]),...(probabilityBps<10000?[{probabilityBps:10000-probabilityBps,effects:{}}]:[])],evidence:[...new Set(evidence)].sort(cmp)};
+function productionUse({costs,receive,duration,probabilityBps,evidence=[],id=useId,delay=0n}){
+ if(typeof duration!=="bigint"||duration<=0n||typeof delay!=="bigint"||delay<0n||typeof id!=="string"||!/^[a-zA-Z][a-zA-Z0-9._:-]{0,127}$/.test(id)||!Number.isSafeInteger(probabilityBps)||probabilityBps<0||probabilityBps>10000)throw Error("Invalid productive forecast");
+ return {id,delay,completionDelay:delay+duration,costs:lots(costs),outcomes:[...(probabilityBps?[{probabilityBps,effects:{},receive:lots(receive)}]:[]),...(probabilityBps<10000?[{probabilityBps:10000-probabilityBps,effects:{}}]:[])],evidence:[...new Set(evidence)].sort(cmp)};
+}
+// Translate an explicitly known recipe into a future use. This is deliberately
+// independent of current input feasibility: an incoming offer may enable it.
+// The caller supplies perceived scheduling, capability and reliability.
+function projectKnownProductionUse({actor,at,horizon,recipe,startAt,probabilityBps,evidence=[]}){
+ if(typeof actor!=="bigint"||actor<0n||typeof at!=="bigint"||at<0n||typeof horizon!=="bigint"||horizon<=0n||!recipe||recipe.actor!==actor||typeof recipe.id!=="string"||typeof recipe.duration!=="bigint"||recipe.duration<=0n||typeof startAt!=="bigint"||startAt<=at||!Array.isArray(evidence)||evidence.length>64||evidence.some(n=>!Number.isSafeInteger(n)||n<1)||!Number.isSafeInteger(probabilityBps)||probabilityBps<0||probabilityBps>10000)throw Error("Invalid known productive opportunity");
+ for(const rows of [recipe.costs,recipe.receive]){
+  if(!Array.isArray(rows)||!rows.length||rows.length>16||new Set(rows.map(x=>x?.unit)).size!==rows.length||rows.some(x=>!x||typeof x.unit!=="string"||!x.unit.length||typeof x.quantity!=="bigint"||x.quantity<=0n))throw Error("Invalid known productive lots");
+ }
+ if(startAt+recipe.duration>at+horizon)return null;
+ return productionUse({id:"future-work:"+recipe.id,delay:startAt-at,duration:recipe.duration,costs:recipe.costs,receive:recipe.receive,probabilityBps,evidence});
 }
 function assessProduction({definition,context,costs,receive,duration,probabilityBps,evidence=[]}){
  const model=compileSubjectiveValuation(definition);
@@ -44,4 +55,4 @@ function verifyProductionValuation({definition,proof,actor,subject,at,costs,rece
  if(causes.some(n=>!Number.isSafeInteger(n)||n<1||n>=before)||!actual.eligible||!equal(proof,actual))throw Error("Productive valuation replay mismatch");
  return causes;
 }
-export {productionUse,assessProduction,verifyProductionValuation};
+export {projectKnownProductionUse,productionUse,assessProduction,verifyProductionValuation};
