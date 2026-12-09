@@ -1,3 +1,4 @@
+import {verifyProductionValuation} from "./production-valuation.mjs";
 import {normalizePhysicalProduction,PhysicalProduction,startActivity,finishActivity} from "./physical-production.mjs";
 // H6I-B1: exact sparse quantity accounting, independent of geography and host.
 // Opening balances are authored commitments against explicit boundary accounts.
@@ -828,14 +829,24 @@ class EconomicLedger{
   this.#sync();return {eventId:e.id,posting:structuredClone(plan.evidence.posting),debit:structuredClone(plan.evidence.debit),excludedCount:plan.evidence.excludedCount,unaffordableCount:plan.evidence.qualification.counts.unaffordable};
  }
  #sync(){const r=this.#world.mechanismEvents(this.#cursor,[mechanism,tradeMechanism,consumptionMechanism,startActivity,finishActivity,custodyMechanism,clearingMechanism,repaymentMechanism,agreementMechanism,earnMechanism,recurringAgreementMechanism,recurringDueMechanism,merchantMechanism,procurementMechanism,creditProcurementMechanism,extensionMechanism,deliveryMechanism,distributionMechanism,debitMechanism,...(this.#services?.automaticMechanisms??[])]);for(const e of r.events){if(e.interactionId===tradeMechanism)this.#applyTrade(e);else if(e.activityId===consumptionMechanism)this.#applyPhysicalConsumption(e);else if(e.activityId===startActivity||e.activityId===finishActivity)this.#applyProduction(e);else if((e.activityId??e.interactionId)===custodyMechanism)this.#applyCustody(e);else if(e.activityId===clearingMechanism)this.#applyClearing(e);else if(e.interactionId===repaymentMechanism)this.#applyRepayment(e);else if(e.interactionId===agreementMechanism)this.#applyAgreement(e);else if(e.activityId===earnMechanism)this.#applyEarned(e);else if(e.interactionId===recurringAgreementMechanism)this.#applyRecurringAgreement(e);else if(e.activityId===recurringDueMechanism)this.#applyRecurringDue(e);else if(e.interactionId===merchantMechanism)this.#applyMerchant(e);else if(e.interactionId===procurementMechanism)this.#applyProcurement(e);else if(e.interactionId===creditProcurementMechanism)this.#applyCreditProcurement(e);else if(e.interactionId===extensionMechanism)this.#applyExtension(e);else if(e.movementId===deliveryMechanism)this.#applyDelivery(e);else if(e.activityId===distributionMechanism)this.#applyDistribution(e);else if(e.activityId===debitMechanism)this.#applyCollection(e);else if(this.#services?.automaticMechanisms.includes(e.activityId??e.interactionId??e.flowId??e.opportunity?.id)){for(const plan of this.#services.accrue(e))this.#deferred.applyIssue(plan.obligation)}else {if(this.#config.settlement)throw Error("Abstract exchange cannot bypass settlement");this.#apply(e)}this.#cursor=e.id}this.#cursor=r.next}
- #productionPlan(request,region,at,before){
+ #productionPlan(request,region,at,before,subject,preview=false){
   if(!this.#production)throw Error("Physical production not enabled");
-  return this.#production.plan(request,{world:this.#world,region,at,before,account:id=>this.#lookup(id),custody:this.#custody,source:this.#config.source});
+  const plan=this.#production.plan(request,{world:this.#world,region,at,before,account:id=>this.#lookup(id),custody:this.#custody,source:this.#config.source});
+  const recipe=this.#config.production.find(r=>r.id===request.recipe);
+  if(request.phase==="start"&&recipe.valuation){
+   if(request.valuation===undefined){if(!preview)throw Error("Missing productive valuation proof")}
+   else{
+    const terms=rows=>rows.map(x=>({unit:this.#lookup(x.account).unit,quantity:x.quantity}));
+    const causes=verifyProductionValuation({definition:recipe.valuation,proof:request.valuation,actor:request.actor,subject,at,before,costs:terms(recipe.inputs),receive:terms(recipe.outputs),duration:recipe.duration});
+    plan.causes=unique([...plan.causes,...causes]).sort(cmp);
+   }
+  }else if(request.valuation!==undefined)throw Error("Unexpected productive valuation proof");
+  return plan;
  }
  #applyProduction(e){
   const p=e.evidence;
   if(e.kind!=="activity"||p?.version!==1||p.source!==this.#config.source||e.activityId!==(p.request?.phase==="start"?startActivity:finishActivity))throw Error("Invalid physical production journal");
-  this.#participants(e,[p.request.actor]);const plan=this.#productionPlan(p.request,e.region,e.at,e.id);
+  this.#participants(e,[p.request.actor]);const plan=this.#productionPlan(p.request,e.region,e.at,e.id,this.#subject(e.template,e.state));
   const equal=(a,b)=>JSON.stringify(a,(_,v)=>typeof v==="bigint"?["bigint",String(v)]:v)===JSON.stringify(b,(_,v)=>typeof v==="bigint"?["bigint",String(v)]:v);
   if(!equal(p,plan.evidence)||plan.causes.some(c=>!e.causes.includes(c)))throw Error("Physical production replay mismatch");
   for(const x of plan.evidence.postings)this.#writePosting(x,e.id);
@@ -845,13 +856,13 @@ class EconomicLedger{
  previewProduction(request){
   this.#sync();const w=this.#world,person=w.locate(request.actor);
   if(person.template!=="human"||!eligible.includes(person.state))throw Error("Invalid productive individual");
-  return structuredClone(this.#productionPlan(request,person.region,w.time,w.eventCount+1).evidence);
+  return structuredClone(this.#productionPlan(request,person.region,w.time,w.eventCount+1,this.#subject(person.template,person.state),true).evidence);
  }
  producePhysical(request,{expectedRevision}={}){
   const w=this.#world;if(expectedRevision!==w.revision)throw Error("Stale physical production");
   this.#sync();const actor=request?.actor,person=w.locate(actor);
   if(person.template!=="human"||!eligible.includes(person.state))throw Error("Invalid productive individual");
-  const plan=this.#productionPlan(request,person.region,w.time,w.eventCount+1);
+  const plan=this.#productionPlan(request,person.region,w.time,w.eventCount+1,this.#subject(person.template,person.state));
   const e=w.recordParticipation({expectedRevision,region:person.region,activityId:request.phase==="start"?startActivity:finishActivity,template:"human",state:person.state,ranges:[{start:actor,end:actor+1n}],reason:request.phase==="start"?"Individual begins productive transformation and consumes inputs":"Individual completes productive transformation and receives output",causes:plan.causes,evidence:plan.evidence});
   this.#sync();return {eventId:e.id,due:plan.evidence.due,postings:structuredClone(plan.evidence.postings)};
  }
