@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {AssetCustody} from "./asset-custody.mjs";
 import {normalizePhysicalProduction,PhysicalProduction} from "./physical-production.mjs";
 import {installPhysicalProduction} from "./production-activation.mjs";
+import {ActivityCommitments} from "./activity-commitments.mjs";
 function fixture(){
  const accounts=[{id:"raw",owner:{kind:"individual",id:"0"},unit:"raw",opening:3n,signers:[0n]},{id:"raw.boundary",owner:{kind:"boundary",id:"source"},unit:"raw",opening:-3n,signers:[]},{id:"goods",owner:{kind:"individual",id:"0"},unit:"goods",opening:0n,signers:[0n]},{id:"goods.boundary",owner:{kind:"boundary",id:"source"},unit:"goods",opening:0n,signers:[]}];
  const profile={units:[{unit:"raw",form:"physical"},{unit:"goods",form:"physical"}],credentials:[],custody:{sites:[],initial:[]}};
@@ -56,4 +57,20 @@ test("scheduled completion honors explicit decision and finite production cadenc
  advance(9n);assert.equal(f.account("raw").balance,1n);assert.equal(f.account("goods").balance,4n);
  assert.deepEqual(rules.values().next().value.saveState(),installed.configuration());
  assert.throws(()=>rules.values().next().value.loadState({version:0}),/checkpoint/);
+});
+
+test("production shares exclusive activity commitments and releases interrupted work at completion boundary",()=>{
+ const f=fixture(),queue=[],rules=new Map(),scheduler={world:f.world,register:r=>rules.set(r.id,r),schedule:(id,task)=>queue.push({id,task})};
+ const commitments=new ActivityCommitments(f.world);
+ commitments.protect({actor:0n,owner:"other-work",first:1n,every:100n,duration:1n,until:2n});
+ installPhysicalProduction(scheduler,{ledger:f.ledger,cycles:[{recipe:"make",firstAt:1n,every:3n}],decision:{configuration:()=>({version:1}),decide:()=>true},commitments});
+ const advance=t=>{while(queue.length){queue.sort((a,b)=>a.task.at<b.task.at?-1:a.task.at>b.task.at?1:a.task.priority-b.task.priority);const next=queue[0];if(next.task.at>t)break;queue.shift();f.world.time=next.task.at;rules.get(next.id).execute({world:f.world,time:f.world.time,activation:next.task,schedule:scheduler.schedule})}f.world.time=t};
+ advance(1n);assert.equal(f.account("raw").balance,3n);assert.equal(commitments.owner(0n),null);
+ advance(4n);assert.equal(f.account("raw").balance,2n);assert.equal(commitments.owner(0n),"reference.physical-production:make");
+ assert.equal(commitments.canAcquire(0n,"other-work",1n),false);
+ f.world.conditionBefore=()=>({region:"market",id:"power",value:false,lastEvent:2});
+ advance(6n);assert.equal(f.account("goods").balance,0n);assert.equal(commitments.owner(0n),null);
+ f.world.conditionBefore=()=>({region:"market",id:"power",value:true,lastEvent:3});
+ advance(7n);assert.equal(f.account("raw").balance,1n);assert.equal(commitments.owner(0n),"reference.physical-production:make");
+ advance(9n);assert.equal(f.account("goods").balance,2n);assert.equal(commitments.owner(0n),null);
 });
