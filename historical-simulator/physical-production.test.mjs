@@ -103,3 +103,42 @@ test("production experience samples remain bounded and failed previews create no
  f.world.time=20n;assert.equal(estimate().completed,1);assert.equal(estimate().missed,0);
  assert.throws(()=>fixture({...learning,samples:17}),/experience policy/);
 });
+
+function extractionFixture(){
+ const f=fixture(),accounts=[...f.accounts,{id:"goods.1",owner:{kind:"individual",id:"1"},unit:"goods",opening:0n,signers:[1n]}];
+ const source={region:"market",id:"deposit",unit:"goods",amount:2n};
+ const recipe={...f.recipe,id:"dig",inputs:[],sources:[source]},other={...recipe,id:"dig-other",actor:1n,outputs:[{account:"goods.1",boundary:"goods.boundary",quantity:2n}]};
+ const production=new PhysicalProduction(normalizePhysicalProduction([recipe,other],accounts,f.profile));
+ const balances=new Map(accounts.map(a=>[a.id,{...a,balance:a.opening,lastEvent:null}])),account=id=>balances.get(id),stock={...source,lastEvent:null};
+ const custody=new AssetCustody(f.profile),w=f.world;
+ w.resourceBefore=(region,id)=>region===stock.region&&id===stock.id?{...stock}:null;
+ const request=(phase,start=null,actor=0n)=>({actor,recipe:actor===0n?"dig":"dig-other",phase,start,assent:true});
+ const plan=q=>production.plan(q,{world:w,region:"market",at:w.time,before:w.eventCount+1,account,custody,source:"fixture"});
+ const apply=q=>{const p=plan(q),id=++w.eventCount;for(const x of p.resources){stock.amount=x.after;stock.lastEvent=id}for(const x of p.evidence.postings){const a=account(x.account);a.balance=x.after;a.lastEvent=id}custody.applyTrade(p.changes,id);production.apply(p,id);return {id,plan:p}};
+ return {accounts,recipe,source,production,stock,account,request,plan,apply,custody,w,profile:f.profile};
+}
+test("extraction commits finite environmental stock once, shared by competing workers, and credits only completed work",()=>{
+ const f=extractionFixture(),preview=f.plan(f.request("start"));
+ assert.deepEqual(preview.resources,[{region:"market",id:"deposit",unit:"goods",before:2n,after:0n,debit:2n}]);
+ assert.equal(f.stock.amount,2n);assert.deepEqual(preview.evidence.postings,[]);
+ const a=f.apply(f.request("start"));assert.equal(f.stock.amount,0n);assert.equal(f.account("goods").balance,0n);
+ assert.throws(()=>f.plan(f.request("start",null,1n)),/Insufficient extraction stock/);
+ f.w.time=3n;const end=f.apply(f.request("finish",a.id));
+ assert.equal(f.account("goods").balance,2n);assert.equal(f.account("goods.boundary").balance,-2n);assert.equal(f.stock.amount,0n);
+ assert.deepEqual(end.plan.resources,[]);assert.ok(end.plan.causes.includes(a.id));
+ assert.equal(f.custody.state({kind:"account",id:"goods"},f.account).quantity,2n);
+ assert.throws(()=>f.plan(f.request("finish",a.id)),/timing/);
+});
+test("extraction rejects unsourced output, foreign stock and interrupted work without refund",()=>{
+ const f=extractionFixture(),normalize=r=>normalizePhysicalProduction([r],f.accounts,f.profile);
+ assert.throws(()=>normalize({...f.recipe,sources:[{...f.source,amount:1n}]}),/conserve exact sourced output/);
+ assert.throws(()=>normalize({...f.recipe,sources:[{...f.source,region:"elsewhere"}]}),/Invalid extraction source/);
+ assert.throws(()=>normalize({...f.recipe,sources:[f.source,f.source]}),/Invalid extraction source/);
+ const a=f.apply(f.request("start"));f.w.time=3n;
+ f.w.conditionBefore=()=>({region:"market",id:"power",value:false,lastEvent:2});
+ assert.throws(()=>f.plan(f.request("finish",a.id)),/Unsatisfied production condition/);
+ assert.equal(f.stock.amount,0n);assert.equal(f.account("goods").balance,0n);
+ f.w.time=4n;assert.equal(f.production.state(0n,4n).status,"expired");
+ f.w.conditionBefore=()=>({region:"market",id:"power",value:true,lastEvent:3});
+ assert.throws(()=>f.plan(f.request("start")),/Insufficient extraction stock/);
+});
