@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {EconomicExperience} from "./economic-experience.mjs";
+import {rankNegotiatedOffers} from "./exchange-search.mjs";
 import {replayEncounterContext} from "./encounter-context.mjs";
 
 // Focused projection harness. Real perception/contact replay, synthetic
@@ -59,4 +60,14 @@ test("outcome cannot attach to a different acceptance event, and a missing reply
  assert.equal(x.estimateNegotiation(0n,f.query(1n)).assent.probabilityBps,5000);assert.equal(x.negotiatedOutcomes(0n).length,0);
  const b=f.turn(c,1n,"accept",a,2,p);f.settle(c,b+1,p,"settled");
  assert.throws(()=>x.negotiatedOutcomes(0n),/Negotiated outcome observation mismatch/);
+});
+
+test("real actor-local observations change eligible offer ranking without modifying intrinsic gain",()=>{
+ const f=fixture(),x=f.experience,p=f.proposal(1n),c=f.contact(),a=f.turn(c,0n,"propose",null,1,p),b=f.turn(c,1n,"refuse",a,2,p);
+ const candidates=[{proposal:{...p,id:"cheap"},appraisal:{eligible:true,score:1}},{proposal:{...f.proposal(2n),id:"alternative"},appraisal:{eligible:true,score:0.9}}];
+ const rank=(experience,actor=0n,counterpart=1n)=>rankNegotiatedOffers({experience,actor,counterpart,region:"market",at:1n,candidates});
+ const v=rank(x);assert.equal(v.ranked[0].proposal.id,"alternative");assert.equal(v.ranked[0].appraisal.score,0.9);assert.deepEqual(v.causes,[a,b]);
+ assert.equal(v.ranked[1].forecast.assentBps,3333);assert.equal(v.ranked[0].forecast.assentBps,5000);
+ const other=fixture();assert.equal(rank(other.experience).ranked[0].proposal.id,"cheap");
+ assert.equal(candidates[0].proposal.id,"cheap");assert.throws(()=>rankNegotiatedOffers({experience:x,actor:0n,counterpart:1n,region:"market",at:2n,candidates}),/Stale/);
 });
