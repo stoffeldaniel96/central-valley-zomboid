@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {compileSubjectiveValuation} from "./subjective-valuation.mjs";
 const model=compileSubjectiveValuation({version:1,id:"reference-valuation",motivation:{version:1,id:"reference-needs",forces:[{id:"food",metric:"food",unit:"meal",channel:"need",lower:4,scale:4},{id:"water",metric:"water",unit:"liter",channel:"need",lower:4,scale:4},{id:"obligation",metric:"debt",unit:"claim",channel:"obligation",upper:0,scale:4}],activation:[{force:"food",above:0}],tradeoff:{channelWeights:{need:2,obligation:1}}}});
-const lot=(unit,quantity)=>({unit,quantity}),effect=(unit,delta)=>({unit,delta}),use=(id,costs,effects,p=10000)=>({id,costs,outcomes:[{probabilityBps:p,effects},...(p===10000?[]:[{probabilityBps:10000-p,effects:{}}])],evidence:[1]});
+const lot=(unit,quantity)=>({unit,quantity}),effect=(unit,delta)=>({unit,delta}),use=(id,costs,effects,p=10000)=>({id,costs,delay:0n,outcomes:[{probabilityBps:p,effects},...(p===10000?[]:[{probabilityBps:10000-p,effects:{}}])],evidence:[1]});
 function input({cash=4n,food=2n,water=0n,meals=0,liters=0,debt=0,probability=10000,give=[],receive=[],plans}={}){
  const uses=[use("eat", [lot("beans",1n)],{food:effect("meal",4)}),use("drink",[lot("water",1n)],{water:effect("liter",4)}),use("buy-water",[lot("note",4n)],{water:effect("liter",4)},probability),use("pay-debt",[lot("note",4n)],{debt:effect("claim",-4)})];
  return {actor:0n,subject:{template:"human",state:"susceptible",tags:[]},at:0n,horizon:8n,holdings:[lot("note",cash),lot("beans",food),lot("water",water)],measurements:{food:{unit:"meal",value:meals},water:{unit:"liter",value:liters},debt:{unit:"claim",value:debt}},uses,plans:plans??[{id:"meal",uses:["eat"]},{id:"drink",uses:["drink"]},{id:"purchase",uses:["buy-water"]},{id:"pay",uses:["pay-debt"]},{id:"meal-and-purchase",uses:["eat","buy-water"]},{id:"meal-and-drink",uses:["eat","drink"]},{id:"meal-and-pay",uses:["eat","pay-debt"]},{id:"double-spend",uses:["buy-water","pay-debt"]}],offer:{give,receive},evidence:[1]};
@@ -49,4 +49,24 @@ test("pressure limits inspect adverse outcomes and not just their average",()=>{
  const restricted=compileSubjectiveValuation({version:1,id:"restricted",motivation:{version:1,id:"safety",forces:[{id:"water",metric:"water",unit:"liter",channel:"need",lower:4,scale:4}],activation:[{force:"water",above:0}],tradeoff:{channelWeights:{need:1},maxPressure:{water:0.4}}}});
  const q={actor:0n,subject:{template:"human",state:"susceptible"},at:0n,horizon:8n,holdings:[lot("note",0n)],measurements:{water:{unit:"liter",value:0}},uses:[use("buy",[lot("note",1n)],{water:effect("liter",4)},9000)],plans:[{id:"purchase",uses:["buy"]}],offer:{give:[],receive:[lot("note",1n)]}};
  const v=restricted.evaluate(q);assert.equal(v.eligible,false);assert.ok(v.reasons.includes("prospective outcome violates pressure constraint"));assert.equal(v.candidate.selected.forces[0].worstPressure,1);
+});
+
+test("time horizon excludes opportunities outside the individual's planning window",()=>{
+ const q=input({cash:0n,food:2n,give:[lot("beans",1n)],receive:[lot("note",4n)]});
+ q.uses.find(u=>u.id==="buy-water").delay=9n;
+ const short=model.evaluate(q);assert.equal(short.score,0);assert.equal(short.eligible,false);assert.equal(short.candidate.plans.find(p=>p.id==="purchase").status,"outside-horizon");
+ q.horizon=9n;const longer=model.evaluate(q);assert.equal(longer.score,2);assert.equal(longer.eligible,true);
+ assert.deepEqual(model.evaluate(longer.snapshot),longer);
+ longer.snapshot.holdings[0].quantity=123n;assert.equal(q.holdings[0].quantity,0n);
+});
+test("independent valuations admit barter when both parties benefit but reject monetary tender without prospective uses",()=>{
+ const seller=input({cash:0n,food:2n,give:[lot("beans",1n)],receive:[lot("water",1n)]});
+ const buyer=input({cash:4n,food:0n,water:2n,give:[lot("water",1n)],receive:[lot("beans",1n)]});buyer.actor=1n;
+ assert.equal(model.evaluate(seller).eligible,true);assert.equal(model.evaluate(buyer).eligible,true);
+ seller.offer.receive=[lot("note",4n)];seller.uses=seller.uses.filter(u=>u.id!=="buy-water");seller.plans=seller.plans.filter(p=>!p.uses.includes("buy-water"));
+ buyer.offer.give=[lot("note",4n)];
+ assert.equal(model.evaluate(buyer).eligible,true);assert.equal(model.evaluate(seller).eligible,false);
+ // A possible water exchange restores the same note's desirability.
+ seller.uses.push(use("buy-water",[lot("note",4n)],{water:effect("liter",4)},10000));seller.plans.push({id:"meal-and-purchase",uses:["eat","buy-water"]});
+ assert.equal(model.evaluate(seller).eligible,true);
 });

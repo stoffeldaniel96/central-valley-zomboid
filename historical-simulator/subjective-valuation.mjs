@@ -21,6 +21,7 @@ function compileSubjectiveValuation(raw){
  function evaluate(input){
   plain(input,["actor","subject","at","horizon","holdings","measurements","uses","plans","offer","evidence"]);
   if(typeof input.actor!=="bigint"||input.actor<0n||typeof input.at!=="bigint"||input.at<0n||typeof input.horizon!=="bigint"||input.horizon<=0n)throw Error("Invalid valuation actor or horizon");
+  plain(input.subject,["template","state","tags"]);
   const applicable=registry.applicable(input.subject);
   if(!applicable.length)throw Error("No applicable valuation forces");
   if(policy.weights&&applicable.some(f=>!Object.hasOwn(policy.weights,f.channel)))throw Error("Unweighted applicable valuation channel");
@@ -41,8 +42,8 @@ function compileSubjectiveValuation(raw){
   }
   const useById=new Map();
   for(const u of bounded(input.uses,64)){
-   plain(u,["id","costs","outcomes","evidence"]);
-   if(!token(u.id)||useById.has(u.id))throw Error("Duplicate or invalid prospective use");
+   plain(u,["id","costs","outcomes","evidence","delay"]);
+   if(!token(u.id)||useById.has(u.id)||typeof u.delay!=="bigint"||u.delay<0n)throw Error("Duplicate or invalid prospective use");
    const costs=lots(u.costs),outcomes=bounded(u.outcomes,8).map(o=>{
     plain(o,["probabilityBps","effects"]);if(!Number.isSafeInteger(o.probabilityBps)||o.probabilityBps<=0||o.probabilityBps>10000)throw Error("Invalid valuation outcome probability");
     plain(o.effects,[...units.keys()]);
@@ -50,7 +51,7 @@ function compileSubjectiveValuation(raw){
     return {probabilityBps:o.probabilityBps,effects};
    });
    if(outcomes.reduce((n,o)=>n+o.probabilityBps,0)!==10000)throw Error("Prospective outcome probabilities must sum to 10000");
-   useById.set(u.id,{id:u.id,costs,outcomes,evidence:causes(u.evidence??[])});
+   useById.set(u.id,{id:u.id,costs,outcomes,delay:u.delay,evidence:causes(u.evidence??[])});
   }
   const plans=[{id:"retain",uses:[]}],ids=new Set(["retain"]);
   for(const p of bounded(input.plans,64)){
@@ -67,6 +68,7 @@ function compileSubjectiveValuation(raw){
    const costs=new Map(),used=plan.uses.map(id=>useById.get(id));
    for(const u of used)for(const [unit,n] of u.costs)costs.set(unit,(costs.get(unit)??0n)+n);
    const row={id:plan.id,uses:plan.uses,costs:[...costs].sort(([a],[b])=>cmp(a,b)).map(([unit,quantity])=>({unit,quantity})),evidence:[...new Set(used.flatMap(u=>u.evidence))].sort(cmp)};
+   if(used.some(u=>u.delay>input.horizon))return {...row,status:"outside-horizon"};
    if([...costs].some(([unit,n])=>available.get(unit)!==null&&available.get(unit)<n))return {...row,status:"unavailable"};
    if([...costs].some(([unit])=>available.get(unit)===null)||base.unknown.length)return {...row,status:"unknown"};
    // Independent outcomes are an explicit reference assumption. Correlated
@@ -114,7 +116,7 @@ function compileSubjectiveValuation(raw){
    if(candidate.selected.constraintFailures.length)reasons.push("prospective outcome violates pressure constraint");
    if(score<=minimumGain)reasons.push("below minimum valuation gain");
   }
-  return {model:structuredClone(definition),actor:input.actor,at:input.at,horizon:input.horizon,evidence,offer:structuredClone(input.offer),offerStatus,current,candidate,comparison,score,eligible:reasons.length===0,reasons};
+  return {model:structuredClone(definition),actor:input.actor,at:input.at,horizon:input.horizon,evidence,snapshot:structuredClone(input),offer:structuredClone(input.offer),offerStatus,current,candidate,comparison,score,eligible:reasons.length===0,reasons};
  }
  return {definition:structuredClone(definition),evaluate};
 }
