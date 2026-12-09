@@ -29,7 +29,8 @@ function openingConfig(temporal=false,productive=false,productionChoice=false,pr
 }
 const settings={version:1,actors:ids,topics:goods.map(unit=>({id:"buy-"+unit,region:"market",kind:"reciprocal",give:"note",receive:unit,quantity:1n})),samples:8,maxAgeTicks:12n,priorSuccess:1,priorFailure:1,reports:{weightBps:5000,maxHops:2}};
 const demandActivity="reference.market-demand.v1",consumeActivity="economy.physical-consumption.v1";
-function createReferenceMarket({world=null,config=null,seed=true,learning=false,generalization=null,variedQuantities=false,discoverQuotes=false,temporal=false,productive=false,productionChoice=false,productionLearning=false,upstream=false,sourcing=false,extractionChoice=false,renewable=false,renewalBudget=null,effort=false,effortChoice=false,prospectiveService=false}={}){
+function createReferenceMarket({world=null,config=null,seed=true,learning=false,generalization=null,variedQuantities=false,discoverQuotes=false,temporal=false,productive=false,productionChoice=false,productionLearning=false,upstream=false,sourcing=false,extractionChoice=false,renewable=false,renewalBudget=null,effort=false,effortChoice=false,prospectiveService=false,trace=null}={}){
+ if(trace!==null&&typeof trace!=="function")throw Error("Invalid reference trace");
  if(typeof prospectiveService!=="boolean"||prospectiveService&&!upstream)throw Error("Invalid reference prospective service policy");
  if(typeof effortChoice!=="boolean"||effortChoice&&(!effort||sourcing&&!extractionChoice))throw Error("Invalid reference effort choice policy");
  if(typeof effort!=="boolean"||effort&&(!productive||!productionChoice))throw Error("Invalid reference market effort policy");
@@ -61,12 +62,12 @@ function createReferenceMarket({world=null,config=null,seed=true,learning=false,
  const commitments=productionChoice?installActivityCommitments(scheduler):null;
  if(effort)installEffortRecovery(scheduler,{ledger,commitments,seed,priority:-4,decision:effortChoice?{configuration:()=>({version:1,kind:"reference prospective effort/rest choice",horizon:4n}),decide:restDecision}:{configuration:()=>({version:1,kind:"reference low-effort recovery",threshold:1n}),decide:({state})=>state.available<=1n}});
  const renewal=renewable?installResourceRenewal(scheduler,{id:"reference.environment-renewal",seed,policies:["bean-input","water-input"].map(unit=>({id:"reference.renew-"+unit,stock:{region:"market",id:"reserve-"+unit,unit},boundary:"reference.external-renewal:"+unit,capacity:12n,growthNumerator:2n,growthDenominator:1n,maxPerStep:1n,budget:renewalBudget,first:1n,period:2n,priority:-3,requirements:[{region:"market",id:"renewal-access",value:true}]}))}):null;
- if(productive)installPhysicalProduction(scheduler,{ledger,cycles:[{recipe:"beans",firstAt:1n,every:2n},{recipe:"water",firstAt:1n,every:2n}],decision:productionChoice?{configuration:()=>({version:1,kind:"reference temporal productive appraisal",horizon:4n,...(prospectiveService?{serviceAccounting:"future-requirements-v1"}:{}),...(productionLearning?{completion:"actor-local-history"}:{completionBps:10000})}),decide:productiveDecision}:{configuration:()=>({version:1,kind:"reference standing productive intent"}),decide:()=>true},priority:-1,seed,commitments});
+ if(productive)installPhysicalProduction(scheduler,{ledger,cycles:[{recipe:"beans",firstAt:1n,every:2n},{recipe:"water",firstAt:1n,every:2n}],decision:productionChoice?{configuration:()=>({version:1,kind:"reference temporal productive appraisal",horizon:4n,...(prospectiveService?{serviceAccounting:"future-requirements-v1"}:{}),...(productionLearning?{completion:"actor-local-history"}:{completionBps:10000})}),decide:productiveDecision}:{configuration:()=>({version:1,kind:"reference standing productive intent"}),decide:()=>true},priority:-1,seed,commitments,trace});
  if(sourcing){
   const network=new ResourceNetwork({world:w});
   for(const unit of ["bean-input","water-input"])network.addProduction({id:"reference.recharge-"+unit,inputs:[{region:"market",id:"reserve-"+unit,unit,perBatch:1n}],outputs:[{region:"market",id:"accessible-"+unit,unit,perBatch:1n,target:2n}],requirements:[{region:"market",id:"recharge-access",value:true}],maxBatches:1n,period:2n,first:1n,priority:-2});
   network.install(scheduler,{id:"reference.raw-recharge",resume:!seed});
-  installPhysicalProduction(scheduler,{id:"reference.extraction",ledger,cycles:["bean-input","water-input"].map(unit=>({recipe:"extract-"+unit,firstAt:1n,every:2n})),decision:extractionChoice?{configuration:()=>({version:1,kind:"reference extraction appraisal",horizon:4n,exchange:"own exact assent and settlement history",workExclusion:true,serviceAccounting:"future-requirements-v1"}),decide:extractionDecision}:{configuration:()=>({version:1,kind:"reference standing extraction intent"}),decide:()=>true},priority:-1,seed,commitments});
+  installPhysicalProduction(scheduler,{id:"reference.extraction",ledger,cycles:["bean-input","water-input"].map(unit=>({recipe:"extract-"+unit,firstAt:1n,every:2n})),decision:extractionChoice?{configuration:()=>({version:1,kind:"reference extraction appraisal",horizon:4n,exchange:"own exact assent and settlement history",workExclusion:true,serviceAccounting:"future-requirements-v1"}),decide:extractionDecision}:{configuration:()=>({version:1,kind:"reference standing extraction intent"}),decide:()=>true},priority:-1,seed,commitments,trace});
  }
  const demand=new Map();let cursor=0;
  function syncDemand(){
@@ -110,6 +111,7 @@ function createReferenceMarket({world=null,config=null,seed=true,learning=false,
  }
  function restDecision({actor,at,profile}){
   const valuation=effortMenu({actor,at,profile,recipe:config.production.find(r=>r.actor===actor),choice:"rest"});
+  if(trace)trace(structuredClone({kind:"rest",at,actor,stage:"choice",choice:{assent:valuation.eligible,valuation}}));
   return {assent:valuation.eligible,valuation};
  }
  function productiveDecision({actor,recipe,at,preview}){
@@ -235,7 +237,7 @@ function createReferenceMarket({world=null,config=null,seed=true,learning=false,
   }
   return {context,routes:quantityMenu(actor,actor===customer?routes:routes.map(r=>({...r,side:r.side==="give"?"receive":"give"}))),purpose:"market-exchange",...(upstream?{maxCandidates:128}:{})};
  }};
- const agency=installNegotiation(scheduler,{ledger,encounterContext:perception,provider,actors:ids.map(actor=>({actor,initiate:actor<3n})),maxRounds:4,roundCost:0.01,discoverQuotes,...(learning?{experience}:{})});
+ const agency=installNegotiation(scheduler,{ledger,encounterContext:perception,provider,actors:ids.map(actor=>({actor,initiate:actor<3n})),maxRounds:4,roundCost:0.01,discoverQuotes,trace,...(learning?{experience}:{})});
  installSpatialEncounters(scheduler,{sites:[{id:"market",region:"market",every:1n,ratePerTick:U,maxPairs:2n,roles:[{id:"customer",template:"human",state:"susceptible",group:"customers",activity:"shopping",mode:"walking"},{id:"supplier",template:"human",state:"susceptible",group:"suppliers",activity:"service",mode:"stationary"}],areaSquareMeters:1n,saturationDensity:U},{id:"supplier-market",region:"market",every:1n,ratePerTick:U,maxPairs:1n,roles:[{id:"water-supplier",template:"human",state:"susceptible",group:"water-suppliers",activity:"supply",mode:"stationary"},{id:"bean-supplier",template:"human",state:"susceptible",group:"bean-suppliers",activity:"supply",mode:"stationary"}],areaSquareMeters:1n,saturationDensity:U}],agency,seed});
  function summary(){
   const events=w.events(),trades=events.filter(e=>e.interactionId==="economy.settlement.v1"&&e.evidence.outcome==="settled"),consumed=events.filter(e=>e.activityId===consumeActivity),needs=events.filter(e=>e.activityId===demandActivity);
