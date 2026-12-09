@@ -838,6 +838,11 @@ class EconomicLedger{
    else{
     const terms=rows=>rows.map(x=>({unit:this.#lookup(x.account).unit,quantity:x.quantity}));
     const causes=verifyProductionValuation({definition:recipe.valuation,proof:request.valuation,actor:request.actor,subject,at,before,costs:terms(recipe.inputs),receive:terms(recipe.outputs),duration:recipe.duration});
+    const forecast=plan.evidence.experience;
+    if(forecast){
+     const work=request.valuation.snapshot.uses.find(u=>u.id==="productive-work"),probability=work.outcomes.find(o=>o.receive?.length)?.probabilityBps??0;
+     if(probability!==forecast.probabilityBps||forecast.causes.some(c=>!work.evidence.includes(c)))throw Error("Production experience appraisal mismatch");
+    }
     plan.causes=unique([...plan.causes,...causes]).sort(cmp);
    }
   }else if(request.valuation!==undefined)throw Error("Unexpected productive valuation proof");
@@ -852,6 +857,7 @@ class EconomicLedger{
   for(const x of plan.evidence.postings)this.#writePosting(x,e.id);
   this.#custody.applyTrade(plan.changes,e.id);this.#production.apply(plan,e.id);
  }
+ productionEstimate(actor,recipe){this.#sync();if(!this.#production)throw Error("Physical production not enabled");return this.#production.estimate(integer(actor),recipe,this.#world.time)}
  productionState(actor){this.#sync();if(!this.#production)throw Error("Physical production not enabled");return this.#production.state(integer(actor),this.#world.time)}
  previewProduction(request){
   this.#sync();const w=this.#world,person=w.locate(request.actor);
