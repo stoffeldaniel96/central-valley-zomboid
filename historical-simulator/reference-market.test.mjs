@@ -6,7 +6,7 @@ import {createReferenceMarket} from "./reference-market.mjs";
 import {assessProduction} from "./production-valuation.mjs";
 import {projectOccurrence} from "./history-model.mjs";
 const consumption="economy.physical-consumption.v1";
-const restore=m=>{const copy=createReferenceMarket({world:MacroWorld.fromCheckpoint(m.world.checkpoint()),config:m.config,seed:false,learning:m.learning,generalization:m.generalization,variedQuantities:m.variedQuantities,discoverQuotes:m.discoverQuotes,temporal:m.temporal,productive:m.productive,productionChoice:m.productionChoice,productionLearning:m.productionLearning,upstream:m.upstream,sourcing:m.sourcing});copy.scheduler.restoreCheckpoint(m.scheduler.checkpoint());return copy};
+const restore=m=>{const copy=createReferenceMarket({world:MacroWorld.fromCheckpoint(m.world.checkpoint()),config:m.config,seed:false,learning:m.learning,generalization:m.generalization,variedQuantities:m.variedQuantities,discoverQuotes:m.discoverQuotes,temporal:m.temporal,productive:m.productive,productionChoice:m.productionChoice,productionLearning:m.productionLearning,upstream:m.upstream,sourcing:m.sourcing,extractionChoice:m.extractionChoice});copy.scheduler.restoreCheckpoint(m.scheduler.checkpoint());return copy};
 const advance=(m,t,budget)=>{while(!m.scheduler.advance(t,budget===undefined?{}:{budget}).complete){}};
 const isolate=m=>m.world.transferRanges({expectedRevision:m.world.revision,from:"market",to:"isolated",template:"human",state:"susceptible",ranges:[{start:3n,end:4n}],reason:"supplier isolation"});
 test("physical consumption debits title and custody, conserves with a typed boundary and rejects invalid requests",()=>{
@@ -280,5 +280,44 @@ test("recharge outage and interrupted extraction do not create raw material or r
  w.setCondition({region:"market",id:"recharge-access",value:true,reason:"recharge restored"});
  advance(m,8n);
  for(const unit of ["bean-input","water-input"])assert.deepEqual(m.summary().sources[unit],{reserve:9n,accessible:0n,committed:3n,extracted:2n,pendingOrLost:1n});
+ assert.ok(m.summary().conservation.every(u=>u.held+u.boundary===0n));
+});
+
+test("motivated extraction requires useful prospective trade, not simply accessible environmental stock",()=>{
+ const options={productive:true,productionChoice:true,temporal:true,upstream:true,sourcing:true,extractionChoice:true};
+ // Isolate raw-material barter from an already funded immediate purchase.
+ // This is a distinct zero-note control, with no currency created or lost.
+ const config=structuredClone(createReferenceMarket(options).config);
+ for(const a of config.accounts)if(a.unit==="note")a.opening=0n;
+ const stocked=createReferenceMarket({...options,config});
+ advance(stocked,1n);
+ for(const unit of ["bean-input","water-input"]){assert.equal(stocked.summary().sources[unit].committed,0n);assert.equal(stocked.summary().sources[unit].accessible,1n)}
+ const m=createReferenceMarket({...options,config}),{world:w,ledger:l}=m;
+ for(const [actor,unit] of [[0n,"beans"],[1n,"water"]])l.consumePhysical({actor,account:unit+"."+actor,quantity:3n,assent:true},{expectedRevision:w.revision});
+ w.setCondition({region:"market",id:"speech",value:false,reason:"no currently known exchange channel"});
+ advance(m,1n);
+ for(const unit of ["bean-input","water-input"])assert.equal(m.summary().sources[unit].committed,0n);
+ advance(m,2n);w.setCondition({region:"market",id:"speech",value:true,reason:"exchange channel returns"});
+ assert.throws(()=>l.producePhysical({actor:0n,recipe:"extract-bean-input",phase:"start",start:null,assent:true},{expectedRevision:w.revision}),/Missing productive valuation proof/);
+ advance(m,3n);
+ const starts=w.events().filter(e=>e.interactionId==="economy.production-start.v1");
+ assert.equal(starts.length,2);
+ for(const e of starts){
+  const proof=e.evidence.request.valuation;
+  assert.ok(proof.eligible&&proof.gain>0);
+  assert.equal(proof.snapshot.uses.find(u=>u.id==="productive-work").exclusive,true);
+  assert.ok(proof.snapshot.uses.some(u=>u.id==="trade-raw"));
+  assert.ok(proof.snapshot.uses.some(u=>u.id==="trade-immediate"));
+  const flow=w.events().filter(a=>a.flowId==="reference.recharge-"+e.resources[0].unit).at(-1);
+  assert.ok(e.causes.includes(flow.id));
+ }
+ const copy=restore(m);advance(m,6n);advance(copy,6n,1);
+ assert.deepEqual(w.checkpoint(),copy.world.checkpoint());assert.deepEqual(m.scheduler.checkpoint(),copy.scheduler.checkpoint());
+ for(const unit of ["bean-input","water-input"]){
+  const s=m.summary().sources[unit];assert.ok(s.extracted>=1n);assert.equal(s.reserve+s.accessible+s.committed,12n);
+ }
+ const bad=w.checkpoint(),proof=bad.events[starts[0].id-1].evidence.request.valuation;
+ delete proof.snapshot.uses.find(u=>u.id==="productive-work").exclusive;
+ assert.throws(()=>new EconomicLedger(MacroWorld.fromCheckpoint(bad),m.config).verifyHistory(),/Productive valuation terms mismatch/);
  assert.ok(m.summary().conservation.every(u=>u.held+u.boundary===0n));
 });
