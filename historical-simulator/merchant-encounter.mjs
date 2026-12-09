@@ -1,25 +1,48 @@
 // Finite merchant offers over the existing economic ledger. A requester
 // sees configured terms and their own tender only, never seller stock or
 // private authority. The responder boundary performs actual ledger preview.
+import {scenarioDate} from "./transaction-era.mjs";
 import {proveExchange} from "./encounter-exchange-evidence.mjs";
 const token=x=>typeof x==="string"&&x.length>0&&x.length<=200&&x.trim()===x;
 const nat=x=>typeof x==="bigint"&&x>=0n;
 const equal=(a,b)=>JSON.stringify(a,(_,v)=>typeof v==="bigint"?["bigint",String(v)]:v&&typeof v==="object"&&!Array.isArray(v)?Object.fromEntries(Object.keys(v).sort().map(k=>[k,v[k]])):v)===JSON.stringify(b,(_,v)=>typeof v==="bigint"?["bigint",String(v)]:v&&typeof v==="object"&&!Array.isArray(v)?Object.fromEntries(Object.keys(v).sort().map(k=>[k,v[k]])):v);
-function merchantCheckoutProvider({world,ledger,id="economy.encounter-checkout.v1",offers}){
- if(!ledger?.boundTo(world)||!token(id)||!Array.isArray(offers)||!offers.length||offers.length>256)throw Error("Invalid merchant encounter provider");
- const config=ledger.configuration,rows=new Map();
+function merchantCheckoutProvider({world,ledger,id="economy.encounter-checkout.v1",offers=[],templates=[]}){
+ if(!ledger?.boundTo(world)||!token(id)||!Array.isArray(offers)||!Array.isArray(templates)||!offers.length&&!templates.length||offers.length+templates.length>256)throw Error("Invalid merchant encounter provider");
+ const config=ledger.configuration,rows=new Map(),dynamic=new Map(),s=config.settlement;
  for(const o of offers){
   if(!token(o?.id)||rows.has(o.id)||!token(o.merchant)||!nat(o.buyer)||!nat(o.seller)||o.buyer===o.seller||!nat(o.quantity)||o.quantity===0n||!token(o.from)||!token(o.to)||!nat(o.amount)||o.amount===0n||!Number.isSafeInteger(o.assessment)||o.assessment<0||o.assessment>10000||[o.grant,o.terminal,o.credential,o.method].some(x=>x!==undefined&&!token(x)))throw Error("Invalid merchant encounter offer");
   const m=config.settlement?.merchants?.find(x=>x.id===o.merchant),a=ledger.account(o.from),b=ledger.account(o.to);
   if(!m||!m.collection.some(x=>x.buyer===o.buyer)||a?.owner.kind!=="individual"||a.owner.id!==String(o.buyer)||!b||b.owner.kind!==m.owner.kind||b.owner.id!==m.owner.id||a.unit!==b.unit||!m.prices.some(x=>x.unit===a.unit&&x.perLot*o.quantity===o.amount)||m.owner.kind==="individual"&&m.owner.id!==String(o.seller)||m.owner.kind==="organization"&&!o.grant)throw Error("Merchant offer does not match ledger configuration");
   rows.set(o.id,structuredClone(o));
  }
- function terms(o){return {merchant:o.merchant,buyer:o.buyer,seller:o.seller,quantity:o.quantity,from:o.from,to:o.to,amount:o.amount,...Object.fromEntries(["grant","terminal","credential","method"].filter(k=>o[k]!==undefined).map(k=>[k,o[k]]))}}
- function normalizePayload(p){if(!p||!rows.has(p.offer)||Object.keys(p).some(k=>!["offer","terms"].includes(k)))throw Error("Unknown merchant offer");const normalized=terms(rows.get(p.offer));if(p.terms!==undefined&&!equal(p.terms,normalized))throw Error("Merchant offer terms mismatch");return {offer:p.offer,terms:normalized}}
+ // One public template per merchant/quantity/tender rail, never per buyer-seller pair.
+ const credentials=new Map(),acceptance=new Map((s?.acceptance??[]).map(a=>[a.actor,a]));
+ for(const c of s?.credentials??[]){const k=c.account+"\0"+c.holder;const list=credentials.get(k)??[];list.push(c);credentials.set(k,list)}
+ for(const t of templates){
+  if(!t||Object.keys(t).some(k=>!["id","merchant","quantity","unit","to","assessment","grant","terminal","method"].includes(k))||!token(t.id)||rows.has(t.id)||dynamic.has(t.id)||!token(t.merchant)||!nat(t.quantity)||!t.quantity||!token(t.unit)||!token(t.to)||!Number.isSafeInteger(t.assessment)||t.assessment<0||t.assessment>10000||[t.grant,t.terminal,t.method].some(x=>x!==undefined&&!token(x)))throw Error("Invalid dynamic merchant template");
+  const merchant=s?.merchants?.find(x=>x.id===t.merchant),unit=s?.units.find(x=>x.unit===t.unit),quote=merchant?.prices.find(x=>x.unit===t.unit),receipt=ledger.account(t.to),grant=s?.authority?.find(x=>x.id===t.grant),terminal=s?.terminals.find(x=>x.id===t.terminal),method=s?.era?.methods.find(x=>x.id===t.method);
+  if(!merchant||!unit||!quote||receipt.unit!==t.unit||!equal(receipt.owner,merchant.owner)|| (merchant.owner.kind==="organization"?(!grant||grant.organization!==merchant.owner.id||grant.region!==merchant.region||!grant.permissions.includes("sale")):t.grant!==undefined)|| (unit.form==="claim"?(!terminal||terminal.region!==merchant.region||!terminal.units.includes(t.unit)):t.terminal!==undefined)|| (s.era?(!method||method.workflow!=="immediate"||!method.units.includes(t.unit)||terminal&&!terminal.methods.includes(method.id)):t.method!==undefined))throw Error("Dynamic merchant template does not match ledger configuration");
+  dynamic.set(t.id,{template:structuredClone(t),merchant,unit,amount:quote.perLot*t.quantity,receipt,method,slots:new Map(merchant.collection.map(c=>[c.buyer,c]))});
+ }
+ function dynamicRow(p){
+  const d=dynamic.get(p.offer),q=p.terms,t=d.template;
+  if(!q||!nat(q.buyer)||!nat(q.seller)||q.buyer===q.seller||!token(q.from))throw Error("Invalid resolved merchant terms");
+  const slot=d.slots.get(q.buyer),a=ledger.account(q.from),credential=credentials.get(q.from+"\0"+q.buyer)?.find(c=>c.id===q.credential);
+  if(!slot||a.owner.kind!=="individual"||a.owner.id!==String(q.buyer)||a.unit!==t.unit||!a.signers.includes(q.buyer)||d.unit.form==="claim"&&(!credential||d.method&&!credential.methods.includes(d.method.id))||d.unit.form==="physical"&&q.credential!==undefined)throw Error("Invalid resolved merchant tender");
+  const o={...t,buyer:q.buyer,seller:q.seller,from:a.id,amount:d.amount,...(credential?{credential:credential.id}:{}),collection:slot.stock,...(slot.delivery?{delivery:slot.delivery}:{})};
+  if(!equal(q,terms(o)))throw Error("Merchant offer terms mismatch");
+  return o;
+ }
+ function terms(o){return {merchant:o.merchant,buyer:o.buyer,seller:o.seller,quantity:o.quantity,from:o.from,to:o.to,amount:o.amount,...Object.fromEntries(["grant","terminal","credential","method","collection","delivery"].filter(k=>o[k]!==undefined).map(k=>[k,o[k]]))}}
+ function normalizePayload(p){if(!p||!rows.has(p.offer)&&!dynamic.has(p.offer)||Object.keys(p).some(k=>!["offer","terms"].includes(k)))throw Error("Unknown merchant offer");if(dynamic.has(p.offer))return p.terms===undefined?{offer:p.offer}:{offer:p.offer,terms:terms(dynamicRow(p))};const normalized=terms(rows.get(p.offer));if(p.terms!==undefined&&!equal(p.terms,normalized))throw Error("Merchant offer terms mismatch");return {offer:p.offer,terms:normalized}}
  function order(o){return {merchant:o.merchant,quantity:o.quantity,buyerAssent:true,...(o.grant?{grant:o.grant}:{}),offer:{buyer:o.buyer,seller:o.seller,purpose:"Encounter merchant purchase",legs:[{from:o.from,to:o.to,amount:o.amount,...Object.fromEntries(["terminal","credential","method"].filter(k=>o[k]!==undefined).map(k=>[k,o[k]]))}],assessments:[{actor:o.seller,value:o.assessment,basis:"Configured tender assessment; independent response decision required"}]}}}
- function row(c){const o=rows.get(normalizePayload(c.payload).offer);return o.buyer===c.requester&&o.seller===c.responder?o:null}
+ function row(c){const p=normalizePayload(c.payload),o=dynamic.has(p.offer)?dynamicRow(p):rows.get(p.offer);return o.buyer===c.requester&&o.seller===c.responder?o:null}
  function assess(c){
   const o=row(c);if(!o)return {capability:null,causes:[],evidence:{outcome:"incompatible-offer"}};
+  if(dynamic.has(o.id)){
+   const d=dynamic.get(o.id),policy=acceptance.get(o.seller);
+   if(d.merchant.owner.kind==="individual"&&d.merchant.owner.id!==String(o.seller)||!d.receipt.signers.includes(o.seller)||!policy||policy.motivation)return {capability:null,causes:[],evidence:{outcome:"seller-binding-unavailable"}};
+  }
   const request=order(o);
   if(o.grant){
    const grant=config.settlement.authority?.find(g=>g.id===o.grant);
@@ -32,10 +55,25 @@ function merchantCheckoutProvider({world,ledger,id="economy.encounter-checkout.v
   const p=ledger.previewCheckout(request,{expectedRevision:c.expectedRevision,includeCauses:true});
   return {capability:p.outcome==="settled"?{offer:o.id}:null,causes:p.causes,evidence:{outcome:p.outcome,issues:p.issues,decisions:p.decisions}};
  }
- return {id,normalizePayload,configuration:()=>({version:1,ledger:config,offers:[...rows.values()].sort((a,b)=>a.id<b.id?-1:a.id>b.id?1:0)}),
+ return {id,normalizePayload,configuration:()=>({version:1,ledger:config,offers:[...rows.values()].sort((a,b)=>a.id<b.id?-1:a.id>b.id?1:0),...(dynamic.size?{templates:[...dynamic.values()].map(d=>d.template).sort((a,b)=>a.id<b.id?-1:a.id>b.id?1:0)}:{})}),
+  ...(dynamic.size?{resolveRequest({actor,payload,contact,expectedRevision}){
+   if(world.revision!==expectedRevision)throw Error("Stale merchant opportunity");
+   const p=normalizePayload(payload),d=dynamic.get(p.offer);if(!d)return {payload:p,causes:[]};
+   if(p.terms!==undefined)throw Error("Dynamic opportunity must start with public template");
+   const t=d.template,slot=d.slots.get(actor);if(!slot||actor===contact.other||contact.region!==d.merchant.region)return null;
+   if(d.method){const at=scenarioDate(s.era.calendar,world.time);if(at<d.method.introduced||d.method.withdrawn!==undefined&&at>=d.method.withdrawn)return null;}
+   for(const a of ledger.citizenAssets(actor).accounts){
+    if(a.unit!==t.unit||a.balance<d.amount||!a.signers.includes(actor))continue;
+    const c=d.unit.form==="claim"?credentials.get(a.id+"\\0"+actor)?.find(c=>!d.method||c.methods.includes(d.method.id)):null;
+    if(d.unit.form==="claim"&&!c)continue;
+    const o={...t,buyer:actor,seller:contact.other,from:a.id,amount:d.amount,...(c?{credential:c.id}:{}),collection:slot.stock,...(slot.delivery?{delivery:slot.delivery}:{})};
+    return {payload:{offer:t.id,terms:terms(o)},causes:[a.lastEvent].filter(Number.isSafeInteger)};
+   }
+   return null;
+  }}:{}),
   requestContext({actor,payload,contact,expectedRevision}){
    if(world.revision!==expectedRevision)throw Error("Stale merchant opportunity");
-   const o=rows.get(normalizePayload(payload).offer);if(o.buyer!==actor||o.seller!==contact.other)return null;
+   const p=normalizePayload(payload),o=dynamic.has(p.offer)?dynamicRow(p):rows.get(p.offer);if(o.buyer!==actor||o.seller!==contact.other)return null;
    const a=ledger.account(o.from);return a.balance>=o.amount?{causes:[a.lastEvent].filter(Number.isSafeInteger)}:null;
   },
   capability:c=>assess(c).capability,assessCapability:assess,

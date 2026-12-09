@@ -13,7 +13,7 @@ const U=1000000n,range=actor=>[{start:actor,end:actor+1n}],owner=(kind,id)=>({ki
 const account=(id,who,opening,signers)=>({id,owner:who,unit:"note",opening,signers});
 const projection=(need,relief=U,burdens)=>({need,relief,...(burdens?{burdens}:{})});
 const model={version:1,id:"purchase-needs",template:"human",scope:[{start:0n,end:1n}],fields:[{id:"need",initial:"1000000",operator:{version:1,id:"need",unit:"micro-ratio",timeUnit:"tick",min:"0",max:"1000000",kind:"linear",rate:"0"},feedback:[{id:"purchase",kind:"interaction",mechanism:"economy.merchant-checkout.v1",rolePrefix:"participant:party.0",operation:"impulse",amount:"-1000000"}]}]};
-function fixture({world,seed=true,stock=3n,cash=4n,help=U,burden=0n,organization=false,feedback=true,extraOffer=false}={}){
+function fixture({world,seed=true,stock=3n,cash=4n,help=U,burden=0n,organization=false,feedback=true,extraOffer=false,dynamic=false}={}){
  if(!world){
   world=new MacroWorld({id:"society-commerce",count:2n,initialState:"susceptible"});
   world.defineResource({region:"world",id:"shelf",unit:"lot",amount:stock});
@@ -26,7 +26,7 @@ function fixture({world,seed=true,stock=3n,cash=4n,help=U,burden=0n,organization
  const config={version:1,source:"synthetic merchant pilot",accounts:[account("cash.a",owner("individual","0"),cash,[0n]),account("cash.b",seller,0n,[1n]),account("cash.source",owner("boundary","opening"),-cash,[])],settlement:{version:1,units:[{unit:"note",form:organization?"claim":"physical",denomination:"USD",issuer:organization?"bank.ref":"issuer.us"}],terminals:organization?[{id:"terminal",region:"world",units:["note"],requires:[{region:"world",id:"open",value:true}]}]:[],credentials:organization?[{id:"card",account:"cash.a",holder:0n}]:[],acceptance:[{actor:1n,minimum:6000}],custody:{version:1,sites:[],initial:[]},merchants:[{id:"shop",region:"world",stock:"shelf",unit:"lot",owner:seller,prices:[{unit:"note",perLot:1n}],collection:[{buyer:0n,stock:"collection"}]}],...(organization?{authority:[{id:"sale",organization:"shop-org",region:"world",group:"sales",staffGroup:"workers",permissions:["sale"],requires:[{region:"world",id:"open",value:true}]}]}:{})}};
  const ledger=new EconomicLedger(world,config);
  const offers=[{id:"one",merchant:"shop",buyer:0n,seller:1n,quantity:1n,from:"cash.a",to:"cash.b",amount:1n,assessment:9000,...(organization?{grant:"sale",terminal:"terminal",credential:"card"}:{})},...(extraOffer?[{id:"two",merchant:"shop",buyer:0n,seller:1n,quantity:2n,from:"cash.a",to:"cash.b",amount:2n,assessment:9000,...(organization?{grant:"sale",terminal:"terminal",credential:"card"}:{})}]:[])];
- const provider=merchantCheckoutProvider({world,ledger,offers});
+ const provider=merchantCheckoutProvider({world,ledger,...(dynamic?{templates:offers.map(({id,merchant,quantity,to,assessment,grant,terminal})=>({id,merchant,quantity,to,assessment,unit:"note",...(grant?{grant,terminal}:{})}))}:{offers})});
  const rolePairs=[{requester:"customer",responder:"merchant"}];
  const domains=[{version:1,id:"commerce",offers:[{id:"one",operator:provider.id,request:projection("need",U,{expense:burden}),response:projection("income"),payload:{offer:"one"},rolePairs},...(extraOffer?[{id:"two",operator:provider.id,request:projection("need",U,{expense:900000n}),response:projection("income"),payload:{offer:"two"},rolePairs}]:[])]}];
  const state=new PersistentModelState(world,model),persistent=createPersistentEncounterBindings(world,{state,actors:[{actor:0n,fields:{need:{field:"need"}}}],syncBudget:1});
@@ -95,4 +95,32 @@ test("ledger rejects a different otherwise affordable order against recorded enc
  const altered=structuredClone(saved);
  const bad=altered.events.at(-1);bad.evidence.request.quantity=2n;bad.evidence.request.offer.legs[0].amount=2n;
  assert.throws(()=>new EconomicLedger(MacroWorld.fromCheckpoint(altered),f.config).stats(),/exchange terms mismatch/);
+});
+
+test("public merchant template resolves exact tender and collection without an explicit pair offer",()=>{
+ for(const organization of [false,true]){
+  const f=fixture({dynamic:true,organization});f.s.advance(2n);
+  const sale=sales(f)[0],terms=sale.evidence.request.encounterExchange.payload.terms;
+  assert.equal(terms.buyer,0n);assert.equal(terms.seller,1n);assert.equal(terms.from,"cash.a");assert.equal(terms.collection,"collection");assert.equal(terms.amount,1n);
+  assert.equal(terms.credential,organization?"card":undefined);
+  assert.equal(f.provider.configuration().offers.length,0);
+  assert.deepEqual(new EconomicLedger(MacroWorld.fromCheckpoint(f.w.checkpoint()),f.config).stats(),f.l.stats());
+ }
+});
+test("dynamic public terms do not expose stock or current seller authority",()=>{
+ const f=fixture({dynamic:true,stock:0n});f.s.advance(2n);
+ assert.equal(choices(f,"request")[0].evidence.exchange.selected,"commerce.one");
+ assert.ok(choices(f,"response")[0].evidence.exchange.capabilityEvidence.issues.some(x=>x.reason==="insufficient-merchant-stock"));
+ assert.equal(sales(f).length,0);
+ const b=fixture({dynamic:true,organization:true});let n=0;while(!choices(b,"request").length){b.s.advance(2n,{budget:1});assert.ok(++n<40)}
+ const resignation=b.w.commitGroupChange({expectedRevision:b.w.revision,region:"world",template:"human",states:["susceptible"],ranges:range(1n),kind:"grant",fromGroup:"sales",toGroup:null,reason:"Resignation"});
+ b.s.advance(2n);assert.equal(choices(b,"response")[0].evidence.exchange.capabilityEvidence.outcome,"authority-unavailable");assert.ok(choices(b,"response")[0].causes.includes(resignation.id));
+});
+test("dynamic pending request survives checkpoint and pins collection",()=>{
+ const a=fixture({dynamic:true});let n=0;while(!choices(a,"request").length){a.s.advance(2n,{budget:1});assert.ok(++n<40)}
+ const b=fixture({dynamic:true,world:MacroWorld.fromCheckpoint(a.w.checkpoint()),seed:false});b.s.restoreCheckpoint(a.s.checkpoint());a.s.advance(4n);while(!b.s.advance(4n,{budget:1}).complete){}
+ assert.deepEqual(a.w.checkpoint(),b.w.checkpoint());assert.deepEqual(a.s.checkpoint(),b.s.checkpoint());
+ const bad=a.w.checkpoint(),sale=bad.events.find(e=>e.interactionId==="economy.merchant-checkout.v1");sale.evidence.request.encounterExchange.payload.terms.collection="other";
+ for(const e of bad.events)if(e.evidence?.exchange?.binding?.payload?.terms)e.evidence.exchange.binding.payload.terms.collection="other";
+ assert.throws(()=>new EconomicLedger(MacroWorld.fromCheckpoint(bad),a.config).stats(),/exchange terms mismatch/);
 });
