@@ -52,3 +52,17 @@ test("rotated reference market exposes both raw suppliers to compatible manufact
  for(const [actor,other] of [[0n,3n],[1n,2n],[0n,2n],[1n,3n]])assert.ok(contacts.some(t=>t.actor===actor&&t.other===other&&t.at%2n===0n),"missing available counterpart "+actor+"/"+other);
  assert.ok(a.samples.every(s=>s.measurement.reconciled));
 });
+
+test("production knowledge diagnostic follows directed contacts and replays without changing the economy",()=>{
+ const spec={id:"knowledge",market:{productive:true,productionChoice:true,temporal:true,upstream:true,sourcing:true,renewable:true,prospectiveService:true,rotatedEncounters:true},checkpoints:[4n,8n,12n]};
+ const control=runMarketExperiment(spec);
+ const known={...spec,market:{...spec.market,productionKnowledge:true}};
+ const a=runMarketExperiment(known,{diagnostics:true}),b=runMarketExperiment(known,{diagnostics:true,budget:1,restoreAt:8n});
+ assert.deepEqual(a.samples,control.samples);assert.deepEqual(a.final.world,control.final.world);
+ assert.deepEqual(a.diagnostics,b.diagnostics);assert.deepEqual(a.final,b.final);
+ const menus=a.diagnostics.traces.filter(t=>t.kind==="negotiation"&&t.stage==="menu"&&t.knowledge?.length);
+ assert.ok(menus.length);
+ assert.ok(menus.every(t=>t.actor<2n&&t.knowledge.every(k=>k.capability.observer===t.actor&&k.capability.actor===t.other&&k.capability.event===t.encounter)));
+ assert.ok(menus.some(t=>t.knowledge.some(k=>k.estimate.probabilityBps===null)));
+ assert.ok(menus.some(t=>t.knowledge.some(k=>k.observations.some(o=>o.outcome==="completed"))),"expected a communicated completed cycle after raw delivery");
+});
