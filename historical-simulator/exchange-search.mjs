@@ -117,6 +117,7 @@ function exchangeTerms(legs){
 function evaluateProposal(model,context,proposal,actor){
  if(context.actor!==actor||![proposal.buyer,proposal.seller].includes(actor)||proposal.buyer===proposal.seller)throw Error("Invalid prospective exchange actor");
  const terms=exchangeTerms(proposal.legs),offer=actor===proposal.buyer?terms:{give:terms.receive,receive:terms.give};
+ if(context.timeline?.externalActivities?.some(s=>s.offer?.counterpart!==undefined))offer.counterpart=actor===proposal.buyer?proposal.seller:proposal.buyer;
  return model.evaluate({...structuredClone(context),offer});
 }
 // Each route is a declared known binding, with a bounded quantity lattice.
