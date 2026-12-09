@@ -2,12 +2,12 @@
 import {runMarketExperiment,referenceExperimentSuite,compareExperiments} from "./market-experiment.mjs";
 const args=process.argv.slice(2);
 if(args.includes("--help")){
- console.log("node historical-simulator/run-market-experiments.mjs [--horizon=36] [--scenario=renewable-valued-rest] [--budget=100] [--restore=12] [--service=prospective]");
+ console.log("node historical-simulator/run-market-experiments.mjs [--horizon=36] [--scenario=renewable-valued-rest] [--budget=100] [--restore=12] [--service=prospective] [--diagnostics=decisions]");
  process.exit(0);
 }
 const options=new Map();
 for(const arg of args){
- const match=/^--(horizon|scenario|budget|restore|service)=(.+)$/.exec(arg);
+ const match=/^--(horizon|scenario|budget|restore|service|diagnostics)=(.+)$/.exec(arg);
  if(!match||options.has(match[1]))throw Error("Invalid experiment CLI argument: "+arg);
  options.set(match[1],match[2]);
 }
@@ -26,10 +26,12 @@ if(!specs.length)throw Error("Unknown experiment scenario: "+scenario);
 const service=options.get("service");
 if(service!==undefined&&service!=="prospective")throw Error("Unknown service accounting policy");
 if(service)for(const spec of specs){spec.market.prospectiveService=true;spec.id+="-prospective-service"}
+const diagnostics=options.get("diagnostics");
+if(diagnostics!==undefined&&diagnostics!=="decisions")throw Error("Unknown diagnostics policy");
 const runs=[];
 for(const spec of specs){
  console.error("Running "+spec.id+" through tick "+horizon);
- const result=runMarketExperiment(spec,{budget,restoreAt:restore});
+ const result=runMarketExperiment(spec,{budget,restoreAt:restore,diagnostics:diagnostics==="decisions"});
  // Full checkpoint is available through the library API, but excluded
  // from this compact diagnostic report (can be much larger than samples).
  const {final,...report}=result;runs.push(report);
