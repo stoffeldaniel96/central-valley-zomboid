@@ -1112,3 +1112,28 @@ test("membership loss after encounter request blocks household acquisition befor
  assert.ok(w.events().some(e=>e.evidence?.exchange?.capabilityEvidence?.outcome==="household-binding-unavailable"));
  assert.equal(a.ledger.account("note.5.a").balance,4n);
 });
+
+test("encounter purchase remains in transit during a road outage and only actual arrival enables consumption",()=>{
+ const {w,config,make}=journeyFixture({encounter:true}),a=make();let i=0;
+ while(!w.events().some(e=>e.interactionId==="economy.merchant-checkout.v1")){a.scheduler.advance(5n,{budget:1});assert.ok(++i<100)}
+ const purchase=w.events().find(e=>e.interactionId==="economy.merchant-checkout.v1");
+ w.setCondition({region:"road",id:"passable",value:false,reason:"Road blocked after purchase"});
+ a.scheduler.advance(8n);
+ assert.equal(w.resource("shop-site","collection.0").amount,2n);assert.equal(w.resource("home-site","pantry.0").amount,0n);
+ assert.equal(w.events().filter(e=>e.interactionId==="household.consumption.v1").length,0);
+ assert.ok(w.events().some(e=>e.activityId==="household.provisioning-shortfall.v1"));
+ const child=MacroWorld.fromCheckpoint(w.checkpoint()),b=make(child,false);b.scheduler.restoreCheckpoint(a.scheduler.checkpoint());
+ const reopen=w.setCondition({region:"road",id:"passable",value:true,reason:"Road reopened"});child.setCondition({region:"road",id:"passable",value:true,reason:"Road reopened"});
+ a.scheduler.advance(16n);while(!b.scheduler.advance(16n,{budget:1}).complete){}
+ const deliveries=w.events().filter(e=>e.movementId==="economy.merchant-delivery.v1"),first=deliveries[0],last=deliveries[1];
+ assert.ok(first.causes.includes(purchase.id));assert.ok(first.causes.includes(reopen.id));assert.ok(last.causes.includes(first.id));
+ const consumption=w.events().find(e=>e.interactionId==="household.consumption.v1");assert.ok(consumption.causes.includes(last.id));
+ assert.deepEqual(child.checkpoint(),w.checkpoint());assert.deepEqual(b.ledger.stats(),a.ledger.stats());
+ assert.deepEqual(new EconomicLedger(MacroWorld.fromCheckpoint(w.checkpoint()),config).stats(),a.ledger.stats());
+});
+test("historical checkout rejects substituted household purchase policy even if quantity and price are unchanged",()=>{
+ const {w,config,make}=journeyFixture({encounter:true}),a=make();a.scheduler.advance(8n);
+ const bad=w.checkpoint(),sale=bad.events.find(e=>e.interactionId==="economy.merchant-checkout.v1");
+ sale.evidence.request.intent.tenderReserve+=1n;
+ assert.throws(()=>new EconomicLedger(MacroWorld.fromCheckpoint(bad),config).stats(),/Merchant exchange terms mismatch/);
+});
