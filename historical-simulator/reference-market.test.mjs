@@ -3,9 +3,10 @@ import assert from "node:assert/strict";
 import {MacroWorld} from "./macro-world.mjs";
 import {EconomicLedger} from "./economic-ledger.mjs";
 import {createReferenceMarket} from "./reference-market.mjs";
+import {assessProduction} from "./production-valuation.mjs";
 import {projectOccurrence} from "./history-model.mjs";
 const consumption="economy.physical-consumption.v1";
-const restore=m=>{const copy=createReferenceMarket({world:MacroWorld.fromCheckpoint(m.world.checkpoint()),config:m.config,seed:false,learning:m.learning,generalization:m.generalization,variedQuantities:m.variedQuantities,discoverQuotes:m.discoverQuotes,temporal:m.temporal,productive:m.productive,productionChoice:m.productionChoice});copy.scheduler.restoreCheckpoint(m.scheduler.checkpoint());return copy};
+const restore=m=>{const copy=createReferenceMarket({world:MacroWorld.fromCheckpoint(m.world.checkpoint()),config:m.config,seed:false,learning:m.learning,generalization:m.generalization,variedQuantities:m.variedQuantities,discoverQuotes:m.discoverQuotes,temporal:m.temporal,productive:m.productive,productionChoice:m.productionChoice,productionLearning:m.productionLearning});copy.scheduler.restoreCheckpoint(m.scheduler.checkpoint());return copy};
 const advance=(m,t,budget)=>{while(!m.scheduler.advance(t,budget===undefined?{}:{budget}).complete){}};
 const isolate=m=>m.world.transferRanges({expectedRevision:m.world.revision,from:"market",to:"isolated",template:"human",state:"susceptible",ranges:[{start:3n,end:4n}],reason:"supplier isolation"});
 test("physical consumption debits title and custody, conserves with a typed boundary and rejects invalid requests",()=>{
@@ -169,4 +170,45 @@ test("needs-driven production distinguishes surplus from useful output and recon
  assert.equal(m.summary().conservation.find(u=>u.unit==="note").held,12n);
  const forged=w.checkpoint();forged.events[starts[0].id-1].evidence.request.valuation.gain+=1;
  assert.throws(()=>new EconomicLedger(MacroWorld.fromCheckpoint(forged),m.config).verifyHistory(),/productive valuation replay mismatch/i);
+});
+
+test("production experience distinguishes missed and completed cycles across actor-local replay",()=>{
+ const m=createReferenceMarket({productive:true,productionLearning:true}),{world:w,ledger:l}=m;
+ advance(m,1n);assert.equal(l.productionEstimate(3n,"beans").probabilityBps,6666);
+ isolate(m);advance(m,2n);
+ assert.equal(l.productionEstimate(3n,"beans").missed,0);
+ assert.equal(l.productionEstimate(2n,"water").probabilityBps,7500);
+ w.transferRanges({expectedRevision:w.revision,from:"isolated",to:"market",template:"human",state:"susceptible",ranges:[{start:3n,end:4n}],reason:"supplier returns"});
+ const b=restore(m);advance(m,3n);advance(b,3n,1);
+ assert.equal(l.productionEstimate(3n,"beans").probabilityBps,5000);
+ assert.equal(l.productionEstimate(3n,"beans").missed,1);
+ assert.equal(l.productionEstimate(2n,"water").completed,1);
+ const starts=w.events().filter(e=>e.activityId==="economy.production-start.v1"&&e.at===3n);
+ assert.equal(starts.length,2);
+ for(const e of starts){
+  const q=e.evidence.request,forecast=e.evidence.experience;
+  assert.deepEqual(forecast,l.productionEstimate(q.actor,q.recipe));
+  assert.ok(forecast.causes.every(c=>e.causes.includes(c)));
+ }
+ assert.deepEqual(w.checkpoint(),b.world.checkpoint());assert.deepEqual(m.scheduler.checkpoint(),b.scheduler.checkpoint());
+ assert.throws(()=>l.productionEstimate(2n,"beans"),/experience scope/);
+ const forged=w.checkpoint();forged.events[starts[0].id-1].evidence.experience.probabilityBps+=1;
+ assert.throws(()=>new EconomicLedger(MacroWorld.fromCheckpoint(forged),m.config).verifyHistory(),/production replay mismatch/i);
+});
+test("learned productive appraisal must use the independently reconstructed completion forecast",()=>{
+ const m=createReferenceMarket({productive:true,productionChoice:true,productionLearning:true}),{world:w,ledger:l}=m;
+ for(const [actor,unit] of [[2n,"water"],[3n,"beans"]])l.consumePhysical({actor,account:unit+"."+actor,quantity:8n,assent:true},{expectedRevision:w.revision});
+ advance(m,1n);
+ const e=w.events().find(e=>e.activityId==="economy.production-start.v1");assert.ok(e);
+ const q=e.evidence.request,proof=q.valuation,recipe=m.config.production.find(r=>r.id===q.recipe),{offer,plans,uses,...base}=proof.snapshot;
+ assert.equal(e.evidence.experience.probabilityBps,6666);
+ const work=uses.find(u=>u.id==="productive-work");assert.equal(work.outcomes.find(o=>o.receive?.length).probabilityBps,6666);
+ const terms=rows=>rows.map(x=>({unit:m.config.accounts.find(a=>a.id===x.account).unit,quantity:x.quantity}));
+ const substituted=assessProduction({definition:recipe.valuation,context:{...base,uses:uses.filter(u=>u.id!=="productive-work")},costs:terms(recipe.inputs),receive:terms(recipe.outputs),duration:recipe.duration,probabilityBps:10000,evidence:work.evidence});
+ assert.equal(substituted.eligible,true);
+ const bad=w.checkpoint();bad.events[e.id-1].evidence.request.valuation=substituted;
+ assert.throws(()=>new EconomicLedger(MacroWorld.fromCheckpoint(bad),m.config).verifyHistory(),/Production experience appraisal mismatch/);
+ const b=restore(m);advance(m,4n);advance(b,4n,1);
+ assert.deepEqual(w.checkpoint(),b.world.checkpoint());assert.deepEqual(m.scheduler.checkpoint(),b.scheduler.checkpoint());
+ assert.ok(m.summary().conservation.every(u=>u.held+u.boundary===0n));
 });
