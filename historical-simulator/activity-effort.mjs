@@ -23,10 +23,12 @@ class ActivityEffort{
  has(actor){return this.#profiles.has(actor)}
  #get(actor){const p=this.#profiles.get(actor);if(!p)throw Error("Unknown effort actor");return this.#states.get(actor)??{available:p.initial,lastEvent:null,busy:null}}
  state(actor,at){
+  if(!tick(at))throw Error("Invalid effort time");
   const p=this.#profiles.get(actor),s=this.#get(actor);
   return structuredClone({actor,capacity:p.capacity,available:s.available,lastEvent:s.lastEvent,busy:s.busy&&at<=s.busy.due?s.busy:null});
  }
  work(actor,recipe,at){
+  if(!tick(at)||recipe?.actor!==actor||!pos(recipe.effort)||!pos(recipe.duration)||typeof recipe.id!=="string"||!recipe.id.length)throw Error("Invalid effort work");
   const s=this.#get(actor);
   if(s.busy&&at<=s.busy.due)throw Error("Effort activity already committed");
   if(s.available<recipe.effort)throw Error("Insufficient available effort");
@@ -35,7 +37,7 @@ class ActivityEffort{
  rest(request,region,at){
   plain(request,["actor","phase","start","assent"]);
   const {actor,phase,start,assent}=request,p=this.#profiles.get(actor),s=this.#get(actor),b=s.busy;
-  if(assent!==true||!["start","finish"].includes(phase))throw Error("Invalid rest request");
+  if(!tick(at)||typeof region!=="string"||!region.length||assent!==true||!["start","finish"].includes(phase))throw Error("Invalid rest request");
   if(phase==="start"){
    if(start!==null||b&&at<=b.due)throw Error("Effort activity already committed");
    if(s.available===p.capacity)throw Error("No effort recovery needed");
@@ -45,7 +47,7 @@ class ActivityEffort{
   return {version:1,actor,kind:"rest-finish",region,before:s.available,after:min(p.capacity,s.available+p.restRecovery),due:b.due,prior:s.lastEvent,start};
  }
  apply(change,event){
-  const c=change,old=this.#get(c.actor);
+  const c=change;this.#get(c.actor);
   const busy=c.kind==="work"?{kind:"work",event,due:c.due}:c.kind==="rest-start"?{kind:"rest",event,due:c.due,region:c.region}:null;
   this.#states.set(c.actor,{available:c.after,lastEvent:event,busy});
  }
