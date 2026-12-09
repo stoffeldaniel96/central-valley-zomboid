@@ -6,7 +6,7 @@ import {createReferenceMarket} from "./reference-market.mjs";
 import {assessProduction} from "./production-valuation.mjs";
 import {projectOccurrence} from "./history-model.mjs";
 const consumption="economy.physical-consumption.v1";
-const restore=m=>{const copy=createReferenceMarket({world:MacroWorld.fromCheckpoint(m.world.checkpoint()),config:m.config,seed:false,learning:m.learning,generalization:m.generalization,variedQuantities:m.variedQuantities,discoverQuotes:m.discoverQuotes,temporal:m.temporal,productive:m.productive,productionChoice:m.productionChoice,productionLearning:m.productionLearning,upstream:m.upstream,sourcing:m.sourcing,extractionChoice:m.extractionChoice,renewable:m.renewable,renewalBudget:m.renewalBudget,effort:m.effort});copy.scheduler.restoreCheckpoint(m.scheduler.checkpoint());return copy};
+const restore=m=>{const copy=createReferenceMarket({world:MacroWorld.fromCheckpoint(m.world.checkpoint()),config:m.config,seed:false,learning:m.learning,generalization:m.generalization,variedQuantities:m.variedQuantities,discoverQuotes:m.discoverQuotes,temporal:m.temporal,productive:m.productive,productionChoice:m.productionChoice,productionLearning:m.productionLearning,upstream:m.upstream,sourcing:m.sourcing,extractionChoice:m.extractionChoice,renewable:m.renewable,renewalBudget:m.renewalBudget,effort:m.effort,effortChoice:m.effortChoice});copy.scheduler.restoreCheckpoint(m.scheduler.checkpoint());return copy};
 const advance=(m,t,budget)=>{while(!m.scheduler.advance(t,budget===undefined?{}:{budget}).complete){}};
 const isolate=m=>m.world.transferRanges({expectedRevision:m.world.revision,from:"market",to:"isolated",template:"human",state:"susceptible",ranges:[{start:3n,end:4n}],reason:"supplier isolation"});
 test("physical consumption debits title and custody, conserves with a typed boundary and rejects invalid requests",()=>{
@@ -400,4 +400,36 @@ test("interrupted rest does not restore capacity and rest history cannot invent 
  assert.ok(e);assert.equal(e.region,"isolated");assert.equal(e.at,6n);
  const bad=w.checkpoint();bad.events[e.id-1].evidence.change.after=4n;
  assert.throws(()=>new EconomicLedger(MacroWorld.fromCheckpoint(bad),m.config).verifyHistory(),/Rest replay mismatch/);
+});
+
+test("valued recovery restores a fatigued supplier before useful later production and replays its exact reserve",()=>{
+ const options={productive:true,productionChoice:true,effort:true,effortChoice:true};
+ const config=structuredClone(createReferenceMarket(options).config);
+ config.effort.find(p=>p.actor===2n).initial=1n;
+ const m=createReferenceMarket({...options,config}),{world:w,ledger:l}=m;
+ l.consumePhysical({actor:2n,account:"water.2",quantity:8n,assent:true},{expectedRevision:w.revision});
+ w.setCondition({region:"market",id:"speech",value:false,reason:"isolate individual work and recovery"});
+ assert.throws(()=>l.rest({actor:2n,phase:"start",start:null,assent:true},{expectedRevision:w.revision}),/Missing rest valuation proof/);
+ advance(m,1n);
+ const start=w.events().find(e=>e.activityId==="activity.effort-rest.v1"&&e.evidence.request.actor===2n&&e.evidence.request.phase==="start");
+ assert.ok(start);assert.ok(start.evidence.request.valuation.eligible);
+ assert.deepEqual(start.evidence.request.valuation.snapshot.timeline.effort,{capacity:3n,available:1n,metric:"effort"});
+ assert.equal(l.effortState(2n).available,1n);assert.equal(l.effortState(2n).busy.kind,"rest");
+ const copy=restore(m);advance(m,2n);advance(copy,2n,1);
+ assert.equal(l.effortState(2n).available,3n);
+ const recovered=w.events().find(e=>e.activityId==="activity.effort-rest.v1"&&e.evidence.request.actor===2n&&e.evidence.request.phase==="finish");
+ assert.ok(recovered);assert.ok(recovered.causes.includes(start.id));
+ advance(m,4n);advance(copy,4n,1);
+ const work=w.events().find(e=>e.activityId==="economy.production-start.v1"&&e.evidence.request.actor===2n);
+ assert.ok(work);assert.equal(work.at,3n);assert.ok(work.causes.includes(recovered.id));
+ assert.equal(work.evidence.request.valuation.snapshot.timeline.effort.available,3n);
+ assert.equal(work.evidence.request.valuation.snapshot.uses.find(u=>u.id==="productive-work").effortCost,2n);
+ assert.equal(l.effortState(2n).available,1n);
+ assert.ok(w.events().some(e=>e.activityId==="economy.production-finish.v1"&&e.evidence.request.start===work.id));
+ assert.deepEqual(w.checkpoint(),copy.world.checkpoint());assert.deepEqual(m.scheduler.checkpoint(),copy.scheduler.checkpoint());
+ const bad=w.checkpoint();bad.events[start.id-1].evidence.request.valuation.snapshot.timeline.effort.available=2n;
+ assert.throws(()=>new EconomicLedger(MacroWorld.fromCheckpoint(bad),m.config).verifyHistory(),/Rest effort observation mismatch/);
+ const badWork=w.checkpoint();badWork.events[work.id-1].evidence.request.valuation.snapshot.uses.find(u=>u.id==="productive-work").effortCost=1n;
+ assert.throws(()=>new EconomicLedger(MacroWorld.fromCheckpoint(badWork),m.config).verifyHistory(),/Productive valuation terms mismatch/);
+ assert.ok(m.summary().conservation.every(u=>u.held+u.boundary===0n));
 });
