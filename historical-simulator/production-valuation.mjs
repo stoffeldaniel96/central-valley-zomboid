@@ -25,7 +25,7 @@ function projectKnownProductionUse({actor,at,horizon,recipe,startAt,probabilityB
 }
 function recoveryUse({duration,recovery,delay=0n,probabilityBps=10000,evidence=[],id=restId}){
  if(typeof duration!=="bigint"||duration<=0n||typeof recovery!=="bigint"||recovery<=0n||typeof delay!=="bigint"||delay<0n||!Number.isSafeInteger(probabilityBps)||probabilityBps<0||probabilityBps>10000)throw Error("Invalid recovery forecast");
- return {id,delay,completionDelay:delay+duration,exclusive:true,costs:[],outcomes:[...(probabilityBps?[{probabilityBps,effects:{},effortRecovery:recovery}]:[]),...(probabilityBps<10000?[{probabilityBps:10000-probabilityBps,effects:{}}]:[])],evidence:[...new Set(evidence)].sort(cmp)};
+ return {id,delay,completionDelay:delay+duration,exclusive:true,effortRest:true,costs:[],outcomes:[...(probabilityBps?[{probabilityBps,effects:{},effortRecovery:recovery}]:[]),...(probabilityBps<10000?[{probabilityBps:10000-probabilityBps,effects:{}}]:[])],evidence:[...new Set(evidence)].sort(cmp)};
 }
 function assessProduction({definition,context,costs,receive,duration,probabilityBps,evidence=[],exclusive=false,effortCost}){
  return assessActivity(definition,context,productionUse({costs,receive,duration,probabilityBps,evidence,exclusive,effortCost}),"work");
