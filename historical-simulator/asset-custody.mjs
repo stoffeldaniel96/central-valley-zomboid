@@ -101,6 +101,11 @@ class AssetCustody{
   if(state.titleOwner!==actor||amount<=0n)throw Error("Invalid physical consumption custody");
   return {asset:state.asset,prior:state.lastEvent,lots:this.#shift(state.lots,person(actor),-amount)};
  }
+ produce(id,actor,amount,account){
+  const state=this.#lots({kind:"account",id},account);
+  if(state.titleOwner!==actor||typeof amount!=="bigint"||amount<=0n)throw Error("Invalid physical production custody");
+  return {asset:state.asset,prior:state.lastEvent,lots:this.#shift(state.lots,person(actor),amount)};
+ }
  trade(legs,account){
   const changes=[];
   for(const leg of legs){
