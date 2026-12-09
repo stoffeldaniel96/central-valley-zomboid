@@ -1,7 +1,7 @@
 import {installEffortRecovery} from "./effort-activation.mjs";
 import {installResourceRenewal} from "./resource-renewal.mjs";
 import {ResourceNetwork} from "./network.mjs";
-import {assessProduction,projectKnownProductionUse} from "./production-valuation.mjs";
+import {assessProduction,projectKnownProductionUse,productionUse,recoveryUse,assessRest} from "./production-valuation.mjs";
 import {installActivityCommitments} from "./activity-commitments.mjs";
 import {installPhysicalProduction} from "./production-activation.mjs";
 // A deliberately small closed stock market: finite opening assets, recurrent
@@ -18,17 +18,19 @@ const U=1000000n,units=["note","beans","water"],goods=["beans","water"],ids=[0n,
 const account=(unit,actor)=>unit+"."+actor;
 const model={version:1,id:"market-needs",minimumGain:0.1,motivation:{version:1,id:"market-demand",forces:goods.map(unit=>({id:unit,metric:unit,unit:"lot",channel:"need",lower:2,scale:2})),activation:goods.map(force=>({force,above:0})),tradeoff:{channelWeights:{need:1}}}};
 const initial={note:[6n,6n,0n,0n],beans:[3n,0n,0n,8n],water:[0n,3n,8n,0n]};
-function openingConfig(temporal=false,productive=false,productionChoice=false,productionLearning=false,upstream=false,sourcing=false,extractionChoice=false,effort=false){
- const valuation={...(productionChoice?{valuation:{...model,temporal:{version:2}}}:{}),...(productionLearning?{experience:{version:1,samples:8,maxAgeTicks:24n,priorSuccess:2,priorFailure:1}}:{})};
+const effortModel={...model,id:"market-effort-needs",minimumGain:0,temporal:{version:2},motivation:{...model.motivation,id:"market-effort-demand",forces:[...model.motivation.forces,{id:"effort",metric:"effort",unit:"effort",channel:"effort",lower:3,scale:3}],activation:[...model.motivation.activation,{force:"effort",above:0}],tradeoff:{channelWeights:{need:1,effort:0.25}}}};
+function openingConfig(temporal=false,productive=false,productionChoice=false,productionLearning=false,upstream=false,sourcing=false,extractionChoice=false,effort=false,effortChoice=false){
+ const valuation={...(productionChoice?{valuation:effortChoice?effortModel:{...model,temporal:{version:2}}}:{}),...(productionLearning?{experience:{version:1,samples:8,maxAgeTicks:24n,priorSuccess:2,priorFailure:1}}:{})};
  const opening=productive?{...initial,"bean-input":sourcing?[0n,0n,0n,0n]:upstream?[6n,6n,0n,0n]:[0n,0n,0n,12n],"water-input":sourcing?[0n,0n,0n,0n]:upstream?[6n,6n,0n,0n]:[0n,0n,12n,0n]}:initial;
  const allUnits=Object.keys(opening);
- const extraction=sourcing?["bean-input","water-input"].map((unit,i)=>({id:"extract-"+unit,actor:BigInt(i),region:"market",duration:1n,...(effort?{effort:2n}:{}),...(extractionChoice?{valuation:{...model,minimumGain:0,temporal:{version:2}},exclusive:true}:{}),group:"customers",requires:[{region:"market",id:"extraction-access",value:true}],inputs:[],sources:[{region:"market",id:"accessible-"+unit,unit,amount:1n}],outputs:[{account:account(unit,BigInt(i)),boundary:unit+".boundary",quantity:1n}],...(productionLearning?{experience:valuation.experience}:{})})):[];
+ const extraction=sourcing?["bean-input","water-input"].map((unit,i)=>({id:"extract-"+unit,actor:BigInt(i),region:"market",duration:1n,...(effort?{effort:2n}:{}),...(extractionChoice?{valuation:effortChoice?effortModel:{...model,minimumGain:0,temporal:{version:2}},exclusive:true}:{}),group:"customers",requires:[{region:"market",id:"extraction-access",value:true}],inputs:[],sources:[{region:"market",id:"accessible-"+unit,unit,amount:1n}],outputs:[{account:account(unit,BigInt(i)),boundary:unit+".boundary",quantity:1n}],...(productionLearning?{experience:valuation.experience}:{})})):[];
  const accounts=allUnits.flatMap(unit=>[...ids.map(actor=>({id:account(unit,actor),owner:{kind:"individual",id:String(actor)},unit,opening:opening[unit][Number(actor)],signers:[actor]})),{id:unit+".boundary",owner:{kind:"boundary",id:"opening-and-consumption"},unit,opening:-opening[unit].reduce((a,b)=>a+b,0n),signers:[]}]);
- return {version:1,source:"synthetic closed reference stock market",accounts,...(effort?{effort:ids.map(actor=>({actor,capacity:3n,initial:3n,restDuration:1n,restRecovery:2n}))}:{}),consumables:goods.map(unit=>({unit,boundary:unit+".boundary"})),...(productive?{production:[{id:"beans",actor:3n,region:"market",duration:1n,...(effort?{effort:2n}:{}),...valuation,group:"bean-suppliers",requires:[{region:"market",id:"production-access",value:true}],inputs:[{account:"bean-input.3",boundary:"bean-input.boundary",quantity:1n}],outputs:[{account:"beans.3",boundary:"beans.boundary",quantity:2n}]},{id:"water",actor:2n,region:"market",duration:1n,...(effort?{effort:2n}:{}),...valuation,group:"water-suppliers",requires:[{region:"market",id:"production-access",value:true}],inputs:[{account:"water-input.2",boundary:"water-input.boundary",quantity:1n}],outputs:[{account:"water.2",boundary:"water.boundary",quantity:2n}]},...extraction]}:{}),settlement:{version:1,units:allUnits.map(unit=>({unit,form:"physical",denomination:unit==="note"?"reference-note":unit,issuer:"reference"})),terminals:[],credentials:[],acceptance:ids.map(actor=>({actor,valuation:temporal?{...model,temporal:{version:upstream?2:1}}:model,negotiationRequired:true})),custody:{version:1,sites:[],initial:[]}}};
+ return {version:1,source:"synthetic closed reference stock market",accounts,...(effort?{effort:ids.map(actor=>({actor,capacity:3n,initial:3n,restDuration:1n,restRecovery:2n,...(effortChoice?{valuation:effortModel,metric:"effort"}:{})}))}:{}),consumables:goods.map(unit=>({unit,boundary:unit+".boundary"})),...(productive?{production:[{id:"beans",actor:3n,region:"market",duration:1n,...(effort?{effort:2n}:{}),...valuation,group:"bean-suppliers",requires:[{region:"market",id:"production-access",value:true}],inputs:[{account:"bean-input.3",boundary:"bean-input.boundary",quantity:1n}],outputs:[{account:"beans.3",boundary:"beans.boundary",quantity:2n}]},{id:"water",actor:2n,region:"market",duration:1n,...(effort?{effort:2n}:{}),...valuation,group:"water-suppliers",requires:[{region:"market",id:"production-access",value:true}],inputs:[{account:"water-input.2",boundary:"water-input.boundary",quantity:1n}],outputs:[{account:"water.2",boundary:"water.boundary",quantity:2n}]},...extraction]}:{}),settlement:{version:1,units:allUnits.map(unit=>({unit,form:"physical",denomination:unit==="note"?"reference-note":unit,issuer:"reference"})),terminals:[],credentials:[],acceptance:ids.map(actor=>({actor,valuation:temporal?{...model,temporal:{version:upstream?2:1}}:model,negotiationRequired:true})),custody:{version:1,sites:[],initial:[]}}};
 }
 const settings={version:1,actors:ids,topics:goods.map(unit=>({id:"buy-"+unit,region:"market",kind:"reciprocal",give:"note",receive:unit,quantity:1n})),samples:8,maxAgeTicks:12n,priorSuccess:1,priorFailure:1,reports:{weightBps:5000,maxHops:2}};
 const demandActivity="reference.market-demand.v1",consumeActivity="economy.physical-consumption.v1";
-function createReferenceMarket({world=null,config=null,seed=true,learning=false,generalization=null,variedQuantities=false,discoverQuotes=false,temporal=false,productive=false,productionChoice=false,productionLearning=false,upstream=false,sourcing=false,extractionChoice=false,renewable=false,renewalBudget=null,effort=false}={}){
+function createReferenceMarket({world=null,config=null,seed=true,learning=false,generalization=null,variedQuantities=false,discoverQuotes=false,temporal=false,productive=false,productionChoice=false,productionLearning=false,upstream=false,sourcing=false,extractionChoice=false,renewable=false,renewalBudget=null,effort=false,effortChoice=false}={}){
+ if(typeof effortChoice!=="boolean"||effortChoice&&(!effort||sourcing&&!extractionChoice))throw Error("Invalid reference effort choice policy");
  if(typeof effort!=="boolean"||effort&&(!productive||!productionChoice))throw Error("Invalid reference market effort policy");
  if(typeof renewable!=="boolean"||renewable&&!sourcing||renewalBudget!==null&&(!renewable||typeof renewalBudget!=="bigint"||renewalBudget<0n))throw Error("Invalid reference market renewal policy");
  if(typeof extractionChoice!=="boolean"||extractionChoice&&!sourcing||typeof sourcing!=="boolean"||sourcing&&!upstream||typeof upstream!=="boolean"||upstream&&(!productive||!productionChoice||!temporal)||typeof productionLearning!=="boolean"||productionLearning&&!productive||typeof productionChoice!=="boolean"||productionChoice&&!productive||typeof productive!=="boolean"||typeof temporal!=="boolean"||typeof learning!=="boolean"||typeof variedQuantities!=="boolean"||typeof discoverQuotes!=="boolean"||generalization!==null&&!learning||discoverQuotes&&(!learning||!variedQuantities))throw Error("Invalid reference market learning policy");
@@ -49,14 +51,14 @@ function createReferenceMarket({world=null,config=null,seed=true,learning=false,
    }
   }
  }
- config??=openingConfig(temporal,productive,productionChoice,productionLearning,upstream,sourcing,extractionChoice,effort);
- if(!!config.effort!==effort)throw Error("Incompatible reference market effort policy");
+ config??=openingConfig(temporal,productive,productionChoice,productionLearning,upstream,sourcing,extractionChoice,effort,effortChoice);
+ if(!!config.effort!==effort||config.effort?.some(p=>!!p.valuation!==effortChoice))throw Error("Incompatible reference market effort policy");
  if(!!config.production!==productive||config.production?.some(r=>!!r.valuation!==(r.sources?extractionChoice:productionChoice)||!!r.exclusive!==(!!r.sources&&extractionChoice)||!!r.experience!==productionLearning)||!!config.production?.some(r=>r.sources)!==sourcing)throw Error("Incompatible reference market production policy");
  if(config.settlement.acceptance.some(p=>(p.valuation?.temporal?.version??0)!==(temporal?(upstream?2:1):0)))throw Error("Incompatible reference market temporal valuation policy");
  const w=world,ledger=new EconomicLedger(w,config),experience=new EconomicExperience(w,ledger,{...settings,...(generalization===null?{}:{generalization})}),scheduler=new ActivationScheduler({world:w});
  if(renewable!==!!w.condition("market","renewal-access"))throw Error("Incompatible reference market renewal policy");
  const commitments=productionChoice?installActivityCommitments(scheduler):null;
- if(effort)installEffortRecovery(scheduler,{ledger,commitments,seed,priority:-4,decision:{configuration:()=>({version:1,kind:"reference low-effort recovery",threshold:1n}),decide:({state})=>state.available<=1n}});
+ if(effort)installEffortRecovery(scheduler,{ledger,commitments,seed,priority:-4,decision:effortChoice?{configuration:()=>({version:1,kind:"reference prospective effort/rest choice",horizon:4n}),decide:restDecision}:{configuration:()=>({version:1,kind:"reference low-effort recovery",threshold:1n}),decide:({state})=>state.available<=1n}});
  const renewal=renewable?installResourceRenewal(scheduler,{id:"reference.environment-renewal",seed,policies:["bean-input","water-input"].map(unit=>({id:"reference.renew-"+unit,stock:{region:"market",id:"reserve-"+unit,unit},boundary:"reference.external-renewal:"+unit,capacity:12n,growthNumerator:2n,growthDenominator:1n,maxPerStep:1n,budget:renewalBudget,first:1n,period:2n,priority:-3,requirements:[{region:"market",id:"renewal-access",value:true}]}))}):null;
  if(productive)installPhysicalProduction(scheduler,{ledger,cycles:[{recipe:"beans",firstAt:1n,every:2n},{recipe:"water",firstAt:1n,every:2n}],decision:productionChoice?{configuration:()=>({version:1,kind:"reference temporal productive appraisal",horizon:4n,...(productionLearning?{completion:"actor-local-history"}:{completionBps:10000})}),decide:productiveDecision}:{configuration:()=>({version:1,kind:"reference standing productive intent"}),decide:()=>true},priority:-1,seed,commitments});
  if(sourcing){
@@ -74,7 +76,43 @@ function createReferenceMarket({world=null,config=null,seed=true,learning=false,
   const s=ledger.custodyState({kind:"account",id:account(unit,actor)});
   return {quantity:s.lots.filter(l=>l.holder.kind==="person"&&l.holder.id===actor).reduce((n,l)=>n+l.amount,0n),event:s.lastEvent};
  }
+ function bindEffort(context,actor,metric){
+  if(!effort)return context;
+  const e=ledger.effortState(actor);
+  return {...context,evidence:[...new Set([...context.evidence,...(e.lastEvent===null?[]:[e.lastEvent])])].sort(cmp),timeline:{...context.timeline,effort:{capacity:e.capacity,available:e.available,...(metric?{metric}:{})}}};
+ }
+ // Shared bounded menu for the optional effort-choice control. No claim of
+ // full future scheduling or authenticating every actor-attributed forecast.
+ function effortMenu({actor,at,recipe:r,profile,choice,preview}){
+  syncDemand();const p=w.locate(actor),last=demand.get(actor),state=ledger.effortState(actor),next=2n-at%2n;
+  const primary=r?.sources?(r.id==="extract-bean-input"?"beans":"water"):r?.id??"beans",alternate=primary==="beans"?"water":"beans";
+  const stock=[...units,...(upstream||productive?["bean-input","water-input"]:[])].map(unit=>({unit,...held(actor,unit)}));
+  const anchors=[...new Set([state.lastEvent,...stock.map(x=>x.event),last?.event,...(preview?.experience?.causes??[]),...(preview?.conditions??[]).map(x=>x.lastEvent),preview?.membership?.lastEvent].filter(Number.isSafeInteger))].sort(cmp);
+  const base={actor,subject:{template:p.template,state:p.state,tags:w.templates().find(t=>t.id===p.template).tags??[]},at,horizon:4n,holdings:stock.map(({unit,quantity})=>({unit,quantity})),measurements:Object.fromEntries(goods.map(unit=>[unit,{unit:"lot",value:2}])),evidence:anchors};
+  const uses=[[primary,next],[primary,next+2n],[alternate,next+2n]].map(([unit,delay],i)=>({id:"meal-"+i,delay,costs:[{unit,quantity:1n}],outcomes:[{probabilityBps:10000,effects:{[unit]:{unit:"lot",delta:1}}}],evidence:[]}));
+  const terms=rows=>rows.map(x=>({unit:config.accounts.find(a=>a.id===x.account).unit,quantity:x.quantity}));
+  if(r&&w.condition("market","speech")?.value){
+   const give=r.sources?r.id.slice(8):primary,receive=r.sources?primary:alternate,other=receive==="beans"?3n:2n;
+   const estimate=experience.estimateNegotiation(actor,{counterpart:other,region:"market",give:[{unit:give,quantity:1n}],receive:[{unit:receive,quantity:1n}]});
+   const probabilityBps=Math.floor(estimate.assent.probabilityBps*estimate.settlement.probabilityBps/10000),evidence=[...new Set([...estimate.assent.causes,...estimate.settlement.causes])].sort(cmp);
+   uses.push({id:"later-trade",delay:2n,exclusive:true,costs:[{unit:give,quantity:1n}],outcomes:[...(probabilityBps?[{probabilityBps,effects:{},receive:[{unit:receive,quantity:1n}]}]:[]),...(probabilityBps<10000?[{probabilityBps:10000,effects:{},costs:[]}]:[])].map(o=>o.costs?{...o,probabilityBps:10000-probabilityBps}:o),evidence});
+  }
+  if(choice==="work")uses.push(recoveryUse({duration:profile.restDuration,recovery:profile.restRecovery,evidence:state.lastEvent===null?[]:[state.lastEvent]}));
+  else if(r&&p.region===r.region&&r.requires.every(q=>w.condition(q.region,q.id)?.value===q.value)&&(!r.group||w.groupMembershipBefore(r.group,actor,w.eventCount+1).member)&&(!r.sources||r.sources.every(q=>w.resource(q.region,q.id)?.amount>=q.amount))){
+   const delay=at%2n===1n?0n:1n,forecast=productionLearning?ledger.productionEstimate(actor,r.id):null;
+   uses.push(productionUse({id:"alternative-work",delay,duration:r.duration,costs:terms(r.inputs),receive:terms(r.outputs),probabilityBps:forecast?.probabilityBps??10000,evidence:forecast?.causes??[],exclusive:true,effortCost:r.effort}));
+  }
+  const {context}=buildTemporalProspectiveContext({base,cashflow:true,directUses:uses,requirements:goods.map(unit=>({id:"need-"+unit,metric:unit,unit:"lot",nextAt:at+next,every:2n,delta:-1,evidence:last?[last.event]:[]}))});
+  const {plans,...menu}=bindEffort(context,actor,profile.metric);
+  if(choice==="rest")return assessRest({definition:profile.valuation,context:menu,duration:profile.restDuration,recovery:profile.restRecovery,evidence:state.lastEvent===null?[]:[state.lastEvent]});
+  return assessProduction({definition:r.valuation,context:menu,costs:terms(r.inputs),receive:terms(r.outputs),duration:r.duration,probabilityBps:preview.experience?.probabilityBps??10000,evidence:anchors,exclusive:true,effortCost:r.effort});
+ }
+ function restDecision({actor,at,profile}){
+  const valuation=effortMenu({actor,at,profile,recipe:config.production.find(r=>r.actor===actor),choice:"rest"});
+  return {assent:valuation.eligible,valuation};
+ }
  function productiveDecision({actor,recipe,at,preview}){
+  if(effortChoice){const valuation=effortMenu({actor,at,recipe:config.production.find(r=>r.id===recipe),profile:config.effort.find(p=>p.actor===actor),choice:"work",preview});return {assent:valuation.eligible,valuation}}
   syncDemand();
   const r=config.production.find(x=>x.id===recipe),p=w.locate(actor),last=demand.get(actor),other=actor===2n?3n:2n,alternate=recipe==="beans"?"water":"beans",raw=recipe==="beans"?"bean-input":"water-input";
   const stock=[...units,raw].map(unit=>({unit,...held(actor,unit)})),next=2n-at%2n;
@@ -87,9 +125,9 @@ function createReferenceMarket({world=null,config=null,seed=true,learning=false,
   // earlier demand boundary. Failed exchange does not spend the goods.
   directUses.push({id:"future-barter",delay:2n,costs:[{unit:recipe,quantity:1n}],outcomes:[...(probabilityBps?[{probabilityBps,effects:{[alternate]:{unit:"lot",delta:1}}}]:[]),...(probabilityBps<10000?[{probabilityBps:10000-probabilityBps,effects:{},costs:[]}]:[])],evidence:anchors});
   const {context}=buildTemporalProspectiveContext({base,cashflow:true,directUses,requirements:goods.map(unit=>({id:"need-"+unit,metric:unit,unit:"lot",nextAt:at+next,every:2n,delta:-1,evidence:last?[last.event]:[]}))});
-  const {plans,...menu}=context;
+  const {plans,...menu}=bindEffort(context,actor);
   const terms=rows=>rows.map(x=>({unit:config.accounts.find(a=>a.id===x.account).unit,quantity:x.quantity}));
-  const valuation=assessProduction({definition:r.valuation,context:menu,costs:terms(r.inputs),receive:terms(r.outputs),duration:r.duration,probabilityBps:preview.experience?.probabilityBps??10000,evidence:[...new Set([...(preview.experience?.causes??[]),...preview.conditions.map(q=>q.lastEvent),preview.membership?.lastEvent,...preview.custody.map(x=>x.prior)].filter(Number.isSafeInteger))].sort(cmp)});
+  const valuation=assessProduction({definition:r.valuation,context:menu,costs:terms(r.inputs),receive:terms(r.outputs),duration:r.duration,probabilityBps:preview.experience?.probabilityBps??10000,...(effort?{exclusive:true,effortCost:r.effort}:{}),evidence:[...new Set([...(preview.experience?.causes??[]),...preview.conditions.map(q=>q.lastEvent),preview.membership?.lastEvent,...preview.custody.map(x=>x.prior)].filter(Number.isSafeInteger))].sort(cmp)});
   return {assent:valuation.eligible,valuation};
  }
  // Input trades may enable a later work cycle. Only the actor's own
@@ -105,20 +143,21 @@ function createReferenceMarket({world=null,config=null,seed=true,learning=false,
    if((!membership||membership.member)&&conditions.every(q=>q.actual?.value===q.expected)){
     const forecast=productionLearning?ledger.productionEstimate(actor,recipe.id):null;
     const terms=rows=>rows.map(x=>({unit:config.accounts.find(a=>a.id===x.account).unit,quantity:x.quantity}));
-    const future=projectKnownProductionUse({actor,at,horizon:base.horizon,recipe:{id:recipe.id,actor,duration:recipe.duration,costs:terms(recipe.inputs),receive:terms(recipe.outputs)},startAt:at+(at%2n===0n?1n:2n),probabilityBps:forecast?.probabilityBps??10000,evidence:[...new Set([...(forecast?.causes??[]),membership?.lastEvent,...conditions.map(q=>q.actual.lastEvent)].filter(Number.isSafeInteger))].sort(cmp)});
+    const future=projectKnownProductionUse({actor,at,horizon:base.horizon,recipe:{id:recipe.id,actor,duration:recipe.duration,...(effort?{effort:recipe.effort}:{}),costs:terms(recipe.inputs),receive:terms(recipe.outputs)},startAt:at+(at%2n===0n?1n:2n),probabilityBps:forecast?.probabilityBps??10000,evidence:[...new Set([...(forecast?.causes??[]),membership?.lastEvent,...conditions.map(q=>q.actual.lastEvent)].filter(Number.isSafeInteger))].sort(cmp)});
     if(future)uses.push(future);
    }
   }
   const prospectiveGoods=recipe?goods.filter(unit=>unit!==recipe.id):goods;
-  return buildTemporalProspectiveContext({experience,base,cashflow:true,directUses:uses,
+  return bindEffort(buildTemporalProspectiveContext({experience,base,cashflow:true,directUses:uses,
    requirements:goods.map(unit=>({id:"need-"+unit,metric:unit,unit:"lot",nextAt:at+next,every:2n,delta:-1,evidence:last?[last.event]:[]})),
    opportunities:prospectiveGoods.map(unit=>({id:"exchange-"+unit,topic:"buy-"+unit,amount:1n,firstDelay:next===1n?2n:1n,every:2n,count:1,arrivalBps:10000,effects:{[unit]:{unit:"lot",delta:1}},evidence:[]}))
-  }).context;
+  }).context,actor);
  }
  // Raw stock is useful here only through prospective trade. The
  // immediate note purchase and the work start compete for one activity
  // slot; later barter cannot use raw material before work completes.
  function extractionDecision({actor,recipe,at,preview}){
+  if(effortChoice){const valuation=effortMenu({actor,at,recipe:config.production.find(r=>r.id===recipe),profile:config.effort.find(p=>p.actor===actor),choice:"work",preview});return {assent:valuation.eligible,valuation}}
   syncDemand();
   const r=config.production.find(x=>x.id===recipe),p=w.locate(actor),last=demand.get(actor),raw=recipe.slice("extract-".length),product=raw==="bean-input"?"beans":"water",other=product==="beans"?3n:2n,alternate=product==="beans"?"water":"beans";
   const stock=[...units,raw].map(unit=>({unit,...held(actor,unit)})),next=2n-at%2n;
@@ -142,8 +181,8 @@ function createReferenceMarket({world=null,config=null,seed=true,learning=false,
    directUses.push(forecast("trade-raw",raw,r.duration));
   }
   const {context}=buildTemporalProspectiveContext({base,cashflow:true,directUses,requirements:goods.map(unit=>({id:"need-"+unit,metric:unit,unit:"lot",nextAt:at+next,every:2n,delta:-1,evidence:last?[last.event]:[]}))});
-  const {plans,...menu}=context,terms=rows=>rows.map(x=>({unit:config.accounts.find(a=>a.id===x.account).unit,quantity:x.quantity}));
-  const valuation=assessProduction({definition:r.valuation,context:menu,costs:terms(r.inputs),receive:terms(r.outputs),duration:r.duration,probabilityBps:preview.experience?.probabilityBps??10000,evidence:anchors,exclusive:true});
+  const {plans,...menu}=bindEffort(context,actor),terms=rows=>rows.map(x=>({unit:config.accounts.find(a=>a.id===x.account).unit,quantity:x.quantity}));
+  const valuation=assessProduction({definition:r.valuation,context:menu,costs:terms(r.inputs),receive:terms(r.outputs),duration:r.duration,probabilityBps:preview.experience?.probabilityBps??10000,evidence:anchors,exclusive:true,...(effort?{effortCost:r.effort}:{})});
   return {assent:valuation.eligible,valuation};
  }
  const demandRule="reference.market-consumption";
@@ -219,6 +258,6 @@ function createReferenceMarket({world=null,config=null,seed=true,learning=false,
   const learned=choices.filter(e=>e.evidence.negotiation.learning?.version===2);
   return {enabled:learning,choices:choices.length,learned:learned.length,experienceDriven:learned.filter(e=>e.evidence.negotiation.learning.causes.length>0).length,changedRanking:learned.filter(e=>{const p=e.evidence.negotiation.learning,independent=[...p.alternatives].sort((a,b)=>b.gain-a.gain||a.legCount-b.legCount||cmp(a.id,b.id))[0];return independent.id!==p.alternatives[0].id}).length,audit:experience.verifyNegotiationLearning(),...(discoverQuotes?{discoveredAlternatives:learned.reduce((n,e)=>n+(e.evidence.negotiation.learning.discovery?.length??0),0),discoveredSelections:learned.filter(e=>{const p=e.evidence.negotiation;return p.learning.discovery?.some(d=>d.id===p.proposal.id)}).length}:{})};
  }
- return {world:w,config,learning,variedQuantities,discoverQuotes,temporal,productive,productionChoice,productionLearning,upstream,sourcing,extractionChoice,renewable,renewalBudget,effort,generalization:experience.configuration().generalization??null,ledger,experience,scheduler,summary,learningSummary};
+ return {world:w,config,learning,variedQuantities,discoverQuotes,temporal,productive,productionChoice,productionLearning,upstream,sourcing,extractionChoice,renewable,renewalBudget,effort,effortChoice,generalization:experience.configuration().generalization??null,ledger,experience,scheduler,summary,learningSummary};
 }
 export {createReferenceMarket};
