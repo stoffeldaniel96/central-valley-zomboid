@@ -6,7 +6,7 @@ import {createReferenceMarket} from "./reference-market.mjs";
 import {assessProduction} from "./production-valuation.mjs";
 import {projectOccurrence} from "./history-model.mjs";
 const consumption="economy.physical-consumption.v1";
-const restore=m=>{const copy=createReferenceMarket({world:MacroWorld.fromCheckpoint(m.world.checkpoint()),config:m.config,seed:false,learning:m.learning,generalization:m.generalization,variedQuantities:m.variedQuantities,discoverQuotes:m.discoverQuotes,temporal:m.temporal,productive:m.productive,productionChoice:m.productionChoice,productionLearning:m.productionLearning,upstream:m.upstream,sourcing:m.sourcing,extractionChoice:m.extractionChoice});copy.scheduler.restoreCheckpoint(m.scheduler.checkpoint());return copy};
+const restore=m=>{const copy=createReferenceMarket({world:MacroWorld.fromCheckpoint(m.world.checkpoint()),config:m.config,seed:false,learning:m.learning,generalization:m.generalization,variedQuantities:m.variedQuantities,discoverQuotes:m.discoverQuotes,temporal:m.temporal,productive:m.productive,productionChoice:m.productionChoice,productionLearning:m.productionLearning,upstream:m.upstream,sourcing:m.sourcing,extractionChoice:m.extractionChoice,renewable:m.renewable,renewalBudget:m.renewalBudget});copy.scheduler.restoreCheckpoint(m.scheduler.checkpoint());return copy};
 const advance=(m,t,budget)=>{while(!m.scheduler.advance(t,budget===undefined?{}:{budget}).complete){}};
 const isolate=m=>m.world.transferRanges({expectedRevision:m.world.revision,from:"market",to:"isolated",template:"human",state:"susceptible",ranges:[{start:3n,end:4n}],reason:"supplier isolation"});
 test("physical consumption debits title and custody, conserves with a typed boundary and rejects invalid requests",()=>{
@@ -326,4 +326,39 @@ test("motivated extraction requires useful prospective trade, not simply accessi
  delete proof.snapshot.uses.find(u=>u.id==="productive-work").exclusive;
  assert.throws(()=>new EconomicLedger(MacroWorld.fromCheckpoint(bad),m.config).verifyHistory(),/Productive valuation terms mismatch/);
  assert.ok(m.summary().conservation.every(u=>u.held+u.boundary===0n));
+});
+
+test("renewable sourcing extends extraction beyond opening reserves with explicit boundary credits",()=>{
+ const options={productive:true,productionChoice:true,temporal:true,upstream:true,sourcing:true,renewable:true};
+ const m=createReferenceMarket(options),w=m.world;
+ advance(m,2n);const copy=restore(m);
+ advance(m,26n);advance(copy,26n,1);
+ const summary=m.summary();
+ for(const unit of ["bean-input","water-input"]){
+  const s=summary.sources[unit];
+  assert.deepEqual(s,{reserve:11n,accessible:0n,committed:13n,extracted:13n,pendingOrLost:0n,renewed:12n});
+  assert.equal(12n+s.renewed,s.reserve+s.accessible+s.committed);
+  const events=w.events().filter(e=>e.flowId==="reference.renew-"+unit);
+  assert.equal(events.length,12);assert.ok(events.every(e=>e.boundary==="reference.external-renewal:"+unit&&e.resources[0].credit===1n));
+  assert.equal(summary.upstream.holdings.reduce((n,p)=>n+p.assets[unit],0n)+summary.upstream.consumed[unit],s.extracted);
+ }
+ assert.equal(summary.conservation.find(u=>u.unit==="note").held,12n);
+ assert.ok(summary.conservation.every(u=>u.held+u.boundary===0n));
+ assert.deepEqual(w.checkpoint(),copy.world.checkpoint());assert.deepEqual(m.scheduler.checkpoint(),copy.scheduler.checkpoint());
+});
+test("renewal outage is distinct from recharge and extraction, and a finite source budget cannot reset",()=>{
+ const options={productive:true,productionChoice:true,temporal:true,upstream:true,sourcing:true,renewable:true,renewalBudget:2n};
+ const m=createReferenceMarket(options),w=m.world;
+ advance(m,2n);w.setCondition({region:"market",id:"renewal-access",value:false,reason:"environmental interruption"});
+ advance(m,6n);
+ for(const unit of ["bean-input","water-input"])assert.deepEqual(m.summary().sources[unit],{reserve:9n,accessible:0n,committed:3n,extracted:3n,pendingOrLost:0n,renewed:0n});
+ w.setCondition({region:"market",id:"renewal-access",value:true,reason:"environmental recovery"});
+ advance(m,8n);const copy=restore(m);
+ advance(m,12n);advance(copy,12n,1);
+ for(const unit of ["bean-input","water-input"]){
+  const s=m.summary().sources[unit];assert.deepEqual(s,{reserve:8n,accessible:0n,committed:6n,extracted:6n,pendingOrLost:0n,renewed:2n});
+  assert.deepEqual(w.events().filter(e=>e.flowId==="reference.renew-"+unit).map(e=>e.at),[7n,9n]);
+ }
+ assert.deepEqual(w.checkpoint(),copy.world.checkpoint());assert.deepEqual(m.scheduler.checkpoint(),copy.scheduler.checkpoint());
+ assert.throws(()=>createReferenceMarket({...options,renewalBudget:3n,world:MacroWorld.fromCheckpoint(w.checkpoint()),config:m.config,seed:false}).scheduler.restoreCheckpoint(m.scheduler.checkpoint()),/Incompatible renewal checkpoint/);
 });
