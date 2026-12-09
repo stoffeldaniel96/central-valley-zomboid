@@ -1199,3 +1199,25 @@ test("multiple household shoppers can travel independently and restore mid-journ
  assert.equal(f.w.locate(0n).region,"home-site");assert.equal(f.w.locate(1n).region,"home-site");
  assert.equal(f.w.events().filter(e=>e.interactionId==="economy.merchant-checkout.v1").length,1);
 });
+
+test("shared household reserves aggregate separate merchants without counting the shared pantry twice",()=>{
+ const f=sharedAdultFixture(),{w,config,households,requirements,policy}=f;
+ const c=structuredClone(config),first=c.settlement.merchants[0],other=structuredClone(first);
+ other.id="other-shop";other.stock="other-shelf";other.collection=[first.collection.pop()];c.settlement.merchants.push(other);
+ w.defineResource({region:"shop-site",id:"other-shelf",unit:"lot",amount:4n});
+ const ledger=new EconomicLedger(w,c),plan=(buyer,merchant,quantity,commit=false)=>{
+  const binding={...f.binding(buyer),merchant},request={merchant,quantity,buyerAssent:true,grant:"sale",offer:{buyer,seller:2n,purpose:"reference household purchase",legs:[{from:buyer===0n?"a":"b",to:"receipt",amount:quantity,terminal:"terminal",credential:buyer===0n?"card.a":"card.b"}],assessments:[{actor:2n,value:9000,basis:"reference"}]}};
+  return planHouseholdPurchase({world:w,households,ledger},{binding,requirements,policy,candidates:[{id:"buy",request}],expectedRevision:w.revision,commit});
+ };
+ const a=plan(0n,"shop",1n,true);assert.equal(a.selection.checkout.outcome,"settled");
+ const b=plan(1n,"other-shop",2n);assert.equal(b.available,1n);assert.equal(b.shortfall,1n);assert.equal(b.selection.selected,null);
+ const second=plan(1n,"other-shop",1n,true);assert.equal(second.selection.checkout.outcome,"settled");
+ const event=w.events(second.selection.checkout.eventId-1,1)[0];assert.ok(event.causes.includes(a.selection.checkout.eventId));
+ assert.equal(ledger.deliveryState("shop",0n).reserveStocks.length,5);
+ for(const [buyer,merchant] of [[0n,"shop"],[1n,"other-shop"]])for(const to of ["road","home-site"])ledger.carryPurchase({merchant,buyer,to,quantity:1n},{expectedRevision:w.revision});
+ for(const [buyer,merchant] of [[0n,"shop"],[1n,"other-shop"]]){
+  const x=plan(buyer,merchant,1n);assert.equal(x.available,2n);assert.equal(x.delivered,2n);assert.equal(x.shortfall,0n);assert.equal(x.selection,null);
+ }
+ assert.equal(ledger.account("receipt").balance,2n);assert.equal(w.resource("home-site","pantry").amount,2n);
+ assert.deepEqual(new EconomicLedger(MacroWorld.fromCheckpoint(w.checkpoint()),c).stats(),ledger.stats());
+});
