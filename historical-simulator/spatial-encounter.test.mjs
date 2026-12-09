@@ -24,7 +24,7 @@ test("no contact before minimum overlap, stale revision fails, repeated same tic
 
 test("rotated contextual peers diversify even-tick encounters and remain reciprocal after restore",()=>{
  const w=new MacroWorld({id:"rotated-encounters",count:4n,initialState:"susceptible"});
- w.partition("world",[{id:"a",count:4n}]);
+ w.partition("world",[{id:"a",count:4n},{id:"b",count:0n}]);
  w.defineGroup({id:"customers",members:[{start:0n,end:2n}]});
  w.defineGroup({id:"suppliers",members:[{start:2n,end:4n}]});
  const options={world:w,region:"a",ratePerTick:1000000n,maxPairs:2n,areaSquareMeters:1n,saturationDensity:1000000n,pairing:"triangular-role-rank-v1",roles:[{id:"customer",template:"human",state:"susceptible",group:"customers",activity:"shopping",mode:"walking"},{id:"supplier",template:"human",state:"susceptible",group:"suppliers",activity:"service",mode:"stationary"}]};
