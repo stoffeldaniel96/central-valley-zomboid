@@ -45,10 +45,11 @@ function normalizeSettlement(raw,accounts,{poolUnits=[],resolveAccount=()=>null}
   credentialIds.add(x.id);return {id:x.id,account:x.account,holder,...methodBindings(x.methods,[a.unit])};
  }).sort((a,b)=>cmp(a.id,b.id));
  const actors=new Set(),acceptance=raw.acceptance.map(x=>{
-  plain(x,["actor","minimum","motivation","valuation"]);const actor=integer(x.actor);
+  plain(x,["actor","minimum","motivation","valuation","negotiationRequired"]);const actor=integer(x.actor);
   if(actor<0n||actors.has(actor))throw Error("Duplicate acceptance policy");actors.add(actor);
   if([x.minimum,x.motivation,x.valuation].filter(v=>v!==undefined).length!==1)throw Error("Acceptance requires exactly one threshold or motivation policy");
-  if(x.valuation!==undefined){if(!raw.custody)throw Error("Prospective valuation requires physical custody");return {actor,valuation:compileSubjectiveValuation(x.valuation).definition}}
+  if(x.negotiationRequired!==undefined&&(typeof x.negotiationRequired!=="boolean"||x.valuation===undefined))throw Error("Invalid negotiation acceptance policy");
+  if(x.valuation!==undefined){if(!raw.custody)throw Error("Prospective valuation requires physical custody");return {actor,valuation:compileSubjectiveValuation(x.valuation).definition,...(x.negotiationRequired?{negotiationRequired:true}:{})}}
   return x.motivation===undefined?{actor,minimum:rating(x.minimum)}:{actor,motivation:normalizeMotivation(x.motivation)};
  }).sort((a,b)=>cmp(a.actor,b.actor));
  const custody=raw.custody===undefined?null:normalizeCustody(raw.custody,accounts,units,credentials);
