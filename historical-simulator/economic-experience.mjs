@@ -97,13 +97,13 @@ class EconomicExperience{
    add(BigInt(a.owner.id),"reciprocal",a.unit,c.unit,other.amount,l.amount);
   }
  }
- #negotiationCursor=0;#negotiationRows=new Map();#negotiationOutcomes=new Map();#negotiationTick=null;#negotiationChains=new Map();
+ #negotiationCursor=0;#negotiationRows=new Map();#negotiationOutcomes=new Map();#negotiationTick=null;#negotiationChains=new Map();#learningVerified=0;#learningLegacy=0;#learningOtherPolicy=0;
  // Only exact participants learn public messages. Abandonment, a missed
  // message and mere proximity are not received market signals.
   #syncNegotiations(){
   this.#ledger.verifyHistory();
   const {events,next}=this.#world.mechanismEvents(this.#negotiationCursor,[turnActivity,trade]);
-  const rows=new Map(this.#negotiationRows),outcomes=new Map(this.#negotiationOutcomes);let tick=this.#negotiationTick,chains=new Map(this.#negotiationChains);
+  const rows=new Map(this.#negotiationRows),outcomes=new Map(this.#negotiationOutcomes);let tick=this.#negotiationTick,chains=new Map(this.#negotiationChains),verified=this.#learningVerified,legacy=this.#learningLegacy,otherPolicy=this.#learningOtherPolicy;
   for(const e of events){
    if(e.at!==tick){tick=e.at;chains=new Map()}
    const p=e.evidence?.negotiation;
@@ -132,17 +132,23 @@ class EconomicExperience{
    }
    if(!give.size||!receive.size)throw Error("Negotiation observation terms mismatch");
    const bundle=m=>[...m].sort(([a],[b])=>cmp(a,b)).map(([unit,quantity])=>({unit,quantity}));
-   turn.bundles={give:bundle(give),receive:bundle(receive)};chains.set(key,turn);
+   turn.bundles={give:bundle(give),receive:bundle(receive)};
+   if(p.learning&&this.#actors.has(turn.actor)){
+    if(p.learning.version===1)legacy++;
+    else if(this.#verifyLearning(e,turn,p.learning,rows,outcomes))verified++;
+    else otherPolicy++;
+   }
+   chains.set(key,turn);
    for(const person of [turn.actor,turn.other]){
     if(!this.#actors.has(person))continue;
     const counterpart=person===turn.actor?turn.other:turn.actor;
     this.#append(rows,String(person),{sourceEvent:turn.event,sourceAt:turn.at,region:turn.region,encounter:turn.encounter,quoteEvent:turn.quoteEvent,replyTo:turn.replyTo,counterpart,direction:person===turn.actor?"sent":"received",action:turn.action,give:bundle(person===turn.buyer?give:receive),receive:bundle(person===turn.buyer?receive:give)});
    }
   }
-  this.#negotiationRows=rows;this.#negotiationOutcomes=outcomes;this.#negotiationCursor=next;this.#negotiationTick=tick;this.#negotiationChains=chains;
+  this.#negotiationRows=rows;this.#negotiationOutcomes=outcomes;this.#negotiationCursor=next;this.#negotiationTick=tick;this.#negotiationChains=chains;this.#learningVerified=verified;this.#learningLegacy=legacy;this.#learningOtherPolicy=otherPolicy;
  }
- #recentNegotiation(map,actor){
-  return structuredClone((map.get(String(actor))??[]).filter(x=>this.#world.time-x.sourceAt<=this.#config.maxAgeTicks));
+ #recentNegotiation(map,actor,at=this.#world.time){
+  return structuredClone((map.get(String(actor))??[]).filter(x=>at>=x.sourceAt&&at-x.sourceAt<=this.#config.maxAgeTicks));
  }
  negotiationObservations(actor){
   if(!this.#actors.has(actor))throw Error("Unknown economic actor");
@@ -165,9 +171,44 @@ class EconomicExperience{
    const out=xs.map(x=>{plain(x,["unit","quantity"]);if(!units.has(x.unit)||!pos(x.quantity))throw Error("Invalid negotiation estimate lot");return {...x}}).sort((a,b)=>cmp(a.unit,b.unit));
    if(new Set(out.map(x=>x.unit)).size!==out.length)throw Error("Duplicate negotiation estimate unit");return out;
   };
-  const give=normalize(query.give),receive=normalize(query.receive),scope=x=>x.region===region&&(counterpart===undefined||x.counterpart===counterpart),exact=x=>samePublic(x.give,give)&&samePublic(x.receive,receive);
+  const give=normalize(query.give),receive=normalize(query.receive);
   this.#syncNegotiations();
-  const messages=this.#recentNegotiation(this.#negotiationRows,actor).filter(scope),outcomes=this.#recentNegotiation(this.#negotiationOutcomes,actor).filter(scope).filter(exact);
+  return this.#estimateNegotiationAt(actor,{region,counterpart,give,receive},this.#world.time,this.#negotiationRows,this.#negotiationOutcomes);
+ }
+ negotiationLearningWindow(){
+  const {samples,maxAgeTicks,priorSuccess,priorFailure}=this.#config;return {samples,maxAgeTicks,priorSuccess,priorFailure};
+ }
+ verifyNegotiationLearning(){
+  this.#syncNegotiations();return {verified:this.#learningVerified,legacy:this.#learningLegacy,otherPolicy:this.#learningOtherPolicy};
+ }
+ // Verify the recorded alternatives at the pre-event observation boundary.
+ // This checks the forecast and ordering, not completeness of the authored
+ // opportunity menu or truth of the supplied intrinsic appraisals.
+ #verifyLearning(e,turn,p,rows,outcomes){
+  const fail=()=>{throw Error("Negotiation learning replay mismatch")};
+  if(p.version!==2||p.policy!=="expected-immediate-exchange-gain"||!["propose","counter"].includes(turn.action)||!p.window||!int(p.window.samples,1,16)||!pos(p.window.maxAgeTicks)||!int(p.window.priorSuccess,1,1000)||!int(p.window.priorFailure,1,1000)||!Array.isArray(p.alternatives)||!int(p.candidateCount,1,128)||p.alternatives.length!==p.candidateCount||!Array.isArray(p.causes)||p.causes.some(id=>!e.causes.includes(id)))fail();
+  // An independent consumer may intentionally use a different experience
+  // window. It may read public observations, but cannot certify this policy.
+  if(!samePublic(p.window,this.negotiationLearningWindow()))return false;
+  const seen=new Set(),causes=new Set(),units=new Set(this.#ledger.configuration.settlement.units.map(u=>u.unit));
+  const validBundle=xs=>Array.isArray(xs)&&xs.length>0&&xs.length<=8&&xs.every((x,i)=>x&&Object.keys(x).length===2&&units.has(x.unit)&&pos(x.quantity)&&(!i||cmp(xs[i-1].unit,x.unit)<0));
+  const ranked=p.alternatives.map(c=>{
+   if(!token(c.id)||seen.has(c.id)||!Number.isFinite(c.gain)||c.gain<=0||!int(c.legCount,2,8)||!validBundle(c.give)||!validBundle(c.receive))fail();
+   seen.add(c.id);
+   const estimate=this.#estimateNegotiationAt(turn.actor,{region:turn.region,counterpart:turn.other,give:c.give,receive:c.receive},turn.at,rows,outcomes);
+   const a=estimate.assent.probabilityBps,b=estimate.settlement.probabilityBps;
+   const forecast={assentBps:a,settlementBps:b,expectedScore:c.gain*(a/10000)*(b/10000)};
+   if(!samePublic(c.forecast,forecast))fail();
+   for(const id of [...estimate.assent.causes,...estimate.settlement.causes])causes.add(id);
+   return c;
+  }).sort((a,b)=>b.forecast.expectedScore-a.forecast.expectedScore||b.gain-a.gain||a.legCount-b.legCount||cmp(a.id,b.id));
+  const selected=ranked[0],terms=turn.actor===turn.buyer?turn.bundles:{give:turn.bundles.receive,receive:turn.bundles.give};
+  if(selected.id!==turn.proposal.id||selected.gain!==p.gain||selected.legCount!==turn.proposal.legs.length||!samePublic(selected.give,terms.give)||!samePublic(selected.receive,terms.receive)||!samePublic(selected.forecast,p.forecast)||!samePublic([...causes].sort(cmp),p.causes)||!samePublic(ranked,p.alternatives))fail();
+  return true;
+ }
+ #estimateNegotiationAt(actor,{region,counterpart,give,receive},at,rows,history){
+  const scope=x=>x.region===region&&(counterpart===undefined||x.counterpart===counterpart),exact=x=>samePublic(x.give,give)&&samePublic(x.receive,receive);
+  const messages=this.#recentNegotiation(rows,actor,at).filter(scope),outcomes=this.#recentNegotiation(history,actor,at).filter(scope).filter(exact);
   const quotes=messages.filter(x=>x.direction==="received"&&["propose","counter"].includes(x.action)&&samePublic(x.receive,receive)&&samePublic(x.give.map(y=>y.unit),give.map(y=>y.unit)));
   const sent=new Map(messages.filter(x=>x.direction==="sent"&&["propose","counter"].includes(x.action)).map(x=>[x.sourceEvent,x]));
   const replies=messages.filter(x=>x.direction==="received"&&(["accept","refuse"].includes(x.action)&&exact(x)||x.action==="counter"&&sent.has(x.replyTo)&&exact(sent.get(x.replyTo))));
@@ -180,7 +221,7 @@ class EconomicExperience{
   // acceptance of the offered terms either. Silence is censored.
   const assentCauses=links(replies.flatMap(x=>[x.sourceEvent,x.replyTo]));
   const settlementCauses=links(outcomes.filter(x=>x.outcome!=="issued").flatMap(x=>[x.sourceEvent,x.acceptEvent,x.quoteEvent]));
-  return structuredClone({actor,region,...(counterpart===undefined?{}:{counterpart}),give,receive,asOf:this.#world.time,prior,
+  return structuredClone({actor,region,...(counterpart===undefined?{}:{counterpart}),give,receive,asOf:at,prior,
    quotes:{observations:quotes,causes:links(quotes.map(x=>x.sourceEvent))},
    assent:{accepted:accepted.length,refused:refused.length,countered:countered.length,probabilityBps:estimate(accepted.length,refused.length+countered.length),causes:assentCauses},
    settlement:{settled,infeasible,refused:settlementRefused,issued,probabilityBps:estimate(settled,infeasible+settlementRefused),causes:settlementCauses,observations:outcomes}});
