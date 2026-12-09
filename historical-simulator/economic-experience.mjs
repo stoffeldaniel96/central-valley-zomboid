@@ -147,7 +147,7 @@ class EconomicExperience{
    for(const person of [turn.actor,turn.other]){
     if(!this.#actors.has(person))continue;
     const counterpart=person===turn.actor?turn.other:turn.actor;
-    this.#append(rows,String(person),{sourceEvent:turn.event,sourceAt:turn.at,region:turn.region,encounter:turn.encounter,quoteEvent:turn.quoteEvent,replyTo:turn.replyTo,counterpart,direction:person===turn.actor?"sent":"received",action:turn.action,give:bundle(person===turn.buyer?give:receive),receive:bundle(person===turn.buyer?receive:give)});
+    this.#append(rows,String(person),{sourceEvent:turn.event,sourceAt:turn.at,region:turn.region,purpose:turn.proposal.purpose,encounter:turn.encounter,quoteEvent:turn.quoteEvent,replyTo:turn.replyTo,counterpart,direction:person===turn.actor?"sent":"received",action:turn.action,give:bundle(person===turn.buyer?give:receive),receive:bundle(person===turn.buyer?receive:give)});
    }
   }
   this.#negotiationRows=rows;this.#negotiationOutcomes=outcomes;this.#negotiationCursor=next;this.#negotiationTick=tick;this.#negotiationChains=chains;this.#learningVerified=verified;this.#learningLegacy=legacy;this.#learningOtherPolicy=otherPolicy;
@@ -207,6 +207,17 @@ class EconomicExperience{
    for(const id of [...estimate.assent.causes,...estimate.settlement.causes])causes.add(id);
    return c;
   }).sort((a,b)=>b.forecast.expectedScore-a.forecast.expectedScore||b.gain-a.gain||a.legCount-b.legCount||cmp(a.id,b.id));
+  if(p.discovery!==undefined){
+   if(!Array.isArray(p.discovery)||!p.discovery.length||p.discovery.length>16)fail();
+   const known=new Map(this.#recentNegotiation(rows,turn.actor,turn.at).filter(q=>q.direction==="received"&&["propose","counter"].includes(q.action)&&q.counterpart===turn.other&&q.region===turn.region&&q.purpose===turn.proposal.purpose).map(q=>[q.sourceEvent,q]));
+   const candidates=new Map(ranked.map(c=>[c.id,c])),used=new Set();
+   for(const d of p.discovery){
+    if(!d||Object.keys(d).length!==2||!token(d.id)||used.has(d.id)||!int(d.sourceEvent,1,e.id-1))fail();
+    const c=candidates.get(d.id),q=known.get(d.sourceEvent);
+    if(!c||!q||!samePublic(c.give,q.give)||!samePublic(c.receive,q.receive))fail();
+    used.add(d.id);causes.add(d.sourceEvent);
+   }
+  }
   const selected=ranked[0],terms=turn.actor===turn.buyer?turn.bundles:{give:turn.bundles.receive,receive:turn.bundles.give};
   if(selected.id!==turn.proposal.id||selected.gain!==p.gain||selected.legCount!==turn.proposal.legs.length||!samePublic(selected.give,terms.give)||!samePublic(selected.receive,terms.receive)||!samePublic(selected.forecast,p.forecast)||!samePublic([...causes].sort(cmp),p.causes)||!samePublic(ranked,p.alternatives))fail();
   return true;
