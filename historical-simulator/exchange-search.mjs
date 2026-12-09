@@ -40,27 +40,66 @@ function evaluateProposal(model,context,proposal,actor){
 }
 // Each route is a declared known binding, with a bounded quantity lattice.
 // No account lookup or seller valuation takes place during buyer search.
-function constructExchangeOffers({model,context,buyer,seller,purpose,routes,maxCandidates=64}){
+function constructExchangeOffers({model,context,buyer,seller,purpose,routes,maxCandidates=64,quotes=[],region}){
  if(typeof buyer!=="bigint"||buyer<0n||typeof seller!=="bigint"||seller<0n||buyer===seller||context.actor!==buyer||!token(purpose)||!Array.isArray(routes)||routes.length<2||routes.length>8||!Number.isSafeInteger(maxCandidates)||maxCandidates<1||maxCandidates>128)throw Error("Invalid exchange search");
+ if(!Array.isArray(quotes)||quotes.length>16||quotes.length&&!token(region))throw Error("Invalid discovered quote budget or region");
  const ids=new Set(),rows=sorted(routes).map(r=>{
-  plain(r,["id","side","unit","from","to","min","max","step","method","terminal","credential","optional"]);
+  plain(r,["id","side","unit","from","to","min","max","step","method","terminal","credential","optional","discovery"]);
   if(![r.id,r.unit,r.from,r.to].every(token)||ids.has(r.id)||r.from===r.to||!["give","receive"].includes(r.side)||!pos(r.min)||!pos(r.max)||!pos(r.step)||r.max<r.min||[r.method,r.terminal,r.credential].some(x=>x!==undefined&&!token(x))||r.optional!==undefined&&typeof r.optional!=="boolean")throw Error("Invalid exchange route");
+  let discovery=null;
+  if(r.discovery!==undefined){
+   const d=plain(r.discovery,["min","max","step"]);
+   if(!pos(d.min)||!pos(d.max)||!pos(d.step)||d.min>r.min||d.max<r.max||(r.min-d.min)%d.step!==0n||r.step%d.step!==0n)throw Error("Invalid exchange discovery envelope");
+   discovery={...d};
+  }
   ids.add(r.id);const count=(r.max-r.min)/r.step+1n;
   if(count>BigInt(maxCandidates))throw Error("Exchange candidate budget exceeded");
   const amounts=r.optional?[0n]:[];for(let n=r.min;n<=r.max;n+=r.step)amounts.push(n);
-  const {min,max,step,optional,...route}=r;return {route,amounts};
+  const {min,max,step,optional,discovery:ignored,...route}=r;return {route,amounts,optional:optional===true,discovery};
  });
  if(!rows.some(r=>r.route.side==="give")||!rows.some(r=>r.route.side==="receive"))throw Error("Exchange search requires both directions");
- if(rows.reduce((n,r)=>n*BigInt(r.amounts.length),1n)>BigInt(maxCandidates))throw Error("Exchange candidate budget exceeded");
+ const baseWork=rows.reduce((n,r)=>n*BigInt(r.amounts.length),1n);
+ if(baseWork>BigInt(maxCandidates))throw Error("Exchange candidate budget exceeded");
  let choices=[[]];
  for(const r of rows)choices=choices.flatMap(c=>r.amounts.map(amount=>amount===0n?c:[...c,{...r.route,amount}]));
- const candidates=[];
- for(const legs of choices){
-  if(!legs.some(l=>l.side==="give")||!legs.some(l=>l.side==="receive"))continue;
-  if(new Set(legs.flatMap(l=>[l.from,l.to])).size!==legs.length*2)continue; // exact settlement disallows account reuse
+ const candidates=[],keys=new Set();
+ const key=legs=>JSON.stringify(legs.map(l=>[l.id,String(l.amount)]));
+ function add(legs,sourceEvent=null){
+  if(!legs.some(l=>l.side==="give")||!legs.some(l=>l.side==="receive"))return false;
+  if(new Set(legs.flatMap(l=>[l.from,l.to])).size!==legs.length*2||keys.has(key(legs)))return false; // exact settlement disallows account reuse
   const proposal={id:"offer."+String(candidates.length+1).padStart(3,"0"),buyer,seller,purpose,legs};
   const appraisal=evaluateProposal(model,context,proposal,buyer);
-  candidates.push({proposal,appraisal});
+  candidates.push({proposal,appraisal,...(sourceEvent===null?{}:{sourceEvent})});keys.add(key(legs));return true;
+ }
+ for(const legs of choices)add(legs);
+ // A received bundle is a complete additional alternative, not permission
+ // to extend the Cartesian lattice or to invent routes, rails or holdings.
+ // The authored base search retains its entire work budget and ordering.
+ let remaining=maxCandidates-Number(baseWork);
+ const usedSources=new Set();
+ for(const q of [...quotes].sort((a,b)=>cmp(b.sourceEvent,a.sourceEvent))){
+  if(!remaining)break;
+  if(!q||!Number.isSafeInteger(q.sourceEvent)||q.sourceEvent<1||usedSources.has(q.sourceEvent)||q.direction!=="received"||!["propose","counter"].includes(q.action)||q.counterpart!==seller||q.region!==region||q.purpose!==purpose||typeof q.sourceAt!=="bigint"||q.sourceAt>context.at)continue;
+  usedSources.add(q.sourceEvent);
+  const picked=new Map();let valid=true;
+  for(const side of ["give","receive"]){
+   const bundle=q[side];
+   if(!Array.isArray(bundle)||!bundle.length||bundle.length>8||new Set(bundle.map(x=>x?.unit)).size!==bundle.length){valid=false;break}
+   for(const lot of bundle){
+    if(!token(lot?.unit)||!pos(lot?.quantity)){valid=false;break}
+    const n=lot.quantity,matches=rows.filter(r=>{
+     if(r.route.side!==side||r.route.unit!==lot.unit)return false;
+     const d=r.discovery;
+     return r.amounts.includes(n)||d&&n>=d.min&&n<=d.max&&(n-d.min)%d.step===0n;
+    });
+    if(matches.length!==1||picked.has(matches[0].route.id)){valid=false;break}
+    picked.set(matches[0].route.id,n);
+   }
+   if(!valid)break;
+  }
+  if(!valid||rows.some(r=>!r.optional&&!picked.has(r.route.id)))continue;
+  const legs=rows.filter(r=>picked.has(r.route.id)).map(r=>({...r.route,amount:picked.get(r.route.id)}));
+  if(add(legs,q.sourceEvent))remaining--;
  }
  const ranked=candidates.filter(c=>c.appraisal.eligible).sort((a,b)=>b.appraisal.score-a.appraisal.score||cmp(a.proposal.id,b.proposal.id));
  return {candidates,selected:ranked[0]?.proposal.id??null};
@@ -97,4 +136,9 @@ function rankNegotiatedOffers({experience,actor,counterpart,region,at,candidates
  return {ranked,alternatives,causes:[...causes].sort(cmp)};
 }
 
-export {rankNegotiatedOffers,buildProspectiveContext,constructExchangeOffers,evaluateProposal,composeValuedExchange};
+function knownExchangeQuotes(experience,{actor,counterpart,region,purpose,at}){
+ if(typeof experience?.negotiationObservations!=="function"||typeof actor!=="bigint"||typeof counterpart!=="bigint"||actor===counterpart||!token(region)||!token(purpose)||typeof at!=="bigint")throw Error("Invalid known exchange quote scope");
+ return experience.negotiationObservations(actor).filter(q=>q.direction==="received"&&["propose","counter"].includes(q.action)&&q.counterpart===counterpart&&q.region===region&&q.purpose===purpose&&q.sourceAt<=at);
+}
+
+export {knownExchangeQuotes,rankNegotiatedOffers,buildProspectiveContext,constructExchangeOffers,evaluateProposal,composeValuedExchange};
