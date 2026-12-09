@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {compileSubjectiveValuation} from "./subjective-valuation.mjs";
-import {buildRecurringTimeline,buildTemporalProspectiveContext} from "./exchange-search.mjs";
+import {buildRecurringTimeline,buildTemporalProspectiveContext,projectKnownObligationReceipts} from "./exchange-search.mjs";
 const lot=(unit,quantity)=>({unit,quantity}),effect=(unit,delta)=>({unit,delta});
 const model=({reserve=false,limit=false,version=1}={})=>compileSubjectiveValuation({version:1,id:"temporal",temporal:{version},motivation:{version:1,id:"requirements",forces:[{id:"food",metric:"food",unit:"meal",channel:"need",lower:1,scale:1},...(reserve?[{id:"buffer",metric:"buffer",unit:"note",channel:"reserve",lower:2,scale:2}]:[])],activation:[{force:"food",above:0}],tradeoff:{channelWeights:{need:1,...(reserve?{reserve:1}:{})},...(limit?{maxPressure:{food:0.5}}:{})}}});
 const requirement={id:"meals",metric:"food",unit:"meal",nextAt:12n,every:2n,delta:-1,evidence:[1]};
@@ -100,4 +100,19 @@ test("cashflow builder retains explicit receipt forecasts, failed attempt costs 
  assert.deepEqual(plan.outcomes.map(o=>o.holdings),[[lot("beans",1n),lot("note",0n)],[lot("beans",0n),lot("note",1n)]]);
  assert.deepEqual(m.evaluate(v.snapshot),v);
  assert.throws(()=>model().evaluate(x),/contract/);
+});
+
+test("known receivable forecasts respect outstanding principal, creditor, revision and amended dates",()=>{
+ const world={time:10n,eventCount:7},claim={id:"recurring:1:1",creditor:0n,debtor:1n,unit:"note",remaining:2n,status:"outstanding",lastEvent:7,issuedAt:5n,origin:{kind:"recurring",dueAt:8n},effectiveDueAt:12n};
+ const ledger={boundTo:w=>w===world,obligation:id=>{assert.equal(id,claim.id);return structuredClone(claim)}};
+ const request={id:"rent-receipt",claim:claim.id,knownEvent:7,expectedAt:12n,amount:1n,probabilityBps:5000,evidence:[6]};
+ const run=(c=request,actor=0n,horizon=4n)=>projectKnownObligationReceipts({world,ledger,actor,at:10n,horizon,claims:[c]});
+ const result=run();assert.deepEqual(result.inflows,[{id:"rent-receipt",delay:2n,outcomes:[{probabilityBps:5000,receive:[lot("note",1n)]},{probabilityBps:5000,receive:[]}],evidence:[6,7]}]);
+ assert.equal(result.forecasts[0].remaining,2n);assert.deepEqual(run(request,0n,1n).inflows,[]);
+ assert.throws(()=>run(request,1n),/receivable/);assert.throws(()=>run({...request,knownEvent:6}),/stale/);
+ assert.throws(()=>run({...request,expectedAt:11n}),/claim timing/);assert.throws(()=>run({...request,amount:3n}),/receivable/);
+ assert.throws(()=>projectKnownObligationReceipts({world,ledger,actor:0n,at:10n,horizon:4n,claims:[request,{...request,id:"duplicate"}]}),/receivable forecast/);
+ const {uses,plans,offer,timeline,...base}=q(2n);const built=buildTemporalProspectiveContext({base,cashflow:true,inflows:result.inflows,requirements:[requirement],directUses:uses});
+ const v=model({version:2}).evaluate({...built.context,offer:{give:[],receive:[]}});
+ assert.equal(v.current.selected.score,0.5);assert.deepEqual(v.snapshot.evidence,[1,6,7]);assert.equal(claim.remaining,2n);
 });
