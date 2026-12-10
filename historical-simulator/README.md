@@ -3407,3 +3407,18 @@ bounded scans, platform caveats and recovery semantics.
 Five isolated H7A native storage test bodies passed on Linux Node
 v22.16.0 against verified source blobs. The two full-engine test
 bodies and generation tests require subsequent verification.
+
+### H7B/C — Native storage checks and incremental benchmark
+
+Ten isolated native storage test bodies passed against verified
+source blobs at b393f60dafda03e4183cbcc435fee5956c134ae9. New
+process-exit and independent process contention tests cover the
+generation publication boundary. An optional --segmented flag on
+history.bench.mjs measures initial/incremental/unchanged generations,
+retained file sizes and exact restore/query parity. No new runtime
+history paging or compaction claim.
+
+```powershell
+node --test historical-simulator/checkpoint-segments.node.test.mjs
+node --expose-gc historical-simulator/history.bench.mjs --segmented
+```

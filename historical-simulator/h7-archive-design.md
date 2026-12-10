@@ -181,3 +181,37 @@ Git blob hashes matched 0651ede5f06161c3862623368bab2309c354140f.
 The local harness stubbed unused engine imports and did not run the
 two simulation integration bodies. New generation tests and native
 Windows/complete repository verification remain pending.
+
+## H7B/C — Publication-boundary tests and reference workload diagnostics
+
+The generation reader accepts optional expectedLatestGeneration to
+detect loss of a known terminal manifest. Explicit recovery reports
+a missing terminal range when that expected value is provided. Without
+an external known generation, deletion of the last numbered file is
+not distinguishable from a stream that never committed it.
+
+The native suite now includes independent process contention and
+abrupt child exit immediately before/after the actual generation
+hard link, with no production fault-injection hooks. This tests
+process exit and publication visibility, not filesystem power loss.
+Ten isolated storage test bodies passed on Linux Node v22.16.0 at
+b393f60dafda03e4183cbcc435fee5956c134ae9, including the first five
+H7A tests, legacy conversion, reader limits, generation publication,
+concurrency and explicit corrupt/missing recovery. New process tests
+and full-engine continuation/fork tests await execution.
+
+history.bench.mjs --segmented adds three retained generations to
+the existing archive fixture: the settled pre-mutation checkpoint,
+the post-mutation checkpoint, and an identical re-save. It measures
+capture, publication, restoration, archive replay, logical encoded
+bytes, newly published and reused unique object bytes, retained
+object and manifest file sizes, and RSS snapshots. It verifies
+legacy-codec equality and historical discovery/availability parity.
+This is opt-in and does not change the ordinary benchmark workload.
+The reported stored bytes are file lengths, not allocated filesystem
+blocks; reported writes exclude metadata, temporary file churn and
+filesystem write amplification. Existing-object verification still
+reads those bytes and the writer still encodes every page. Peak RSS
+includes the entire benchmark, including both legacy and segmented
+restoration, not an isolated storage-mode comparison. Native reference
+benchmark measurements are still pending.

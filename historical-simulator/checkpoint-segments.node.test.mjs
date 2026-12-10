@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import { mkdtemp, readFile, writeFile, readdir, rm, unlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { spawn } from "node:child_process";
 import { encodeCheckpoint, captureCheckpoint, restoreWorld } from "./checkpoint.mjs";
 import { writeCheckpoint, readCheckpoint } from "./checkpoint.node.mjs";
 import { writeSegmentedCheckpoint as save, readSegmentedCheckpoint as load,
@@ -221,4 +222,70 @@ test("recovery never returns empty history when a latest-only chunk is missing",
   const recovered=await recoverGeneration(stream);
   assert.equal(recovered.generation,1);assert.equal(recovered.failedGenerations[0].generation,2);
   same(recovered.checkpoint,synthetic(2));
+}));
+
+test("known latest generation detects a missing terminal manifest",()=>fixture(async(path,dir,root)=>{
+  const stream=join(root,"terminal");
+  await saveGeneration(stream,synthetic(2),{...settings,expectedGeneration:0});
+  await saveGeneration(stream,synthetic(3),{...settings,expectedGeneration:1});
+  await unlink(generationFile(stream,2));
+  await assert.rejects(loadGeneration(stream,{expectedLatestGeneration:2}),/latest generation mismatch/);
+  const recovered=await recoverGeneration(stream,{expectedLatestGeneration:2});
+  assert.equal(recovered.generation,1);assert.deepEqual(recovered.missingRanges,[{from:2,to:2}]);
+  assert.equal(recovered.expectedLatestGeneration,2);same(recovered.checkpoint,synthetic(2));
+}));
+
+// Patch only the child process's native link binding, not production code.
+// Exit without unwinding before/after publication. This tests process exit,
+// not an OS/power failure or guaranteed persistence of an unsynced directory.
+const workerSource=`
+import fs from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
+const [mode,stream,moduleURL,encoded,expectedText]=process.argv.slice(1);
+const expectedGeneration=Number(expectedText),originalLink=fs.link;
+fs.link=async (from,to)=>{
+  if(to.endsWith(String(expectedGeneration+1).padStart(16,"0")+".json")){
+    if(mode==="before")process.exit(71);
+    await originalLink(from,to);
+    if(mode==="after")process.exit(72);
+    return;
+  }
+  return originalLink(from,to);
+};
+syncBuiltinESMExports();
+const {decodeCheckpoint}=await import(new URL("./checkpoint.mjs",moduleURL));
+const {writeCheckpointGeneration}=await import(moduleURL);
+try{
+  await writeCheckpointGeneration(stream,decodeCheckpoint(encoded),{pageRows:2,chunkBytes:128,expectedGeneration});
+}catch(e){console.error(String(e));process.exitCode=3}
+`;
+function worker(mode,stream,cp,expectedGeneration){
+  return new Promise((resolve,reject)=>{
+    const child=spawn(process.execPath,["--input-type=module","-e",workerSource,mode,stream,
+      new URL("./checkpoint-segments.node.mjs",import.meta.url).href,encodeCheckpoint(cp),String(expectedGeneration)],
+      {stdio:["ignore","ignore","pipe"]});
+    let stderr="";child.stderr.setEncoding("utf8");child.stderr.on("data",s=>stderr+=s);
+    child.once("error",reject);child.once("close",(code,signal)=>resolve({code,signal,stderr}));
+  });
+}
+test("abrupt child exit before and after generation link preserves the publication boundary",()=>fixture(async(path,dir,root)=>{
+  const stream=join(root,"crash"),first=synthetic(2),second=synthetic(3);
+  await saveGeneration(stream,first,{...settings,expectedGeneration:0});
+  const before=await worker("before",stream,second,1);
+  assert.equal(before.code,71,before.stderr);
+  const old=await loadGeneration(stream);assert.equal(old.generation,1);same(old.checkpoint,first);
+  assert.equal(old.ignoredTemporaryFiles,1);
+  const after=await worker("after",stream,second,1);
+  assert.equal(after.code,72,after.stderr);
+  const current=await loadGeneration(stream);assert.equal(current.generation,2);same(current.checkpoint,second);
+  assert.equal(current.ignoredTemporaryFiles,2);
+  await assert.rejects(saveGeneration(stream,synthetic(4),{...settings,expectedGeneration:1}),/conflict/);
+}));
+test("independent native processes compete for one generation without overwrite",()=>fixture(async(path,dir,root)=>{
+  const stream=join(root,"process-race"),a=synthetic(2),b=synthetic(3);
+  const result=await Promise.all([worker("normal",stream,a,0),worker("normal",stream,b,0)]);
+  assert.deepEqual(result.map(r=>r.code).sort((a,b)=>a-b),[0,3],JSON.stringify(result));
+  assert.match(result.find(r=>r.code===3).stderr,/conflict/);
+  const actual=await loadGeneration(stream);assert.equal(actual.generation,1);
+  same(actual.checkpoint,result[0].code===0?a:b);
 }));

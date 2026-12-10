@@ -320,6 +320,8 @@ async function loadGeneration(stream,dir,generation,o){
 async function readCheckpointGeneration(directory,settings={}){
   const o=options(settings),{maxGenerationEntries}=generationLimits(settings),{stream,dir}=streamPaths(directory);
   const c=await catalog(stream,maxGenerationEntries);requireContiguous(c);
+  const expected=settings.expectedLatestGeneration;
+  if(expected!==undefined&&(!positive(expected)||expected!==c.latest))fail("latest generation mismatch: expected "+expected+", found "+c.latest);
   const generation=settings.generation??c.latest;
   if(!positive(generation)||generation>c.latest)fail("unknown committed generation");
   return {...await loadGeneration(stream,dir,generation,o),ignoredTemporaryFiles:c.ignoredTemporaryFiles};
@@ -329,11 +331,14 @@ async function readCheckpointGeneration(directory,settings={}){
 async function recoverCheckpointGeneration(directory,settings={}){
   const o=options(settings),{maxGenerationEntries,maxRecoveryAttempts}=generationLimits(settings),{stream,dir}=streamPaths(directory);
   const c=await catalog(stream,maxGenerationEntries),failedGenerations=[];
+  const expected=settings.expectedLatestGeneration;
+  if(expected!==undefined&&!positive(expected))fail("invalid expected latest generation");
+  if(expected>c.latest)c.missingRanges.push({from:c.latest+1,to:expected});
   for(let i=c.entries.length-1;i>=0&&failedGenerations.length<maxRecoveryAttempts;i--){
     const generation=c.entries[i];
     try{
       return {...await loadGeneration(stream,dir,generation,o),latestPresentGeneration:c.latest,
-        failedGenerations,missingRanges:c.missingRanges,ignoredTemporaryFiles:c.ignoredTemporaryFiles};
+        expectedLatestGeneration:expected??null,failedGenerations,missingRanges:c.missingRanges,ignoredTemporaryFiles:c.ignoredTemporaryFiles};
     }catch(e){failedGenerations.push({generation,reason:String(e.message??e)})}
   }
   const error=Error("Segmented checkpoint: no recoverable generation within budget");

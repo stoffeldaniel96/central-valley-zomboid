@@ -3,9 +3,14 @@ import { createBenchmarkWorld } from "./heterogeneous.mjs";
 import { HistoricalArchive } from "./history.mjs";
 import { MacroWorld } from "./macro-world.mjs";
 import { encodeCheckpoint, decodeCheckpoint } from "./checkpoint.mjs";
+import { mkdtemp, readdir, stat, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { writeCheckpointGeneration, readCheckpointGeneration } from "./checkpoint-segments.node.mjs";
 
-const config={};
+const config={};let segmented=false;
 for(const arg of process.argv.slice(2)){
+  if(arg==="--segmented"){segmented=true;continue}
   const m=/^--(regions|pairs|scale|seed|ticks|budget)=(\d+)$/.exec(arg);
   if(!m)throw Error("Unknown argument: "+arg);
   config[m[1]]=Number(m[2]);
@@ -13,6 +18,22 @@ for(const arg of process.argv.slice(2)){
 const now=()=>performance.now();
 const memory=()=>{global.gc?.();const {rss,heapUsed,heapTotal}=process.memoryUsage();return {rss,heapUsed,heapTotal}};
 const assert=(v,m)=>{if(!v)throw Error(m)};
+const storageRoot=segmented?await mkdtemp(join(tmpdir(),"he-history-bench-")):null;
+const stream=storageRoot&&join(storageRoot,"run");
+async function sumFiles(dir){
+  let bytes=0;const names=await readdir(dir);
+  for(const name of names)bytes+=(await stat(join(dir,name))).size;
+  return {files:names.length,bytes};
+}
+async function saveGeneration(world,expectedGeneration){
+  let t=now();const cp=world.checkpoint(),captureMs=now()-t;t=now();
+  const {directory,...saved}=await writeCheckpointGeneration(stream,cp,{expectedGeneration});
+  const saveMs=now()-t;
+  const objects=await sumFiles(join(storageRoot,"historical-checkpoint-segments-v1"));
+  const manifests=await sumFiles(stream);
+  return {...saved,captureMs,saveMs,objects,manifests,storedBytes:objects.bytes+manifests.bytes,memory:memory()};
+}
+try{
 const startMemory=memory(),start=now();
 const {world,scheduler,config:c}=createBenchmarkWorld(config);
 const buildMs=now()-start;
@@ -34,6 +55,7 @@ for(let target=Math.min(c.ticks,12);;target=Math.min(c.ticks,target+12)){
   if(target===c.ticks)break;
 }
 const generation=archive.stats(),memoryIndexed=memory();
+const initialStorage=segmented?await saveGeneration(world,0):null;
 assert(generation.events===world.eventCount,"History cursor mismatch");
 assert(generation.hookCandidates<generation.events*generation.hooks,"Local hook index did not exclude inactive regions");
 const querySites=[sites[0].id,sites[2*c.pairs-1].id];
@@ -68,9 +90,27 @@ for(const site of [sites[0].id,sites[1].id,...querySites]){
   assert(encodeCheckpoint(replay.discover({site,limit:64}))===encodeCheckpoint(archive.discover({site,limit:64})),"Historical replay mismatch");
   assert(encodeCheckpoint(replay.available({site,limit:64}))===encodeCheckpoint(archive.available({site,limit:64})),"Availability replay mismatch");
 }
+let segmentedStorage;
+if(segmented){
+  const incremental=await saveGeneration(world,1),unchanged=await saveGeneration(world,2);
+  assert(unchanged.newSegments===0,"Unchanged checkpoint wrote new objects");
+  let t=now();const loaded=await readCheckpointGeneration(stream,{expectedLatestGeneration:3}),readMs=now()-t;
+  assert(encodeCheckpoint(loaded.checkpoint)===checkpoint,"Segmented checkpoint differs from legacy codec");
+  t=now();const restored=MacroWorld.fromCheckpoint(loaded.checkpoint),restoreWorldMs=now()-t;
+  t=now();const rebuilt=new HistoricalArchive({world:restored,...restored.historyContract()});rebuilt.sync();
+  const archiveReplayMs=now()-t;
+  assert(encodeCheckpoint(rebuilt.stats())===encodeCheckpoint(finalStats),"Segmented archive replay mismatch");
+  for(const site of [sites[0].id,sites[1].id,...querySites]){
+    assert(encodeCheckpoint(rebuilt.discover({site,limit:64}))===encodeCheckpoint(archive.discover({site,limit:64})),"Segmented history mismatch");
+    assert(encodeCheckpoint(rebuilt.available({site,limit:64}))===encodeCheckpoint(archive.available({site,limit:64})),"Segmented availability mismatch");
+  }
+  segmentedStorage={initial:initialStorage,incremental,unchanged,readMs,restoreWorldMs,archiveReplayMs,memoryRestored:memory()};
+}
 console.log(JSON.stringify({
   environment:{node:process.version,platform:process.platform,arch:process.arch,explicitGc:typeof global.gc==="function",peakRssKiB:process.resourceUsage().maxRSS},
   config:c,represented:String(world.total),stages,calls,generation,finalStats,
   measurements:{buildMs,contractMs,advanceMs,archiveMs,maxStageMs,queryMs,queryCount,mutationMs,mutationSyncMs,mutations:first.length,checkpointBytes:Buffer.byteLength(checkpoint),checkpointMs,restoreWorldMs,replayMs},
-  memory:{start:startMemory,built:memoryBuilt,indexed:memoryIndexed,mutated:memoryMutated,replayed:memory()}
+  memory:{start:startMemory,built:memoryBuilt,indexed:memoryIndexed,mutated:memoryMutated,replayed:memory()},
+  ...(segmented?{segmentedStorage}:{})
 },null,2));
+}finally{if(storageRoot)await rm(storageRoot,{recursive:true,force:true})}
