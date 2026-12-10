@@ -107,3 +107,24 @@ test("six-tick negotiation horizon extends actual consumption and preserves boun
  const production=a.diagnostics.traces.filter(t=>t.kind==="production"&&t.stage==="choice"&&t.choice?.snapshot);
  assert.ok(production.every(t=>t.choice.snapshot.horizon===4n));
 });
+
+test("physical ordinary purchase policy is explicit, conserves resources and replays the coupled market",()=>{
+ const spec={id:"physical-purchase",market:{productive:true,productionChoice:true,temporal:true,upstream:true,sourcing:true,renewable:true,prospectiveService:true,rotatedEncounters:true,physicalPurchaseForecast:true},checkpoints:[2n,4n,6n]};
+ const a=runMarketExperiment(spec,{diagnostics:true}),b=runMarketExperiment(spec,{diagnostics:true,budget:1,restoreAt:4n});
+ assert.deepEqual(a.samples,b.samples);assert.deepEqual(a.final,b.final);assert.deepEqual(a.diagnostics,b.diagnostics);
+ assert.ok(a.samples.every(s=>s.measurement.reconciled));assert.equal(a.samples.at(-1).measurement.monetary.held,12n);
+ const purchases=a.diagnostics.traces.filter(t=>t.kind==="negotiation"&&t.stage==="menu").flatMap(t=>t.context.uses.filter(u=>u.id.startsWith("exchange-")));
+ assert.ok(purchases.length);
+ for(const u of purchases){
+  const unit=u.id.slice("exchange-".length).split(".")[0];
+  assert.deepEqual(u.costs,[{unit:"note",quantity:1n}]);
+  assert.ok(u.outcomes.every(o=>Object.keys(o.effects).length===0));
+  const p=Math.floor(u.forecast.arrivalBps*u.forecast.conditionalBps/10000);
+  if(p)assert.deepEqual(u.outcomes[0].receive,[{unit,quantity:1n}]);
+  if(p<10000){assert.deepEqual(u.outcomes.at(-1).costs,[]);assert.deepEqual(u.outcomes.at(-1).receive,[])}
+ }
+ const legacy=runMarketExperiment({...spec,market:{...spec.market,physicalPurchaseForecast:false}},{diagnostics:true});
+ const old=legacy.diagnostics.traces.find(t=>t.kind==="negotiation"&&t.stage==="menu");
+ assert.ok(old.context.uses.some(u=>u.id.startsWith("exchange-")&&u.outcomes.some(o=>Object.keys(o.effects).length)));
+ assert.throws(()=>runMarketExperiment({...spec,market:{...spec.market,prospectiveService:false}}),/Invalid physical purchase forecast policy/);
+});
