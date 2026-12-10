@@ -2,7 +2,7 @@
 import {runMarketExperiment,referenceExperimentSuite,compareExperiments,prospectiveExperimentSuite,compareProspectiveExperiments} from "./market-experiment.mjs";
 const args=process.argv.slice(2);
 if(args.includes("--help")){
- console.log("node historical-simulator/run-market-experiments.mjs [--suite=prospective|prospective-supply|prospective-context|prospective-commitment] [--horizon=36] [--scenario=renewable-valued-rest] [--budget=100] [--restore=12] [--service=prospective] [--diagnostics=decisions] [--pairing=rotated] [--knowledge=production] [--contingent=observed|prior] [--planning=6] [--purchase=physical|observed|prior] [--extraction=long|chain|remembered] [--contact=directed] [--preferences=contextual] [--importance=contextual] [--commitment=readiness] [--supply=staged] [--capacity=sufficient]");
+ console.log("node historical-simulator/run-market-experiments.mjs [--suite=prospective|prospective-supply|prospective-context|prospective-commitment|prospective-recovery] [--horizon=36] [--scenario=renewable-valued-rest] [--budget=100] [--restore=12] [--service=prospective] [--diagnostics=decisions] [--pairing=rotated] [--knowledge=production] [--contingent=observed|prior] [--planning=6] [--purchase=physical|observed|prior] [--extraction=long|chain|remembered] [--contact=directed] [--preferences=contextual] [--importance=contextual] [--commitment=readiness] [--supply=staged] [--capacity=sufficient]");
  process.exit(0);
 }
 const options=new Map();
@@ -22,9 +22,9 @@ const checkpoints=[...new Set([horizon/4n,horizon/2n,3n*horizon/4n,horizon])];
 const disruption={from:horizon/3n,until:2n*horizon/3n};
 const budget=count("budget",Number.MAX_SAFE_INTEGER),restore=options.has("restore")?BigInt(count("restore",0)):null;
 const suite=options.get("suite");
-if(suite!==undefined&&!["prospective","prospective-supply","prospective-context","prospective-commitment"].includes(suite))throw Error("Unknown experiment suite");
+if(suite!==undefined&&!["prospective","prospective-supply","prospective-context","prospective-commitment","prospective-recovery"].includes(suite))throw Error("Unknown experiment suite");
 if(suite&&["service","pairing","knowledge","contingent","planning","purchase","extraction","contact","preferences","supply","capacity","importance","commitment"].some(k=>options.has(k)))throw Error("Prospective suite pins policy controls; select a named scenario instead");
-const matrix=suite?prospectiveExperimentSuite({checkpoints,disruption,supply:suite!=="prospective",importance:["prospective-context","prospective-commitment"].includes(suite),readiness:suite==="prospective-commitment"}):null;
+const matrix=suite?prospectiveExperimentSuite({checkpoints,disruption,supply:suite!=="prospective",importance:["prospective-context","prospective-commitment","prospective-recovery"].includes(suite),readiness:["prospective-commitment","prospective-recovery"].includes(suite),stagedExtraction:suite==="prospective-recovery"}):null;
 const scenario=options.get("scenario"),specs=(matrix?.specs??referenceExperimentSuite({checkpoints,disruption})).filter(s=>!scenario||s.id===scenario);
 if(!specs.length)throw Error("Unknown experiment scenario: "+scenario);
 const service=options.get("service");
