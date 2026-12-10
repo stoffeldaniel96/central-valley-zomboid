@@ -42,6 +42,21 @@ function assessSupplyAdvance({definition,context,terms,role,returnDelay,returnBp
  const best=rows=>rows.filter(p=>p.status==="estimated"&&!p.constraintFailures.length).sort((a,b)=>a.score-b.score||cmp(a.id,b.id))[0]??null;
  const retain=best(retention.current.plans),pursue=best(projection.current.plans.filter(honest)),gain=retain&&pursue?retain.score-pursue.score:null;
  const complete=retention.current.complete&&projection.current.complete;
- return {version:1,role,returnDelay,returnBps,recipe:copy(recipe),terms:copy(terms),baseline:retention.snapshot,snapshot:projection.snapshot,retain:retain?{id:retain.id,score:retain.score}:null,pursue:pursue?{id:pursue.id,score:pursue.score}:null,gain,eligible:complete&&!!pursue&&(!retain||gain>model.definition.minimumGain+1e-12)};
+ return {version:1,role,returnDelay,returnBps,recipe:copy(recipe),evidence:source,terms:copy(terms),baseline:retention.snapshot,snapshot:projection.snapshot,retain:retain?{id:retain.id,score:retain.score}:null,pursue:pursue?{id:pursue.id,score:pursue.score}:null,gain,eligible:complete&&!!pursue&&(!retain||gain>model.definition.minimumGain+1e-12)};
 }
-export {assessSupplyAdvance};
+const canonical=x=>typeof x==="bigint"?["bigint",String(x)]:Array.isArray(x)?x.map(canonical):x&&typeof x==="object"?Object.fromEntries(Object.keys(x).sort(cmp).map(k=>[k,canonical(x[k])])):x;
+const same=(a,b)=>JSON.stringify(canonical(a))===JSON.stringify(canonical(b));
+function verifySupplyAdvance({definition,proof,actor,subject,at,before,terms,role,recipe=null}){
+ if(proof?.version!==1||proof.role!==role||proof.baseline?.actor!==actor||proof.baseline.at!==at||!same(proof.baseline.subject,subject)||!same(proof.terms,terms)||proof.returnDelay!==terms.from-at)throw Error("Invalid supply advance proof attribution");
+ if(role==="producer"){
+  const p=proof.recipe;
+  if(!recipe||p?.id!==recipe.id||p.actor!==actor||!same(p.input,recipe.input)||!same(p.output,recipe.output)||p.duration!==recipe.duration)throw Error("Supply advance production recipe mismatch");
+ }else if(proof.recipe!==null)throw Error("Unexpected advancer production recipe");
+ const {offer,...context}=proof.baseline;
+ if(offer?.give?.length||offer?.receive?.length)throw Error("Invalid supply advance baseline");
+ const actual=assessSupplyAdvance({definition,context,terms,role,returnDelay:proof.returnDelay,returnBps:proof.returnBps,recipe:proof.recipe,evidence:proof.evidence});
+ const causes=anchors([...actual.snapshot.evidence,...actual.baseline.uses.flatMap(u=>u.evidence??[])]);
+ if(!actual.eligible||!same(proof,actual)||causes.some(n=>!Number.isSafeInteger(n)||n<1||n>=before))throw Error("Supply advance valuation replay mismatch");
+ return causes;
+}
+export {assessSupplyAdvance,verifySupplyAdvance};
