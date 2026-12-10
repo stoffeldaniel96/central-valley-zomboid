@@ -1,10 +1,8 @@
 // Native browser acceptance; use an already installed local Playwright.
 import assert from "node:assert/strict";
-import {pathToFileURL} from "node:url";
+import {loadInspectorPlaywright} from "./inspector-playwright.mjs";
 import {createInspectorServer} from "./inspector-server.mjs";
-const playwright=process.env.INSPECTOR_PLAYWRIGHT;
-if(!playwright)throw Error("Set INSPECTOR_PLAYWRIGHT to the local Playwright entry file");
-const {chromium}=await import(pathToFileURL(playwright).href);
+const {chromium}=await loadInspectorPlaywright();
 const server=createInspectorServer({});
 await new Promise(resolve=>server.listen(0,"127.0.0.1",resolve));
 let browser;
