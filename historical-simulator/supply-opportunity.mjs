@@ -37,7 +37,7 @@ function augmentContingentSupply({context,knowledge,experience,region,encounter,
  // Keep even the retain and ordinary purchase paths unchanged.
  const alternatives=context.plans.filter(p=>p.uses.includes(ordinary.id)&&p.uses.some(id=>meals.some(m=>m.id===id&&m.delay>use.delay))).map(p=>({id:"contingent."+p.id,uses:p.uses.map(id=>id===ordinary.id?use.id:id).sort(cmp)}));
  if(!alternatives.length)return {context,forecast:{status:"outside-horizon",reason:"no compatible consumption portfolio",contacts}};
- if(context.plans.length+alternatives.length>128)throw Error("Contingent supply portfolio budget exceeded");
+ if(context.plans.length+alternatives.length>(context.uses.length>6?512:128))throw Error("Contingent supply portfolio budget exceeded");
  return {context:{...context,evidence,uses:[...context.uses,use],plans:[...context.plans,...alternatives],timeline:{...context.timeline,externalActivities:[...(context.timeline.externalActivities??[]),stage]}},forecast:{...forecast,contacts,addedPlans:alternatives.length}};
 }
 export {augmentContingentSupply};
