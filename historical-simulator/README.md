@@ -2876,3 +2876,37 @@ node --test historical-simulator/market-service-accounting.test.mjs historical-s
 node historical-simulator/run-market-experiments.mjs --horizon=36 --service=prospective > market-experiments-service.json
 ```
 The new CLI switch applies the flag to each selected control and suffixes scenario IDs with -prospective-service. It leaves the original CLI default unchanged. Focused actual-source regression passed 1/1 in adapted V8 at `851e54163f0a24e47541845c99e674b3b82ba028`; one additional native reference checkpoint policy regression remains unexecuted. Expected full native count is 635. No remote CI invoked. Next inspect the corrected experimental report before altering exchange behavior, focusing on whether procurement resumes and whether a bilateral value/coordination deadlock remains. If it does, capture actor-attributed refused/abandoned offer appraisals and relevant opportunity menus, then test evidence-grounded multi-stage exchange, procurement and future monetary use rather than inventing a guaranteed return or preset price.
+
+
+### B4d4 intentional agency and active market contact
+
+The generic intention, arrangement and directed-contact mechanisms now
+support an end-to-end reference loop: form a goal, deliberately pursue
+contact, communicate a proposal, independently appraise and respond,
+reappraise both parties at performance, execute an actual occurrence,
+and separately recognize goal fulfillment. Failure, refusal, cancellation,
+missed attendance, changing fatigue, retry and inconclusive completion
+are explicit alternatives. Intentions and arrangements reconstruct
+from committed history; active search consumes exclusive actor time and
+does not reserve the target or guarantee awareness or cooperation.
+
+The opt-in reference-market `--contact=directed` policy integrates
+persistent acquisition intentions, bounded search experience and
+conditional physical acquisition forecasts. It requires
+`--service=prospective --purchase=prior --extraction=remembered`
+with a compatible non-effort scenario. Passive alternatives use the same
+remembered route, terms and explicit contact prior. The 18-tick actual
+coupled active/passive ablation completed in adapted V8 with exact
+reconciliation and restoration parity: both fulfilled 26/72
+requirements, settled seven exchanges, completed four extraction and
+two manufacturing cycles and conserved all 12 notes. No directed search
+was selected (32 appraisals, maximum gain 0.02085 against unchanged
+minimumGain 0.1). A controlled positive-choice regression separately
+exercises intention formation, exclusive search and observed acquisition
+feedback; its exchange observer is synthetic, not a physical settlement.
+See [prospective-agency-design.md](prospective-agency-design.md) for
+implementation boundaries, verification commits and native commands.
+Native full-suite execution remains pending for B4d4; no remote CI
+used. Next extend deliberate arrangements to future supply exchanges
+and dynamic motivational/psychological feedback, rather than force
+search through threshold changes.
