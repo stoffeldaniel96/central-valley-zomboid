@@ -356,3 +356,55 @@ runtime page store. H7E remains open: full checkpoint capture and
 validation still materialize all history; existing query calls can
 perform unlimited catch-up; no external page eviction or proof
 of sustained bounded memory.
+
+## H7D native verification and reference diagnostics (2026-12-10)
+
+User supplied fast-forward to 32053ab and 22/22 focused native tests
+(1857 ms); full regression separately reported passed without counts
+or pinned driver header. Windows x64 Node v26.4.0 reference workloads
+passed. 32-row segmented save reused 13 objects / 272,037 bytes on
+mutation, published 1,004,717 bytes vs 1,250,067 initial; identical
+save reused all 19 objects and published only 4,855 manifest bytes.
+State snapshot still dominates the write.
+
+Both 120-tick runtime modes: 5,071 events, 5,096 changes, 9,814
+residue, 15,891 final hook candidates, identical 8,307,627-byte
+legacy checkpoint and successful replay. Expanded vs compacted:
+post-mutation heap 23,249,696 vs 21,470,464 bytes, peak RSS 238,372
+vs 257,744 KiB, query 174.23 vs 272.71 ms, capture 78.31 vs
+117.66 ms, advance 552.39 vs 536.65 ms. 38 sealed pages (19 each),
+99.57 ms maintenance. Single-run timing not a threshold. In-memory
+encoding reduces expanded objects, not necessarily RSS. Native
+reference parity and periodic regression clear the previous H7D gate.
+
+## H7D — Host-backed authoritative page eviction
+
+HistoryJournal.archiveOne(store) externalizes the earliest full
+resident page, expanded or encoded. MacroWorld.archiveHistory
+({store,budget}) alternates journals and limits the number of
+pages per call. The trusted synchronous host store publishes
+immutable encoded bytes and returns a reference; a verified
+read-back precedes replacement. On failure the current page stays
+resident. Earlier successful pages are retained. A decoded LRU is
+bounded as before. No asynchronous I/O or Node imports in the
+kernel. Reads of external pages are synchronous to preserve current
+query/scheduler interfaces; cache misses may block. H8 must address
+prefetch/admission/budget policy; do not advertise frame-safe I/O.
+
+NodeHistoryPageStore uses the same SHA-256-addressed byte chunks
+and default boundaries as the existing checkpoint generation store,
+in the same sibling object directory. Runtime page descriptors are
+immutable references, not an independent ledger. No-clobber link
+publication, file sync, POSIX directory sync, verified reuse and
+strict size/digest checks. Windows directory durability not claimed.
+Store lifetime is caller-owned; no deletion, pruning or automatic
+GC. Lost/corrupt external data fails on uncached read; a cached
+decoded page does not continuously re-audit disk. A save still
+captures a complete checkpoint and independently publishes its
+generation. Runtime references themselves are not restart manifests.
+
+The --external benchmark uses the same reference workload and
+reports publication/read counts and retained object lengths.
+Full checkpoint/restore remains materialized, and both historical
+derived indexes and page metadata grow with history. Native host
+store tests and measurements pending.

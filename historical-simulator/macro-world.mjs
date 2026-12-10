@@ -67,7 +67,7 @@ function groupPlan(groups,{kind,fromGroup,toGroup,ranges}){
 }
 
 class MacroWorld {
-  #id; #root; #nodes=new Map(); #owners=new OwnershipIndex(); #deadlines=new DeadlineIndex(); #lifecycleStats={leafReindexes:0,leafMaterializations:0,deadlineLeaves:0}; #changes; #events; #historyOptions; #compactTurn=0; #total=0n;
+  #id; #root; #nodes=new Map(); #owners=new OwnershipIndex(); #deadlines=new DeadlineIndex(); #lifecycleStats={leafReindexes:0,leafMaterializations:0,deadlineLeaves:0}; #changes; #events; #historyOptions; #compactTurn=0; #archiveTurn=0; #total=0n;
   #templates=new Map(); #groups=new Map(); #details=new Map(); #detailProfiles=new Map(); #resources=new Map(); #conditions=new Map(); #revision=0; #effectRevision=0; #time=0n; #historyContract=null; #residueStates=new Map(); #conditionJournal=null; #groupJournal=null; #resourceJournal=null;
 
   constructor({id,root="world",count,initialState="living",templates,populations,historyPageRows=256,historyCachePages=2}){
@@ -260,6 +260,21 @@ class MacroWorld {
       pages++;
     }
     return {pages,eventPages,changePages,complete:!this.#events.canCompact&&!this.#changes.canCompact};
+  }
+  // Explicit host-backed maintenance; no I/O on the append path.
+  // The caller owns the store and must retain its objects for the
+  // lifetime of every world that references them.
+  archiveHistory({store,budget=1}={}){
+    if(!Number.isSafeInteger(budget)||budget<0)throw RangeError("Invalid history archival budget");
+    if(!store||typeof store.put!=="function"||typeof store.get!=="function")throw Error("Invalid history page store");
+    let pages=0,eventPages=0,changePages=0;
+    while(pages<budget&&(this.#events.canArchive||this.#changes.canArchive)){
+      const events=this.#events.canArchive&&(!this.#changes.canArchive||this.#archiveTurn===0);
+      if(events){this.#events.archiveOne(store);eventPages++;this.#archiveTurn=1}
+      else{this.#changes.archiveOne(store);changePages++;this.#archiveTurn=0}
+      pages++;
+    }
+    return {pages,eventPages,changePages,complete:!this.#events.canArchive&&!this.#changes.canArchive};
   }
   historyStorageStats(){return {events:this.#events.stats(),changes:this.#changes.stats()}}
   clearHistoryCache(){this.#events.clearCache();this.#changes.clearCache()}

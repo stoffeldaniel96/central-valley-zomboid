@@ -4,7 +4,7 @@ import { encodeCheckpoint, decodeCheckpoint } from "./checkpoint-codec.mjs";
 // append never encodes or performs host I/O. Only the owner may mutate.
 class HistoryJournal {
   #rows; #cacheLimit; #pages=[]; #length=0; #sealed=0; #cache=new Map();
-  #encodedUnits=0; #decodes=0; #hits=0;
+  #encodedUnits=0; #decodes=0; #hits=0; #external=0; #externalReads=0;
   constructor({pageRows=256,cachePages=2}={}){
     if(!Number.isSafeInteger(pageRows)||pageRows<1||pageRows>100000||
        !Number.isSafeInteger(cachePages)||cachePages<0||cachePages>100000)throw Error("Invalid history journal options");
@@ -12,6 +12,7 @@ class HistoryJournal {
   }
   get length(){return this.#length}
   get canCompact(){return this.#sealed<Math.floor(this.#length/this.#rows)}
+  get canArchive(){return this.#external<Math.floor(this.#length/this.#rows)}
   append(row){
     if(this.#length===Number.MAX_SAFE_INTEGER)throw Error("History journal exhausted");
     if(this.#length%this.#rows===0)this.#pages.push([]);
@@ -26,11 +27,15 @@ class HistoryJournal {
   #page(index){
     const page=this.#pages[index];
     if(Array.isArray(page))return page;
-    if(typeof page!=="string")throw Error("Missing authoritative history page "+index);
+    const external=page!==null&&typeof page==="object"&&page.store;
+    if(typeof page!=="string"&&!external)throw Error("Missing authoritative history page "+index);
     if(this.#cache.has(index)){
       const rows=this.#cache.get(index);this.#cache.delete(index);this.#cache.set(index,rows);this.#hits++;return rows;
     }
-    const rows=decodeCheckpoint(page);
+    const encoded=external?page.store.get(page.reference):page;
+    if(external)this.#externalReads++;
+    if(typeof encoded!=="string")throw Error("Invalid external history page "+index);
+    const rows=decodeCheckpoint(encoded);
     if(!Array.isArray(rows)||rows.length!==this.#rows)throw Error("Invalid authoritative history page "+index);
     this.#decodes++;
     if(this.#cacheLimit){
@@ -58,15 +63,37 @@ class HistoryJournal {
   // non-roundtrippable live page rather than changing its facts.
   compactOne(){
     if(!this.canCompact)return false;
-    const index=this.#sealed,rows=this.#pages[index];
-    const encoded=encodeCheckpoint(rows),decoded=decodeCheckpoint(encoded);
-    if(!sameValue(rows,decoded))throw Error("History page cannot be losslessly compacted: "+index);
+    const index=this.#sealed,encoded=this.#encode(index);
     this.#pages[index]=encoded;this.#encodedUnits+=encoded.length;this.#sealed++;return true;
+  }
+  #encode(index){
+    const rows=this.#pages[index],encoded=encodeCheckpoint(rows),decoded=decodeCheckpoint(encoded);
+    if(!sameValue(rows,decoded))throw Error("History page cannot be losslessly compacted: "+index);
+    return encoded;
+  }
+  // A trusted synchronous host store must publish immutable content
+  // before returning its opaque reference, and verify every read.
+  // Read-back before replacement protects the live journal on failure.
+  // Only full pages are externalized, in prefix order. A failed page
+  // stays resident; earlier successful pages are not rolled back.
+  archiveOne(store){
+    if(!store||typeof store.put!=="function"||typeof store.get!=="function")throw Error("Invalid history page store");
+    if(!this.canArchive)return false;
+    const index=this.#external,sealed=index<this.#sealed;
+    const encoded=sealed?this.#pages[index]:this.#encode(index);
+    const reference=store.put(encoded);
+    if(store.get(reference)!==encoded)throw Error("External history page read-back mismatch: "+index);
+    this.#pages[index]={store,reference};this.#cache.delete(index);
+    if(sealed)this.#encodedUnits-=encoded.length;
+    else this.#sealed++;
+    this.#external++;return true;
   }
   clearCache(){this.#cache.clear()}
   stats(){
     return {rows:this.#length,pageRows:this.#rows,pages:this.#pages.length,
       encodedPages:this.#sealed,expandedPages:this.#pages.length-this.#sealed,
+      residentEncodedPages:this.#sealed-this.#external,externalPages:this.#external,
+      archivablePages:Math.floor(this.#length/this.#rows)-this.#external,externalReads:this.#externalReads,
       compactablePages:Math.floor(this.#length/this.#rows)-this.#sealed,
       encodedCodeUnits:this.#encodedUnits,cachePages:this.#cache.size,cacheLimit:this.#cacheLimit,
       decodedPages:this.#decodes,cacheHits:this.#hits};

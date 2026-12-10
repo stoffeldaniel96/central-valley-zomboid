@@ -7,11 +7,13 @@ import { mkdtemp, readdir, stat, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { writeCheckpointGeneration, readCheckpointGeneration } from "./checkpoint-segments.node.mjs";
+import { NodeHistoryPageStore } from "./history-page-store.node.mjs";
 
-const config={};let segmented=false,archivePageRows=256,compact=false;
+const config={};let segmented=false,archivePageRows=256,compact=false,external=false;
 for(const arg of process.argv.slice(2)){
   if(arg==="--segmented"){segmented=true;continue}
   if(arg==="--compact"){compact=true;continue}
+  if(arg==="--external"){external=true;continue}
   const pageOption=/^--archive-page-rows=(\d+)$/.exec(arg);
   if(pageOption){archivePageRows=Number(pageOption[1]);if(!Number.isSafeInteger(archivePageRows)||archivePageRows<1||archivePageRows>100000)throw Error("Invalid archive page rows");continue}
   const m=/^--(regions|pairs|scale|seed|ticks|budget)=(\d+)$/.exec(arg);
@@ -21,7 +23,8 @@ for(const arg of process.argv.slice(2)){
 const now=()=>performance.now();
 const memory=()=>{global.gc?.();const {rss,heapUsed,heapTotal}=process.memoryUsage();return {rss,heapUsed,heapTotal}};
 const assert=(v,m)=>{if(!v)throw Error(m)};
-const storageRoot=segmented?await mkdtemp(join(tmpdir(),"he-history-bench-")):null;
+if(compact&&external)throw Error("Choose --compact or --external");
+const storageRoot=segmented||external?await mkdtemp(join(tmpdir(),"he-history-bench-")):null;
 const stream=storageRoot&&join(storageRoot,"run");
 async function sumFiles(dir){
   let bytes=0;const names=await readdir(dir);
@@ -37,6 +40,7 @@ async function saveGeneration(world,expectedGeneration){
   return {...saved,captureMs,saveMs,objects,manifests,storedBytes:objects.bytes+manifests.bytes,memory:memory()};
 }
 try{
+const pageStore=external?new NodeHistoryPageStore(storageRoot):null;
 const startMemory=memory(),start=now();
 const {world,scheduler,config:c}=createBenchmarkWorld(config);
 const buildMs=now()-start;
@@ -52,9 +56,9 @@ const contractMs=now()-contractStart,memoryBuilt=memory();
 let advanceMs=0,archiveMs=0,maxStageMs=0,stages=0,calls=0;
 let compactMs=0,compactedPages=0;
 function compactWorld(){
-  if(!compact)return;
+  if(!compact&&!external)return;
   const t=now();let result;
-  do{result=world.compactHistory({budget:16});compactedPages+=result.pages}while(!result.complete);
+  do{result=external?world.archiveHistory({store:pageStore,budget:16}):world.compactHistory({budget:16});compactedPages+=result.pages}while(!result.complete);
   world.clearHistoryCache();compactMs+=now()-t;
 }
 for(let target=Math.min(c.ticks,12);;target=Math.min(c.ticks,target+12)){
@@ -93,7 +97,7 @@ assert(first.every(r=>archive.residueState(r.id).availability.site===sites[1].id
 assert(first.every(r=>archive.trace({site:sites[0].id,id:r.id}).residue.site===sites[0].id),"Historical origin changed");
 compactWorld();
 const finalStats=archive.stats(),memoryMutated=memory();
-const runtimeHistory=world.historyStorageStats();
+const runtimeHistory=world.historyStorageStats(),externalAtMutation=pageStore?.stats();
 const cpStart=now(),checkpoint=encodeCheckpoint(world.checkpoint()),checkpointMs=now()-cpStart;
 const restoredStart=now(),restored=MacroWorld.fromCheckpoint(decodeCheckpoint(checkpoint)),restoreWorldMs=now()-restoredStart;
 const replayStart=now(),replay=new HistoricalArchive({world:restored,...restored.historyContract()});replay.sync();
@@ -124,7 +128,7 @@ console.log(JSON.stringify({
   config:c,represented:String(world.total),stages,calls,generation,finalStats,
   measurements:{buildMs,contractMs,advanceMs,archiveMs,maxStageMs,queryMs,queryCount,mutationMs,mutationSyncMs,mutations:first.length,checkpointBytes:Buffer.byteLength(checkpoint),checkpointMs,restoreWorldMs,replayMs},
   memory:{start:startMemory,built:memoryBuilt,indexed:memoryIndexed,mutated:memoryMutated,replayed:memory()},
-  runtimeHistory:{compact,compactMs,compactedPages,afterMutation:runtimeHistory,afterQueries:world.historyStorageStats()},
+  runtimeHistory:{compact,external,compactMs,compactedPages,afterMutation:runtimeHistory,afterQueries:world.historyStorageStats(),...(external?{externalAtMutation,externalFinal:pageStore.stats(),objects:await sumFiles(join(storageRoot,"historical-checkpoint-segments-v1"))}:{})},
   ...(segmented?{segmentedStorage}:{})
 },null,2));
 }finally{if(storageRoot)await rm(storageRoot,{recursive:true,force:true})}

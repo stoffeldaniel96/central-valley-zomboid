@@ -3458,3 +3458,20 @@ execution; two full-engine bodies and native regression remain
 pending. See H7 design for exact verification scope. Run
 node historical-simulator/run-h6-verification.mjs for the
 periodic full native regression after the focused tests.
+
+### H7D — External page storage
+
+22/22 focused native tests and user-reported full regression passed.
+The 32-row reference archive reused 13 objects on incremental save.
+In-memory compaction preserved exact history but increased measured
+peak RSS and query cost; it remains opt-in.
+
+Added synchronous host-neutral archiveHistory({store,budget}) and
+NodeHistoryPageStore (shared immutable checkpoint chunk namespace).
+Explicit eviction, verified read-back, bounded decoded cache and no
+GC. Native tests and external benchmark pending:
+
+```powershell
+node --test historical-simulator/history-page-store.node.test.mjs historical-simulator/history-journal.test.mjs historical-simulator/checkpoint-segments.node.test.mjs
+node --expose-gc historical-simulator/history.bench.mjs --ticks=120 --external
+```
