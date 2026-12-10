@@ -2,12 +2,12 @@
 import {runMarketExperiment,referenceExperimentSuite,compareExperiments} from "./market-experiment.mjs";
 const args=process.argv.slice(2);
 if(args.includes("--help")){
- console.log("node historical-simulator/run-market-experiments.mjs [--horizon=36] [--scenario=renewable-valued-rest] [--budget=100] [--restore=12] [--service=prospective] [--diagnostics=decisions] [--pairing=rotated] [--knowledge=production]");
+ console.log("node historical-simulator/run-market-experiments.mjs [--horizon=36] [--scenario=renewable-valued-rest] [--budget=100] [--restore=12] [--service=prospective] [--diagnostics=decisions] [--pairing=rotated] [--knowledge=production] [--contingent=observed|prior]");
  process.exit(0);
 }
 const options=new Map();
 for(const arg of args){
- const match=/^--(horizon|scenario|budget|restore|service|diagnostics|pairing|knowledge)=(.+)$/.exec(arg);
+ const match=/^--(horizon|scenario|budget|restore|service|diagnostics|pairing|knowledge|contingent)=(.+)$/.exec(arg);
  if(!match||options.has(match[1]))throw Error("Invalid experiment CLI argument: "+arg);
  options.set(match[1],match[2]);
 }
@@ -34,6 +34,9 @@ if(pairing)for(const spec of specs){spec.market.rotatedEncounters=true;spec.id+=
 const knowledge=options.get("knowledge");
 if(knowledge!==undefined&&knowledge!=="production")throw Error("Unknown production knowledge policy");
 if(knowledge)for(const spec of specs){spec.market.productionKnowledge=true;spec.id+="-know"}
+const contingent=options.get("contingent");
+if(contingent!==undefined&&!["observed","prior"].includes(contingent))throw Error("Unknown contingent supply policy");
+if(contingent)for(const spec of specs){spec.market.productionKnowledge=true;spec.market.contingentSupply=true;spec.market.contingentPrior=contingent==="prior";spec.id+=contingent==="prior"?"-cp":"-co"}
 const runs=[];
 for(const spec of specs){
  console.error("Running "+spec.id+" through tick "+horizon);
