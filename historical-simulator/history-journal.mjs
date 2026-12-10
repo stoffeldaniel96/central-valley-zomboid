@@ -4,7 +4,7 @@ import { encodeCheckpoint, decodeCheckpoint } from "./checkpoint-codec.mjs";
 // append never encodes or performs host I/O. Only the owner may mutate.
 class HistoryJournal {
   #rows; #cacheLimit; #pages=[]; #length=0; #sealed=0; #cache=new Map();
-  #encodedUnits=0; #decodes=0; #hits=0; #external=0; #externalReads=0;
+  #encodedUnits=0; #decodes=0; #hits=0; #external=0; #externalReads=0; #prefetches=0;
   constructor({pageRows=256,cachePages=2}={}){
     if(!Number.isSafeInteger(pageRows)||pageRows<1||pageRows>100000||
        !Number.isSafeInteger(cachePages)||cachePages<0||cachePages>100000)throw Error("Invalid history journal options");
@@ -118,7 +118,27 @@ class HistoryJournal {
     else this.#sealed++;
     this.#external++;return true;
   }
+  // Metadata only. Opaque stores need not expose encoded byte length.
+  pageInfo(index){
+    if(!Number.isSafeInteger(index)||index<0)throw RangeError("Invalid history page index");
+    if(index>=this.#pages.length)return null;
+    const p=this.#pages[index],kind=Array.isArray(p)?"expanded":typeof p==="string"?"encoded":"external";
+    const size=kind==="external"?p.reference?.bytes:null;
+    return {index,start:index*this.#rows,rows:Math.min(this.#rows,this.#length-index*this.#rows),
+      kind,cached:this.#cache.has(index),cacheLimit:this.#cacheLimit,
+      encodedCodeUnits:kind==="encoded"?p.length:null,
+      externalBytes:Number.isSafeInteger(size)&&size>=0?size:null};
+  }
+  prefetch(index){
+    const info=this.pageInfo(index);
+    if(info===null)return {status:"missing",loaded:false};
+    if(info.kind==="expanded"||info.cached)return {status:"resident",loaded:false};
+    if(!this.#cacheLimit)return {status:"cache-disabled",loaded:false};
+    this.#page(index);this.#prefetches++;
+    return {status:"loaded",loaded:true};
+  }
   clearCache(){this.#cache.clear()}
+  prefetchStats(){return {prefetches:this.#prefetches}}
   stats(){
     return {rows:this.#length,pageRows:this.#rows,pages:this.#pages.length,
       encodedPages:this.#sealed,expandedPages:this.#pages.length-this.#sealed,

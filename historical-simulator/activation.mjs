@@ -208,7 +208,7 @@ class ActivationScheduler {
   #supportsPlannerPhases(){
     return typeof this.#world.beginPlannerReconciliation==="function"&&typeof this.#world.readPlannerReconciliation==="function"&&typeof this.#world.endPlannerReconciliation==="function";
   }
-  #refreshSlice(batch){
+  #refreshSlice(batch,admission){
     if(!this.#supportsPlannerPhases()){this.#refresh();return {items:null,callbacks:null}}
     if(this.#refreshPhase===null){
       const rev=this.#world.revision,effectRev=this.#world.effectRevision;
@@ -241,7 +241,7 @@ class ActivationScheduler {
           if(c.stage==="callback"){
             if(callbacks)break; // One indivisible provider invocation per admission.
             this.#plannerReading=true;
-            try{Object.assign(c,this.#world.readPlannerReconciliation(this.#plannerToken,()=>this.#readPlan(c.rule)))}
+            try{Object.assign(c,this.#world.readPlannerReconciliation(this.#plannerToken,()=>admission.measure("planner:"+c.rule.id,()=>this.#readPlan(c.rule))))}
             finally{this.#plannerReading=false}
             c.tasks=new Map();c.removals=new Set();c.taskIndex=0;c.stage="tasks";items++;callbacks++;continue;
           }
@@ -358,7 +358,7 @@ class ActivationScheduler {
         }
         if(this.#refreshNeeded()){
           if(!admission.run("reconcile",()=>{
-            const r=this.#refreshSlice(batch);
+            const r=this.#refreshSlice(batch,admission);
             work.reconciliationItems=r.items===null?null:work.reconciliationItems+r.items;
             work.plannerCallbacks=r.callbacks===null?null:work.plannerCallbacks+r.callbacks;
           }))break;
@@ -368,7 +368,8 @@ class ActivationScheduler {
         next=this.#peekNext();ready=!next||next.at>this.time;
         if(ready)this.#lastSettled=this.time;
         if(ready&&this.time===target){work.complete=true;break}
-        if(!admission.run(next&&next.at<=this.time?"activation":"lifecycle",()=>this.#cooperativeStep(next,target,work)))break;
+        if(!admission.run(next&&next.at<=this.time?"activation":"lifecycle",()=>next?.kind==="activation"&&next.at<=this.time?
+          admission.measure("activation:"+next.task.rule,()=>this.#cooperativeStep(next,target,work)):this.#cooperativeStep(next,target,work)))break;
       }
       const lifecyclePending=this.#world.lifecyclePending===true,plannerPending=this.#refreshPhase!==null,reconciled=!this.#refreshNeeded();
       const settledTime=ready?this.time:this.#lastSettled!==null&&this.#lastSettled<this.time?this.#lastSettled:null;

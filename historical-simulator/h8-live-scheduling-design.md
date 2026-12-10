@@ -493,3 +493,50 @@ Six further focused bodies cover capacity, priority and rotation,
 revision invalidation and prefix continuation, guarded mutation
 and failures, mandatory saturation, fake-clock overrun and
 shared archive/job quotas with restore. Native gate pending.
+
+## H8D — Explicit synchronous page maintenance and operator attribution
+
+At a4f45ae07772ee29be240b973ad9abf20b6dbd94 all 32 focused
+scheduling/history/optional bodies passed in adapted V8 against
+20 actual modules. Native verification remains outstanding.
+
+Operator profiling is opt-in (profileOperators:true); nested
+planner and activation attribution reports per-rule counts and
+elapsed/max time without charging another admission or passing
+clock data into providers. The reference mandatory diagnostic
+supports --profile-operators. Profiling adds clock samples and
+does not identify whether a measured outlier was GC or provider
+algorithm work; no unconditional subdivision justified yet.
+
+Historical journal pageInfo is metadata-only. Explicit prefetch
+decodes a single requested page into the existing LRU, never
+decodes a resident/expanded page again, and does not read when
+cache capacity is zero. Separate prefetchStats avoid changing
+legacy storage-stat shape. HistoryPageService is an opt-in
+host-neutral FIFO request queue (default capacity 256), with
+deduplication, explicit backpressure and cancellation. One
+admitted maintenance unit publishes one full archive page or
+inspects/prefetches one page request. It refuses unsettled
+boundaries and accepted mandatory debt. Publication failures
+remain explicit and leave the failed page resident; missing or
+corrupt authoritative data still fails required reads.
+
+maxReadBytes admits prefetch using known external reference
+byte lengths; finite policy rejects opaque/oversized references
+before reading and retains the blocked request. maxDecodedPages
+limits additional prefetch residency across both journals; it
+does not evict existing cache or bound decoded bytes. The
+underlying per-journal LRU still governs eviction. Archive
+publication quota is page-count only, since encode/put/read-back
+byte cost is unknown beforehand. No claim of hard byte, CPU or
+latency limits on synchronous host callbacks. Queue head
+resource blocking is reported; host may retry or cancel. Required
+authoritative reads never depend on optional prefetch admission.
+The optional event reader is now revoked when its admitted step
+returns and pins its end cursor during invocation.
+
+Six new focused tests cover page admission, cache hits, read
+byte/residency refusal, opaque store behavior, disabled cache,
+failed publication/read, mandatory debt and operator attribution.
+No asynchronous page store, byte-accounted decoded cache,
+checkpoint publication scheduling or derived index eviction yet.

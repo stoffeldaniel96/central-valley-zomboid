@@ -320,6 +320,14 @@ class MacroWorld {
     }
     return {pages,eventPages,changePages,complete:!this.#events.canArchive&&!this.#changes.canArchive};
   }
+  #historyJournal(name){
+    if(name==="events")return this.#events;
+    if(name==="changes")return this.#changes;
+    throw Error("Invalid history journal name");
+  }
+  historyPageInfo(name,index){this.#assertBoundary();return this.#historyJournal(name).pageInfo(index)}
+  prefetchHistoryPage(name,index){this.#assertWritable();return this.#historyJournal(name).prefetch(index)}
+  historyPrefetchStats(){this.#assertBoundary();return {events:this.#events.prefetchStats(),changes:this.#changes.prefetchStats()}}
   historyStorageStats(){this.#assertBoundary();return {events:this.#events.stats(),changes:this.#changes.stats()}}
   clearHistoryCache(){this.#assertWritable();this.#events.clearCache();this.#changes.clearCache()}
   get effectRevision(){this.#assertBoundary();return this.#effectRevision}

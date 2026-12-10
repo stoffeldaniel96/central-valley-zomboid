@@ -68,16 +68,20 @@ class OptionalWorkQueue{
           this.#totals.steps++;
           try{
             const result=this.#scheduler.withOptionalRead(()=>{
+              let active=true;
+              const end=basis.kind==="prefix"?basis.throughEvent:world.eventCount;
               const readEvents=(after,limit)=>{
+                if(!active)throw Error("Optional event reader is no longer admitted");
                 cursorOf(after);cursorOf(limit);
                 if(limit>10000)throw Error("Optional event page too large");
-                const end=basis.kind==="prefix"?basis.throughEvent:world.eventCount;
                 if(after>end)throw Error("Optional event cursor exceeds basis");
                 return world.events(after,Math.min(limit,end-after));
               };
-              const out=job.step({basis:copyBasis(basis),readEvents,...(basis.kind==="revision"?{world}:{})});
-              if(!out||typeof out.done!=="boolean"||typeof out.then==="function")throw Error("Optional step must return a synchronous done flag");
-              return out;
+              try{
+                const out=job.step({basis:copyBasis(basis),readEvents,...(basis.kind==="revision"?{world}:{})});
+                if(!out||typeof out.done!=="boolean"||typeof out.then==="function")throw Error("Optional step must return a synchronous done flag");
+                return out;
+              }finally{active=false}
             });
             if(result.done){
               this.#jobs.delete(job.key);this.#totals.completed++;

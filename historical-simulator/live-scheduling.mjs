@@ -7,11 +7,13 @@ function schedulingTick(value){
 
 class WorkAdmission {
   #clock; #start=null; #last=null; #limit; #quota; #used=0; #kind={};
-  #maxAtomicMs=null; #overruns=0; #maxOverrunMs=0;
-  constructor({workBudget=64,timeBudgetMs=Infinity,clock}={}){
+  #maxAtomicMs=null; #overruns=0; #maxOverrunMs=0; #profile=false; #operators=new Map();
+  constructor({workBudget=64,timeBudgetMs=Infinity,clock,profileOperators=false}={}){
     if(!Number.isSafeInteger(workBudget)||workBudget<0)throw Error("Invalid cooperative work budget");
     if(typeof timeBudgetMs!=="number"||Number.isNaN(timeBudgetMs)||timeBudgetMs<0)throw Error("Invalid host time budget");
     if(clock!==undefined&&typeof clock!=="function"||Number.isFinite(timeBudgetMs)&&clock===undefined)throw Error("Monotonic host clock required");
+    if(typeof profileOperators!=="boolean")throw Error("Invalid operator profiling option");
+    this.#profile=profileOperators;
     this.#quota=workBudget;this.#limit=timeBudgetMs;this.#clock=clock;
     if(clock!==undefined)this.#start=this.#sample();
   }
@@ -42,10 +44,23 @@ class WorkAdmission {
     }
     return true;
   }
+  // Nested operator attribution; does not charge a second admission.
+  measure(label,work){
+    if(!this.#profile)return work();
+    const start=this.#clock===undefined?null:this.#sample();
+    try{return work()}finally{
+      const end=this.#clock===undefined?null:this.#sample(),ms=start===null?null:end-start;
+      const row=this.#operators.get(label)??{count:0,elapsedMs:ms===null?null:0,maxAtomicMs:ms===null?null:0};
+      row.count++;
+      if(ms!==null){row.elapsedMs+=ms;row.maxAtomicMs=Math.max(row.maxAtomicMs,ms)}
+      this.#operators.set(label,row);
+    }
+  }
   report(){
     return {workBudget:this.#quota,admitted:this.#used,timeBudgetMs:Number.isFinite(this.#limit)?this.#limit:null,
       elapsedMs:this.#start===null?null:this.#last-this.#start,atomicOverruns:this.#overruns,maxAtomicMs:this.#maxAtomicMs,
-      maxOverrunMs:this.#maxOverrunMs,byKind:Object.fromEntries(Object.entries(this.#kind).map(([k,v])=>[k,{...v}]))};
+      maxOverrunMs:this.#maxOverrunMs,byKind:Object.fromEntries(Object.entries(this.#kind).map(([k,v])=>[k,{...v}])),
+      ...(this.#profile?{operators:Object.fromEntries([...this.#operators].map(([k,v])=>[k,{...v}]))}:{})};
   }
 }
 

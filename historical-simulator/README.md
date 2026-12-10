@@ -3695,3 +3695,19 @@ optionalOrder:"history-first"})` shares one admission; mandatory
 work always precedes archive/jobs, optional defaults to zero.
 Jobs can also be serviced explicitly at a settled boundary without
 accepted mandatory debt. See H8 design for trust and cost limits.
+
+### H8D — Page admission and operator profiling (initial)
+
+`HistoryPageService({scheduler,store,capacity})` provides bounded,
+deduplicated prefetch requests and explicit archive maintenance
+outside mandatory execution. Service options include work/time,
+prefetchPages, archivePages, maxReadBytes (known prefetch bytes)
+and maxDecodedPages (prefetch residency). Required reads retain
+their synchronous fallback. Publication/read failures are explicit;
+opaque byte sizes block finite prefetch byte admission. This is
+soft, synchronous maintenance, not asynchronous or hard memory I/O.
+
+```powershell
+node --test historical-simulator/live-history.test.mjs historical-simulator/optional-work.test.mjs historical-simulator/history-page-service.test.mjs historical-simulator/live-scheduling.test.mjs
+node --expose-gc historical-simulator/live-scheduling.bench.mjs --ticks=120 --profile-operators
+```
