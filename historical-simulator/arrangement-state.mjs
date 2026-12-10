@@ -114,7 +114,7 @@ function verifyTransferAppraisals(w,row,stage,ids,{at,region,before}){
  return links(causes);
 }
 class ArrangementState{
- #world;#intentions;#cursor=0;#rows=new Map();#active=new Map();#latestByIntention=new Map();#history=new Map();#limit;
+ #world;#intentions;#cursor=0;#rows=new Map();#active=new Map();#latestByIntention=new Map();#history=new Map();#recentPairs=new Map();#limit;
  constructor(world,{intentions,maxActivePerActor=16}={}){
   if(!intentions||!Number.isSafeInteger(maxActivePerActor)||maxActivePerActor<1||maxActivePerActor>128)throw Error("Invalid arrangement configuration");
   this.#world=world;this.#intentions=intentions;this.#limit=maxActivePerActor;
@@ -130,6 +130,7 @@ class ArrangementState{
    for(const actor of [row.proposer,row.recipient])if(this.#ids(actor).size>=this.#limit)throw Error("Arrangement budget exceeded");
    for(const actor of [row.proposer,row.recipient]){const ids=this.#ids(actor);ids.add(row.id);this.#active.set(actor,ids)}
    this.#latestByIntention.set(row.proposer+":"+row.intentionId,row.id);
+   const key=row.proposer+":"+row.recipient,ids=this.#recentPairs.get(key)??[];this.#recentPairs.set(key,[...ids,row.id].slice(-64));
   }else if(!active(row.status))for(const actor of [row.proposer,row.recipient])this.#ids(actor).delete(row.id);
   const history=this.#history.get(p.id)??[];history.push(row);this.#history.set(p.id,history);
   this.#rows.set(p.id,row);
@@ -137,6 +138,7 @@ class ArrangementState{
  sync(){const page=this.#world.mechanismEvents(this.#cursor,[message,resolution]);for(const e of page.events){this.#apply(e);this.#cursor=e.id}this.#cursor=page.next}
  get(id){this.sync();return copy(this.#rows.get(id)??null)}
  before(id,eventId){this.sync();if(!event(eventId)||eventId>this.#world.eventCount+1)throw Error("Invalid arrangement historical boundary");const rows=this.#history.get(id)??[];let lo=0,hi=rows.length;while(lo<hi){const mid=(lo+hi)>>1;if(rows[mid].lastEvent<eventId)lo=mid+1;else hi=mid}return copy(lo?rows[lo-1]:null)}
+ recentProposals(actor,counterpart){this.sync();return (this.#recentPairs.get(actor+":"+counterpart)??[]).map(id=>copy(this.#rows.get(id)))}
  latestForIntention(actor,id){this.sync();return copy(this.#rows.get(this.#latestByIntention.get(actor+":"+id))??null)}
  active(actor){this.sync();return [...this.#ids(actor)].sort(cmp).map(id=>copy(this.#rows.get(id)))}
  appraise({id,actor,decision,reason,evidence=[],basis=null},options={}){
