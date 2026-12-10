@@ -3850,3 +3850,24 @@ remain explicit limitations. No H9/H10 production game acceptance.
 Next: h9-physical-integration-design.md. Closure is documentation
 only; prior in-progress status in chronological sections is
 historical, not current.
+
+### H9A — Cooperative host boundary (initial)
+
+HostService uses H8 ordered demand and cooperative slices; status
+never refreshes planners. No authoritative tick/revision/event cursor
+or new command while demand or reconciliation is unsettled. Explicit
+settlement after causal ingress; exact latest-command retry is still
+available. Version 2 host checkpoints migrate v1; exact tagged wire
+format is opt-in alongside legacy JSON lines. Poll uses per-host
+ordered lease cursors and observation pins, events support pinned
+prefixes; bounded writer and demand capacities refuse overload.
+The caller must retain the ordered input suffix from the last durable
+checkpoint for recovery. No durable input log or actual game adapter
+yet. See h9-physical-integration-design.md for details and limitations.
+
+```powershell
+node --test historical-simulator/host-service.test.mjs historical-simulator/host-service-cooperative.test.mjs historical-simulator/host-service.node.test.mjs
+node historical-simulator/run-h6-verification.mjs
+```
+
+Native verification pending.

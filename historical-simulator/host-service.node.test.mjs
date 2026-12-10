@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { encodeCheckpoint, decodeCheckpoint } from "./checkpoint.mjs";
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -24,5 +25,18 @@ try{
   assert.equal(events.result.events[0].id,1);assert.equal(invalid.ok,false);assert.equal(saved.ok,true);
   const [restored,advanced,history]=run(["--load",path],[{id:5,op:"status"},{id:6,op:"advance",target:"8"},{id:7,op:"events",after:0,limit:100}]);
   assert.deepEqual(restored.result,status.result);assert.equal(advanced.ok,true);assert.equal(history.ok,true);assert.equal(history.result.time,"8");
-  console.log("Native host JSON-lines, errors, save, restore and continuation passed");
+  const packed=(id,q)=>({id,version:2,payload:JSON.parse(encodeCheckpoint(q))});
+  const unpack=r=>decodeCheckpoint(JSON.stringify(r.payload));
+  const results=run([],[
+    packed(8,{op:"status"}),packed(9,{op:"requestThrough",target:9007199254740993n}),
+    packed(10,{op:"slice",workBudget:0}),packed(11,{op:"status"}),
+    packed(12,{op:"events"}),{id:13,version:99,op:"status"}
+  ]);
+  assert.equal(unpack(results[0]).time,4n);
+  assert.deepEqual(unpack(results[1]).pending,[9007199254740993n]);
+  assert.equal(unpack(results[2]).admission.admitted,0);
+  assert.equal(unpack(results[3]).tickDebt,9007199254740989n);
+  assert.equal(unpack(results[3]).revision,null);
+  assert.equal(results[4].ok,false);assert.equal(results[5].ok,false);
+  console.log("Native host JSON-lines v1/v2, errors, exact demand, save, restore and continuation passed");
 }finally{rmSync(dir,{recursive:true,force:true})}

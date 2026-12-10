@@ -1,7 +1,6 @@
 # H9 — Physical entity integration (handoff and proposed design)
 
-Status: next milestone; design guidance only, no H9 implementation
-or gameplay verification in H8 closure. H8 accepted implementation
+Status: H9A initial implementation below; no gameplay verification. H8 accepted implementation
 fa519935ab0c7c38f3e8dfb830cc991a9dba8408. See the final H8
 acceptance section for verified scope and residual resource risks.
 
@@ -136,3 +135,76 @@ The above sequence is a proposed implementation order, subject to
 actual game-source audit; no decision on final transport, process
 ownership, persistent handle schema, physical authority arbitration,
 or native hook selection has yet been made.
+
+## H9A — Cooperative host service, initial integration increment
+
+HostService now owns the existing LiveSimulationDriver. status is
+non-refreshing; it returns contractVersion 2, diagnostic processingTime,
+readiness and outstanding target/debt. time/revision/eventCount are
+null until reconciled AND all accepted demand drains. Intermediate
+ordered target boundaries are not authorization points. Use
+requestThrough(target), demand(), slice({workBudget,timeBudgetMs,clock,
+reconcileBatch,planBatch}), and inspect complete and blockedReason.
+advance({target,budget}) remains a convenience, now cooperative;
+budget counts admitted work, not legacy activations. Its default is
+unbounded for offline callers. New ingress after a world mutation must
+wait for explicit settlement (slice at the current target). Receipts
+for already committed commands remain retrievable during debt; they
+are historical acknowledgments, not new authoritative observations.
+
+Targets are monotonic and bounded by maxPendingTargets. A full queue
+refuses new demand without discarding accepted boundaries. Retain
+refused inputs and retry; repeated latest target is a no-op. An
+unfinished implicit same-tick settlement must finish before accepting
+a new target. One logical demand writer owns the service; no concurrent
+scheduler/world mutation outside this owner. If execution fails, stop
+and recover rather than assume a partially processed slice is safe.
+
+Recovery: host must durably record the exact ordered logical targets
+and commands (including completed targets since the last durable
+settled checkpoint) before submission, including requests whose
+response may be lost. The service checkpoint is permitted only when
+all demand has drained and contains no unfinished phases. Restore the
+last confirmed checkpoint and replay the ordered suffix, reusing
+command identities and exact boundaries. demand() is a transient
+pending queue, NOT a durable input log. Do not reconstruct the suffix
+from its latest target or current debt; this would change the logical
+input. No crash-safe input log or distributed commit is supplied yet;
+durable publication and ambiguous recovery belong to H9D.
+
+The existing latest-receipt-per-host rule is retained, now with
+canonical object key ordering (numeric types still exact), a receipt
+query distinguishing retired/not-accepted/unknown-host, and maxHosts
+(default 4096) with no silent eviction. A host must resolve its current
+sequence before sending another. Rejected commands do not consume
+sequence. Poll uses per-host sorted ordinal lists and binary cursor
+lookup; optional expectedRevision/expectedTime/
+expectedProjectionRevision pin a page to the observation. Event
+pages accept a fixed through prefix. Acquisition still scans matching
+macro ranges, with candidate checks bounded by grants plus occupied
+leases; skipped underlying ranges and individual locate/read costs
+remain atomic. Sorted array updates can shift up to the configured
+lease cap. Full incremental selection is H9B.
+
+Checkpoint v2 adds host/target caps and projection revision; v1
+checkpoints migrate, including previous latest request fingerprints.
+No simulation checkpoint format changes. Legacy decimal-string JSON
+lines remain supported. Version 2 JSON lines use the existing exact
+checkpoint codec: {id,version:2,payload:JSON.parse(encodeCheckpoint(
+{op:"status"}))}; success returns the same envelope with ok:true and
+encoded payload. Decode with decodeCheckpoint(JSON.stringify(payload)).
+This preserves nested BigInt, strings and undefined without tag
+collisions. Version 1 remains a schema-specific decimal-string
+transport; unknown wire versions fail. Node supplies monotonic
+performance.now for finite cooperative time budgets. New operations:
+demand, requestThrough, slice, receipt. Still a trusted local reference
+process, not an authenticated network service or game frame driver.
+
+Game-side preliminary audit: root architecture preserves the native
+backend, geographic projection and narrow optional extensions. The
+main-branch terrain integration documents Lua diagnostics, guarded
+Java/ZombieBuddy transforms and native version/hash refusal, with
+source distributed across incremental archives/patches. No native
+spawn/stream/kill/save hook or transport is selected by this H9A
+increment. Full game-source and installed API audit is required
+before H9E; HE remains independent.

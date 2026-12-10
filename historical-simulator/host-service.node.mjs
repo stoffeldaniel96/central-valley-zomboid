@@ -1,7 +1,8 @@
 import { createInterface } from "node:readline";
 import { HistoricalRun } from "./scenario.mjs";
 import { makeScenarioRegistry } from "./scenario.fixture.mjs";
-import { HostService } from "./host-service.mjs";
+import { HostService, HOST_CONTRACT_VERSION } from "./host-service.mjs";
+import { encodeCheckpoint, decodeCheckpoint } from "./checkpoint.mjs";
 import { readCheckpoint, writeCheckpoint } from "./checkpoint.node.mjs";
 
 // Reference local-process adapter. stdin/stdout are JSON Lines, not a network
@@ -25,21 +26,29 @@ if (args.length === 2 && args[0] === "--load") {
 const json = value => JSON.stringify(value, (_, v) => typeof v === "bigint" ? String(v) : v);
 const lines = createInterface({ input: process.stdin, crlfDelay: Infinity });
 for await (const line of lines) {
-  let id = null;
+  let id = null, version=1;
   try {
-    const q = JSON.parse(line); id = q.id ?? null;
+    const envelope = JSON.parse(line); id = envelope.id ?? null;
+    version=envelope.version??1;
+    if(version!==1&&version!==HOST_CONTRACT_VERSION)throw Error("Unsupported host wire version");
+    const q=version===1?envelope:decodeCheckpoint(JSON.stringify(envelope.payload));
     let result;
     switch (q.op) {
       case "status": result = service.status(); break;
-      case "advance": result = service.advance(q); break;
+      case "demand": result=service.demand(); break;
+      case "requestThrough": result=service.requestThrough(q.target); break;
+      case "slice": result=service.slice({...q,clock:()=>performance.now()}); break;
+      case "advance": result = service.advance({...q,clock:()=>performance.now()}); break;
+      case "receipt": result=service.receipt(q); break;
       case "events": result = service.events(q); break;
       case "poll": result = service.poll(q); break;
       case "command": result = service.command(q.command); break;
       case "save": result = await writeCheckpoint(q.path, service.checkpoint()); break;
       default: throw Error("Unknown request operation");
     }
-    process.stdout.write(json({ id, ok: true, result }) + "\n");
+    const response=version===1?{id,ok:true,result}:{id,version,ok:true,payload:JSON.parse(encodeCheckpoint(result))};
+    process.stdout.write(json(response) + "\n");
   } catch (e) {
-    process.stdout.write(json({ id, ok: false, error: e instanceof Error ? e.message : String(e) }) + "\n");
+    process.stdout.write(json({ id, ...(version===1?{}:{version}), ok: false, error: e instanceof Error ? e.message : String(e) }) + "\n");
   }
 }
