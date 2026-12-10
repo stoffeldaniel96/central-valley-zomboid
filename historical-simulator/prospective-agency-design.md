@@ -1744,3 +1744,161 @@ limited adaptive retry/option value, and competition between uses.
 Do not force an improvement; preserve genuine pathological
 outcomes when the mechanisms explain them. H6 integration gates
 remain outstanding.
+
+
+## B6 contact timing: native recovery, residual option value
+
+The supplied market-b6-contact-timed.json executes 35 cases and
+40 comparisons, all 175 sampled states reconciled. Its five new
+variants versus their matched staged-extraction controls at tick 18:
+
+| Policy | Fulfilled before/after | Extracted before/after | Manufactured before/after | Advances before/after | Returns before/after |
+| --- | --- | --- | --- | --- | --- |
+| Importance | 26/26 | 2/4 | 2/2 | 2/2 | 0/0 |
+| Importance + readiness | 28/30 | 4/6 | 4/4 | 4/6 | 4/4 |
+| Downside + readiness | 26/26 | 4/4 | 2/2 | 0/0 | 0/0 |
+| Capacity + readiness | 44/44 | 8/8 | 6/6 | 0/0 | 0/0 |
+| Outage + readiness | 26/26 | 2/4 | 2/2 | 2/2 | 0/0 |
+
+The 36-tick contact-timed outage report reconciles all five samples.
+At tick 9: 22/32 fulfilled, four extraction and two manufacturing
+completions. At tick 18: 26/72 fulfilled, still four and two, two
+funded defaults. At tick 27: 26/104 fulfilled, four extraction and
+two manufacturing completions, two new funded work starts. At tick
+36: 34/144 fulfilled, eight extraction and six manufacturing
+completions, six total advances, four returns, two defaults.
+The previous 36-tick outage control remained at 26/144 fulfilled,
+two extraction, two manufacturing and two defaulted advances.
+The twelve notes remain conserved and untransferred in both.
+
+Actor zero extracts at ticks 3 and 7, funds at 6, then funds again
+at 26 using existing stock, extracts at 29, funds at 31 and
+extracts at 35. The mirrored actor follows the same pattern.
+At tick 13, the best feasible raw barter portfolio scores
+2.91888375 with or without new work and a 0.125 receipt
+probability. At tick 25, the best note route is 3.27450875
+with or without work and a 0.125 receipt probability.
+At tick 29 the raw route cannot be attempted in retention but
+can be attempted with work (receipt probability 0.125), giving
+positive overall work gain 0.007702824. At tick 35 the raw route
+again requires work (receipt probability 0.0555) and overall
+gain is 0.004575324. This distinguishes inventory sufficiency
+within the bounded menu from a lack of feasible future use.
+The contact-timing correction enables recovery but does not
+establish broad sustained prosperity, currency circulation,
+or an optimal planning policy. Reports are native experiment
+outputs, not a complete enumerated test log.
+
+### Explicit terminal service continuation, v1
+
+A resource may enable a future choice without being consumed
+in the current planning window. Do not approximate this
+by adding a universal utility per unit, a raw material price
+or a target accumulation reward. Instead attach one explicit
+bounded service episode to temporal physical valuation:
+timeline.terminalService (version 1). The optional snapshot
+contract contains a contactDelay at or after the prefix horizon,
+a serviceDelay strictly later and at most twice the prefix
+horizon, a positive integer checkpoint weight, up to eight
+distinct service metrics and disjoint holding classes, and up
+to eight exchange options. Each requirement has quantity,
+baseline service metric, positive delta per lot, and evidence.
+Options specify costs, physical receipts, probability of
+successful exchange, and known evidence. This is intentionally
+a one-action continuation, not a general stochastic program.
+
+For every prefix branch, use residual holdings after all
+projected spending/receipts. Enumerate retention plus feasible
+single exchanges, excluding those blocked by an existing
+exclusive commitment at contactDelay. Each exchange's success
+spends the specified lots and receives the specified lots;
+failure spends nothing. At serviceDelay consume at most the
+remaining quantity required from each distinct service holding.
+Service metrics are explicitly measured for this separate
+episode; other metrics retain their prefix values or read
+remaining reserve stock. No prior checkpoint or actual
+physiological debt is erased. Only this model's service-count
+measurement is reset at the new episode.
+
+Select one candidate before sampling its own outcome using
+the same applicable weighted forces, contextual importance,
+force-specific downside blend and pressure limits. Retention
+wins an exact tie. The selection is local to the future
+episode and observes residual own balances and own commitment,
+not the hidden counterparty stock or the subsequent exchange
+outcome. Append selected conditional outcome branches and the
+additional weighted checkpoint to the original trajectory
+evaluation, where risk and hard constraints still see the
+whole trajectory. There is no new currency-denominated score.
+A successful selected exchange and subsequent consumption are
+hypothetical trace actions only. All input evidence must
+belong to the snapshot; production proof replay reproduces
+the result unchanged. Selected route summaries are optional
+diagnostics, not additional committed proof fields.
+
+The operator is limited to 8 service requirements, 8 options,
+one continuation and 256 combined outcome branches. No recursive
+valuation, no circular resource dependency or same-lot reuse,
+no inferred unidentified future deal, no automatic storage
+value. Holding a surplus beyond known useful service has no
+extra value in this episode. Selection is not a global
+precommitted CVaR-optimal adaptive policy. V1 explicitly
+rejects combination with carrying or effort continuation
+rather than silently ignoring future carrying costs/decay or
+exertion. It assumes no intervening transitions between the
+boundary contact and the single service deadline. A future
+operator can extend to successive service windows, carrying
+costs and decay, information acquisition, correlated contact,
+multiple activities and recursive needs-of-needs with explicit
+cycle control. The existing carrying operator remains intact
+for ordinary prefix contexts. No actual event is emitted.
+
+The reference terminalServiceExtraction policy requires the
+contactTimedExtraction flag. At the 8-tick horizon boundary
+the extractor considers a single contact-adjusted one-note or
+one-raw-lot exchange for its known product, estimated using
+its retained negotiation history and recent capability, the
+same exact assent/settlement and unchanged 1:1 contact prior.
+No remembered capability or currently available speech means
+no exchange forecast, but residual finished stock can still
+meet the subsequent service. The next actual cadence-aligned
+due service (delay 9) is a weight-one checkpoint with a
+one-lot requirement per good. This scope and weight are
+reference modeling choices, not an empirically calibrated
+human reserve preference. The main menu, material authority,
+reliability priors, thresholds and yield remain unchanged.
+
+The flag is pinned in the extraction scheduler configuration.
+Recovery diagnostics include the forecast and best retention
+and work portfolios' selected terminal routes, their selection
+and receipt probabilities, and expected physical service by
+metric. These do not enter the proof or change behavior.
+
+Native experiments: prospective-terminal preserves the 35
+contact-timed specs and 40 comparisons, adds five single-flag
+variants and matched outage contrast (40 specs, 46 contrasts).
+No asserted economic improvement; compare residual option
+value and real execution separately.
+
+Verification at 7a583f6: 26/26 actual-source selected test
+bodies passed under adapted V8 (8 terminal-service, 3
+contact-timed exchange, 4 staged extraction, 11 subjective
+valuation). At 6da6fd7 the three matrix structure bodies
+passed in isolation; changed reference/experiment/CLI syntax
+checked. New native coupled checkpoint, budget-one restore,
+trace parity and full regression remain pending. No remote CI.
+
+```powershell
+git pull --ff-only
+node --test historical-simulator/terminal-service.test.mjs historical-simulator/contact-timed-exchange.test.mjs historical-simulator/staged-extraction.test.mjs historical-simulator/staged-extraction-market.test.mjs
+node historical-simulator/run-market-experiments.mjs --suite=prospective-terminal --horizon=18 --diagnostics=recovery > market-b6-terminal.json
+node historical-simulator/run-market-experiments.mjs --suite=prospective-terminal --scenario=motivated-staged-importance-readiness-outage-recovery-contact-timed-terminal --horizon=36 --diagnostics=recovery > market-b6-terminal-outage-36.json
+```
+
+B6 acceptance should not require a thriving economy: require
+accounting, replay, bounded costs, explainable agency and
+appropriate reference sensitivity; economic failure must be
+possible. After the new experiment, review whether opportunity
+evaluation now captures the major causal differences, identify
+any remaining structural rather than parameter defects, then
+consolidate native full-suite and integrated H6 acceptance.
