@@ -7,7 +7,8 @@ import { join } from "node:path";
 import { encodeCheckpoint, captureCheckpoint, restoreWorld } from "./checkpoint.mjs";
 import { writeCheckpoint, readCheckpoint } from "./checkpoint.node.mjs";
 import { writeSegmentedCheckpoint as save, readSegmentedCheckpoint as load,
-  importLegacyCheckpoint, exportLegacyCheckpoint } from "./checkpoint-segments.node.mjs";
+  importLegacyCheckpoint, exportLegacyCheckpoint, writeCheckpointGeneration as saveGeneration,
+  readCheckpointGeneration as loadGeneration, recoverCheckpointGeneration as recoverGeneration } from "./checkpoint-segments.node.mjs";
 import { createSupplyFixture } from "./network.fixture.mjs";
 import { HistoricalRun } from "./scenario.mjs";
 import { makeScenarioRegistry } from "./scenario.fixture.mjs";
@@ -142,4 +143,82 @@ test("historical-run fork provenance, query parity and divergent native continua
   same(parent.history.occurrences(),restoredParent.history.occurrences());
   same(child.history.occurrences(),restoredChild.history.occurrences());
   assert.notEqual(encodeCheckpoint(parent.world.events()),encodeCheckpoint(child.world.events()));
+}));
+
+test("reader-specific chunk limit and synthetic legacy conversion",()=>fixture(async(path,dir,root)=>{
+  const cp=synthetic(3),old=join(root,"legacy.json"),out=join(root,"out.json");
+  await writeCheckpoint(old,cp);await importLegacyCheckpoint(old,path,settings);
+  same(await load(path,{maxChunkBytes:128}),cp);
+  await assert.rejects(load(path,{maxChunkBytes:127}),/configuration/);
+  await exportLegacyCheckpoint(path,out);same(await readCheckpoint(out),cp);
+}));
+
+const generationFile=(stream,n)=>join(stream,String(n).padStart(16,"0")+".json");
+const generationManifest=async(stream,n)=>JSON.parse(JSON.parse(await readFile(generationFile(stream,n),"utf8")).payload).manifest;
+
+test("immutable generation catalog, explicit predecessor and sibling stream reuse",()=>fixture(async(path,dir,root)=>{
+  const stream=join(root,"main"),branch=join(root,"branch");
+  await assert.rejects(saveGeneration(stream,synthetic(),settings),/expectedGeneration/);
+  const first=await saveGeneration(stream,synthetic(4),{...settings,expectedGeneration:0});
+  const second=await saveGeneration(stream,synthetic(5),{...settings,expectedGeneration:1});
+  assert.equal(first.generation,1);assert.equal(second.generation,2);assert.ok(second.reusedSegments>0);
+  const original=await readFile(generationFile(stream,1));
+  await assert.rejects(saveGeneration(stream,synthetic(6),{...settings,expectedGeneration:1}),/conflict/);
+  assert.deepEqual(await readFile(generationFile(stream,1)),original);
+  const other=synthetic(5);other.events[4].text="branch";
+  const shared=await saveGeneration(branch,other,{...settings,expectedGeneration:0});
+  assert.ok(shared.reusedSegments>0);
+  same((await loadGeneration(stream)).checkpoint,synthetic(5));
+  same((await loadGeneration(stream,{generation:1})).checkpoint,synthetic(4));
+  same((await loadGeneration(branch)).checkpoint,other);
+  assert.equal((await loadGeneration(stream)).sha256,second.sha256);
+  await assert.rejects(loadGeneration(stream,{maxGenerationEntries:1}),/catalog budget/);
+}));
+
+test("competing generation writers cannot overwrite a committed slot",()=>fixture(async(path,dir,root)=>{
+  const stream=join(root,"race"),a=synthetic(3),b=synthetic(4);
+  const results=await Promise.allSettled([saveGeneration(stream,a,{...settings,expectedGeneration:0}),
+    saveGeneration(stream,b,{...settings,expectedGeneration:0})]);
+  assert.equal(results.filter(r=>r.status==="fulfilled").length,1);
+  assert.match(results.find(r=>r.status==="rejected").reason.message,/conflict/);
+  const winner=results[0].status==="fulfilled"?a:b;
+  same((await loadGeneration(stream)).checkpoint,winner);
+  assert.deepEqual(await readdir(stream),["0000000000000001.json"]);
+}));
+
+test("unpublished generation staging is ignored; explicit recovery reports corruption and gaps",()=>fixture(async(path,dir,root)=>{
+  const stream=join(root,"recovery");
+  for(let i=0;i<3;i++)await saveGeneration(stream,synthetic(2+i),{...settings,expectedGeneration:i});
+  const temp=generationFile(stream,4)+".01234567-89ab-cdef-0123-456789abcdef.tmp";
+  await writeFile(temp,"interrupted generation");
+  await writeFile(join(dir,"orphan.tmp"),"unpublished chunk");
+  const current=await loadGeneration(stream);
+  assert.equal(current.generation,3);assert.equal(current.ignoredTemporaryFiles,1);
+  const file=generationFile(stream,3),original=await readFile(file);
+  await writeFile(file,"corrupt");
+  await assert.rejects(loadGeneration(stream));
+  const recovered=await recoverGeneration(stream);
+  assert.equal(recovered.generation,2);assert.equal(recovered.latestPresentGeneration,3);
+  assert.deepEqual(recovered.failedGenerations.map(f=>f.generation),[3]);
+  same(recovered.checkpoint,synthetic(3));
+  await assert.rejects(recoverGeneration(stream,{maxRecoveryAttempts:1}),/within budget/);
+  await writeFile(file,original);
+  await unlink(generationFile(stream,2));
+  await assert.rejects(loadGeneration(stream),/missing committed generation/);
+  await assert.rejects(saveGeneration(stream,synthetic(5),{...settings,expectedGeneration:3}),/missing committed generation/);
+  const gap=await recoverGeneration(stream);
+  assert.equal(gap.generation,3);assert.deepEqual(gap.missingRanges,[{from:2,to:2}]);
+  same(gap.checkpoint,synthetic(4));
+}));
+
+test("recovery never returns empty history when a latest-only chunk is missing",()=>fixture(async(path,dir,root)=>{
+  const stream=join(root,"missing");
+  await saveGeneration(stream,synthetic(2),{...settings,expectedGeneration:0});
+  await saveGeneration(stream,synthetic(3),{...settings,expectedGeneration:1});
+  const m=await generationManifest(stream,2),c=m.events.pages.at(-1).chunks[0];
+  await unlink(join(dir,c.sha256));
+  await assert.rejects(loadGeneration(stream),/ENOENT/);
+  const recovered=await recoverGeneration(stream);
+  assert.equal(recovered.generation,1);assert.equal(recovered.failedGenerations[0].generation,2);
+  same(recovered.checkpoint,synthetic(2));
 }));

@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { open, mkdir, link, rename, unlink } from "node:fs/promises";
+import { open, mkdir, link, rename, unlink, opendir } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { encodeCheckpoint, decodeCheckpoint } from "./checkpoint.mjs";
 import { readCheckpoint, writeCheckpoint } from "./checkpoint.node.mjs";
@@ -17,10 +17,10 @@ const sha=s=>typeof s==="string"&&/^[0-9a-f]{64}$/.test(s);
 const exact=(o,keys)=>o!==null&&typeof o==="object"&&!Array.isArray(o)&&
   Object.keys(o).length===keys.length&&keys.every(k=>Object.hasOwn(o,k));
 
-function options(input={}){
+function options(input={},writing=false){
   const o={...defaults,...input};
   for(const k of Object.keys(defaults))if(!positive(o[k]))fail("invalid "+k);
-  if(o.pageRows>100000||o.chunkBytes>o.maxChunkBytes)fail("invalid page or chunk configuration");
+  if(writing&&(o.pageRows>100000||o.chunkBytes>o.maxChunkBytes))fail("invalid page or chunk configuration");
   return o;
 }
 
@@ -168,9 +168,7 @@ async function publishManifest(path,bytes){
   finally{await removeTemp(temp)}
 }
 
-async function writeSegmentedCheckpoint(path,checkpoint,settings={}){
-  const o=options(settings),target=resolve(path),dir=join(dirname(target),segmentDirectory);
-  const plan=prepare(checkpoint,o);
+async function publishChunks(dir,plan){
   await mkdir(dir).catch(e=>{if(e.code!=="EEXIST")throw e});
   let newSegments=0,reusedSegments=0,newSegmentBytes=0,reusedSegmentBytes=0;
   for(const [hash,bytes] of plan.buffers){
@@ -180,11 +178,15 @@ async function writeSegmentedCheckpoint(path,checkpoint,settings={}){
   // Sync even on a reuse-only save: a prior interrupted writer may have
   // linked these names without synchronizing the directory.
   await syncDirectory(dir);
-  await syncDirectory(dirname(target));
+  await syncDirectory(dirname(dir));
+  return {newSegments,reusedSegments,newSegmentBytes,reusedSegmentBytes};
+}
+async function writeSegmentedCheckpoint(path,checkpoint,settings={}){
+  const o=options(settings,true),target=resolve(path),dir=join(dirname(target),segmentDirectory);
+  const plan=prepare(checkpoint,o),stats=await publishChunks(dir,plan);
   await publishManifest(target,plan.envelope);
   return {path:target,sha256:plan.hash,logicalBytes:plan.logicalBytes,
-    manifestBytes:plan.envelope.length,newSegments,reusedSegments,newSegmentBytes,reusedSegmentBytes,
-    bytesWritten:newSegmentBytes+plan.envelope.length};
+    manifestBytes:plan.envelope.length,...stats,bytesWritten:stats.newSegmentBytes+plan.envelope.length};
 }
 async function readManifest(path,o){
   const envelope=JSON.parse(utf8(await boundedRead(path,o.maxManifestBytes)));
@@ -195,7 +197,9 @@ async function readManifest(path,o){
 }
 async function readSegmentedCheckpoint(path,settings={}){
   const o=options(settings),target=resolve(path),dir=join(dirname(target),segmentDirectory);
-  const m=await readManifest(target,o);
+  return restoreManifest(await readManifest(target,o),dir);
+}
+async function restoreManifest(m,dir){
   async function page(p){
     const bytes=Buffer.alloc(p.bytes);let offset=0;
     for(const c of p.chunks){const part=await checkedChunk(dir,c);part.copy(bytes,offset);offset+=part.length}
@@ -221,4 +225,121 @@ async function exportLegacyCheckpoint(segmentedPath,legacyPath,settings){
   return writeCheckpoint(legacyPath,await readSegmentedCheckpoint(segmentedPath,settings));
 }
 
-export { writeSegmentedCheckpoint, readSegmentedCheckpoint, importLegacyCheckpoint, exportLegacyCheckpoint };
+
+// Each stream is a dedicated directory of immutable numbered manifests.
+// A generation becomes visible at the atomic no-clobber link; no mutable
+// latest pointer or stale process lock is necessary. Sibling stream
+// directories share the segment object directory in their parent.
+const generationFormat="historical-simulator-generation";
+const genName=n=>String(n).padStart(16,"0")+".json";
+const generationLimits=settings=>{
+  const maxGenerationEntries=settings.maxGenerationEntries??10000;
+  const maxRecoveryAttempts=settings.maxRecoveryAttempts??32;
+  if(!positive(maxGenerationEntries)||!positive(maxRecoveryAttempts))fail("invalid generation budget");
+  return {maxGenerationEntries,maxRecoveryAttempts};
+};
+function streamPaths(directory){
+  const stream=resolve(directory),dir=join(dirname(stream),segmentDirectory);
+  if(stream===dir||stream===dirname(stream))fail("invalid generation stream directory");
+  return {stream,dir};
+}
+async function catalog(stream,limit){
+  const entries=[];let ignoredTemporaryFiles=0,examined=0;
+  for await(const entry of await opendir(stream)){
+    if(++examined>limit)fail("generation catalog budget exceeded");
+    if(/^\d{16}\.json\.[0-9a-f-]{36}\.tmp$/.test(entry.name)&&entry.isFile()){
+      ignoredTemporaryFiles++;continue;
+    }
+    if(!/^\d{16}\.json$/.test(entry.name)||!entry.isFile())fail("unexpected generation catalog entry: "+entry.name);
+    const n=Number(entry.name.slice(0,16));
+    if(!positive(n)||genName(n)!==entry.name)fail("invalid generation number");
+    entries.push(n);
+  }
+  entries.sort((a,b)=>a-b);
+  const missingRanges=[];let previous=0;
+  for(const n of entries){
+    if(n>previous+1)missingRanges.push({from:previous+1,to:n-1});
+    previous=n;
+  }
+  return {entries,latest:previous,missingRanges,ignoredTemporaryFiles,examined};
+}
+function requireContiguous(c){
+  if(c.missingRanges.length)fail("missing committed generation range: "+JSON.stringify(c.missingRanges));
+}
+function generationEnvelope(plan,generation,o){
+  const payload=JSON.stringify({format:generationFormat,version,generation,manifest:plan.manifest});
+  const hash=digest(payload);
+  const bytes=Buffer.from(JSON.stringify({format:generationFormat,version,sha256:hash,payload}),"utf8");
+  if(bytes.length>o.maxManifestBytes)fail("generation manifest byte budget exceeded");
+  return {bytes,hash};
+}
+async function readGenerationRecord(stream,generation,o){
+  const path=join(stream,genName(generation));
+  const envelope=JSON.parse(utf8(await boundedRead(path,o.maxManifestBytes)));
+  if(!exact(envelope,["format","version","sha256","payload"])||envelope.format!==generationFormat||
+    envelope.version!==version||typeof envelope.payload!=="string"||!sha(envelope.sha256)||
+    digest(envelope.payload)!==envelope.sha256)fail("invalid or corrupted generation envelope");
+  const record=JSON.parse(envelope.payload);
+  if(!exact(record,["format","version","generation","manifest"])||record.format!==generationFormat||
+    record.version!==version||record.generation!==generation)fail("generation identity mismatch");
+  validateManifest(record.manifest,o);
+  return {sha256:envelope.sha256,manifest:record.manifest};
+}
+async function publishGeneration(stream,generation,bytes){
+  const target=join(stream,genName(generation)),temp=target+"."+randomUUID()+".tmp";
+  try{
+    await writeTemp(temp,bytes);
+    try{await link(temp,target)}catch(e){
+      if(e.code==="EEXIST")fail("generation conflict: already committed "+generation);
+      throw e;
+    }
+    await syncDirectory(stream);
+  }finally{await removeTemp(temp)}
+}
+async function writeCheckpointGeneration(directory,checkpoint,settings={}){
+  const o=options(settings,true),{maxGenerationEntries}=generationLimits(settings);
+  const {stream,dir}=streamPaths(directory),expected=settings.expectedGeneration;
+  if(!nat(expected)||expected===Number.MAX_SAFE_INTEGER)fail("expectedGeneration is required and must be a valid predecessor");
+  const generation=expected+1,plan=prepare(checkpoint,o),envelope=generationEnvelope(plan,generation,o);
+  await mkdir(stream).catch(e=>{if(e.code!=="EEXIST")throw e});
+  const c=await catalog(stream,maxGenerationEntries);requireContiguous(c);
+  if(c.latest!==expected)fail("generation conflict: expected "+expected+", found "+c.latest);
+  if(c.examined>=maxGenerationEntries)fail("generation catalog budget exceeded");
+  // Verify the latest committed manifest metadata, but do not claim an
+  // audit of every old generation or its unreferenced object payloads.
+  if(expected)await readGenerationRecord(stream,expected,o);
+  const stats=await publishChunks(dir,plan);
+  await publishGeneration(stream,generation,envelope.bytes);
+  return {directory:stream,generation,sha256:envelope.hash,logicalBytes:plan.logicalBytes,
+    manifestBytes:envelope.bytes.length,...stats,bytesWritten:stats.newSegmentBytes+envelope.bytes.length};
+}
+async function loadGeneration(stream,dir,generation,o){
+  const record=await readGenerationRecord(stream,generation,o);
+  return {generation,sha256:record.sha256,checkpoint:await restoreManifest(record.manifest,dir)};
+}
+async function readCheckpointGeneration(directory,settings={}){
+  const o=options(settings),{maxGenerationEntries}=generationLimits(settings),{stream,dir}=streamPaths(directory);
+  const c=await catalog(stream,maxGenerationEntries);requireContiguous(c);
+  const generation=settings.generation??c.latest;
+  if(!positive(generation)||generation>c.latest)fail("unknown committed generation");
+  return {...await loadGeneration(stream,dir,generation,o),ignoredTemporaryFiles:c.ignoredTemporaryFiles};
+}
+// Recovery is an explicit operation, not an implicit fallback on normal
+// restore. Return all failed candidates and catalog gaps to the caller.
+async function recoverCheckpointGeneration(directory,settings={}){
+  const o=options(settings),{maxGenerationEntries,maxRecoveryAttempts}=generationLimits(settings),{stream,dir}=streamPaths(directory);
+  const c=await catalog(stream,maxGenerationEntries),failedGenerations=[];
+  for(let i=c.entries.length-1;i>=0&&failedGenerations.length<maxRecoveryAttempts;i--){
+    const generation=c.entries[i];
+    try{
+      return {...await loadGeneration(stream,dir,generation,o),latestPresentGeneration:c.latest,
+        failedGenerations,missingRanges:c.missingRanges,ignoredTemporaryFiles:c.ignoredTemporaryFiles};
+    }catch(e){failedGenerations.push({generation,reason:String(e.message??e)})}
+  }
+  const error=Error("Segmented checkpoint: no recoverable generation within budget");
+  Object.assign(error,{failedGenerations,missingRanges:c.missingRanges,ignoredTemporaryFiles:c.ignoredTemporaryFiles});
+  throw error;
+}
+
+export { writeSegmentedCheckpoint, readSegmentedCheckpoint, importLegacyCheckpoint, exportLegacyCheckpoint,
+  writeCheckpointGeneration, readCheckpointGeneration, recoverCheckpointGeneration };

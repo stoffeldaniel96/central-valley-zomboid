@@ -147,3 +147,37 @@ manifests, corruption/missing data, failed publication, reuse, legacy
 conversion, budget-one continuation and actual HistoricalRun fork/query
 parity. Native execution of these tests is pending at this increment.
 H7A acceptance and H7B crash/recovery acceptance remain open.
+
+## H7B — Immutable generation streams and explicit recovery (initial)
+
+A separate opt-in generation API uses a dedicated directory of numbered
+immutable manifests. Generation 1 requires expectedGeneration:0; every
+subsequent writer supplies the expected committed predecessor. Atomic
+no-clobber hard-link publication of the next numbered manifest is the
+commit point. Two competing writers cannot replace the same generation;
+the loser reports conflict and may leave harmless unreferenced chunks.
+There is no mutable latest pointer or process lock to recover. A stale
+writer must reread and explicitly choose whether to retry. Segment
+objects are synchronized before publication and sibling generation
+streams share the object directory in their parent.
+
+Normal load scans a bounded catalog, rejects gaps and validates the
+selected generation (latest by default). It never silently falls back.
+Explicit recoverCheckpointGeneration searches newest to oldest within
+a configured attempt budget and returns the selected generation,
+failed candidate IDs/reasons, missing ranges and ignored staging-file
+count. A missing terminal generation cannot be inferred from the
+remaining directory alone. Staging names are ignored, not automatically
+removed; other unexpected catalog entries fail explicitly. Generation
+records are independently restorable, not a hash chain or a complete
+audit of earlier generations. No deletion, pruning or repair API exists.
+An error after linking but before directory sync is publication-ambiguous.
+POSIX sync and same-filesystem hard-link support are required for the
+stated publication protocol; Windows directory durability is not claimed.
+
+Native isolated H7A storage checks (five test bodies) passed on Linux
+Node v22.16.0 against adapter, codec and legacy adapter files whose
+Git blob hashes matched 0651ede5f06161c3862623368bab2309c354140f.
+The local harness stubbed unused engine imports and did not run the
+two simulation integration bodies. New generation tests and native
+Windows/complete repository verification remain pending.

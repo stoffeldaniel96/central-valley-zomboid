@@ -3392,3 +3392,18 @@ semantics and byte metrics. Native H7A verification is pending:
 ```powershell
 node --test historical-simulator/checkpoint-segments.node.test.mjs
 ```
+
+### H7B — Generation publication and explicit recovery
+
+The opt-in writeCheckpointGeneration(directory, checkpoint,
+{expectedGeneration}) API publishes immutable numbered manifests.
+No-clobber publication gives one winner per predecessor even with
+competing writers. readCheckpointGeneration selects latest or a
+specified generation; recoverCheckpointGeneration explicitly reports
+failed newer candidates and catalog gaps. No implicit fallback, GC,
+generation pruning or historical mutation. See the H7 design for
+bounded scans, platform caveats and recovery semantics.
+
+Five isolated H7A native storage test bodies passed on Linux Node
+v22.16.0 against verified source blobs. The two full-engine test
+bodies and generation tests require subsequent verification.
