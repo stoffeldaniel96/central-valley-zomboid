@@ -282,3 +282,57 @@ regression is a meaningful integration gate before further domain
 operator subdivision and optional scheduling. The existing H6
 driver runs native regression with no arguments; no --native-only
 flag is needed.
+
+## H8A/B — Ordered logical demand and mandatory diagnostic
+
+At 7c136058bbeb7d4eadfa0bd2648e676f237c71a6, all 15 focused
+live-scheduling bodies and all 16 legacy activation test bodies
+passed in adapted V8 against actual source (14 and 16 modules).
+No native Node result is implied.
+
+A requested logical boundary is input, not merely an elapsed-time
+watermark: a clock jump can trigger a time-sensitive planner and
+changes the world revision. The initial driver coalesced targets,
+which could make outcomes depend on whether an earlier request had
+already completed. LiveSimulationDriver now retains every strictly
+increasing accepted target in insertion order. One slice completes
+at most one target; its report distinguishes sliceTarget/sliceComplete
+from the overall requested target/complete, pendingTargets and
+settled debt. "target-boundary" means the next accepted boundary is
+waiting, not resource starvation. Same-target repeats are idempotent.
+The bounded queue defaults to 4096 targets; capacity rejection
+does not change accepted demand. Hosts must retain rejected demand
+and retry in order, not skip boundaries under overload. The host owns
+the logical target policy; equality is required for identical ordered
+logical inputs, not arbitrary changes to input cadence.
+
+demand() explicitly copies accepted pending targets and capacity
+for host persistence; the driver is not authoritative checkpoint
+state. Resume a valid settled checkpoint by resubmitting the saved
+pending targets in order. Do not replace the list with its high
+watermark. The host clock is a trusted, monotonic, side-effect-free
+millisecond source. It cannot be used as a model input.
+
+Four additional tests cover budget-one blocked task wake/revisit
+semantics, target-sensitive fast/overloaded host parity, bounded
+demand rejection and settled checkpoint with restored pending demand.
+
+New local live-scheduling.bench.mjs uses the existing heterogeneous
+reference workload and identical ordered targets in a legacy control
+and cooperative execution. All requested targets are queued first
+to expose debt. It reports per-kind atomic counts/durations and
+overruns, p50/p95/p99/max slice latencies, reconciliation and lifecycle
+counts, incomplete slices, pending targets, debt and combined memory.
+It requires exact world state, every journal row, scheduler checkpoint
+and queue-stat parity. No archive catch-up or external I/O in this
+diagnostic. Both worlds coexist, so process memory is not an isolated
+per-world working set. Single-run timing is not a performance threshold.
+
+Native integration gate:
+```powershell
+node --test historical-simulator/live-scheduling.test.mjs historical-simulator/activation.test.mjs historical-simulator/scenario.test.mjs
+node historical-simulator/run-h6-verification.mjs
+node --expose-gc historical-simulator/live-scheduling.bench.mjs --ticks=120 --work-budget=32 --reconcile-batch=64 --time-budget-ms=4
+```
+Use the native start header and complete diagnostic JSON for review.
+H8B domain-operator subdivision and H8C optional work remain open.

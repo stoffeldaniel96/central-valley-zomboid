@@ -3615,3 +3615,25 @@ Eleven focused bodies passed in adapted V8 through the due-leaf
 increment; four additional focused bodies now exercise reconciliation.
 Use the native focused command above and the full regression driver
 with no arguments. See H8 design for limitations and next gate.
+
+### H8A/B — Ordered demand and native mandatory-work diagnostic
+
+LiveSimulationDriver retains accepted logical target boundaries rather
+than coalescing them based on host speed. A bounded queue rejects excess
+demand explicitly; retain and retry rejected boundaries in order.
+demand() exports pending targets for separate host persistence.
+The latest 15 focused and 16 legacy activation bodies passed adapted
+V8 before this increment. Four more focused bodies cover wake/revisit,
+fast versus overloaded demand, backpressure and restored demand.
+
+```powershell
+node --test historical-simulator/live-scheduling.test.mjs historical-simulator/activation.test.mjs historical-simulator/scenario.test.mjs
+node historical-simulator/run-h6-verification.mjs
+node --expose-gc historical-simulator/live-scheduling.bench.mjs --ticks=120 --work-budget=32 --reconcile-batch=64 --time-budget-ms=4
+```
+
+The diagnostic compares exact state, journal rows and scheduler state
+against legacy acceleration with the same logical boundaries, and
+reports slice/atomic latency and backlog. Memory is combined for
+two worlds; no optional work, persistence or production deadline
+claim. Native gate pending. See h8-live-scheduling-design.md.

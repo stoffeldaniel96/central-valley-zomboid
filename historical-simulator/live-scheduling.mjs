@@ -52,23 +52,37 @@ class WorkAdmission {
 // One single-writer scheduler per driver; the host supplies logical demand.
 // This is deliberately independent of HistoricalRun's eager archive API.
 class LiveSimulationDriver {
-  #scheduler; #target; #running=false;
-  constructor({scheduler}){
+  #scheduler; #target; #pending=new Set(); #capacity; #running=false;
+  constructor({scheduler,maxPendingTargets=4096}){
     if(!scheduler||typeof scheduler.advanceCooperative!=="function")throw Error("Cooperative scheduler required");
-    this.#scheduler=scheduler;this.#target=schedulingTick(scheduler.time);
+    if(!Number.isSafeInteger(maxPendingTargets)||maxPendingTargets<1)throw Error("Invalid pending target capacity");
+    this.#scheduler=scheduler;this.#target=schedulingTick(scheduler.time);this.#capacity=maxPendingTargets;
   }
   get target(){return this.#target}
+  demand(){return {target:this.#target,pending:[...this.#pending],capacity:this.#capacity}}
   requestThrough(target){
     if(this.#running)throw Error("Cannot change target during live slice");
     target=schedulingTick(target);
     if(target<this.#target||target<this.#scheduler.time)throw Error("Cannot reverse requested time");
-    this.#target=target;return target;
+    if(target===this.#target)return target;
+    if(this.#pending.size>=this.#capacity)throw Error("Pending target capacity exceeded; retain demand and retry");
+    // Do not coalesce logical boundaries based on host speed. Clock jumps
+    // and provider reconciliation at these boundaries are part of input.
+    this.#pending.add(target);this.#target=target;return target;
   }
   slice(options={}){
     if(this.#running)throw Error("Reentrant live slice");
     this.#running=true;
-    try{return this.#scheduler.advanceCooperative(this.#target,options)}
-    finally{this.#running=false}
+    try{
+      const sliceTarget=this.#pending.values().next().value??this.#target;
+      const r=this.#scheduler.advanceCooperative(sliceTarget,options);
+      if(r.complete)this.#pending.delete(sliceTarget);
+      const complete=r.complete&&this.#pending.size===0;
+      return {...r,target:this.#target,sliceTarget,sliceComplete:r.complete,complete,
+        pendingTargets:this.#pending.size,targetCapacity:this.#capacity,
+        tickDebt:this.#target-r.time,settledTickDebt:r.settledTime===null?null:this.#target-r.settledTime,
+        blockedReason:r.complete&&!complete?"target-boundary":r.blockedReason};
+    }finally{this.#running=false}
   }
 }
 
