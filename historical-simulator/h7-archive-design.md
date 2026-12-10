@@ -261,3 +261,55 @@ The first runtime abstraction must retain dense event IDs and
 independent effect-revision cursor semantics, preserve synchronous
 world API behavior, and distinguish a nonresident page from missing
 or corrupt authoritative data. Do not add Node I/O to MacroWorld.
+
+## H7A-C native reference evidence (Windows Node v26.4.0)
+
+User-supplied native run after the 0cadb9e3 handoff passed all 15
+segmented tests (1954 ms), including engine continuation and
+fork/query parity. Both default history benchmarks passed:
+139,516,000 represented, 216 initial and 257 final events, 412
+residue records, 899 final hook candidates. The output does not
+itself pin HEAD or tracked cleanliness. Legacy size 1,270,619 bytes;
+legacy peak RSS 157,740 KiB; combined segmented run 167,384 KiB.
+
+| Generation | New objects | Reused objects | Published bytes | Retained bytes | Save ms |
+|---|---:|---:|---:|---:|---:|
+| Initial | 3 | 0 | 1,246,101 | 1,246,101 | 30.22 |
+| Mutation | 5 | 0 | 1,272,481 | 2,518,582 | 22.51 |
+| Unchanged | 0 | 5 | 1,576 | 2,520,158 | 13.83 |
+
+Latest read 11.91 ms, world restore 12.17 ms, archive replay
+10.40 ms. No incremental reuse on mutation: the initial event
+history is shorter than the default 256-row page, and snapshot
+state changed. Benchmark now accepts --archive-page-rows=32 to
+exercise completed prefixes without altering defaults.
+
+## H7D — Host-neutral append-only paged journals (initial)
+
+MacroWorld owns separate HistoryJournal instances, preserving
+one-based public event IDs and independent effect-revision cursors.
+Checkpoint shape and codec version are unchanged; codec extracted
+unchanged to checkpoint-codec.mjs to avoid an import cycle.
+Restoration still validates the full plain checkpoint first.
+
+Append never encodes or writes host storage. Explicit compactHistory
+({budget}) seals at most that many full pages, alternating journals
+and verifying exact live-value round trips before replacement.
+Encoded pages are authoritative in-memory strings; bounded decoded
+LRU defaults to two pages per journal, zero permitted. Partial
+tails remain expanded. Missing/invalid pages throw. No disk paging,
+automatic compaction or memory-reduction claim yet. Runtime page
+settings are not checkpoint data. Restored worlds start expanded.
+Budget counts pages rather than bytes, time or instructions; a
+large page can still be expensive. Negative zero (normalized by
+the existing codec) is rejected rather than changed in live history.
+
+Private consumers audited: append, causal IDs, checkpoint validators,
+scheduler changesSince, residue lookup, resource/condition histories,
+group reverse replay, entity and mechanism scans, public event paging.
+Resource and condition indexes retain scalar projections; group
+indexes retain event IDs instead of full event objects. Entity
+scans stream rows and copy only matches. HistoricalArchive, citizen
+indexes and host interfaces continue to use public world APIs.
+Derived index growth and full checkpoint materialization remain.
+Native regression and runtime memory measurements pending.

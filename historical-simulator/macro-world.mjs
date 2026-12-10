@@ -1,3 +1,4 @@
+import { HistoryJournal } from "./history-journal.mjs";
 import { intersectMembers } from "./membership-locality.mjs";
 import { selectExact } from "./selection.mjs";
 import { DeadlineIndex } from "./deadlines.mjs";
@@ -66,10 +67,12 @@ function groupPlan(groups,{kind,fromGroup,toGroup,ranges}){
 }
 
 class MacroWorld {
-  #id; #root; #nodes=new Map(); #owners=new OwnershipIndex(); #deadlines=new DeadlineIndex(); #lifecycleStats={leafReindexes:0,leafMaterializations:0,deadlineLeaves:0}; #changes=[]; #events=[]; #total=0n;
+  #id; #root; #nodes=new Map(); #owners=new OwnershipIndex(); #deadlines=new DeadlineIndex(); #lifecycleStats={leafReindexes:0,leafMaterializations:0,deadlineLeaves:0}; #changes; #events; #historyOptions; #compactTurn=0; #total=0n;
   #templates=new Map(); #groups=new Map(); #details=new Map(); #detailProfiles=new Map(); #resources=new Map(); #conditions=new Map(); #revision=0; #effectRevision=0; #time=0n; #historyContract=null; #residueStates=new Map(); #conditionJournal=null; #groupJournal=null; #resourceJournal=null;
 
-  constructor({id,root="world",count,initialState="living",templates,populations}){
+  constructor({id,root="world",count,initialState="living",templates,populations,historyPageRows=256,historyCachePages=2}){
+    this.#historyOptions={pageRows:historyPageRows,cachePages:historyCachePages};
+    this.#events=new HistoryJournal(this.#historyOptions);this.#changes=new HistoryJournal(this.#historyOptions);
     this.#id=name(id,"world id"); this.#root=name(root,"root");
     if(populations!==undefined && count!==undefined) throw new Error("Use populations or legacy count, not both");
     if(templates===undefined && populations===undefined) templates=[{id:"human",tags:["organism","animal","human"]}];
@@ -106,12 +109,12 @@ class MacroWorld {
   // Versioned authoritative state; indexes are deliberately derived on load.
   checkpoint(){
     return structuredCopy({format:"macro-world",version:1,id:this.#id,root:this.#root,total:this.#total,time:this.#time,revision:this.#revision,effectRevision:this.#effectRevision,
-      templates:this.templates(),nodes:[...this.#nodes.values()],events:this.#events,changes:this.#changes,
+      templates:this.templates(),nodes:[...this.#nodes.values()],events:this.#events.toArray(),changes:this.#changes.toArray(),
       resources:[...this.#resources].flatMap(([region,stocks])=>[...stocks].map(([id,s])=>({region,id,...s}))),
       conditions:[...this.#conditions].map(([key,s])=>({key,...s})),groups:[...this.#groups.values()],
       profiles:[...this.#detailProfiles],details:[...this.#details].map(([id,profiles])=>[id,[...profiles]]),...(this.#historyContract?{historyContract:this.#historyContract}:{})});
   }
-  static fromCheckpoint(snapshot){
+  static fromCheckpoint(snapshot,{historyPageRows=256,historyCachePages=2}={}){
     const s=structuredCopy(snapshot);
     if(!s||s.format!=="macro-world"||s.version!==1)throw Error("Unsupported macro checkpoint");
     for(const k of ["templates","nodes","events","changes","resources","conditions","groups","profiles","details"])if(!Array.isArray(s[k]))throw Error("Invalid checkpoint "+k);
@@ -120,7 +123,7 @@ class MacroWorld {
     const total=bigint(s.total,"total"),time=bigint(s.time,"time"),revision=integer(s.revision,"revision"),effect=integer(s.effectRevision,"effect revision");
     if(effect!==s.changes.length||revision<effect||effect<s.events.length)throw Error("Invalid checkpoint revisions");
     const templates=s.templates.map(t=>({...t,states:t.states??undefined,lifecycle:t.lifecycle?{...t.lifecycle,requirements:t.lifecycle.requirements.map(q=>({...q,resource:q.resource??undefined}))}:undefined}));
-    const w=new MacroWorld({id:s.id,root:s.root,templates,populations:[]});
+    const w=new MacroWorld({id:s.id,root:s.root,templates,populations:[],historyPageRows,historyCachePages});
     w.#nodes.clear();w.#owners=new OwnershipIndex();w.#deadlines=new DeadlineIndex();w.#total=total;w.#time=time;
     for(const n of s.nodes){
       name(n.id,"container");name(n.kind,"container kind");
@@ -236,7 +239,7 @@ class MacroWorld {
       }
       w.#details.set(id,map);
     }
-    w.#events=s.events;w.#changes=s.changes;w.#revision=revision;w.#effectRevision=effect;
+    w.#events=HistoryJournal.from(s.events,w.#historyOptions);w.#changes=HistoryJournal.from(s.changes,w.#historyOptions);w.#revision=revision;w.#effectRevision=effect;
     w.#lifecycleStats={leafReindexes:0,leafMaterializations:0,deadlineLeaves:0};
     return w;
   }
@@ -246,14 +249,28 @@ class MacroWorld {
   get revision(){return this.#revision}
   get time(){return this.#time}
   get eventCount(){return this.#events.length}
+  // Representation maintenance never advances time, revisions or cursors.
+  compactHistory({budget=1}={}){
+    if(!Number.isSafeInteger(budget)||budget<0)throw RangeError("Invalid history compaction budget");
+    let pages=0,eventPages=0,changePages=0;
+    while(pages<budget&&(this.#events.canCompact||this.#changes.canCompact)){
+      const events=this.#events.canCompact&&(!this.#changes.canCompact||this.#compactTurn===0);
+      if(events){this.#events.compactOne();eventPages++;this.#compactTurn=1}
+      else{this.#changes.compactOne();changePages++;this.#compactTurn=0}
+      pages++;
+    }
+    return {pages,eventPages,changePages,complete:!this.#events.canCompact&&!this.#changes.canCompact};
+  }
+  historyStorageStats(){return {events:this.#events.stats(),changes:this.#changes.stats()}}
+  clearHistoryCache(){this.#events.clearCache();this.#changes.clearCache()}
   get effectRevision(){return this.#effectRevision}
   changesSince(cursor=0){
     if(!Number.isSafeInteger(cursor)||cursor<0||cursor>this.#effectRevision)throw new RangeError("Invalid change cursor");
     const regions=new Set();let topology=false,global=false;
-    for(let i=cursor;i<this.#changes.length;i++){const c=this.#changes[i];for(const region of c.regions)regions.add(region);topology||=c.topology;global||=c.global;}
+    for(const c of this.#changes.range(cursor)){for(const region of c.regions)regions.add(region);topology||=c.topology;global||=c.global;}
     return {cursor:this.#effectRevision,regions:[...regions],topology,global};
   }
-  #note(regions,{topology=false,global=false}={}){this.#effectRevision++;this.#changes.push({regions:[...new Set(regions)],topology,global});}
+  #note(regions,{topology=false,global=false}={}){this.#effectRevision++;this.#changes.append({regions:[...new Set(regions)],topology,global});}
   #assignOwner(ranges,region){for(const r of ranges)this.#owners.assign(r.start,r.end,region);}
   *ownershipRanges(){yield* this.#owners.ranges()}
   templates(){return [...this.#templates.values()].map(t=>({id:t.id,states:t.states?[...t.states]:null,tags:[...t.tags],creationStates:[...t.creationStates],lifecycle:structuredCopy(t.lifecycle)}))}
@@ -356,10 +373,10 @@ class MacroWorld {
   }
   #record(kind,reason,details){
     const event=structuredCopy({id:this.#events.length+1,at:this.#time,kind,reason,...details});
-    this.#events.push(event);this.#revision++;
-    if(kind==="group-change"&&this.#groupJournal!==null)for(const id of new Set([event.fromGroup,event.toGroup].filter(x=>x!==null))){const rows=this.#groupJournal.get(id)??[];rows.push(event);this.#groupJournal.set(id,rows)}
-    if(kind==="condition"&&this.#conditionJournal!==null){const k=JSON.stringify([event.region,event.condition]),rows=this.#conditionJournal.get(k)??[];rows.push(event);this.#conditionJournal.set(k,rows)}
-    if(this.#resourceJournal!==null)for(const s of [...(event.resources??[]),...(event.opportunity?.resources??[])]){const k=JSON.stringify([s.region,s.id]),rows=this.#resourceJournal.get(k)??[];rows.push({event:event.id,...s});this.#resourceJournal.set(k,rows)}
+    this.#events.append(event);this.#revision++;
+    if(kind==="group-change"&&this.#groupJournal!==null)for(const id of new Set([event.fromGroup,event.toGroup].filter(x=>x!==null))){const rows=this.#groupJournal.get(id)??[];rows.push(event.id);this.#groupJournal.set(id,rows)}
+    if(kind==="condition"&&this.#conditionJournal!==null){const k=JSON.stringify([event.region,event.condition]),rows=this.#conditionJournal.get(k)??[];rows.push({id:event.id,before:event.before,after:event.after});this.#conditionJournal.set(k,rows)}
+    if(this.#resourceJournal!==null)for(const s of [...(event.resources??[]),...(event.opportunity?.resources??[])]){const k=JSON.stringify([s.region,s.id]),rows=this.#resourceJournal.get(k)??[];rows.push({event:event.id,before:s.before,after:s.after});this.#resourceJournal.set(k,rows)}
     const regions=[];
     if(typeof event.region==="string")regions.push(event.region);
     if(kind==="transfer")regions.push(event.from,event.to);
@@ -645,7 +662,7 @@ class MacroWorld {
     if(!Number.isSafeInteger(before)||before<1||before>this.#events.length+1)throw Error("Invalid historical stock boundary");
     const current=this.resource(region,id);if(!current)return null;
     const lastEvent=this.resourceLastEvent(region,id);if(lastEvent===null||lastEvent<before)return {...current,lastEvent};
-    if(this.#resourceJournal===null){this.#resourceJournal=new Map();for(const e of this.#events)for(const s of [...(e.resources??[]),...(e.opportunity?.resources??[])]){const k=JSON.stringify([s.region,s.id]),rows=this.#resourceJournal.get(k)??[];rows.push({event:e.id,...s});this.#resourceJournal.set(k,rows)}}
+    if(this.#resourceJournal===null){this.#resourceJournal=new Map();for(const e of this.#events)for(const s of [...(e.resources??[]),...(e.opportunity?.resources??[])]){const k=JSON.stringify([s.region,s.id]),rows=this.#resourceJournal.get(k)??[];rows.push({event:e.id,before:s.before,after:s.after});this.#resourceJournal.set(k,rows)}}
     const rows=this.#resourceJournal.get(JSON.stringify([region,id]))??[];
     if(!rows.length||rows.at(-1).event!==lastEvent||rows.at(-1).after!==current.amount)throw Error("Invalid stock history");
     let lo=0,hi=rows.length;while(lo<hi){const mid=(lo+hi)>>>1;if(rows[mid].event<before)lo=mid+1;else hi=mid}
@@ -674,7 +691,7 @@ class MacroWorld {
     if(current.lastEvent===null||current.lastEvent<before)return current;
     if(this.#conditionJournal===null){
       this.#conditionJournal=new Map();
-      for(const e of this.#events)if(e.kind==="condition"){const k=JSON.stringify([e.region,e.condition]),rows=this.#conditionJournal.get(k)??[];rows.push(e);this.#conditionJournal.set(k,rows)}
+      for(const e of this.#events)if(e.kind==="condition"){const k=JSON.stringify([e.region,e.condition]),rows=this.#conditionJournal.get(k)??[];rows.push({id:e.id,before:e.before,after:e.after});this.#conditionJournal.set(k,rows)}
     }
     const rows=this.#conditionJournal.get(JSON.stringify([region,id]))??[];
     if(!rows.length||rows.at(-1).id!==current.lastEvent||rows.at(-1).after!==current.value)throw Error("Invalid condition history");
@@ -702,7 +719,7 @@ class MacroWorld {
   residueState(id){
     const source=recordEventId(id);
     if(source>this.#events.length)throw Error("Unknown residue source event");
-    return structuredCopy(this.#residueStates.get(id)??initialResidueState({id,contract:this.#historyContract,event:this.#events[source-1]}));
+    return structuredCopy(this.#residueStates.get(id)??initialResidueState({id,contract:this.#historyContract,event:this.#events.get(source-1)}));
   }
   commitResidueChange({id,expectedRevision,action,toSite,amount,reason,causes=[]}){
     if(expectedRevision!==this.#revision)throw Error("Stale residue change");
@@ -1031,21 +1048,21 @@ class MacroWorld {
     const contains=rs=>rs.some(r=>r.start<=actor&&actor<r.end);
     let member=contains(g.ranges),lastEvent=g.lastEvent??null;
     if(lastEvent===null||lastEvent<before)return {member,lastEvent};
-    if(this.#groupJournal===null){this.#groupJournal=new Map();for(const e of this.#events)if(e.kind==="group-change")for(const k of new Set([e.fromGroup,e.toGroup].filter(x=>x!==null))){const rows=this.#groupJournal.get(k)??[];rows.push(e);this.#groupJournal.set(k,rows)}}
+    if(this.#groupJournal===null){this.#groupJournal=new Map();for(const e of this.#events)if(e.kind==="group-change")for(const k of new Set([e.fromGroup,e.toGroup].filter(x=>x!==null))){const rows=this.#groupJournal.get(k)??[];rows.push(e.id);this.#groupJournal.set(k,rows)}}
     const rows=this.#groupJournal.get(id)??[];
-    if(rows.at(-1)?.id!==lastEvent)throw Error("Invalid historical group journal");
-    let i=rows.length-1;for(;i>=0&&rows[i].id>=before;i--){const e=rows[i];if(contains(e.ranges)){if(e.toGroup===id)member=false;if(e.fromGroup===id)member=true}}
-    return {member,lastEvent:rows[i]?.id??null};
+    if(rows.at(-1)!==lastEvent)throw Error("Invalid historical group journal");
+    let i=rows.length-1;for(;i>=0&&rows[i]>=before;i--){const e=this.#events.get(rows[i]-1);if(contains(e.ranges)){if(e.toGroup===id)member=false;if(e.fromGroup===id)member=true}}
+    return {member,lastEvent:rows[i]??null};
   }
   groupMembersBefore(id,before=this.#events.length+1){
     const g=this.#groups.get(id);if(!g||!Number.isSafeInteger(before)||before<1||before>this.#events.length+1||g.foundingEvent!==undefined&&g.foundingEvent>=before)throw Error("Invalid historical group boundary");
     let ranges=g.ranges.map(r=>({...r})),lastEvent=g.lastEvent??null;
     if(lastEvent===null||lastEvent<before)return {ranges,lastEvent};
-    if(this.#groupJournal===null){this.#groupJournal=new Map();for(const e of this.#events)if(e.kind==="group-change")for(const k of new Set([e.fromGroup,e.toGroup].filter(x=>x!==null))){const rows=this.#groupJournal.get(k)??[];rows.push(e);this.#groupJournal.set(k,rows)}}
+    if(this.#groupJournal===null){this.#groupJournal=new Map();for(const e of this.#events)if(e.kind==="group-change")for(const k of new Set([e.fromGroup,e.toGroup].filter(x=>x!==null))){const rows=this.#groupJournal.get(k)??[];rows.push(e.id);this.#groupJournal.set(k,rows)}}
     const rows=this.#groupJournal.get(id)??[];
-    if(rows.at(-1)?.id!==lastEvent)throw Error("Invalid historical group journal");
-    let i=rows.length-1;for(;i>=0&&rows[i].id>=before;i--){const e=rows[i];if(e.toGroup===id)ranges=selectExact(ranges,e.ranges).rest;if(e.fromGroup===id)ranges=groupUnion([...ranges,...e.ranges])}
-    return {ranges:groupUnion(ranges),lastEvent:rows[i]?.id??null};
+    if(rows.at(-1)!==lastEvent)throw Error("Invalid historical group journal");
+    let i=rows.length-1;for(;i>=0&&rows[i]>=before;i--){const e=this.#events.get(rows[i]-1);if(e.toGroup===id)ranges=selectExact(ranges,e.ranges).rest;if(e.fromGroup===id)ranges=groupUnion([...ranges,...e.ranges])}
+    return {ranges:groupUnion(ranges),lastEvent:rows[i]??null};
   }
   groupLastEvent(id){const g=this.#groups.get(id);if(!g)throw Error("Unknown group");return g.lastEvent??null}
   groupMembers(id){const g=this.#groups.get(id);if(!g)throw Error("Unknown group");return g.ranges.map(r=>({...r}))}
@@ -1066,11 +1083,11 @@ class MacroWorld {
     const id=quantity(ordinal,"entity ordinal");
     if(id>=this.#total||!Number.isSafeInteger(after)||after<0)throw new RangeError("Invalid history query");
     const has=ranges=>(ranges??[]).some(r=>id>=r.start&&id<r.end);
-    return this.#events.slice(after).filter(e=>has(e.ranges)||has(e.created)||(e.effects??[]).some(p=>has(p.ranges))||(Array.isArray(e.participants)?e.participants.some(p=>has(p.ranges)):has(e.participants?.ranges))||has(e.instructor?.ranges)||(e.supportingWorkers??[]).some(p=>has(p.ranges))).map(structuredCopy);
+    const matches=[];for(const e of this.#events.range(after))if(has(e.ranges)||has(e.created)||(e.effects??[]).some(p=>has(p.ranges))||(Array.isArray(e.participants)?e.participants.some(p=>has(p.ranges)):has(e.participants?.ranges))||has(e.instructor?.ranges)||(e.supportingWorkers??[]).some(p=>has(p.ranges)))matches.push(structuredCopy(e));return matches;
   }
   // Sparse domain projections can advance a cursor without cloning unrelated events.
-  mechanismEvents(after,ids){if(!Number.isSafeInteger(after)||after<0||after>this.#events.length||!Array.isArray(ids)||ids.some(id=>typeof id!=="string"))throw Error("Invalid mechanism cursor");const wanted=new Set(ids),events=[];for(let i=after;i<this.#events.length;i++){const e=this.#events[i];if(wanted.has(e.activityId??e.interactionId??e.flowId??e.movementId??e.opportunity?.id))events.push(structuredCopy(e))}return {next:this.#events.length,events}}
-  events(after=0,limit=Number.MAX_SAFE_INTEGER){if(!Number.isSafeInteger(after)||after<0||!Number.isSafeInteger(limit)||limit<0)throw new RangeError("Invalid event page");return this.#events.slice(after,after+limit).map(structuredCopy)}
+  mechanismEvents(after,ids){if(!Number.isSafeInteger(after)||after<0||after>this.#events.length||!Array.isArray(ids)||ids.some(id=>typeof id!=="string"))throw Error("Invalid mechanism cursor");const wanted=new Set(ids),events=[];for(const e of this.#events.range(after)){if(wanted.has(e.activityId??e.interactionId??e.flowId??e.movementId??e.opportunity?.id))events.push(structuredCopy(e))}return {next:this.#events.length,events}}
+  events(after=0,limit=Number.MAX_SAFE_INTEGER){if(!Number.isSafeInteger(after)||after<0||!Number.isSafeInteger(limit)||limit<0)throw new RangeError("Invalid event page");return Array.from(this.#events.range(after,Math.min(this.#events.length,after+limit)),structuredCopy)}
 }
 
 export { MacroWorld };

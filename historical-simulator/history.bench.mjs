@@ -8,9 +8,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { writeCheckpointGeneration, readCheckpointGeneration } from "./checkpoint-segments.node.mjs";
 
-const config={};let segmented=false;
+const config={};let segmented=false,archivePageRows=256;
 for(const arg of process.argv.slice(2)){
   if(arg==="--segmented"){segmented=true;continue}
+  const pageOption=/^--archive-page-rows=(\d+)$/.exec(arg);
+  if(pageOption){archivePageRows=Number(pageOption[1]);if(!Number.isSafeInteger(archivePageRows)||archivePageRows<1||archivePageRows>100000)throw Error("Invalid archive page rows");continue}
   const m=/^--(regions|pairs|scale|seed|ticks|budget)=(\d+)$/.exec(arg);
   if(!m)throw Error("Unknown argument: "+arg);
   config[m[1]]=Number(m[2]);
@@ -27,7 +29,7 @@ async function sumFiles(dir){
 }
 async function saveGeneration(world,expectedGeneration){
   let t=now();const cp=world.checkpoint(),captureMs=now()-t;t=now();
-  const {directory,...saved}=await writeCheckpointGeneration(stream,cp,{expectedGeneration});
+  const {directory,...saved}=await writeCheckpointGeneration(stream,cp,{expectedGeneration,pageRows:archivePageRows});
   const saveMs=now()-t;
   const objects=await sumFiles(join(storageRoot,"historical-checkpoint-segments-v1"));
   const manifests=await sumFiles(stream);
@@ -104,7 +106,7 @@ if(segmented){
     assert(encodeCheckpoint(rebuilt.discover({site,limit:64}))===encodeCheckpoint(archive.discover({site,limit:64})),"Segmented history mismatch");
     assert(encodeCheckpoint(rebuilt.available({site,limit:64}))===encodeCheckpoint(archive.available({site,limit:64})),"Segmented availability mismatch");
   }
-  segmentedStorage={initial:initialStorage,incremental,unchanged,readMs,restoreWorldMs,archiveReplayMs,memoryRestored:memory()};
+  segmentedStorage={pageRows:archivePageRows,initial:initialStorage,incremental,unchanged,readMs,restoreWorldMs,archiveReplayMs,memoryRestored:memory()};
 }
 console.log(JSON.stringify({
   environment:{node:process.version,platform:process.platform,arch:process.arch,explicitGc:typeof global.gc==="function",peakRssKiB:process.resourceUsage().maxRSS},

@@ -3433,3 +3433,11 @@ isolated incremental byte-count smoke measurement and limitations.
 H7A/B/C implementation is present but reference acceptance is
 pending; do not begin modifying runtime history representation
 until native continuation/fork parity is established.
+
+### H7D — Runtime journal abstraction
+
+Windows native segmented tests passed 15/15 and both reference history
+benchmarks passed. Use --archive-page-rows=32 to exercise prefix reuse.
+MacroWorld now uses host-neutral append-only paged journals with explicit
+budgeted encoding, bounded decoded cache, unchanged IDs/cursors and
+checkpoint shape. See H7 design for limits; native regression pending.
