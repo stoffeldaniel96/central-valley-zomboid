@@ -27,8 +27,9 @@ function recoveryUse({duration,recovery,delay=0n,probabilityBps=10000,evidence=[
  if(typeof duration!=="bigint"||duration<=0n||typeof recovery!=="bigint"||recovery<=0n||typeof delay!=="bigint"||delay<0n||!Number.isSafeInteger(probabilityBps)||probabilityBps<0||probabilityBps>10000)throw Error("Invalid recovery forecast");
  return {id,delay,completionDelay:delay+duration,exclusive:true,effortRest:true,costs:[],outcomes:[...(probabilityBps?[{probabilityBps,effects:{},effortRecovery:recovery}]:[]),...(probabilityBps<10000?[{probabilityBps:10000-probabilityBps,effects:{}}]:[])],evidence:[...new Set(evidence)].sort(cmp)};
 }
-function assessProduction({definition,context,costs,receive,duration,probabilityBps,evidence=[],exclusive=false,effortCost}){
- return assessActivity(definition,context,productionUse({costs,receive,duration,probabilityBps,evidence,exclusive,effortCost}),"work");
+function assessProduction({definition,context,costs,receive,duration,probabilityBps,evidence=[],exclusive=false,effortCost,observeAlternatives=null}){
+ if(observeAlternatives!==null&&typeof observeAlternatives!=="function")throw Error("Invalid production alternatives observer");
+ return assessActivity(definition,context,productionUse({costs,receive,duration,probabilityBps,evidence,exclusive,effortCost}),"work",observeAlternatives);
 }
 function assessRest({definition,context,duration,recovery,probabilityBps=10000,evidence=[]}){
  return assessActivity(definition,context,recoveryUse({duration,recovery,probabilityBps,evidence}),"rest");
@@ -60,24 +61,37 @@ function activityPlans(uses,timeline,wide){
  if(plans.length>512)throw Error("Productive conditional portfolio budget exceeded");
  return plans;
 }
-function assessActivity(definition,context,use,label){
+function assessActivity(definition,context,use,label,observeAlternatives=null){
  const model=compileSubjectiveValuation(definition);
  if(model.definition.temporal?.version!==2||context.offer!==undefined||!Array.isArray(context.uses)||context.uses.length>activityMenuLimit(context)||context.uses.some(u=>u.id===use.id)||context.plans!==undefined)throw Error("Invalid productive valuation context");
  const uses=[...structuredClone(context.uses),use].sort((a,b)=>cmp(a.id,b.id));
  const plans=activityPlans(uses,context.timeline,context.uses.length>(context.timeline?.externalActivities?.length?8:6));
  const snapshot={...structuredClone(context),uses,plans,offer:{give:[],receive:[]}};
- return evaluateActivitySnapshot(model,snapshot,use.id,label);
+ return evaluateActivitySnapshot(model,snapshot,use.id,label,observeAlternatives);
 }
-function evaluateActivitySnapshot(model,snapshot,useId,label){
+function evaluateActivitySnapshot(model,snapshot,useId,label,observeAlternatives=null){
  if(model.definition.temporal?.version!==2||snapshot.offer?.give?.length!==0||snapshot.offer?.receive?.length!==0||snapshot.uses.length>activityMenuLimit(snapshot)+1)throw Error("Invalid productive valuation snapshot");
  const use=snapshot.uses.find(u=>u.id===useId);if(!use)throw Error("Missing productive use");
  const v=model.evaluate(snapshot),rows=v.current.plans;
- const best=want=>rows.filter(p=>p.uses.includes(useId)===want&&p.status==="estimated"&&!p.constraintFailures.length&&(!want||p.outcomes.every(o=>o.actions.some(a=>a.id===useId&&a.kind==="use"&&a.status==="attempted")))).sort((a,b)=>a.score-b.score||cmp(a.id,b.id))[0]??null;
+ const attempted=(o,id)=>o.actions.some(a=>a.id===id&&a.kind==="use"&&a.status==="attempted");
+ const best=(want,accept=()=>true)=>rows.filter(p=>p.uses.includes(useId)===want&&p.status==="estimated"&&!p.constraintFailures.length&&(!want||p.outcomes.every(o=>attempted(o,useId)))&&accept(p)).sort((a,b)=>a.score-b.score||cmp(a.id,b.id))[0]??null;
  const retain=best(false),work=best(true);
  const complete=!rows.some(p=>p.status==="unknown"),gain=retain&&work?retain.score-work.score:null;
  // If retention cannot satisfy a hard limit but work can, do not pretend
  // the difference has a numerical expected gain.
  const eligible=complete&&!!work&&(!retain||gain>model.definition.minimumGain);
+ // Diagnostics describe the best feasible enumerated portfolio actually
+ // attempting each opportunity in at least one positive-weight branch.
+ // Merely listing a skipped or unfunded use is not evidence of value.
+ // No diagnostic enters the committed proof or alters its ranking.
+ if(observeAlternatives){
+  const view=(p,id)=>p?{id:p.id,score:p.score,uses:[...p.uses],attemptProbability:p.outcomes.filter(o=>attempted(o,id)).reduce((n,o)=>n+o.probability,0),receiptProbability:p.outcomes.filter(o=>o.actions.some(a=>a.id===id&&a.receive?.length)).reduce((n,o)=>n+o.probability,0),gainVsBestRetention:retain?retain.score-p.score:null}:null;
+  const alternatives=snapshot.uses.filter(u=>u.id!==useId).map(u=>{
+   const accept=p=>p.uses.includes(u.id)&&p.outcomes.some(o=>o.probability>0&&attempted(o,u.id));
+   return {use:u.id,retain:view(best(false,accept),u.id),work:view(best(true,accept),u.id)};
+  });
+  observeAlternatives({version:1,minimumGain:model.definition.minimumGain,complete,alternatives});
+ }
  return {version:1,snapshot:v.snapshot,retain:retain?{id:retain.id,score:retain.score}:null,[label]:work?{id:work.id,score:work.score}:null,gain,eligible};
 }
 function verifyProductionValuation({definition,proof,actor,subject,at,costs,receive,duration,before,exclusive=false,effortCost,effortState}){
