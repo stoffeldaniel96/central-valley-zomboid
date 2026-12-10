@@ -51,7 +51,7 @@ function installNegotiation(scheduler,{ledger,encounterContext,provider,actors,i
   if(w.revision!==revision)throw Error("Negotiation observation mutated world");
   if(!own){write("abandon",null,null,"no-known-opportunities");return}
   if(own.context.actor!==actor||own.context.at!==time)throw Error("Invalid negotiation actor context");
-  if(trace)emit("menu",{context:own.context,routes:own.routes,purpose:own.purpose,...(own.knowledge===undefined?{}:{knowledge:own.knowledge})});
+  if(trace)emit("menu",{context:own.context,routes:own.routes,purpose:own.purpose,...(own.knowledge===undefined?{}:{knowledge:own.knowledge}),...(own.opportunityForecast===undefined?{}:{opportunityForecast:own.opportunityForecast})});
   const appraisal=v=>({eligible:v.eligible,score:v.score,reasons:v.reasons,offerStatus:v.offerStatus,comparison:v.comparison});
   const acceptable=v=>v.eligible&&v.score>roundCost*(round-1);
   if(received){
