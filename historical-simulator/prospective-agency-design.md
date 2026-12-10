@@ -1902,3 +1902,39 @@ possible. After the new experiment, review whether opportunity
 evaluation now captures the major causal differences, identify
 any remaining structural rather than parameter defects, then
 consolidate native full-suite and integrated H6 acceptance.
+
+
+## B6 behavioral acceptance evidence and final gate
+
+The native prospective-terminal report completed all 40 scenarios,
+46 matched contrasts and 200 sampled states, with five additional
+reconciled states in the extended 36-tick outage. All 35 unchanged
+contact-timed controls reproduce their complete prior compact reports.
+The five terminal variants preserve final fulfillment, manufacture,
+settlement and arrangement counts. Three increase extraction by two
+lots, and all shift work at tick 5 from retention to extraction.
+At that boundary actor zero's expected later service rises from
+0.1197875 to 0.125, with note fallback replaced by a raw-lot route.
+The 36-tick outage preserves 34/144 fulfilled, eight extraction,
+six manufacture, six advances/four returns/two defaults; its event
+history is not identical to the contact-timed control.
+
+This meets the reference behavioral criterion: explainable instrumental
+acquisition, stagnation, default and recovery can arise without a
+required market output. It does not demonstrate long-run stability,
+historical calibration, general adaptive planning, or full H6
+acceptance. The terminal operator remains an opt-in reference policy.
+No additional behavior flags or parameter changes are introduced in
+this consolidation.
+
+See the final README B6 consolidation section for the exact native
+report audit and full regression commands. The read-only auditor
+checks compact reports independently of their reported reconciliation
+boolean; the new coupled tests exercise it on actual native engine
+outputs, including a budget-one restore at the post-outage funding
+boundary. The local H6 driver collects commit-scoped native regression
+and optional browser/scale evidence. Four focused audit test bodies
+passed in adapted V8; the user-provided reports were also independently
+checked in Python. Native execution of the new audit and integration
+tests is still required. Do not conflate report integrity, replay,
+scenario behavior and real-world calibration as a single criterion.
