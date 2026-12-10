@@ -32,12 +32,14 @@ function deltas(a,b){
 function auditMarketRun(run,{requireRecoveryTrace=true}={}){
  const id=run.spec.id,check=(v,msg)=>requireThat(v,id+": "+msg);
  check(run.version===1&&run.spec.version===1,"version");
+ check(run.spec.market.sourcing===true&&run.spec.market.productive===true,"reference audit requires sourcing and production");
  const checkpoints=["0",...run.spec.checkpoints.map(String)];
  check(Array.isArray(run.samples)&&same(run.samples.map(s=>String(s.at)),checkpoints),"sample boundaries");
  const opening=run.samples[0].summary;
  const actors=["0","1","2","3"];
  const stock=(s,u)=>sum((raw.includes(u)?s.upstream:s).holdings,h=>nat(h.assets[u],id+" stock "+u));
  const openingStock=Object.fromEntries(units.map(u=>[u,stock(opening,u)]));
+ for(const u of raw){const r=opening.sources[u];check(nat(run.openingSources[u],"opening source")===nat(r.reserve,"opening reserve")+nat(r.accessible,"opening accessible")&&nat(r.committed,"opening committed")===0n&&nat(r.extracted,"opening extracted")===0n&&nat(r.renewed??0n,"opening renewed")===0n,"opening environmental stock mismatch "+u)}
  let previous=null;
  for(const s of run.samples){
   const m=s.measurement,q=s.summary,at=nat(s.at,"sample tick"),label=id+" @ "+at;
@@ -45,7 +47,7 @@ function auditMarketRun(run,{requireRecoveryTrace=true}={}){
   integer(m.eventCount,label+" events");
   requirement(m.requirements,label);
   const byActor=keyed(m.actors,a=>String(a.actor),actors,label+" participants");
-  const byHolding=keyed(q.holdings,a=>String(a.actor),actors,label+" finished holdings");
+  keyed(q.holdings,a=>String(a.actor),actors,label+" finished holdings");
   keyed(q.upstream.holdings,a=>String(a.actor),actors,label+" raw holdings");
   let observed=0,fulfilled=0,unmet=0;
   for(const a of byActor.values()){
@@ -115,9 +117,16 @@ function auditMarketRun(run,{requireRecoveryTrace=true}={}){
   check(forecasts.size>0,"missing terminal forecasts");
   for(const [k,t] of forecasts){
    const f=t.forecast,d=reports.get(k).diagnostic,c=choices.get(k).choice;
+   check(d.complete===true&&typeof c.eligible==="boolean"&&typeof c.assent==="boolean"&&c.assent===c.eligible&&Number.isFinite(c.gain),"unresolved or inconsistent terminal production choice");
+   check(c.retain&&c.work&&near(c.gain,c.retain.score-c.work.score),"terminal decision gain mismatch");
+   check(actors.includes(String(t.actor))&&nat(t.at,"trace tick")<=nat(previous.at,"final tick")&&nat(t.at,"trace tick")>0n,"terminal trace outside reference actor/time scope");
    check(f.version===1&&f.weight===1&&same(f.contactDelay,"8")&&same(f.serviceDelay,"9")&&same(f.requirements.map(r=>[r.metric,r.holding,String(r.quantity)]),goods.map(g=>[g,g,"1"])),"invalid reference terminal contract");
    const opts=keyed(f.options,o=>o.id,null,id+" terminal options");
-   for(const o of opts.values())check(integer(o.probabilityBps,"terminal probability")<=10000&&o.evidence.length>0&&o.evidence.length<=64&&o.evidence.every(n=>Number.isSafeInteger(n)&&n>0&&n<=previous.measurement.eventCount),"invalid terminal option evidence");
+   for(const o of opts.values()){
+    check(integer(o.probabilityBps,"terminal probability")<=10000&&Array.isArray(o.evidence)&&o.evidence.length>0&&o.evidence.length<=64&&new Set(o.evidence).size===o.evidence.length&&o.evidence.every(n=>Number.isSafeInteger(n)&&n>0&&n<=previous.measurement.eventCount),"invalid terminal option evidence");
+    const rawUnit=t.recipe.slice("extract-".length),product=rawUnit==="bean-input"?"beans":"water";
+    check(raw.includes(rawUnit)&&["tail-trade-note","tail-trade-raw"].includes(o.id)&&same(o.costs,[{unit:o.id==="tail-trade-note"?"note":rawUnit,quantity:"1"}])&&same(o.receive,[{unit:product,quantity:"1"}]),"invalid terminal exchange terms");
+   }
    if(run.spec.outages.some(o=>o.condition==="speech"&&exact(t.at,"trace")>exact(o.from,"outage")&&exact(t.at,"trace")<=exact(o.until,"outage")))check(opts.size===0,"terminal forecast during speech outage");
    for(const name of ["retain","work"]){
     const p=d.terminalService[name];
