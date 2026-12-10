@@ -128,3 +128,30 @@ test("physical ordinary purchase policy is explicit, conserves resources and rep
  assert.ok(old.context.uses.some(u=>u.id.startsWith("exchange-")&&u.outcomes.some(o=>Object.keys(o.effects).length)));
  assert.throws(()=>runMarketExperiment({...spec,market:{...spec.market,prospectiveService:false}}),/Invalid physical purchase forecast policy/);
 });
+
+test("observed ordinary purchase forecasts retain unknown availability and replay with contingent alternatives",()=>{
+ const spec={id:"observed-purchase",market:{productive:true,productionChoice:true,temporal:true,upstream:true,sourcing:true,renewable:true,prospectiveService:true,rotatedEncounters:true,physicalPurchaseForecast:true,observedPurchaseForecast:true,purchaseContactPrior:true,productionKnowledge:true,contingentSupply:true,contingentPrior:true,extendedNegotiationHorizon:true},checkpoints:[2n,4n,6n]};
+ const a=runMarketExperiment(spec,{diagnostics:true}),b=runMarketExperiment(spec,{diagnostics:true,budget:1,restoreAt:4n});
+ assert.deepEqual(a.final,b.final);assert.deepEqual(a.samples,b.samples);assert.deepEqual(a.diagnostics,b.diagnostics);
+ assert.ok(a.samples.every(s=>s.measurement.reconciled));assert.equal(a.samples.at(-1).measurement.monetary.held,12n);
+ const menus=a.diagnostics.traces.filter(t=>t.kind==="negotiation"&&t.stage==="menu");
+ assert.ok(menus.length);
+ let estimated=0;
+ for(const t of menus){
+  assert.ok(t.purchaseForecasts.length);
+  for(const d of t.purchaseForecasts){
+   const u=t.context.uses.find(u=>u.id==="exchange-"+d.unit+".0");
+   assert.ok(u);assert.ok(u.outcomes.every(o=>Object.keys(o.effects).length===0));
+   assert.ok(d.candidates.every(c=>c.availability.status==="unknown"&&c.exchange.actor===t.actor&&c.exchange.counterpart===c.counterpart&&c.anchorAt<=t.at));
+   if(d.status==="estimated"){
+    estimated++;
+    assert.equal(u.delay,d.selected.delay);
+    assert.equal(u.outcomes[0].probabilityBps,d.selected.probabilityBps);
+    assert.deepEqual(u.outcomes[0].receive,[{unit:d.unit,quantity:1n}]);
+    assert.ok(u.delay<t.context.horizon);
+   }
+  }
+ }
+ assert.ok(estimated);
+ assert.throws(()=>runMarketExperiment({...spec,market:{...spec.market,physicalPurchaseForecast:false}}),/Invalid observed purchase forecast policy/);
+});
