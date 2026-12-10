@@ -55,3 +55,37 @@ test("bounded source preparation, version and observation identity prevent accid
  assert.throws(()=>f.model.evaluate({...snapshot,riskContext:{...snapshot.riskContext,observations:[]}}),/Missing contextual risk input/);
  assert.throws(()=>compileSubjectiveValuation({...definition,contextualRisk:{...f.policy,bindings:[{force:"unbound",terms:[{input:"stress",coefficientBps:1}]}]}}),/force binding/);
 });
+
+test("contextual importance changes value without changing deficit, probability or downside preference",()=>{
+ const f=fixture(),{risk:unused,...base}=definition,policy={...f.policy,id:"test.importance"};
+ const model=compileSubjectiveValuation({...base,minimumGain:0.95,contextualImportance:policy});
+ const snapshot=actor=>{const {riskContext,...s}=f.snapshot(actor);return {...s,importanceContext:{...riskContext,policy:policy.id}}};
+ const before=model.evaluate(snapshot(0n));
+ assert.equal(before.effectiveImportance.food,10000);assert.equal(before.eligible,false);
+ f.strain(0n);const after=model.evaluate(snapshot(0n)),other=model.evaluate(snapshot(1n));
+ assert.equal(after.effectiveImportance.food,20000);assert.equal(after.eligible,true);
+ assert.equal(after.score,before.score*2);assert.equal(other.score,before.score);
+ assert.deepEqual(after.candidate.selected.outcomes,before.candidate.selected.outcomes);
+ assert.deepEqual(after.snapshot.measurements,before.snapshot.measurements);
+ assert.equal(after.candidate.selected.forces[0].pressure,before.candidate.selected.forces[0].pressure);
+ assert.deepEqual(compileSubjectiveValuation(model.definition).evaluate(after.snapshot),after);
+ const combined=compileSubjectiveValuation({...definition,contextualRisk:f.policy,contextualImportance:policy});
+ const both=combined.evaluate({...f.snapshot(0n),importanceContext:after.snapshot.importanceContext});
+ assert.equal(both.effectiveRisk.forceWeightsBps.food,10000);assert.equal(both.effectiveImportance.food,20000);
+ assert.equal(both.candidate.selected.id,"safe-plan");
+ assert.equal(both.score,1.5);
+ f.w.advanceLifecycle(8n);
+ const later=model.evaluate(snapshot(0n));assert.equal(later.effectiveImportance.food,12500);
+ assert.throws(()=>model.evaluate({...after.snapshot,at:8n}),/validity/);
+ assert.throws(()=>model.evaluate({...after.snapshot,actor:1n}),/scope/);
+ assert.throws(()=>model.evaluate({...after.snapshot,evidence:[]}),/evidence/);
+ assert.deepEqual(model.evaluate(after.snapshot),after);
+});
+test("decreasing importance cannot erase a hard worst-pressure limit",()=>{
+ const f=fixture();f.strain(0n);
+ const policy={...f.policy,id:"test.importance",bindings:[{force:"food",terms:[{input:"stress",coefficientBps:-10000}]}]};
+ const model=compileSubjectiveValuation({...definition,motivation:{...definition.motivation,tradeoff:{channelWeights:{need:1},maxPressure:{food:0.2}}},contextualImportance:policy});
+ const {riskContext,...s}=f.snapshot(0n),v=model.evaluate({...s,importanceContext:{...riskContext,policy:policy.id}});
+ assert.equal(v.effectiveImportance.food,1000);assert.equal(v.eligible,false);
+ assert.ok(v.candidate.selected.constraintFailures.includes("food"));
+});
