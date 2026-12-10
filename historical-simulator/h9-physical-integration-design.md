@@ -428,3 +428,75 @@ remain atomic; count/encoded request limits are not total heap/time
 bounds. No branch promotion, arbitrary past reconstruction, clip
 editing, interpolation, automatic sliding or generalized render cache
 yet. No Zomboid integration changes.
+
+## H9B — Managed realization protocol, initial executable increment
+
+Representation-only lifecycle shares the exact ordinal exclusivity map
+with the legacy acquire/release path. New commands require a pinned
+projection revision in addition to the existing world/branch/tick/
+revision/host sequence. Legacy acquire remains a compatibility path
+and cannot obtain an ordinal held by a managed reservation. Managed
+leases cannot use legacy release, transition or transfer; causal
+authority is H9C.
+
+Optional selectionStart({id,host,region,template,state}) and
+selectionSlice({id},{workBudget,maxResults,...}) pin settled time,
+revision and projection revision. Traverse unfiltered regional ranges
+and inspect at most one candidate or one range per admission; no
+population-sized array. Region traversal next() and individual range
+reads remain atomic. Return exact candidate anchors, not coordinates.
+Selection sessions are bounded (default 16, configurable 1..128),
+ephemeral, read-only, stale on any pinned basis change, and explicitly
+dropped. Lost pages may be rediscovered by restarting; scans grant no
+rights. Empty filtered results are not inferred nonexistence until
+complete. No durable selection cursor or indexed spatial placement.
+
+reserve takes 1..256 exact {ordinal,region,template,state} candidates,
+validates all current anchors/exclusivity/capacity before publishing
+any grant. Scope eligibility is the requested actual state/template/
+leaf anchor; the host determines which supported types it can realize.
+No new identities or events. Host must use current projection pin.
+
+Lifecycle:
+- reserved: exclusive token, region-only anchor, no native object;
+  cancelReservation is allowed only before beginSpawn.
+- beginSpawn: verify anchor still current, bind host-supplied persistent
+  native session/generation, enter creating before physical creation.
+  Host must durably associate world/branch/ordinal/token/session with
+  its native object before acknowledging; creation is idempotent by
+  lease token, not a blind second spawn on lost response.
+- creating: no other host may take the identity. spawnAck binds a
+  unique host/session/handle. If the macro anchor changed in flight,
+  acknowledge the actual object into returning and require teardown.
+  spawnFailed releases only after explicit confirmed absence; uncertainty
+  is not failure. No retry of creation after release with the old token.
+- active: only a representation. Macro motion, lifecycle and other
+  state continue; anchorCurrent exposes mismatch, not a fabricated
+  new position. beginReturn verifies exact native session/handle.
+- returning: retain exclusivity until teardownAck with exact handle
+  and explicit confirmed absence. No death, population removal,
+  teleport or resource refund is implied by return.
+
+Native handles are scoped by host and native session; no duplicate
+binding to an outstanding managed lease. Host sequence replay retains
+the latest exact receipt. No automatic timeout/reclamation; disconnected
+or uncertain hosts retain exclusive claims. Reconnect uses poll and
+reconcileNative with pinned revision/time/projection revision and up to
+256 supplied inventory rows. It reports retain, ack-spawn,
+teardown-required, quarantine-orphan or quarantine-conflict; no writes
+or inference of absence from omitted entries. Duplicate inventory
+handles/tokens are detected within each page and conflicts against
+bound handles globally. Cross-page inventory duplicate discovery and
+durable native enumeration/absence proof are adapter responsibilities;
+trusted host assertions are not physical verification. Reconcile
+missing native objects via explicit return/absence protocol only after
+actual inventory check. No autonomous session takeover/rebinding.
+
+Host checkpoint v3 persists managed phase, anchor, session and handle,
+rebuilds uniqueness/counters, rejects malformed managed records, and
+reads v1/v2 legacy records. Old v2 readers must not load v3. The v2
+wire envelope is unchanged; new commands and selection/reconciliation
+operations are additive. No durable cross-process commit or host save
+coordination yet (H9D). Status reports exact phase counts, which are
+projection counts not additional population. Native game integration
+remains untouched.

@@ -40,6 +40,10 @@ for await (const line of lines) {
       case "slice": result=service.slice({...q,clock:()=>performance.now()}); break;
       case "advance": result = service.advance({...q,clock:()=>performance.now()}); break;
       case "receipt": result=service.receipt(q); break;
+      case "selectionStart": result=service.selectionStart(q); break;
+      case "selectionSlice": result=service.selectionSlice(q,{...q.options,clock:()=>performance.now()}); break;
+      case "selectionDrop": result=service.selectionDrop(q); break;
+      case "reconcileNative": result=service.reconcileNative(q); break;
       case "inquiryBasis": result=service.inquiryBasis(); break;
       case "inquiry": result=service.inquiry(q.request,{...q.options,clock:()=>performance.now()}); break;
       case "timelineBasis": result=service.timelineBasis(); break;

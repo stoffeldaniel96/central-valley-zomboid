@@ -3916,3 +3916,16 @@ node --test historical-simulator/host-timeline-preview.test.mjs historical-simul
 ```
 
 Native verification pending.
+
+### H9B — Managed realization lifecycle (initial)
+
+Bounded candidate selection and atomic exact reservation share the
+legacy exclusivity map. Explicit beginSpawn/spawnAck, failure/absence,
+beginReturn/teardownAck; stale anchors retain exclusivity pending
+teardown. Native session/handle uniqueness, read-only reconciliation,
+v3 host checkpoints with v1/v2 migration. No causal delegation or
+Zomboid hook. See H9 design for recovery limits.
+
+```powershell
+node --test historical-simulator/host-realization.test.mjs historical-simulator/host-service-cooperative.test.mjs historical-simulator/host-service.node.test.mjs
+```

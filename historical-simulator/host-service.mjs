@@ -2,6 +2,7 @@ import { HistoricalRun } from "./scenario.mjs";
 import { LiveSimulationDriver, WorkAdmission } from "./live-scheduling.mjs";
 import { HostTemporalInquiry } from "./host-temporal-inquiry.mjs";
 import { HostTimelinePreview } from "./host-timeline-preview.mjs";
+import { RealizationSelection } from "./realization-selection.mjs";
 import { encodeCheckpoint, decodeCheckpoint } from "./checkpoint.mjs";
 
 function hostText(v,k){if(typeof v!=="string"||!v.trim())throw Error("Invalid "+k);return v}
@@ -10,6 +11,16 @@ function hostInt(v,k){if(typeof v==="number"&&!Number.isSafeInteger(v))throw Err
 
 function hostClone(v){return decodeCheckpoint(encodeCheckpoint(v))}
 const HOST_CONTRACT_VERSION=2;
+const MANAGED_PHASES=["reserved","creating","active","returning"];
+const MAX_RESERVATION=256;
+function nativeText(v,k){if(typeof v!=="string"||!v.trim()||v.length>256)throw Error("Invalid "+k);return v}
+function nativeKey(host,session,handle){return JSON.stringify([host,session,handle])}
+function anchorOf(e){return {region:e.region,template:e.template,state:e.state}}
+function anchorMatches(a,e){return a.region===e.region&&a.template===e.template&&a.state===e.state}
+function validateAnchor(a){
+  if(!a||typeof a!=="object"||Array.isArray(a)||Object.keys(a).length!==3)throw Error("Invalid realization anchor");
+  return {region:nativeText(a.region,"region"),template:nativeText(a.template,"template"),state:nativeText(a.state,"state")};
+}
 function hostCap(v,k){if(!Number.isSafeInteger(v)||v<1)throw Error("Invalid "+k);return v}
 function canonical(v){
   if(Array.isArray(v))return v.map(canonical);
@@ -21,8 +32,8 @@ function upperBound(ids,id){let lo=0,hi=ids.length;while(lo<hi){const mid=lo+Mat
 
 
 class HostService{
-  #run;#world;#scheduler;#driver;#inquiry;#timeline;#leases=new Map();#byHost=new Map();#hosts=new Map();#counter=0n;#projectionRevision=0n;#cap;#hostCap;#targetCap;
-  constructor({run,maxLeases=10000,maxHosts=4096,maxPendingTargets=4096,maxPreviewSessions=2}){
+  #run;#world;#scheduler; #driver;#inquiry;#timeline;#selection;#native=new Map();#phases={legacy:0,reserved:0,creating:0,active:0,returning:0};#leases=new Map();#byHost=new Map();#hosts=new Map();#counter=0n;#projectionRevision=0n;#cap;#hostCap;#targetCap;
+  constructor({run,maxLeases=10000,maxHosts=4096,maxPendingTargets=4096,maxPreviewSessions=2,maxSelectionSessions=16}){
     if(!run.status().playable||!run.status().complete)throw Error("Host service requires completed playable historical run");
     this.#cap=hostCap(maxLeases,"lease cap");this.#hostCap=hostCap(maxHosts,"host cap");this.#targetCap=hostCap(maxPendingTargets,"target cap");
     this.#run=run;this.#world=run.world;this.#scheduler=run.scheduler;
@@ -31,6 +42,7 @@ class HostService{
     this.#driver=new LiveSimulationDriver({scheduler:this.#scheduler,maxPendingTargets});
     this.#inquiry=new HostTemporalInquiry({run,status:()=>this.status()});
     this.#timeline=new HostTimelinePreview({run,status:()=>this.status(),capacity:maxPreviewSessions});
+    this.#selection=new RealizationSelection({world:this.#world,status:()=>this.status(),leased:id=>this.#leases.has(id),capacity:maxSelectionSessions});
   }
   // Only fully drained, reconciled boundaries authorize host reads and ingress.
   // processingTime is diagnostic, never a revision or event cursor.
@@ -41,7 +53,7 @@ class HostService{
       time:settled?r.time:null,revision:settled?this.#world.revision:null,eventCount:settled?this.#world.eventCount:null,
       settled,processingTime:r.time,ready:r.ready,reconciled:r.reconciled,lifecyclePending:r.lifecyclePending,plannerPending:r.plannerPending,
       acceptedTarget:r.acceptedTarget,target:d.target,pendingTargets:d.pending.length,targetCapacity:d.capacity,tickDebt:d.target-r.time,
-      leased:this.#leases.size,maxLeases:this.#cap,projectionRevision:this.#projectionRevision,hosts:this.#hosts.size,maxHosts:this.#hostCap};
+      leased:this.#leases.size,realizations:{...this.#phases},maxLeases:this.#cap,projectionRevision:this.#projectionRevision,hosts:this.#hosts.size,maxHosts:this.#hostCap};
   }
   #settled(){const s=this.status();if(!s.settled)throw Error("Simulation boundary is not settled");return s}
   inquiryBasis(){return this.#inquiry.basis()}
@@ -52,6 +64,9 @@ class HostService{
   previewSlice(request,options={}){return this.#timeline.slice(request,options)}
   previewFrames(request){return this.#timeline.frames(request)}
   previewDrop(request){return this.#timeline.drop(request)}
+  selectionStart(request){return this.#selection.start(request)}
+  selectionSlice(request,options={}){return this.#selection.slice(request,options)}
+  selectionDrop(request){return this.#selection.drop(request)}
   demand(){return this.#driver.demand()}
   requestThrough(target){
     const at=hostInt(target,"target"),r=this.#scheduler.readiness(),d=this.#driver.demand();
@@ -80,14 +95,24 @@ class HostService{
     const id=hostInt(ordinal,"ordinal"),l=this.#leases.get(id);
     if(!l||l.host!==host||l.token!==token)throw Error("Invalid realization lease");return l;
   }
-  #view(l){return {host:l.host,token:l.token,entity:this.#world.locate(l.ordinal)}}
+  #view(l){
+    const entity=this.#world.locate(l.ordinal),v={host:l.host,token:l.token,entity};
+    if(l.phase!==undefined)Object.assign(v,{realization:{phase:l.phase,anchor:{...l.anchor},anchorFidelity:"region-only",
+      anchorCurrent:anchorMatches(l.anchor,entity),nativeSession:l.nativeSession??null,nativeHandle:l.nativeHandle??null,
+      authority:"representation-only"}});
+    return v;
+  }
   #insertLease(l){
     const ids=this.#byHost.get(l.host)??[];
     ids.splice(upperBound(ids,l.ordinal),0,l.ordinal);this.#byHost.set(l.host,ids);this.#leases.set(l.ordinal,l);
+    this.#phases[l.phase??"legacy"]++;
+    if(l.nativeHandle!==undefined)this.#native.set(nativeKey(l.host,l.nativeSession,l.nativeHandle),l.ordinal);
   }
   #removeLease(l){
     const ids=this.#byHost.get(l.host);ids.splice(upperBound(ids,l.ordinal)-1,1);
     if(!ids.length)this.#byHost.delete(l.host);this.#leases.delete(l.ordinal);
+    this.#phases[l.phase??"legacy"]--;
+    if(l.nativeHandle!==undefined)this.#native.delete(nativeKey(l.host,l.nativeSession,l.nativeHandle));
   }
   poll({host,after=null,limit=1000,expectedRevision,expectedTime,expectedProjectionRevision}){
     hostText(host,"host");const s=this.#settled(),cursor=after===null?-1n:hostInt(after,"cursor");
@@ -119,6 +144,109 @@ class HostService{
     this.#counter+=BigInt(grants.length);if(grants.length)this.#projectionRevision++;
     return {leases,capacityRemaining:this.#cap-this.#leases.size};
   }
+  #managed(host,q,phase){
+    const l=this.#lease(host,q.ordinal,q.token);
+    if(!l.phase||!phase.includes(l.phase))throw Error("Invalid realization phase");
+    return l;
+  }
+  #setPhase(l,phase){
+    this.#phases[l.phase]--;this.#phases[phase]++;l.phase=phase;this.#projectionRevision++;
+  }
+  #nativeSession(l,q){
+    if(nativeText(q.nativeSession,"native session")!==l.nativeSession)throw Error("Stale native session");
+  }
+  #nativeHandle(l,q){
+    this.#nativeSession(l,q);
+    if(nativeText(q.nativeHandle,"native handle")!==l.nativeHandle)throw Error("Stale native handle");
+  }
+  #reserve(host,q){
+    if(!Array.isArray(q.candidates)||q.candidates.length<1||q.candidates.length>MAX_RESERVATION)throw Error("Invalid reservation batch");
+    if(q.candidates.length>this.#cap-this.#leases.size)throw Error("Realization capacity exceeded");
+    const seen=new Set(),grants=[],leases=[];
+    for(const c of q.candidates){
+      if(!c||typeof c!=="object"||Array.isArray(c)||Object.keys(c).length!==4)throw Error("Invalid reservation candidate");
+      const ordinal=hostInt(c.ordinal,"ordinal"),anchor=validateAnchor({region:c.region,template:c.template,state:c.state});
+      if(seen.has(ordinal)||this.#leases.has(ordinal))throw Error("Identity already reserved");
+      const entity=this.#world.locate(ordinal);
+      if(!anchorMatches(anchor,entity))throw Error("Stale reservation eligibility");
+      const l={host,ordinal,token:String(this.#counter+BigInt(grants.length)+1n),phase:"reserved",anchor};
+      seen.add(ordinal);grants.push(l);leases.push(this.#view(l));
+    }
+    for(const l of grants)this.#insertLease(l);
+    this.#counter+=BigInt(grants.length);this.#projectionRevision++;
+    return {leases,capacityRemaining:this.#cap-this.#leases.size};
+  }
+  #realization(host,q){
+    switch(q.kind){
+      case "reserve":return this.#reserve(host,q);
+      case "beginSpawn":{
+        const l=this.#managed(host,q,["reserved"]),session=nativeText(q.nativeSession,"native session");
+        if(!anchorMatches(l.anchor,this.#world.locate(l.ordinal)))throw Error("Stale spawn anchor");
+        l.nativeSession=session;this.#setPhase(l,"creating");return {lease:this.#view(l)};
+      }
+      case "spawnAck":{
+        const l=this.#managed(host,q,["creating"]);this.#nativeSession(l,q);
+        const handle=nativeText(q.nativeHandle,"native handle"),key=nativeKey(host,l.nativeSession,handle);
+        if(this.#native.has(key))throw Error("Native handle already bound");
+        // A successful physical creation cannot be forgotten because the
+        // macro anchor changed. Retain exclusive ownership through teardown.
+        const current=anchorMatches(l.anchor,this.#world.locate(l.ordinal));
+        l.nativeHandle=handle;this.#native.set(key,l.ordinal);this.#setPhase(l,current?"active":"returning");
+        return {lease:this.#view(l),teardownRequired:!current};
+      }
+      case "cancelReservation":{
+        const l=this.#managed(host,q,["reserved"]);this.#removeLease(l);this.#projectionRevision++;
+        return {released:l.ordinal};
+      }
+      case "spawnFailed":{
+        const l=this.#managed(host,q,["creating"]);this.#nativeSession(l,q);
+        if(q.confirmedAbsent!==true)throw Error("Confirmed native absence required");
+        nativeText(q.reason,"failure reason");this.#removeLease(l);this.#projectionRevision++;
+        return {released:l.ordinal};
+      }
+      case "beginReturn":{
+        const l=this.#managed(host,q,["active"]);this.#nativeHandle(l,q);
+        this.#setPhase(l,"returning");return {lease:this.#view(l)};
+      }
+      case "teardownAck":{
+        const l=this.#managed(host,q,["returning"]);this.#nativeHandle(l,q);
+        if(q.confirmedAbsent!==true)throw Error("Confirmed native absence required");
+        this.#removeLease(l);this.#projectionRevision++;return {released:l.ordinal};
+      }
+      default:throw Error("Unknown realization command");
+    }
+  }
+  // Native inventory is a trusted observation, not proof of absence. Report
+  // dispositions without changing projection or macro state. A host must
+  // quarantine orphan/duplicate handles before acknowledging teardown.
+  reconcileNative({host,entries,expectedRevision,expectedTime,expectedProjectionRevision}){
+    host=nativeText(host,"host");const s=this.#settled();
+    if(expectedRevision!==s.revision||hostInt(expectedTime,"expected time")!==s.time||
+       hostInt(expectedProjectionRevision,"projection revision")!==s.projectionRevision)throw Error("Stale native reconciliation");
+    if(!Array.isArray(entries)||entries.length>MAX_RESERVATION)throw Error("Invalid reconciliation page");
+    const keys=new Map(),tokens=new Map();
+    const rows=entries.map(e=>{
+      const ordinal=hostInt(e.ordinal,"ordinal"),token=nativeText(e.token,"token"),
+        nativeSession=nativeText(e.nativeSession,"native session"),nativeHandle=nativeText(e.nativeHandle,"native handle");
+      const key=nativeKey(host,nativeSession,nativeHandle);
+      keys.set(key,(keys.get(key)??0)+1);tokens.set(token,(tokens.get(token)??0)+1);
+      return {ordinal,token,nativeSession,nativeHandle,key};
+    });
+    const dispositions=rows.map(({key,...e})=>{
+      const l=this.#leases.get(e.ordinal),bound=this.#native.get(key);
+      let action;
+      if(keys.get(key)>1||tokens.get(e.token)>1||bound!==undefined&&bound!==e.ordinal)action="quarantine-conflict";
+      else if(!l||l.host!==host||l.token!==e.token)action="quarantine-orphan";
+      else if(!l.phase||l.phase==="reserved"||l.nativeSession!==e.nativeSession||
+        l.nativeHandle!==undefined&&l.nativeHandle!==e.nativeHandle)action="quarantine-conflict";
+      else if(l.phase==="creating")action="ack-spawn";
+      else if(l.phase==="returning"||!anchorMatches(l.anchor,this.#world.locate(l.ordinal)))action="teardown-required";
+      else action="retain";
+      return {...e,action};
+    });
+    return {time:s.time,revision:s.revision,projectionRevision:s.projectionRevision,dispositions,
+      coverage:"supplied-native-entries-only",absenceInferred:false};
+  }
   // Each host is a single logical writer with monotonically increasing sequence.
   // Retrying its latest identical request returns the original receipt.
   command(request){
@@ -131,17 +259,20 @@ class HostService{
     if(q.world!==s.world||q.branch!==s.branch||hostInt(q.at,"command tick")!==s.time||q.expectedRevision!==s.revision||
        q.expectedProjectionRevision!==undefined&&hostInt(q.expectedProjectionRevision,"projection revision")!==s.projectionRevision)throw Error("Stale host observation");
     let result;
-    switch(q.kind){
+    if(["reserve","beginSpawn","spawnAck","cancelReservation","spawnFailed","beginReturn","teardownAck"].includes(q.kind)){
+      if(q.expectedProjectionRevision===undefined)throw Error("Managed realization requires projection revision");
+      result=this.#realization(host,q);
+    }else switch(q.kind){
       case "acquire":result=this.#acquire(host,q);break;
       case "release":{
-        const l=this.#lease(host,q.ordinal,q.token);this.#removeLease(l);this.#projectionRevision++;result={released:l.ordinal};break;
+        const l=this.#lease(host,q.ordinal,q.token);if(l.phase)throw Error("Managed realization requires teardown protocol");this.#removeLease(l);this.#projectionRevision++;result={released:l.ordinal};break;
       }
       case "transition":{
-        const l=this.#lease(host,q.ordinal,q.token);
+        const l=this.#lease(host,q.ordinal,q.token);if(l.phase)throw Error("Managed representation has no causal authority");
         result={event:this.#world.transitionEntity({ordinal:l.ordinal,expectedRevision:s.revision,to:q.to,reason:hostText(q.reason,"reason"),causes:q.causes??[]})};break;
       }
       case "transfer":{
-        const l=this.#lease(host,q.ordinal,q.token);
+        const l=this.#lease(host,q.ordinal,q.token);if(l.phase)throw Error("Managed representation has no causal authority");
         result={event:this.#world.transferEntity({ordinal:l.ordinal,expectedRevision:s.revision,to:q.to,reason:hostText(q.reason,"reason"),causes:q.causes??[]})};break;
       }
       default:throw Error("Unknown host command");
@@ -151,14 +282,14 @@ class HostService{
   }
   checkpoint(){
     this.#settled();
-    return {format:"host-service",version:2,run:this.#run.checkpoint(),maxLeases:this.#cap,maxHosts:this.#hostCap,maxPendingTargets:this.#targetCap,
+    return {format:"host-service",version:3,run:this.#run.checkpoint(),maxLeases:this.#cap,maxHosts:this.#hostCap,maxPendingTargets:this.#targetCap,
       counter:this.#counter,projectionRevision:this.#projectionRevision,leases:hostClone([...this.#leases.values()]),hosts:hostClone([...this.#hosts])};
   }
-  static restore({registry,checkpoint,maxPreviewSessions=2}){
-    const c=hostClone(checkpoint);if(!c||c.format!=="host-service"||![1,2].includes(c.version)||!Array.isArray(c.leases)||!Array.isArray(c.hosts))throw Error("Invalid host checkpoint");
+  static restore({registry,checkpoint,maxPreviewSessions=2,maxSelectionSessions=16}){
+    const c=hostClone(checkpoint);if(!c||c.format!=="host-service"||![1,2,3].includes(c.version)||!Array.isArray(c.leases)||!Array.isArray(c.hosts))throw Error("Invalid host checkpoint");
     const run=HistoricalRun.restore({registry,checkpoint:c.run}),service=new HostService({run,maxLeases:c.maxLeases,
       maxHosts:c.version===1?Math.max(4096,c.hosts.length):hostCap(c.maxHosts,"saved host cap"),
-      maxPendingTargets:c.version===1?4096:hostCap(c.maxPendingTargets,"saved target cap"),maxPreviewSessions});
+      maxPendingTargets:c.version===1?4096:hostCap(c.maxPendingTargets,"saved target cap"),maxPreviewSessions,maxSelectionSessions});
     if(c.hosts.length>service.#hostCap)throw Error("Invalid saved host count");
     service.#counter=hostInt(c.counter,"lease counter");
     service.#projectionRevision=c.version===1?0n:hostInt(c.projectionRevision,"projection revision");
@@ -166,7 +297,19 @@ class HostService{
     for(const l of c.leases){
       hostText(l.host,"host");const id=hostInt(l.ordinal,"ordinal"),token=hostInt(l.token,"token");
       if(!token||l.token!==String(token)||token>service.#counter||tokens.has(l.token)||service.#leases.has(id)||service.#leases.size>=service.#cap)throw Error("Invalid saved lease");
-      service.#world.locate(id);tokens.add(l.token);service.#insertLease({host:l.host,ordinal:id,token:l.token});
+      service.#world.locate(id);tokens.add(l.token);
+      const lease={host:l.host,ordinal:id,token:l.token};
+      if(l.phase!==undefined){
+        if(c.version!==3||!MANAGED_PHASES.includes(l.phase))throw Error("Invalid saved realization phase");
+        lease.phase=l.phase;lease.anchor=validateAnchor(l.anchor);
+        if(l.phase!=="reserved")lease.nativeSession=nativeText(l.nativeSession,"saved native session");
+        else if(l.nativeSession!==undefined)throw Error("Unexpected saved native session");
+        if(l.phase==="active"||l.phase==="returning"){
+          lease.nativeHandle=nativeText(l.nativeHandle,"saved native handle");
+          if(service.#native.has(nativeKey(l.host,lease.nativeSession,lease.nativeHandle)))throw Error("Duplicate saved native handle");
+        }else if(l.nativeHandle!==undefined)throw Error("Unexpected saved native handle");
+      }else if(l.anchor!==undefined||l.nativeSession!==undefined||l.nativeHandle!==undefined)throw Error("Invalid legacy realization data");
+      service.#insertLease(lease);
     }
     for(const [host,h] of c.hosts){
       hostText(host,"host");if(service.#hosts.has(host)||typeof h.fingerprint!=="string"||hostInt(h.sequence,"sequence")<1n||h.receipt.host!==host||h.receipt.sequence!==h.sequence||h.receipt.world!==service.#world.id||h.receipt.branch!==run.branch||h.receipt.time>service.#world.time||h.receipt.revision>service.#world.revision)throw Error("Invalid saved host receipt");

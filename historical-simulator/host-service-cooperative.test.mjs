@@ -81,7 +81,7 @@ test("receipt capacity refuses new writers without accepting their commands; v1 
   old.hosts[0][1].fingerprint=encodeCheckpoint(q);
   const migrated=HostService.restore({registry,checkpoint:old});
   assert.deepEqual(migrated.command(q),r);
-  assert.equal(migrated.checkpoint().version,2);
+  assert.equal(migrated.checkpoint().version,3);
   const restored=HostService.restore({registry,checkpoint:decodeCheckpoint(encodeCheckpoint(cp))});
   assert.deepEqual(restored.status(),service.status());
   assert.deepEqual(restored.receipt({host:"a"}),service.receipt({host:"a"}));
