@@ -31,7 +31,7 @@ function installIntentionalCoordination(scheduler,{id="agency.intentional-coordi
   const actor=row.recipient,perception=observe(actor,contact.eventId);
   if(!perception.result.outbound.received||commitments.owner(actor)!==null)return;
   const d=decision(actor,row,"response",contact);
-  const e=arrangements.appraise({id:row.id,actor,decision:d.accept?"accept":"decline",reason:d.reason,evidence:d.evidence});
+  const e=arrangements.appraise({id:row.id,actor,decision:d.accept?"accept":"decline",reason:d.reason,evidence:d.evidence,basis:d.basis??null});
   arrangements.change({id:row.id,actor,other:row.proposer,action:d.accept?"accept":"decline",appraisalEvent:e.id,perception:observe(actor,contact.eventId),evidence:[e.id]});
  }
  function execute(row,contact){
