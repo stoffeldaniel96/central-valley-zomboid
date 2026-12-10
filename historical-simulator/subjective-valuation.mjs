@@ -1,3 +1,4 @@
+import {normalizeContextualRisk,resolveContextualRisk} from "./contextual-risk.mjs";
 // Reference subjective valuation v1. A bounded set of prospective uses,
 // not a price oracle or settlement authority. All facts are actor-attributed.
 import {normalizeMotivation} from "./motivation-template.mjs";
@@ -13,30 +14,34 @@ const finite=x=>{if(typeof x!=="number"||!Number.isFinite(x))throw Error("Invali
 const causes=x=>{if(!Array.isArray(x)||x.length>64||x.some(n=>!Number.isSafeInteger(n)||n<1)||new Set(x).size!==x.length)throw Error("Invalid valuation evidence");return [...x].sort(cmp)};
 const bounded=(x,max)=>{if(!Array.isArray(x)||x.length>max)throw Error("Invalid bounded valuation alternatives");return x};
 function compileSubjectiveValuation(raw){
- plain(raw,["version","id","motivation","minimumGain","temporal","risk"]);
+ plain(raw,["version","id","motivation","minimumGain","temporal","risk","contextualRisk"]);
  if(raw.version!==1||!token(raw.id))throw Error("Invalid valuation model identity");
  const minimumGain=finite(raw.minimumGain??0);if(minimumGain<0)throw Error("Invalid valuation minimum gain");
  const motivation=normalizeMotivation(raw.motivation),policy=normalizeForceTradeoff(motivation.tradeoff),registry=new ForceRegistry();
  for(const f of motivation.forces)registry.register(f);
  const units=new Map(motivation.forces.map(f=>[f.metric,f.unit]));
  if(raw.temporal!==undefined&&(![1,2].includes(plain(raw.temporal,["version"]).version)))throw Error("Invalid temporal valuation policy");
- let risk=null;
+ let baseRisk=null;
  if(raw.risk!==undefined){
   const r=plain(raw.risk,["version","tailBps","forceWeightsBps"]);
   if(raw.temporal?.version!==2||r.version!==1||!Number.isSafeInteger(r.tailBps)||r.tailBps<1||r.tailBps>10000)throw Error("Invalid prospective risk policy");
   plain(r.forceWeightsBps,motivation.forces.map(f=>f.id));
   if(Object.values(r.forceWeightsBps).some(n=>!Number.isSafeInteger(n)||n<0||n>10000))throw Error("Invalid prospective risk weight");
-  risk={version:1,tailBps:r.tailBps,forceWeightsBps:Object.fromEntries(Object.entries(r.forceWeightsBps).sort(([a],[b])=>cmp(a,b)))};
+  baseRisk={version:1,tailBps:r.tailBps,forceWeightsBps:Object.fromEntries(Object.entries(r.forceWeightsBps).sort(([a],[b])=>cmp(a,b)))};
  }
- const definition={version:1,id:raw.id,motivation,minimumGain,...(raw.temporal?{temporal:{version:raw.temporal.version}}:{}),...(risk?{risk}:{})};
+ const contextualRisk=raw.contextualRisk===undefined?null:normalizeContextualRisk(raw.contextualRisk,motivation.forces.map(f=>f.id));
+ if(contextualRisk&&!baseRisk)throw Error("Contextual risk requires baseline risk policy");
+ const definition={version:1,id:raw.id,motivation,minimumGain,...(raw.temporal?{temporal:{version:raw.temporal.version}}:{}),...(baseRisk?{risk:baseRisk}:{}),...(contextualRisk?{contextualRisk}:{})};
  function evaluate(input){
-  plain(input,["actor","subject","at","horizon","holdings","measurements","uses","plans","offer","evidence","timeline"]);
+  plain(input,["actor","subject","at","horizon","holdings","measurements","uses","plans","offer","evidence","timeline",...(contextualRisk?["riskContext"]:[])]);
   if(typeof input.actor!=="bigint"||input.actor<0n||typeof input.at!=="bigint"||input.at<0n||typeof input.horizon!=="bigint"||input.horizon<=0n)throw Error("Invalid valuation actor or horizon");
   plain(input.subject,["template","state","tags"]);
   const applicable=registry.applicable(input.subject);
   if(!applicable.length)throw Error("No applicable valuation forces");
   if(policy.weights&&applicable.some(f=>!Object.hasOwn(policy.weights,f.channel)))throw Error("Unweighted applicable valuation channel");
   const metrics=new Map(),evidence=causes(input.evidence??[]);
+  const resolved=contextualRisk?resolveContextualRisk(baseRisk,contextualRisk,input.riskContext,{actor:input.actor,at:input.at,evidence}):null;
+  const risk=resolved?.risk??baseRisk;
   plain(input.measurements,[...units.keys()]);
   for(const [metric,unit] of units){
    const m=input.measurements[metric];if(m===undefined||m===null){metrics.set(metric,null);continue}
@@ -359,7 +364,7 @@ function compileSubjectiveValuation(raw){
    if(carrying&&candidate.selected.constraintFailures.some(id=>id.startsWith("capacity:")))reasons.push("prospective outcome exceeds carrying capacity");
    if(score<=minimumGain)reasons.push("below minimum valuation gain");
   }
-  return {model:structuredClone(definition),actor:input.actor,at:input.at,horizon:input.horizon,evidence,snapshot:structuredClone(input),offer:structuredClone(input.offer),offerStatus,current,candidate,comparison,score,eligible:reasons.length===0,reasons};
+  return {model:structuredClone(definition),...(resolved?{effectiveRisk:structuredClone(risk),riskContext:resolved.context}:{}),actor:input.actor,at:input.at,horizon:input.horizon,evidence,snapshot:structuredClone(input),offer:structuredClone(input.offer),offerStatus,current,candidate,comparison,score,eligible:reasons.length===0,reasons};
  }
  return {definition:structuredClone(definition),evaluate};
 }
