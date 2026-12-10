@@ -44,7 +44,7 @@ function installDirectedContactSearch(scheduler,{id="agency.contact-search",inte
   if(world!==w||!site||!start||start.activityId!==startMechanism||!exact(start,p.actor)||!same(start.evidence?.contactSearch,{version:1,actor:p.actor,intention:p.intention,counterpart:p.counterpart,region:p.region,due:p.due,coverageBps:site.coverageBps})||start.at+site.duration!==time||p.due!==time||activation.key!==String(p.actor)||activation.priority!==priority||activation.source!=="explicit"||commitments.owner(p.actor)!==owner(p.actor))throw Error("Invalid contact search completion");
   const i=intentions.get(p.actor,p.intention),own=w.locate(p.actor);
   try{
-   if(!i||i.status!=="pursuing"||time>=i.expiresAt||!eligible(own)||own.region!==p.region){
+   if(!i||i.status!=="pursuing"||time>=i.expiresAt||time<i.reviewAt||!eligible(own)||own.region!==p.region){
     resultEvent(p,"interrupted","searcher-no-longer-pursuing",[start.id,i?.lastEvent]);return;
    }
    const condition=site.condition?w.condition(site.region,site.condition):null;
