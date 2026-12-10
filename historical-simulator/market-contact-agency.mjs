@@ -62,11 +62,11 @@ function installMarketContactAgency(scheduler,{id="reference.market-contact-revi
   }
   if(commitments.owner(actor)!==null||i&&time<i.reviewAt)return;
   const rev=w.revision,candidates=provider.opportunities({actor,at:time});
-  if(w.revision!==rev||!Array.isArray(candidates)||candidates.length>16||candidates.some(c=>!c||typeof c.eligible!=="boolean"||!c.route||typeof c.gain!=="number"&&c.gain!==null||!Array.isArray(c.evidence)))throw Error("Invalid market contact opportunity appraisal");
+  if(w.revision!==rev||!Array.isArray(candidates)||candidates.length>16||candidates.some(c=>!c||typeof c.eligible!=="boolean"||!c.route||c.gain!==null&&!Number.isFinite(c.gain)||!Array.isArray(c.evidence)||c.evidence.some(e=>!Number.isSafeInteger(e)||e<1||e>w.eventCount)))throw Error("Invalid market contact opportunity appraisal");
   const chosen=candidates.filter(c=>c.eligible&&Number.isFinite(c.gain)&&c.gain>0).sort((a,b)=>b.gain-a.gain||cmp(a.route.counterpart,b.route.counterpart)||cmp(a.route.product,b.route.product)||cmp(a.route.tender,b.route.tender))[0]??null;
-  if(trace)trace(copy({kind:"market-contact",stage:"appraisal",actor,at:time,candidates,chosen:chosen?.route??null}));
+  if(trace)trace(copy({kind:"market-contact",stage:"appraisal",actor,at:time,candidates:candidates.map(({proof,...c})=>({...c,retain:proof?.retain??null,pursue:proof?.pursue??null})),chosen:chosen?.route??null}));
   if(!chosen&&!i)return;
-  const evidence=links([...(chosen?.evidence??[]),...(i?[i.lastEvent]:[])]);
+  const evidence=links([...candidates.flatMap(c=>c.evidence),...(i?[i.lastEvent]:[])]);
   const e=assessment(actor,"agency.market-contact-appraisal.v1","Actor evaluates directed acquisition against passive opportunities",{version:1,actor,chosen:chosen?.route??null,candidates:candidates.map(c=>({route:c.route,eligible:c.eligible,gain:c.gain})),...(chosen?{proof:chosen.proof}: {})},evidence);
   if(!chosen){
    if(time+every<i.expiresAt)intentions.change({actor,id:i.id,action:"review",reason:"no-improving-directed-opportunity",disposition:"deferred",reviewAt:time+every,evidence:[e.id]});
