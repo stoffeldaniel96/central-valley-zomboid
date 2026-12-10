@@ -59,4 +59,20 @@ function verifySupplyAdvance({definition,proof,actor,subject,at,before,terms,rol
  if(!actual.eligible||!same(proof,actual)||causes.some(n=>!Number.isSafeInteger(n)||n<1||n>=before))throw Error("Supply advance valuation replay mismatch");
  return causes;
 }
-export {assessSupplyAdvance,verifySupplyAdvance};
+// A promise is a motivational consideration, not a property restriction.
+// This explicitly configured force competes with consumption and other uses.
+function assessSupplyReturn({definition,context,terms,commitmentWeight=1}){
+ if(!Number.isFinite(commitmentWeight)||commitmentWeight<0||commitmentWeight>100||context.offer!==undefined||context.uses.length>8||!validLot(terms?.exchange?.return))throw Error("Invalid supply return appraisal");
+ const force={id:"supply-promise",metric:"supply-promise",unit:"promise",channel:"commitment",lower:1,scale:1};
+ if(definition.motivation.forces.some(f=>f.id===force.id)||Object.hasOwn(definition.motivation.tradeoff.channelWeights,"commitment")||Object.hasOwn(context.measurements,force.metric)||context.uses.some(u=>u.id==="deliver-return"))throw Error("Supply promise force collision");
+ const policy={...copy(definition),motivation:{...copy(definition.motivation),forces:[...copy(definition.motivation.forces),force],activation:[...copy(definition.motivation.activation),{force:force.id,above:0}],tradeoff:{...copy(definition.motivation.tradeoff),channelWeights:{...definition.motivation.tradeoff.channelWeights,commitment:commitmentWeight}}}};
+ const m=compileSubjectiveValuation(policy),delivery=use("deliver-return",0n,[terms.exchange.return],[{probabilityBps:10000,effects:{"supply-promise":{unit:"promise",delta:1}}}],[]),uses=[...copy(context.uses),delivery],plans=[...copy(context.plans),{id:"return-only",uses:[delivery.id]},...context.plans.filter(p=>p.uses.length<8).map((p,i)=>({id:"return-plan."+i,uses:[...p.uses,delivery.id]}))];
+ // The current reference return menu uses a short horizon so enumeration
+ // remains bounded. A caller must not silently truncate an oversized menu.
+ if(plans.length>512)throw Error("Supply return portfolio budget exceeded");
+ const snapshot={...copy(context),measurements:{...context.measurements,"supply-promise":{unit:"promise",value:0}},uses,plans,offer:{give:[],receive:[]}};
+ const v=m.evaluate(snapshot),best=want=>v.current.plans.filter(p=>p.status==="estimated"&&!p.constraintFailures.length&&p.uses.includes(delivery.id)===want&&(!want||p.outcomes.every(o=>o.actions.some(a=>a.id===delivery.id&&a.kind==="use"&&a.status==="attempted")))).sort((a,b)=>a.score-b.score||cmp(a.id,b.id))[0]??null;
+ const retain=best(false),deliver=best(true),gain=retain&&deliver?retain.score-deliver.score:null;
+ return {version:1,definition:m.definition,snapshot:v.snapshot,retain:retain?{id:retain.id,score:retain.score}:null,deliver:deliver?{id:deliver.id,score:deliver.score}:null,gain,eligible:v.current.complete&&!!deliver&&(!retain||gain>m.definition.minimumGain+1e-12)};
+}
+export {assessSupplyAdvance,verifySupplyAdvance,assessSupplyReturn};
