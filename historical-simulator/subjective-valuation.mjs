@@ -1,3 +1,4 @@
+import {normalizeContextualImportance,resolveContextualImportance} from "./contextual-importance.mjs";
 import {normalizeContextualRisk,resolveContextualRisk} from "./contextual-risk.mjs";
 // Reference subjective valuation v1. A bounded set of prospective uses,
 // not a price oracle or settlement authority. All facts are actor-attributed.
@@ -14,7 +15,7 @@ const finite=x=>{if(typeof x!=="number"||!Number.isFinite(x))throw Error("Invali
 const causes=x=>{if(!Array.isArray(x)||x.length>64||x.some(n=>!Number.isSafeInteger(n)||n<1)||new Set(x).size!==x.length)throw Error("Invalid valuation evidence");return [...x].sort(cmp)};
 const bounded=(x,max)=>{if(!Array.isArray(x)||x.length>max)throw Error("Invalid bounded valuation alternatives");return x};
 function compileSubjectiveValuation(raw){
- plain(raw,["version","id","motivation","minimumGain","temporal","risk","contextualRisk"]);
+ plain(raw,["version","id","motivation","minimumGain","temporal","risk","contextualRisk","contextualImportance"]);
  if(raw.version!==1||!token(raw.id))throw Error("Invalid valuation model identity");
  const minimumGain=finite(raw.minimumGain??0);if(minimumGain<0)throw Error("Invalid valuation minimum gain");
  const motivation=normalizeMotivation(raw.motivation),policy=normalizeForceTradeoff(motivation.tradeoff),registry=new ForceRegistry();
@@ -30,10 +31,12 @@ function compileSubjectiveValuation(raw){
   baseRisk={version:1,tailBps:r.tailBps,forceWeightsBps:Object.fromEntries(Object.entries(r.forceWeightsBps).sort(([a],[b])=>cmp(a,b)))};
  }
  const contextualRisk=raw.contextualRisk===undefined?null:normalizeContextualRisk(raw.contextualRisk,motivation.forces.map(f=>f.id));
+ const contextualImportance=raw.contextualImportance===undefined?null:normalizeContextualImportance(raw.contextualImportance,motivation.forces.map(f=>f.id));
+ if(contextualImportance&&raw.temporal?.version!==2)throw Error("Contextual importance requires temporal physical valuation");
  if(contextualRisk&&!baseRisk)throw Error("Contextual risk requires baseline risk policy");
- const definition={version:1,id:raw.id,motivation,minimumGain,...(raw.temporal?{temporal:{version:raw.temporal.version}}:{}),...(baseRisk?{risk:baseRisk}:{}),...(contextualRisk?{contextualRisk}:{})};
+ const definition={version:1,id:raw.id,motivation,minimumGain,...(raw.temporal?{temporal:{version:raw.temporal.version}}:{}),...(baseRisk?{risk:baseRisk}:{}),...(contextualRisk?{contextualRisk}:{}),...(contextualImportance?{contextualImportance}:{})};
  function evaluate(input){
-  plain(input,["actor","subject","at","horizon","holdings","measurements","uses","plans","offer","evidence","timeline",...(contextualRisk?["riskContext"]:[])]);
+  plain(input,["actor","subject","at","horizon","holdings","measurements","uses","plans","offer","evidence","timeline",...(contextualRisk?["riskContext"]:[]),...(contextualImportance?["importanceContext"]:[])]);
   if(typeof input.actor!=="bigint"||input.actor<0n||typeof input.at!=="bigint"||input.at<0n||typeof input.horizon!=="bigint"||input.horizon<=0n)throw Error("Invalid valuation actor or horizon");
   plain(input.subject,["template","state","tags"]);
   const applicable=registry.applicable(input.subject);
@@ -42,6 +45,8 @@ function compileSubjectiveValuation(raw){
   const metrics=new Map(),evidence=causes(input.evidence??[]);
   const resolved=contextualRisk?resolveContextualRisk(baseRisk,contextualRisk,input.riskContext,{actor:input.actor,at:input.at,evidence}):null;
   const risk=resolved?.risk??baseRisk;
+  const importance=contextualImportance?resolveContextualImportance(contextualImportance,input.importanceContext,{actor:input.actor,at:input.at,evidence}):null;
+  const effectiveWeight=f=>finite(f.weight*(importance?.multipliersBps[f.id]??10000)/10000);
   plain(input.measurements,[...units.keys()]);
   for(const [metric,unit] of units){
    const m=input.measurements[metric];if(m===undefined||m===null){metrics.set(metric,null);continue}
@@ -322,7 +327,7 @@ function compileSubjectiveValuation(raw){
    // each force's time-weighted trajectory, not a new physical effect.
    // Hard limits still inspect the worst individual checkpoint.
    const forces=applicable.map(f=>{
-    const expected=finite(means.get(f.id)),base={forceId:f.id,channel:f.channel,weight:f.weight,pressure:expected,worstPressure:worst.get(f.id)};
+    const expected=finite(means.get(f.id)),base={forceId:f.id,channel:f.channel,weight:importance?effectiveWeight(f):f.weight,pressure:expected,worstPressure:worst.get(f.id)};
     if(!risk)return base;
     const weightBps=risk.forceWeightsBps[f.id]??0;
     const rows=branches.map(b=>({probability:b.probability,pressure:b.checkpoints.reduce((n,p)=>n+p.weight/totalWeight*p.forces.find(x=>x.forceId===f.id).pressure,0)})).sort((a,b)=>b.pressure-a.pressure);
@@ -356,7 +361,7 @@ function compileSubjectiveValuation(raw){
     const before=byId.get(f.forceId),delta=(before.pressure-f.pressure)*f.weight;
     channels.set(f.channel,(channels.get(f.channel)??0)+delta);
     const view=x=>({status:"known",pressure:x.pressure,worstPressure:x.worstPressure,...(risk?{expectedPressure:x.expectedPressure,tailPressure:x.tailPressure,riskWeightBps:x.riskWeightBps}:{})});
-    return {forceId:f.forceId,channel:f.channel,before:view(before),after:view(f),delta};
+    return {forceId:f.forceId,channel:f.channel,before:view(before),after:view(f),delta,...(importance?{importanceBps:importance.multipliersBps[f.forceId]??10000}:{})};
    });
    comparison={complete:true,forces,channelScores:Object.fromEntries(channels)};
    const assessment=scoreForceComparison(comparison,policy);score=finite(assessment.score);reasons=[...assessment.reasons];
@@ -364,7 +369,7 @@ function compileSubjectiveValuation(raw){
    if(carrying&&candidate.selected.constraintFailures.some(id=>id.startsWith("capacity:")))reasons.push("prospective outcome exceeds carrying capacity");
    if(score<=minimumGain)reasons.push("below minimum valuation gain");
   }
-  return {model:structuredClone(definition),...(resolved?{effectiveRisk:structuredClone(risk),riskContext:resolved.context}:{}),actor:input.actor,at:input.at,horizon:input.horizon,evidence,snapshot:structuredClone(input),offer:structuredClone(input.offer),offerStatus,current,candidate,comparison,score,eligible:reasons.length===0,reasons};
+  return {model:structuredClone(definition),...(resolved?{effectiveRisk:structuredClone(risk),riskContext:resolved.context}:{}),...(importance?{effectiveImportance:importance.multipliersBps,importanceContext:importance.context}:{}),actor:input.actor,at:input.at,horizon:input.horizon,evidence,snapshot:structuredClone(input),offer:structuredClone(input.offer),offerStatus,current,candidate,comparison,score,eligible:reasons.length===0,reasons};
  }
  return {definition:structuredClone(definition),evaluate};
 }
