@@ -196,7 +196,7 @@ function createReferenceMarket({world=null,config=null,seed=true,learning=false,
   // Past missed meals remain historical evidence, not an additional debit
   // that clips all marginal future relief at maximum pressure.
   const base={actor,subject:{template:p.template,state:p.state,tags:w.templates().find(t=>t.id===p.template).tags??[]},at,horizon:extractionHorizon,holdings:stock.map(({unit,quantity})=>({unit,quantity})),measurements:Object.fromEntries(goods.map(unit=>[unit,{unit:"lot",value:2}])),evidence:[...new Set([...stock.map(x=>x.event),last?.event,...anchors].filter(Number.isSafeInteger))].sort(cmp)};
-  const directUses=[[product,next],[product,extendedExtractionHorizon?next+6n:next+2n],[alternate,next+2n]].map(([unit,delay],i)=>({id:"consume-"+i,costs:[{unit,quantity:1n}],delay,outcomes:[{probabilityBps:10000,effects:{[unit]:{unit:"lot",delta:1}}}],evidence:[]}));
+  const directUses=[[product,next],[product,next+2n],[alternate,next+2n],...(extendedExtractionHorizon?[[product,next+6n]]:[])].map(([unit,delay],i)=>({id:"consume-"+i,costs:[{unit,quantity:1n}],delay,outcomes:[{probabilityBps:10000,effects:{[unit]:{unit:"lot",delta:1}}}],evidence:[]}));
   if(speech?.value){
    directUses.push(forecast("trade-immediate","note",0n));
    // Encounters follow demand on the completion tick. The credited lot
