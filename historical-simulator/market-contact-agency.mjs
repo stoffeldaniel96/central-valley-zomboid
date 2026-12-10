@@ -47,7 +47,8 @@ function installMarketContactAgency(scheduler,{id="reference.market-contact-revi
   const actor=activation.payload?.actor;
   if(world!==w||!people.has(actor)||activation.key!==String(actor)||activation.priority!==priority||activation.source!=="explicit"||time<firstAt||(time-firstAt)%every!==0n)throw Error("Invalid market contact review activation");
   schedule(id,task(actor,time+every));
-  let i=intentions.active(actor)[0]??null;
+  const active=intentions.active(actor);if(active.some(i=>i.id.startsWith("fund-")))return;
+  let i=active[0]??null;
   if(i&&time>=i.expiresAt){intentions.change({actor,id:i.id,action:"expire",reason:"acquisition-intention-expired"});i=null}
   if(i){
    const acquired=experience.negotiatedOutcomes(actor).filter(o=>o.counterpart===i.goal.counterpart&&o.region===i.goal.region&&o.outcome==="settled"&&o.sourceEvent>i.lastEvent&&o.receive.some(x=>x.unit===i.goal.target&&x.quantity>0n)).sort((a,b)=>cmp(a.sourceEvent,b.sourceEvent))[0];
