@@ -2,12 +2,12 @@
 import {runMarketExperiment,referenceExperimentSuite,compareExperiments} from "./market-experiment.mjs";
 const args=process.argv.slice(2);
 if(args.includes("--help")){
- console.log("node historical-simulator/run-market-experiments.mjs [--horizon=36] [--scenario=renewable-valued-rest] [--budget=100] [--restore=12] [--service=prospective] [--diagnostics=decisions] [--pairing=rotated] [--knowledge=production] [--contingent=observed|prior] [--planning=6] [--purchase=physical|observed|prior] [--extraction=long|chain|remembered]");
+ console.log("node historical-simulator/run-market-experiments.mjs [--horizon=36] [--scenario=renewable-valued-rest] [--budget=100] [--restore=12] [--service=prospective] [--diagnostics=decisions] [--pairing=rotated] [--knowledge=production] [--contingent=observed|prior] [--planning=6] [--purchase=physical|observed|prior] [--extraction=long|chain|remembered] [--contact=directed]");
  process.exit(0);
 }
 const options=new Map();
 for(const arg of args){
- const match=/^--(horizon|scenario|budget|restore|service|diagnostics|pairing|knowledge|contingent|planning|purchase|extraction)=(.+)$/.exec(arg);
+ const match=/^--(horizon|scenario|budget|restore|service|diagnostics|pairing|knowledge|contingent|planning|purchase|extraction|contact)=(.+)$/.exec(arg);
  if(!match||options.has(match[1]))throw Error("Invalid experiment CLI argument: "+arg);
  options.set(match[1],match[2]);
 }
@@ -46,6 +46,9 @@ if(purchase)for(const spec of specs){spec.market.physicalPurchaseForecast=true;i
 const extraction=options.get("extraction");
 if(extraction!==undefined&&!["long","chain","remembered"].includes(extraction))throw Error("Unknown extraction appraisal policy");
 if(extraction)for(const spec of specs){spec.market.extendedExtractionHorizon=true;spec.market.contingentExtraction=extraction!=="long";if(extraction==="remembered"){spec.market.productionKnowledge=true;spec.market.rememberedProduction=true}spec.id+=extraction==="remembered"?"-xm":extraction==="chain"?"-xc":"-x8"}
+const contact=options.get("contact");
+if(contact!==undefined&&contact!=="directed")throw Error("Unknown market contact policy");
+if(contact)for(const spec of specs){spec.market.activeContactSearch=true;spec.id+="-directed"}
 const runs=[];
 for(const spec of specs){
  console.error("Running "+spec.id+" through tick "+horizon);
