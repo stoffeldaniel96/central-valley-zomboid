@@ -3637,3 +3637,16 @@ against legacy acceleration with the same logical boundaries, and
 reports slice/atomic latency and backlog. Memory is combined for
 two worlds; no optional work, persistence or production deadline
 claim. Native gate pending. See h8-live-scheduling-design.md.
+
+### H8A/B — Source-level verification and integration gate
+
+19 focused scheduling bodies passed adapted V8, and the reduced
+coupled diagnostic reproduced exact state, every journal row,
+scheduler state and queue statistics (100 regions, 24 ticks,
+13,777,000 individuals, 563 events, 588 changes). It admitted
+2313 work units across 73 slices and ended with zero debt.
+No native timing or memory result. The direct cooperative API
+also now rejects changing an unfinished accepted target.
+Twenty focused bodies, full native regression and the 120-tick
+native diagnostic above are the next integration gate. H8B operator
+subdivision and H8C/D/E are not accepted or complete.

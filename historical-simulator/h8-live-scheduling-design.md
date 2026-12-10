@@ -336,3 +336,35 @@ node --expose-gc historical-simulator/live-scheduling.bench.mjs --ticks=120 --wo
 ```
 Use the native start header and complete diagnostic JSON for review.
 H8B domain-operator subdivision and H8C optional work remain open.
+
+## H8A/B — Source-level reference verification and target contract
+
+At 7d1f303f78d20e7a1199ff2e1f79e17294dda3c5, all 19 focused
+test bodies passed in the adapted V8 harness (14 repository modules).
+The coupled diagnostic also returned exact-parity against 19 actual
+source modules: 100 regions, four pairs, scale 1000, seed 42,
+24 ticks, 13,777,000 represented individuals, 563 events and
+588 change rows. Cooperative policy: workBudget 32, reconcileBatch
+64, no finite host time budget, two 12-tick target boundaries
+submitted before execution. 73 slices, 2313 admitted units,
+1728 provider invocations, 15357 reconciliation items, eight
+deadline leaves, 563 commits, 71 unready slices and 26 planner-
+pending slices; final tick debt zero. Exact bounded state/journal,
+scheduler checkpoint and queue stats comparison passed. Node
+assert/clock/process facilities were adapted, so no native
+timing, memory, I/O or full regression claims are made.
+
+The direct advanceCooperative API now retains its accepted target
+until completion (even a zero-admission request). A different
+target is rejected instead of silently coalescing. Legacy advance
+can finish the same target outside protected phases; it cannot
+replace it. The scheduler target is execution policy metadata,
+not checkpoint data. For changing demand, use LiveSimulationDriver;
+for restoration, resubmit accepted targets in order. One additional
+focused test covers the direct contract.
+
+A substantive native integration gate is now appropriate: both
+mandatory phase state machines and broad world access protections
+have changed. Run the focused suite, complete native regression,
+and actual 1000-region/120-tick diagnostic above. Do not infer
+production latency or H8 acceptance from adapted-source results.

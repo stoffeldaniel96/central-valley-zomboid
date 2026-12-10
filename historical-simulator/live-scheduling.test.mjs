@@ -337,3 +337,18 @@ test("settled checkpoint and separately persisted logical demand restore exact c
   drainDriver(restored);
   assert.deepEqual(world.checkpoint(),a.world.checkpoint());assert.deepEqual(s.checkpoint(),a.scheduler.checkpoint());
 });
+
+test("direct cooperative callers cannot silently replace an unfinished logical target",()=>{
+  const a=targetSensitive(),b=targetSensitive();
+  a.scheduler.advance(2);a.scheduler.advance(5);
+  const r=b.scheduler.advanceCooperative(2,{workBudget:0});
+  assert.equal(r.complete,false);
+  assert.throws(()=>b.scheduler.advanceCooperative(5),/Finish the accepted cooperative target/);
+  assert.throws(()=>b.scheduler.advance(5),/Finish the accepted cooperative target/);
+  // Switching to legacy at the same accepted target is legal outside a
+  // protected phase; it cannot skip the boundary.
+  assert.equal(b.scheduler.advance(2).complete,true);
+  finish(b.scheduler,5,()=>({workBudget:1}));
+  assert.deepEqual(b.world.checkpoint(),a.world.checkpoint());
+  assert.deepEqual(b.scheduler.checkpoint(),a.scheduler.checkpoint());
+});

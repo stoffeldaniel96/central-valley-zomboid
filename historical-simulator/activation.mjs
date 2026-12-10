@@ -35,7 +35,7 @@ class ActivationHeap {
 }
 
 class ActivationScheduler {
-  #world; #rules=new Map(); #explicit=new Map(); #queue=new ActivationHeap(); #queueStats={refreshes:0,upserts:0,removals:0,legacyTasks:0,deltaTasks:0,deltaRemovals:0,deltaCalls:0}; #blocked=new Map(); #revisit=new Map(); #cacheRevision=null; #effectRevision=null; #dirty=true; #running=false; #lastSettled=null; #refreshPhase=null; #plannerToken={}; #plannerReading=false;
+  #world; #rules=new Map(); #explicit=new Map(); #queue=new ActivationHeap(); #queueStats={refreshes:0,upserts:0,removals:0,legacyTasks:0,deltaTasks:0,deltaRemovals:0,deltaCalls:0}; #blocked=new Map(); #revisit=new Map(); #cacheRevision=null; #effectRevision=null; #dirty=true; #running=false; #lastSettled=null; #refreshPhase=null; #plannerToken={}; #plannerReading=false; #cooperativeTarget=null;
   constructor({world}){if(!world||typeof world.nextLifecycleDeadline!=="function")throw new Error("Macro world required");this.#world=world}
   get time(){return this.#world.time}
   get world(){return this.#world}
@@ -290,9 +290,11 @@ class ActivationScheduler {
     if(this.#world.revision===rev&&t.source==="planned")this.#blocked.set(key,t);
     work.commits+=this.#world.eventCount-before;work.activations++;work.units++;this.#dirty=true;
   }
+  #checkCooperativeTarget(target){if(this.#cooperativeTarget!==null&&this.#cooperativeTarget!==target)throw Error("Finish the accepted cooperative target before changing logical boundary")}
   advance(target,{budget=Number.MAX_SAFE_INTEGER}={}){this.#assertSchedulerBoundary();
     target=simTick(target);
     if(target<this.time||!Number.isSafeInteger(budget)||budget<0)throw new Error("Invalid advance");
+    this.#checkCooperativeTarget(target);
     if(this.#running)throw new Error("Reentrant advance");
     this.#running=true;
     const work={units:0,activations:0,clockJumps:0,exhaustions:0,commits:0,complete:false};
@@ -304,6 +306,7 @@ class ActivationScheduler {
         this.#step(next,target,work);
       }
     }finally{this.#running=false}
+    if(work.complete)this.#cooperativeTarget=null;
     return {time:this.time,target,...work};
   }
   #cooperativeStep(next,target,work){
@@ -319,12 +322,14 @@ class ActivationScheduler {
   advanceCooperative(target,options={}){
     target=simTick(target);
     if(target<this.time)throw Error("Invalid advance");
+    this.#checkCooperativeTarget(target);
     if(this.#running)throw Error("Reentrant advance");
     this.#running=true;
     try{
       const batch=options.reconcileBatch??64;
       if(!Number.isSafeInteger(batch)||batch<1)throw Error("Invalid reconciliation batch");
       const admission=new WorkAdmission(options),work={units:0,activations:0,clockJumps:0,exhaustions:0,commits:0,lifecycleLeaves:0,reconciliationItems:0,plannerCallbacks:0,complete:false};
+      this.#cooperativeTarget=target;
       let next=null,ready=false;
       while(true){
         ready=false;next=null;
@@ -348,6 +353,7 @@ class ActivationScheduler {
       }
       const lifecyclePending=this.#world.lifecyclePending===true,plannerPending=this.#refreshPhase!==null,reconciled=!this.#refreshNeeded();
       const settledTime=ready?this.time:this.#lastSettled!==null&&this.#lastSettled<this.time?this.#lastSettled:null;
+      if(work.complete)this.#cooperativeTarget=null;
       return {time:this.time,target,...work,settledTime,ready,reconciled,lifecyclePending,plannerPending,reconciliationPhase:this.#refreshPhase?.stage??null,
         tickDebt:target-this.time,settledTickDebt:settledTime===null?null:target-settledTime,
         pendingAtCurrent:lifecyclePending?true:reconciled?!!next&&next.at<=this.time:null,
