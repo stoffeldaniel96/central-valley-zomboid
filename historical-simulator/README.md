@@ -3894,3 +3894,21 @@ forecasting are not yet supported. See H9 design for exact scope.
 ```powershell
 node --test historical-simulator/host-temporal-inquiry.test.mjs
 ```
+
+### H9A — Master timeline / conditional future render windows
+
+Timeline view, authority frontier, logical boundaries and cached render
+coverage are separate. The first optional future window uses an isolated
+paged HistoricalRun fork and explicit logical boundaries/signals; it
+cooperatively renders bounded selected region/identity projections and
+supports cached scrubbing, cancellation, stale-basis reporting and
+mandatory-work precedence. Historical inquiry remains pinned/read-only.
+No canonical edits or arbitrary as-of reconstruction yet. The H9 design
+describes non-destructive clips, constrained paste/override, causal
+invalidation and explicit branch adoption as later capabilities.
+
+```powershell
+node --test historical-simulator/host-timeline-preview.test.mjs historical-simulator/host-temporal-inquiry.test.mjs historical-simulator/host-service-cooperative.test.mjs historical-simulator/host-service.node.test.mjs
+```
+
+Native verification pending.

@@ -1,6 +1,7 @@
 import { HistoricalRun } from "./scenario.mjs";
 import { LiveSimulationDriver, WorkAdmission } from "./live-scheduling.mjs";
 import { HostTemporalInquiry } from "./host-temporal-inquiry.mjs";
+import { HostTimelinePreview } from "./host-timeline-preview.mjs";
 import { encodeCheckpoint, decodeCheckpoint } from "./checkpoint.mjs";
 
 function hostText(v,k){if(typeof v!=="string"||!v.trim())throw Error("Invalid "+k);return v}
@@ -20,8 +21,8 @@ function upperBound(ids,id){let lo=0,hi=ids.length;while(lo<hi){const mid=lo+Mat
 
 
 class HostService{
-  #run;#world;#scheduler;#driver;#inquiry;#leases=new Map();#byHost=new Map();#hosts=new Map();#counter=0n;#projectionRevision=0n;#cap;#hostCap;#targetCap;
-  constructor({run,maxLeases=10000,maxHosts=4096,maxPendingTargets=4096}){
+  #run;#world;#scheduler;#driver;#inquiry;#timeline;#leases=new Map();#byHost=new Map();#hosts=new Map();#counter=0n;#projectionRevision=0n;#cap;#hostCap;#targetCap;
+  constructor({run,maxLeases=10000,maxHosts=4096,maxPendingTargets=4096,maxPreviewSessions=2}){
     if(!run.status().playable||!run.status().complete)throw Error("Host service requires completed playable historical run");
     this.#cap=hostCap(maxLeases,"lease cap");this.#hostCap=hostCap(maxHosts,"host cap");this.#targetCap=hostCap(maxPendingTargets,"target cap");
     this.#run=run;this.#world=run.world;this.#scheduler=run.scheduler;
@@ -29,6 +30,7 @@ class HostService{
     if(ready.acceptedTarget!==null)throw Error("Host service cannot adopt an unfinished accepted target");
     this.#driver=new LiveSimulationDriver({scheduler:this.#scheduler,maxPendingTargets});
     this.#inquiry=new HostTemporalInquiry({run,status:()=>this.status()});
+    this.#timeline=new HostTimelinePreview({run,status:()=>this.status(),capacity:maxPreviewSessions});
   }
   // Only fully drained, reconciled boundaries authorize host reads and ingress.
   // processingTime is diagnostic, never a revision or event cursor.
@@ -44,6 +46,12 @@ class HostService{
   #settled(){const s=this.status();if(!s.settled)throw Error("Simulation boundary is not settled");return s}
   inquiryBasis(){return this.#inquiry.basis()}
   inquiry(request,options={}){return this.#inquiry.query(request,options)}
+  timelineBasis(){return this.#timeline.basis()}
+  previewStart(request,options={}){return this.#timeline.start(request,options)}
+  previewStatus(request){return this.#timeline.status(request)}
+  previewSlice(request,options={}){return this.#timeline.slice(request,options)}
+  previewFrames(request){return this.#timeline.frames(request)}
+  previewDrop(request){return this.#timeline.drop(request)}
   demand(){return this.#driver.demand()}
   requestThrough(target){
     const at=hostInt(target,"target"),r=this.#scheduler.readiness(),d=this.#driver.demand();
@@ -146,11 +154,11 @@ class HostService{
     return {format:"host-service",version:2,run:this.#run.checkpoint(),maxLeases:this.#cap,maxHosts:this.#hostCap,maxPendingTargets:this.#targetCap,
       counter:this.#counter,projectionRevision:this.#projectionRevision,leases:hostClone([...this.#leases.values()]),hosts:hostClone([...this.#hosts])};
   }
-  static restore({registry,checkpoint}){
+  static restore({registry,checkpoint,maxPreviewSessions=2}){
     const c=hostClone(checkpoint);if(!c||c.format!=="host-service"||![1,2].includes(c.version)||!Array.isArray(c.leases)||!Array.isArray(c.hosts))throw Error("Invalid host checkpoint");
     const run=HistoricalRun.restore({registry,checkpoint:c.run}),service=new HostService({run,maxLeases:c.maxLeases,
       maxHosts:c.version===1?Math.max(4096,c.hosts.length):hostCap(c.maxHosts,"saved host cap"),
-      maxPendingTargets:c.version===1?4096:hostCap(c.maxPendingTargets,"saved target cap")});
+      maxPendingTargets:c.version===1?4096:hostCap(c.maxPendingTargets,"saved target cap"),maxPreviewSessions});
     if(c.hosts.length>service.#hostCap)throw Error("Invalid saved host count");
     service.#counter=hostInt(c.counter,"lease counter");
     service.#projectionRevision=c.version===1?0n:hostInt(c.projectionRevision,"projection revision");

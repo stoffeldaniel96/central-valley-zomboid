@@ -42,6 +42,12 @@ for await (const line of lines) {
       case "receipt": result=service.receipt(q); break;
       case "inquiryBasis": result=service.inquiryBasis(); break;
       case "inquiry": result=service.inquiry(q.request,{...q.options,clock:()=>performance.now()}); break;
+      case "timelineBasis": result=service.timelineBasis(); break;
+      case "previewStart": result=service.previewStart(q.request,{...q.options,clock:()=>performance.now()}); break;
+      case "previewStatus": result=service.previewStatus(q); break;
+      case "previewSlice": result=service.previewSlice(q,{...q.options,clock:()=>performance.now()}); break;
+      case "previewFrames": result=service.previewFrames(q); break;
+      case "previewDrop": result=service.previewDrop(q); break;
       case "events": result = service.events(q); break;
       case "poll": result = service.poll(q); break;
       case "command": result = service.command(q.command); break;

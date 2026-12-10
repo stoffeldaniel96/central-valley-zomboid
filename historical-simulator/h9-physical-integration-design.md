@@ -333,3 +333,96 @@ cause fan-out remain atomic; result-count cap is not a byte or time cap.
 Unsupported modes (reconstruct, forecast, simulate-branch and
 advance-authority) report unsupported rather than inventing results.
 Broader temporal providers and isolated forecast sessions follow.
+
+## Master timeline and bounded render windows (H9A extension)
+
+The master timeline is a logical coordinate space, not a dense array of
+all past and future state. Keep separate: authoritative frontier, host
+playhead, selected/working range, computed coverage by track/fidelity,
+and render progress. Hosts may clamp and slide their working range;
+moving a playhead, clipping a view, changing display sampling or evicting
+a render cache must not advance/reverse the canonical clock or change
+committed facts. There may be multiple independently moving host views.
+
+Render windows carry world/branch, input basis, model/version, scope,
+resolution, dependencies, coverage and classification. Cache derived
+frames/chunks or reconstruct them on demand. Frames need not be uniform
+ticks, complete world copies or permanent records; compressed events,
+checkpoints, interval state, sparse details and temporal interpolation
+(where declared safe) may all serve a track. Missing/unrendered regions
+are distinct from empty or nonexistent state. Overlapping renders must
+agree on exact facts under the same input basis. Cache invalidation is
+based on causal dependencies, not only spatial/temporal overlap.
+
+A crucial current constraint: H8 ordered logical targets are actual
+inputs, not display samples. A preview with different declared logical
+boundaries may be a different run. Scrubbing or changing display
+sampling must not insert such boundaries. Exact historical rerender
+requires the original checkpoint and logical input order; additional
+as-of states need a model-supported read/reconstruction operation.
+Do not claim arbitrary sampling invariance before proving it.
+
+Timeline editing:
+- Clip/trim: a non-destructive range/reference into a branch or render,
+  including source basis, selected tracks and dependency information;
+  trimming visibility/storage does not delete canonical history.
+- Copy: reuse a reference or a deterministic scenario/constraint template.
+  Do not duplicate people, assets, events or liabilities by copying pixels.
+- Paste/move: specify time/space transformation, identity and resource
+  mapping, entry/exit boundary conditions and treatment of cross-clip
+  dependencies. Validate conservation, lifecycle and causal ordering.
+  Incompatible clips may be refused or require additional resolution.
+- Override: explicit versioned intervention/model constraint on a working
+  branch; keep predecessor lineage and invalidate dependent render ranges.
+  Rerender from the earliest affected valid checkpoint with required
+  external dependencies, not merely replace visible rows.
+- Branch adoption: choosing an edited scenario as the authoritative
+  continuation is an explicit validated operation, with durable lineage,
+  physical projection reconciliation and no silent merge/rewrite.
+  Existing committed facts remain attributable to their original branch.
+
+This is not a universal event splice or rollback algorithm. First expose
+bounded exact committed windows and isolated future previews. Later
+introduce checkpoint-backed past reconstruction, cache coverage maps,
+sliding/extension and edit plans, dependency invalidation and validated
+branch adoption. Consequential refinement uses ordered authority rules.
+
+### Executable future render window v1
+
+HostService.timelineBasis() returns the exact settled head coordinates
+(world, branch, scenario/provider version, tick, revision, eventCount).
+previewStart({version:1,id,basis,boundaries,signals?,scope?},policy)
+admits a paged HistoricalRun.fork from that current basis in one optional
+atomic admission. Boundaries are 1..64 strictly increasing BigInt ticks
+not earlier than the basis; they are declared logical inputs. Signals
+are up to 64 existing scenario rule inputs at ticks within the window,
+not direct arbitrary state patches. Scope selects up to 8 region
+summaries and 16 exact ordinals. Unallocated ordinals are explicitly
+identified as such. Scope affects projection only, not branch execution.
+
+previewSlice({id},policy) cooperatively executes one branch stage at a
+time; after settlement it admits region/identity projections and final
+publication separately. No frame is published from partial simulation
+or partial capture. previewFrames({id,after,limit}) pages immutable
+buffered projections. The host can scrub these in any order without
+scheduler calls. previewStatus exposes phase, render frontier and
+liveRelation current/stale/unsettled; stale results remain conditional
+on their original basis. previewDrop releases optional state. Cached
+conditional frames remain readable during live mandatory debt, but new
+preview work is deferred. All outputs carry conditional branch scope,
+not live authoritative observation or lease authority.
+
+Default capacity two isolated sessions (configurable maxPreviewSessions
+1..16 at construction/restoration); request encoded length cap 65536
+code units. Identical retained request id retries return its status;
+conflicting reuse fails. No session id tombstone after drop: callers
+must not reuse a logical id for unrelated requests. Basis coordinates
+are not cryptographic checkpoint identities; branch lineage must not
+be silently reused for divergent history. H9D durable generation
+binding remains outstanding. Sessions are optional, not serialized in
+host checkpoints, and may be regenerated from a retained matching
+settled basis and exact request. Fork and individual projection costs
+remain atomic; count/encoded request limits are not total heap/time
+bounds. No branch promotion, arbitrary past reconstruction, clip
+editing, interpolation, automatic sliding or generalized render cache
+yet. No Zomboid integration changes.

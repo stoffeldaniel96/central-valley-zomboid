@@ -38,5 +38,23 @@ try{
   assert.equal(unpack(results[3]).tickDebt,9007199254740989n);
   assert.equal(unpack(results[3]).revision,null);
   assert.equal(results[4].ok,false);assert.equal(results[5].ok,false);
-  console.log("Native host JSON-lines v1/v2, errors, exact demand, save, restore and continuation passed");
+  const [ib,tb]=run([],[packed(14,{op:"inquiryBasis"}),packed(15,{op:"timelineBasis"})]);
+  assert.equal(ib.ok,true);assert.equal(tb.ok,true);
+  const timelineBasis=unpack(tb),inquiryBasis=unpack(ib);
+  const request={version:1,id:"render",basis:timelineBasis,boundaries:[timelineBasis.time],scope:{regions:["world"]}};
+  const output=run([],[
+    packed(16,{op:"inquiry",request:{version:1,id:"history",mode:"committed-history",basis:inquiryBasis},options:{workBudget:1}}),
+    packed(17,{op:"previewStart",request,options:{workBudget:1}}),
+    packed(18,{op:"previewSlice",id:"render"}),
+    packed(19,{op:"previewSlice",id:"render"}),
+    packed(20,{op:"previewFrames",id:"render"}),
+    packed(21,{op:"status"}),
+    packed(22,{op:"previewDrop",id:"render"})
+  ]);
+  assert.ok(output.every(x=>x.ok),JSON.stringify(output));
+  assert.equal(unpack(output[0]).results.length,1);
+  const rendered=unpack(output[4]);assert.equal(rendered.complete,true);assert.equal(rendered.frames.length,1);
+  assert.equal(rendered.frames[0].time,4n);assert.equal(rendered.authority,"conditional-branch");
+  assert.equal(unpack(output[5]).time,4n);assert.equal(unpack(output[6]).dropped,true);
+  console.log("Native host JSON-lines v1/v2, errors, exact demand, save, restore, inquiries and isolated preview passed");
 }finally{rmSync(dir,{recursive:true,force:true})}
