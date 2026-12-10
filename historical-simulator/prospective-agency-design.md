@@ -825,3 +825,88 @@ Next B4d3: prospective extraction output as a conditional local
 resource enabling a sale and external production/reacquisition
 opportunity, with exact gates and resource competition; retain the
 distinction between predicted cooperation and independent assent.
+
+
+## B4d3 prospective extraction and downstream reacquisition (first increment)
+
+The opt-in extendedExtractionHorizon flag requires motivated extraction,
+prospective service and no effort-choice policy. It extends only
+extraction appraisal to eight ticks; the separate contingentExtraction
+flag adds a conditional sale/manufacture/reacquisition opportunity.
+CLI --extraction=long and --extraction=chain select these independently
+of the negotiation planning horizon and purchase policy. Restrict the
+CLI to a compatible scenario such as renewable-motivated. Default
+four-tick extraction and standing extraction remain unchanged.
+
+The long control retains the original three consumption opportunities
+and direct note purchase and raw barter; it adds a late primary meal.
+The eight-tick requirement schedule includes all due dates, but the
+bounded action menu does not include every possible consumption action
+or acquisition sequence. In particular, cumulative pressure can clip
+late relief when earlier requirements are missed. Do not interpret
+zero incremental gain as intrinsic worthlessness of the chain.
+The chain variant retains these same opportunities. At extraction
+completion, a hypothetical sale debits an actual branch-local raw
+lot only if funded and successful and credits one note. A later
+external manufacturer stage requires the successful sale outcome,
+not merely a plan to sell. Successful forecast production supplies
+two predicted external lots; a later purchase requires successful
+production, tender and one available predicted external lot.
+The purchase debits tender and consumes its external claim only on
+success; the receipt can fund the later meal. Failed extraction
+cannot provide new raw stock, but existing raw stock can fund the
+same downstream chain independently of extraction. No unconditional
+money, goods, motivation or external cooperation is created. The
+actual production and settlement operators remain authoritative.
+
+Reference adapter uses public scenario specialization and the
+advertised two-tick production cadence, with sale at extraction
+completion, manufacture two ticks later, purchase two ticks after
+that. It uses actor-local exact bilateral assent/settlement estimates
+for sale and purchase, and dated recorded contact windows anchored
+to the latest retained contact with that peer; if none, an explicit
+1:1 contact prior supplies 0.5. External completion currently uses
+an explicit 1:1 prior (0.5), not a measurement of actual production
+or a read of private recipe/stock/decisions. Production reports are
+not yet retained for extraction-time appraisal outside the encounter.
+The two contact estimates and other conditional stages are combined
+under the bounded reference independence assumptions; they are not
+a calibrated joint distribution or a forecast conditioned on a new
+meeting commitment. This is an initial causal propagation mechanism,
+not generalized opportunity discovery or negotiation coordination.
+The existing direct raw barter remains a separate competing route.
+
+Activity valuation allows up to seven total uses without external
+stages, nine with external stages. Enumerated portfolios have at
+most eight uses (at most 510 supplied nonempty subsets for nine
+candidates). Existing outcome cap of 256 remains. Exact productive
+proof reconstruction uses the same enumeration and evidence checks;
+existing smaller menus retain their ordering. This is a bounded
+search extension, not a scalable planning algorithm.
+
+Focused actual-source adapted V8 verification at
+f717314bb045cdafaba0d0520644567873364a07: 3/3 new extraction-chain
+tests passed using actual extraction-chain, production-valuation,
+subjective-valuation and dependencies, with adapted ESM, test/assert
+and structuredClone. Controlled independent 50% extraction, sale,
+manufacturing and purchase stages yield gain 0.0625, with conserved
+branch-local tender and external stock, failure gates, retention
+comparison, and exact productive proof replay. The expanded nine-use
+menu test verifies 510 portfolios, maximum eight uses and replay.
+The coupled regression at 00159a396a1d9ba835ecfda9ef8954567d78a0d3
+is committed but unexecuted here. No remote CI invoked.
+
+Native:
+```powershell
+git pull --ff-only
+node --test historical-simulator/extraction-chain.test.mjs historical-simulator/production-valuation.test.mjs historical-simulator/contingent-forecast.test.mjs historical-simulator/market-experiment.test.mjs
+```
+Compare identical renewable-motivated scenarios with the default
+extraction policy, --extraction=long, and --extraction=chain.
+Keep negotiation horizon and purchase policies fixed across that
+comparison. No claim that the chain increases extraction or market
+circulation. Next: persist scoped capability/production observations
+for use away from contact, improve bounded multi-stage scheduling
+and service opportunity coverage, then introduce intentional contact
+and independent coordination (B4d4). Integrate with effort/rest
+choice separately rather than bypassing competing recovery.
