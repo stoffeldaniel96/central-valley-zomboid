@@ -574,3 +574,14 @@ Native full regression and sustained measurement remain required
 for H7 acceptance. Bounded journal payload residency is not
 constant total memory: history descriptors, mutable world state,
 archive indexes and current validation/replay structures grow.
+
+### H7E native test expectation correction
+
+User reported the original pinned-prefix test failed at its historical
+assertion that readJournal must be invoked more than twice. Prior digest
+and zero-new-segment assertions passed. Direct aligned reference reuse
+now intentionally skips complete pages. Corrected the test to assert
+exact captured tail ranges, full reference counts, and matching digest;
+also explicitly disables reference reuse for a second generation stream
+to verify every original bounded row range and matching checkpoint.
+No production code or acceptance scope changed. Native rerun pending.

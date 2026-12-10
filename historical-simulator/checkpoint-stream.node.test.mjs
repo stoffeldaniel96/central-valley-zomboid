@@ -33,12 +33,34 @@ test("captured world prefixes are pinned across appends, compaction and external
   w.archiveHistory({store,budget:100});w.clearHistoryCache();
   const legacy=join(root,"legacy"),stream=join(root,"stream");
   const a=await writeCheckpointGeneration(legacy,before,settings);
+  const expectedRanges=[],expectedTails=[];let expectedReferences=0;
+  for(const name of ["events","changes"]){
+    for(let start=0;start<parts.counts[name];start+=settings.pageRows){
+      const n=Math.min(settings.pageRows,parts.counts[name]-start);
+      expectedRanges.push([name,start,n]);
+      if(n===settings.pageRows)expectedReferences++;
+      else expectedTails.push([name,start,n]);
+    }
+  }
   const ranges=[];const b=await writeCheckpointGenerationFromParts(stream,{...parts,readJournal(name,start,n){
-    ranges.push([name,start,n]);assert.ok(n<=2);return parts.readJournal(name,start,n)
+    ranges.push([name,start,n]);assert.ok(n<=settings.pageRows);return parts.readJournal(name,start,n)
   }},settings);
   assert.equal(a.sha256,b.sha256);assert.equal(b.newSegments,0);
-  assert.ok(ranges.length>2);
+  assert.ok(expectedReferences>0);
+  assert.equal(b.referencedPages,expectedReferences);
+  assert.equal(b.encodedJournalPages,expectedTails.length);
+  assert.deepEqual(ranges,expectedTails);
   same((await readCheckpointGeneration(stream)).checkpoint,before);
+  // Exercise the original bounded row path against the very same
+  // pinned capture, even though compatible external pages now exist.
+  const fallback=join(root,"fallback"),fallbackRanges=[];
+  const c=await writeCheckpointGenerationFromParts(fallback,{...parts,referenceJournal:undefined,readJournal(name,start,n){
+    fallbackRanges.push([name,start,n]);return parts.readJournal(name,start,n)
+  }},settings);
+  assert.equal(c.sha256,a.sha256);assert.equal(c.newSegments,0);
+  assert.equal(c.referencedPages,0);assert.equal(c.encodedJournalPages,expectedRanges.length);
+  assert.deepEqual(fallbackRanges,expectedRanges);
+  same((await readCheckpointGeneration(fallback)).checkpoint,before);
 }));
 test("simulation streamed save stays pinned while scheduler continues",()=>fixture(async root=>{
   const f=createSupplyFixture({outage:true});f.scheduler.advance(4,{budget:5});
