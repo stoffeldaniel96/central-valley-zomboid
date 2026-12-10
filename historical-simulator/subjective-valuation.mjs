@@ -1,3 +1,4 @@
+import {normalizeTerminalService,evaluateTerminalService} from "./terminal-service.mjs";
 import {normalizeContextualImportance,resolveContextualImportance} from "./contextual-importance.mjs";
 import {normalizeContextualRisk,resolveContextualRisk} from "./contextual-risk.mjs";
 // Reference subjective valuation v1. A bounded set of prospective uses,
@@ -59,14 +60,14 @@ function compileSubjectiveValuation(raw){
    balances.set(h.unit,h.quantity===null?null:quantity(h.quantity));
   }
   const cashflow=definition.temporal?.version===2;
-  let timeline=null,reserves=new Map(),inflows=[],needForecasts=[],effort=null,carrying=null,externalActivities=[];
+  let timeline=null,reserves=new Map(),inflows=[],needForecasts=[],effort=null,carrying=null,externalActivities=[],terminalService=null;
   const effortValue=n=>n===null?null:{unit:units.get(effort.metric),value:Number(n)};
   function reserveValue(binding,available){
    const n=available.get(binding.holding);
    return n===null?null:{unit:units.get(binding.metric),value:Number(n>binding.cap?binding.cap:n)};
   }
   if(definition.temporal){
-   plain(input.timeline,["checkpoints","reserves",...(cashflow?["inflows","effort","needForecasts","carrying","externalActivities"]:[])]);
+   plain(input.timeline,["checkpoints","reserves",...(cashflow?["inflows","effort","needForecasts","carrying","externalActivities","terminalService"]:[])]);
    if(input.timeline.carrying!==undefined)carrying=normalizeCarryingForecast(input.timeline.carrying,{horizon:input.horizon,balances,evidence});
    for(const r of bounded(input.timeline.reserves??[],16)){
     plain(r,["metric","holding","cap"]);
@@ -86,6 +87,10 @@ function compileSubjectiveValuation(raw){
     return {delay:p.delay,weight:p.weight,changes};
    });
    if(!timeline.length||timeline.at(-1).delay!==input.horizon)throw Error("Temporal checkpoints must include horizon");
+   if(input.timeline.terminalService!==undefined){
+    if(!cashflow||carrying||effort)throw Error("Terminal service requires physical valuation without carrying or effort continuation");
+    terminalService=normalizeTerminalService(input.timeline.terminalService,{horizon:input.horizon,balances,metrics,reserves,evidence,effortMetric:effort?.metric});
+   }
   }else if(input.timeline!==undefined)throw Error("Temporal input requires temporal valuation policy");
   // Actor-attributed uncertain future motivational changes, not authoritative
   // events. Joint changes within an outcome preserve correlation; distinct
@@ -200,14 +205,14 @@ function compileSubjectiveValuation(raw){
   for(const [unit,n] of give){const b=balances.get(unit);if(b===null){if(offerStatus!=="insufficient")offerStatus="unknown"}else if(b<n)offerStatus="insufficient";else after.set(unit,b-n)}
   for(const [unit,n] of receive){const b=after.get(unit);if(b!==null)after.set(unit,b+n)}
   const observed=Object.fromEntries(metrics),base=registry.evaluate(input.subject,observed);
-  const totalWeight=timeline?.reduce((n,p)=>n+p.weight,0)??1;
+  const totalWeight=(timeline?.reduce((n,p)=>n+p.weight,0)??1)+(terminalService?.weight??0);
   function assess(plan,available,realizedOffer){
    const costs=new Map(),used=plan.uses.map(id=>useById.get(id));
    for(const u of used)for(const [unit,n] of u.costs)costs.set(unit,(costs.get(unit)??0n)+n);
    const row={id:plan.id,uses:plan.uses,costs:[...costs].sort(([a],[b])=>cmp(a,b)).map(([unit,quantity])=>({unit,quantity})),evidence:[...new Set(used.flatMap(u=>u.evidence))].sort(cmp)};
    if(used.some(u=>u.completion>input.horizon))return {...row,status:"outside-horizon"};
    if(!cashflow&&[...costs].some(([unit,n])=>available.get(unit)!==null&&available.get(unit)<n))return {...row,status:"unavailable"};
-   const requiredUnits=new Set([...costs.keys(),...(carrying?.units??[]),...(cashflow?[...inflows.flatMap(i=>i.outcomes.flatMap(o=>[...o.receive.keys()])),...used.flatMap(u=>u.outcomes.flatMap(o=>[...o.receive.keys()]))]:[])]);
+   const requiredUnits=new Set([...costs.keys(),...(carrying?.units??[]),...(terminalService?.units??[]),...(cashflow?[...inflows.flatMap(i=>i.outcomes.flatMap(o=>[...o.receive.keys()])),...used.flatMap(u=>u.outcomes.flatMap(o=>[...o.receive.keys()]))]:[])]);
    if([...requiredUnits].some(unit=>available.get(unit)===null)||base.unknown.length||effort?.available===null&&used.some(u=>u.effortBound))return {...row,status:"unknown"};
    if(cashflow)return assessCashflow(row,used,available,realizedOffer);
    // Independent outcomes are an explicit reference assumption. Correlated
@@ -320,6 +325,32 @@ function compileSubjectiveValuation(raw){
      const result=registry.evaluate(input.subject,projected);
      return {...b,checkpoints:[...b.checkpoints,{delay,weight:point.weight,holdings:lotsView(b.balances),...(effort?{effort:b.effort}:{}),forces:result.forces}]};
     });
+   }
+   if(terminalService){
+    // A single later service episode uses the residual inventory, and
+    // can select a different option after observing each prefix outcome.
+    // Selection is local to this episode, not a clairvoyant global policy.
+    const evaluate=(b,balances,service)=>{
+     const values=new Map(service.map(s=>[s.metric,s.value]));
+     const projected=Object.fromEntries([...metrics].map(([k,v])=>[k,reserves.has(k)?reserveValue(reserves.get(k),balances):v===null?null:{unit:v.unit,value:values.has(k)?values.get(k):finite(v.value+(changes[k]??0)+(b.effects[k]??0))}]));
+     return registry.evaluate(input.subject,projected).forces;
+    };
+    function episodeScore(outcomes){
+     const violated=Object.entries(policy.limits).some(([id,limit])=>outcomes.some(o=>!o.forces.some(f=>f.forceId===id)||o.forces.find(f=>f.forceId===id).pressure>limit+1e-12));
+     const score=applicable.reduce((sum,f)=>{
+      const rows=outcomes.map(o=>({probability:o.probability,pressure:o.forces.find(x=>x.forceId===f.id).pressure})).sort((a,b)=>b.pressure-a.pressure);
+      const mean=rows.reduce((n,r)=>n+r.probability*r.pressure,0);
+      let pressure=mean;
+      if(risk){const mass=risk.tailBps/10000;let left=mass,tail=0;for(const r of rows){const take=Math.min(left,r.probability);tail+=take*r.pressure;left-=take;if(left<=1e-15)break}pressure=mean+(Math.max(mean,tail/mass)-mean)*(risk.forceWeightsBps[f.id]??0)/10000;}
+      return sum+pressure*effectiveWeight(f)*(policy.weights?.[f.channel]??1);
+     },0);
+     return {score:finite(score),violated};
+    }
+    branches=branches.flatMap(b=>{
+     const result=evaluateTerminalService(terminalService,b.balances,{evaluate:(balances,service)=>evaluate(b,balances,service),score:episodeScore,available:b.busyUntil<=terminalService.contactDelay});
+     return result.selected.outcomes.map(o=>({...b,balances:o.balances,probability:b.probability*o.probability,actions:[...b.actions,{id:"terminal-service",kind:"terminal-choice",delay:terminalService.contactDelay,selected:result.selected.id,alternatives:result.alternatives},o.action,{id:"terminal-service",kind:"terminal-consumption",delay:terminalService.serviceDelay,service:o.service}],checkpoints:[...b.checkpoints,{delay:terminalService.serviceDelay,weight:terminalService.weight,holdings:lotsView(o.balances),forces:o.forces}]}));
+    });
+    if(branches.length>256)throw Error("Terminal service outcome budget exceeded");
    }
    const means=new Map(applicable.map(f=>[f.id,0])),worst=new Map(applicable.map(f=>[f.id,0]));
    for(const b of branches)for(const point of b.checkpoints)for(const f of point.forces){means.set(f.forceId,means.get(f.forceId)+b.probability*(point.weight/totalWeight)*f.pressure);worst.set(f.forceId,Math.max(worst.get(f.forceId),f.pressure))}
