@@ -6,7 +6,12 @@ import {SpatialEncounterSampler} from "./spatial-encounter.mjs";
 import {createEncounterContext} from "./encounter-context.mjs";
 import {IntentionState} from "./intention-state.mjs";
 import {ArrangementState} from "./arrangement-state.mjs";
-import {assessSupplyAdvance} from "./supply-advance-valuation.mjs";
+import {ActivationScheduler} from "./activation.mjs";
+import {installActivityCommitments} from "./activity-commitments.mjs";
+import {installPhysicalProduction} from "./production-activation.mjs";
+import {installSpatialEncounters} from "./spatial-encounter.mjs";
+import {installSupplyAdvanceAgency} from "./supply-advance-agency.mjs";
+import {assessSupplyAdvance,assessSupplyReturn} from "./supply-advance-valuation.mjs";
 import {compileSubjectiveValuation} from "./subjective-valuation.mjs";
 const U=1000000n,range=a=>[{start:a,end:a+1n}],lot=(unit,quantity=1n)=>({unit,quantity});
 const definition={version:1,id:"supply-needs",minimumGain:0.1,temporal:{version:2},motivation:{version:1,id:"need",forces:[{id:"food",metric:"food",unit:"meal",channel:"need",lower:1,scale:1}],activation:[{force:"food",above:0}],tradeoff:{channelWeights:{need:1}}}};
@@ -47,7 +52,7 @@ function fixture(checkpoint=null){
   assert.equal(ledger.account("raw.1").balance,0n);assert.equal(ledger.account("food.1").balance,0n);
   w.advanceLifecycle(3n);return ledger.producePhysical({actor:1n,recipe:"food",phase:"finish",start:start.eventId,assent:true},{expectedRevision:w.revision});
  }
- return {w,ledger,intentions,arrangements,agree,transfer,contact,produce,appraisal,checkpoint:()=>({world:w.checkpoint(),sampler:sampler.checkpoint()})};
+ return {w,ledger,intentions,arrangements,context,agree,transfer,contact,produce,appraisal,checkpoint:()=>({world:w.checkpoint(),sampler:sampler.checkpoint()})};
 }
 test("both perspectives evaluate exact future physical exchange without imaginary inventory",()=>{
  const f=fixture();f.w.advanceLifecycle(1n);
@@ -89,4 +94,39 @@ test("declined or unavailable staged tender creates no transfer; missed repaymen
  assert.equal(f.arrangements.get("supply").status,"missed");assert.equal(f.arrangements.get("supply").advanceEvent,advance.eventId);
  assert.deepEqual(f.ledger.arrangedTransferState("supply"),{advance:advance.eventId});
  assert.equal(f.ledger.account("raw.1").balance,1n);assert.equal(f.ledger.account("food.0").balance,0n);
+});
+
+function scheduled({checkpoint=null,defaulted=false}={}){
+ const f=fixture(checkpoint?.fixture??null),{w,ledger,intentions,arrangements,context}=f,scheduler=new ActivationScheduler({world:w}),commitments=installActivityCommitments(scheduler);
+ const decide=(actor)=>{const basis=f.appraisal(actor);return {accept:basis.eligible,reason:"supply-valued",basis,evidence:[]}};
+ const provider={configuration:()=>({version:1,defaulted}),account:({actor,unit})=>unit+"."+actor,propose({actor,at}){return at===1n?{terms,decision:decide(actor)}:null},appraise:({actor})=>decide(actor),returnDecision({actor,arrangement}){
+  if(actor===0n)return {accept:true,reason:"receive-return",evidence:[arrangement.advanceEvent]};
+  const context={actor,subject:{template:"human",state:"susceptible",tags:w.templates().find(t=>t.id==="human").tags},at:w.time,horizon:3n,holdings:[lot("food",ledger.account("food.1").balance)],measurements:{food:{unit:"meal",value:0}},uses:[{id:"meal",delay:1n,costs:[lot("food")],outcomes:[{probabilityBps:10000,effects:{food:{unit:"meal",delta:1}}}],evidence:[]}],plans:[{id:"eat",uses:["meal"]}],evidence:[arrangement.advanceEvent],timeline:{checkpoints:[{delay:3n,weight:1,changes:{}}]}};
+  const basis=assessSupplyReturn({definition,context,terms:arrangement.terms,commitmentWeight:defaulted?0.01:1});
+  return {accept:basis.eligible,reason:basis.eligible?"promise-valued":"retention-preferred",basis,evidence:[arrangement.advanceEvent]};
+ }};
+ const agency=installSupplyAdvanceAgency(scheduler,{ledger,intentions,arrangements,encounterContext:context,commitments,customers:[0n],provider,seed:!checkpoint});
+ installSpatialEncounters(scheduler,{sites:[{id:"world",region:"world",every:1n,ratePerTick:U,maxPairs:1n}],agency,seed:!checkpoint});
+ installPhysicalProduction(scheduler,{ledger,cycles:[{recipe:"food",firstAt:2n,every:20n}],decision:{configuration:()=>({version:1}),decide:()=>true},commitments,seed:!checkpoint});
+ if(checkpoint)scheduler.restoreCheckpoint(checkpoint.scheduler);
+ return {...f,scheduler,checkpoint:()=>({fixture:f.checkpoint(),scheduler:scheduler.checkpoint()})};
+}
+test("scheduled appraisal, real funding, ordinary production activation and motivated return restore exactly",()=>{
+ const a=scheduled();a.scheduler.advance(1n);
+ const row=a.arrangements.active(0n)[0];assert.ok(row.advanceEvent);assert.equal(a.ledger.account("food.0").balance,0n);
+ const b=scheduled({checkpoint:a.checkpoint()});a.scheduler.advance(6n);while(!b.scheduler.advance(6n,{budget:1}).complete){}
+ assert.equal(a.arrangements.get(row.id).status,"completed");assert.equal(a.intentions.get(0n,row.intentionId).status,"fulfilled");
+ assert.equal(a.ledger.account("food.0").balance,1n);assert.equal(a.ledger.account("food.1").balance,1n);
+ assert.deepEqual(a.checkpoint(),b.checkpoint());
+ const c=scheduled({defaulted:true});c.scheduler.advance(6n);
+ const history=c.arrangements.recentProposals(0n,1n);assert.equal(history.length,1);assert.equal(history[0].status,"missed");
+ assert.equal(c.ledger.account("food.0").balance,0n);assert.equal(c.ledger.account("food.1").balance,2n);
+ assert.ok(c.w.events().some(e=>e.evidence?.arrangedTransferAppraisal?.stage==="return"&&e.evidence.arrangedTransferAppraisal.assent===false));
+});
+test("false prospective advance proof cannot authorize physical transfer",()=>{
+ const f=fixture(),eventId=f.agree(),advance=f.transfer("advance",eventId);
+ const forged=f.arrangements.appraiseTransfer({id:"supply",actor:0n,stage:"advance",assent:true,reason:"unsupported",perception:f.context.observe({actor:0n,eventId,expectedRevision:f.w.revision}),basis:{version:1}});
+ const rev=f.w.revision;
+ assert.throws(()=>f.ledger.performArrangedTransfer({...advance.request,appraisals:[forged.id,advance.request.appraisals[1]]},{expectedRevision:rev}),/proof attribution/);
+ assert.equal(f.w.revision,rev);assert.equal(f.ledger.account("raw.0").balance,1n);
 });
