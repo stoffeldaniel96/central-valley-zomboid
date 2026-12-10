@@ -1938,3 +1938,24 @@ passed in adapted V8; the user-provided reports were also independently
 checked in Python. Native execution of the new audit and integration
 tests is still required. Do not conflate report integrity, replay,
 scenario behavior and real-world calibration as a single criterion.
+
+
+### B6 final acceptance (2026-12-10)
+
+Accepted within the specified reference-model scope. The full
+native logs identify clean tracked HEAD
+7e9f91d497004013cf2e2b500743e6f9fee616da, Node v26.4.0 Windows
+x64, 174 test files. Both runs pass all 757 reported tests;
+the coupled B6 and extended post-outage replay gates pass
+explicitly. The separately supplied native report auditor output
+returns report-integrity-passed for 41 scenarios, 205 samples,
+46 comparisons, 126 terminal forecasts and 46 adaptive
+portfolios. Its output is not independently SHA-pinned.
+All five H6 scale workloads also pass. Browser acceptance
+is still setup-blocked, not a B6 failure.
+
+No output target, additional policy, production parameter,
+or default behavior change is required to close B6. Preserve
+all earlier controls and documented deferred modeling limits.
+See README for the tested baseline and separate remaining H6
+browser gate.
