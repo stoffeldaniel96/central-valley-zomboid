@@ -630,3 +630,57 @@ unchanged (23 additional bodies). H8D still lacks asynchronous
 mandatory reads, explicit decoded-byte/index residency accounting
 and fine-grained capture/encode/verification admission. H8E
 acceptance remains open; no claim of production real-time safety.
+
+## H8C/D — Native integration result and async page transfer
+
+User-supplied native regression: 839/839, no failures/skips,
+121185.968 ms tests (121476 ms driver); browser/scale gates
+not run. Both diagnostics at clean d053bc817af31e5f429d9a0c2b5eb1a0fd682eaf,
+Node v26.4.0 win32 x64, 139,516,000 represented, 4971 events/4996
+changes, exact parity. Mandatory profiled legacy/cooperative
+556.745/544.283 ms, p50/p95/p99/max 0.802/1.132/1.404/17.656 ms,
+one overrun. Interaction planner max 13.821 ms; maintenance
+2.845 ms, resource conditions 0.325 ms. Attribution does not
+distinguish GC, startup or a large dirty scan. Interaction
+planning is the first candidate for resumable subdivision.
+
+Coupled diagnostic: 4971 archive debt recovered, 9814 residue,
+608 deferred optional slices, stale job invalidated without
+invocation, pinned 216-event prefix completed, overflow rejected.
+38 external pages (7,129,528 unique bytes); zero-byte prefetch
+refused, admitted prefetch hit. Derived p99/max 3.767/3.881 ms
+with zero overruns. Sync archive 19 overruns in 38 admissions,
+max atomic 11.158 ms, 176.873 ms total. Capture 2.647 ms;
+generation publication 275.022 ms wall including continuation;
+restore 187.577 ms. 38 reused pages, two encoded journal tails;
+restored 4971 events, live continued to 6014. Exact checkpoint
+and historical-query parity. Combined memory (three worlds)
+and synchronous required reads remain limitations.
+
+AsyncHistoryPageService separates one admitted immutable full
+page capture, explicit asynchronous host transfer/read-back,
+and one admitted installation. The original resident page
+remains authoritative until install at a settled boundary with
+no accepted target. Capture pins encoded text and source
+identity; a competing compaction or publication makes it stale.
+Weakly keyed capture tokens cannot apply to another journal.
+Failure retains capture for explicit retry/discard. Prefetch
+uses the external page's own async store, verifies through
+that store, installs decoded rows only when still relevant;
+required reads retain the synchronous fallback. There is one
+retained/in-flight transfer per service, a configurable retained
+encoded code-unit cap (default 16 Mi code units, checked after
+encoding/read), and known external prefetch read-byte limit
+(default 16 MiB). These are not hard peak allocation limits.
+The service does not claim a byte bound on archive write/readback,
+nor does it suspend mandatory operators on cache misses.
+
+NodeHistoryPageStore now has async put/get using promise-based
+file operations, identical chunk descriptors, immutable link
+publication, fsync, read validation and aggregate digest. Hashing,
+encoding/decoding and buffer allocation remain synchronous;
+there is no worker or promise callback that modifies the world.
+Existing sync interfaces and checkpoint formats are unchanged.
+Five host-neutral focused tests and one native filesystem test
+cover capture/install admission, continuation, failure/retry,
+stale publication, prefetch and corruption. Native pending.

@@ -4,7 +4,7 @@ import { encodeCheckpoint, decodeCheckpoint } from "./checkpoint-codec.mjs";
 // append never encodes or performs host I/O. Only the owner may mutate.
 class HistoryJournal {
   #rows; #cacheLimit; #pages=[]; #length=0; #sealed=0; #cache=new Map();
-  #encodedUnits=0; #decodes=0; #hits=0; #external=0; #externalReads=0; #prefetches=0;
+  #encodedUnits=0; #decodes=0; #hits=0; #external=0; #externalReads=0; #prefetches=0; #transfers=new WeakMap();
   constructor({pageRows=256,cachePages=2}={}){
     if(!Number.isSafeInteger(pageRows)||pageRows<1||pageRows>100000||
        !Number.isSafeInteger(cachePages)||cachePages<0||cachePages>100000)throw Error("Invalid history journal options");
@@ -65,6 +65,9 @@ class HistoryJournal {
     const encoded=external?page.store.get(page.reference):page;
     if(external)this.#externalReads++;
     if(typeof encoded!=="string")throw Error("Invalid external history page "+index);
+    return this.#decodePage(index,encoded);
+  }
+  #decodePage(index,encoded){
     const rows=decodeCheckpoint(encoded);
     if(!Array.isArray(rows)||rows.length!==this.#rows)throw Error("Invalid authoritative history page "+index);
     this.#decodes++;
@@ -118,6 +121,45 @@ class HistoryJournal {
     else this.#sealed++;
     this.#external++;return true;
   }
+  // Capture a full immutable page without changing residency or performing I/O.
+  prepareArchive(){
+    if(!this.canArchive)return null;
+    const index=this.#external,source=this.#pages[index];
+    const encoded=typeof source==="string"?source:this.#encode(index),token=Object.freeze({});
+    this.#transfers.set(token,{kind:"archive",index,source,encoded});
+    return {token,index,encoded};
+  }
+  finishArchive(token,{store,reference,verifiedEncoded}){
+    const t=this.#transfers.get(token);
+    if(t?.kind!=="archive")throw Error("Invalid archive transfer token");
+    if(!store||typeof store.get!=="function"||verifiedEncoded!==t.encoded)throw Error("Archive transfer verification mismatch");
+    this.#transfers.delete(token);
+    const {index,source,encoded}=t;
+    if(index!==this.#external||this.#pages[index]!==source)return {status:"stale",archived:false};
+    const sealed=index<this.#sealed;
+    this.#pages[index]={store,reference};this.#cache.delete(index);
+    if(sealed)this.#encodedUnits-=encoded.length;else this.#sealed++;
+    this.#external++;
+    return {status:"archived",archived:true};
+  }
+  preparePrefetch(index){
+    const info=this.pageInfo(index);
+    if(!info||info.kind!=="external"||info.cached||!info.cacheLimit)return null;
+    const source=this.#pages[index],token=Object.freeze({});
+    this.#transfers.set(token,{kind:"prefetch",index,source});
+    return {token,index,store:source.store,reference:source.reference,externalBytes:info.externalBytes};
+  }
+  finishPrefetch(token,encoded){
+    const t=this.#transfers.get(token);
+    if(t?.kind!=="prefetch")throw Error("Invalid prefetch transfer token");
+    const {index,source}=t;
+    if(this.#pages[index]!==source){this.#transfers.delete(token);return {status:"stale",loaded:false}}
+    if(this.#cache.has(index)){this.#transfers.delete(token);return {status:"resident",loaded:false}}
+    if(typeof encoded!=="string")throw Error("Invalid external history page "+index);
+    this.#decodePage(index,encoded);this.#prefetches++;this.#transfers.delete(token);
+    return {status:"loaded",loaded:true};
+  }
+  discardTransfer(token){return this.#transfers.delete(token)}
   // Metadata only. Opaque stores need not expose encoded byte length.
   pageInfo(index){
     if(!Number.isSafeInteger(index)||index<0)throw RangeError("Invalid history page index");

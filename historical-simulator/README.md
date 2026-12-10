@@ -3753,3 +3753,18 @@ node --expose-gc historical-simulator/live-history.bench.mjs --ticks=120
 Adapted source checks passed at each implementation increment;
 native regression and actual filesystem diagnostic pending.
 See H8 design for remaining resource and acceptance limitations.
+
+### H8D — Async page transfer
+
+839/839 native tests and both 120-tick diagnostics passed at
+d053bc8. The native archive path produced 19 overruns in 38
+sync page publications; interaction planning produced the
+largest mandatory atom (13.821 ms). See H8 design for details.
+
+AsyncHistoryPageService separates prepare (admitted immutable
+encoded page), transfer (explicit asynchronous put/get/read-back)
+and finish (admitted residency install). The Node page store
+supports async methods with the same content-addressed format.
+Required reads remain synchronous; encoding, hashing and decode
+are still atomic. Failed or stale publication cannot evict the
+original page. Native filesystem validation pending.
