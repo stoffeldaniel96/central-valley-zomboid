@@ -1528,3 +1528,110 @@ node historical-simulator/run-market-experiments.mjs --suite=prospective-commitm
 node historical-simulator/run-market-experiments.mjs --suite=prospective-commitment --scenario=motivated-staged-importance-readiness --horizon=36 --diagnostics=decisions > market-commitment-36.json
 node historical-simulator/run-market-experiments.mjs --suite=prospective-commitment --scenario=motivated-staged-importance-readiness-outage --horizon=36 --diagnostics=decisions > market-commitment-outage-36.json
 ```
+
+
+## B6 staged extraction and recovery candidate
+
+Native input boundary: the user reports all tests passing and
+supplied the 18-tick market-b6-commitment.json, covering 25 cases
+at sample ticks 0/4/9/13/18. All 125 sampled states reconcile.
+The low-capacity importance-only case fulfills 26/72 requirements,
+advances twice and defaults twice. Readiness fulfills 28/72,
+completes four manufacturing cycles and returns all four advances.
+The funded-return outage fulfills 26/72 and defaults on both
+advances. The native capacity-plus-readiness case fulfills 44/72
+with six manufacturing cycles and no advances. This validates the
+earlier experimental boundary, not the new recovery candidate.
+
+The optional stagedExtraction flag requires stagedSupply. The
+extraction menu now projects a distinct staged funding route
+from recently communicated compatible one-lot input/output
+capability. The reference chooses the expected funding encounter
+at extraction completion and projects delivery at the advertised
+manufacturing completion plus one two-tick encounter, within the
+three-tick agreed return window. It excludes the route when speech
+is currently unavailable, fresh compatible terms are unknown, the
+actor has an active intention/arrangement, the expected delivery
+exceeds the horizon, or the combined evidence budget is exceeded.
+No peer private inventory or future scheduler state is read.
+This conservative opportunity policy is not a complete forecast of
+future condition restoration or alternative counterpart search.
+
+staged-extraction.mjs distinguishes contact, conditional formation
+and conditional funded return. Formation uses up to eight resolved,
+exactly matching own proposals in the past twelve ticks; actual
+advances count as formation successes even if they default later.
+Delivery uses up to eight resolved actually funded arrangements;
+only completion counts as success. Both use explicit unchanged
+1:1 priors. Known contact is the existing recorded-contact estimate.
+The proposal-level formation sample does not include hypothetical
+proposals the actor never attempted. The joint delivery estimate
+includes production, later contact and actual repayment; multiplying
+a separate production or return-contact probability would double
+count that uncertainty. The projected route has two exclusive
+instantaneous uses: attempted funding consumes input only in the
+funded outcome, and delayed delivery requires that outcome. The
+waiting period is not occupied activity time. Funding failure
+has no material debit; funded default retains the debit with no
+output. Nothing in this projection changes the authoritative
+arrangement or production rules.
+
+Wider conditional production menus support up to ten competing
+uses plus the proposed activity. When exceeding the old menu
+limit, deterministic structural pruning keeps at most one
+exclusive intention at the same start time and requires selected
+local/external prerequisites. At most eight uses per portfolio
+and 512 portfolios remain permitted; overflow fails closed.
+The reference's mutually exclusive raw barter, raw sale and
+funding alternatives share the same raw cost and contact time.
+This is a bounded static route-choice search, not an adaptive
+same-tick fallback planner. Existing small-menu enumeration is
+unchanged. Verification recomputes the deterministic menu and
+rejects omitted or altered portfolios. No price, gain threshold,
+physical output or probability prior is tuned to force recovery.
+
+The prospective-recovery matrix preserves the previous 25 controls
+and 28 contrasts. It adds five matched staged-extraction variants
+(importance only; readiness; combined downside and readiness;
+capacity and readiness; funded-return outage) plus a matched
+outage contrast. When the horizon includes the fixed outage,
+the matrix has 30 scenarios and 34 contrasts. Arranged supply
+deltas are explicit alongside ordinary settled trade. Compact
+recovery diagnostics retain extraction opportunity forecasts,
+production assent/gain and selected portfolios, actual supply
+events and preparedness decisions, but intentionally omit full
+negotiation menus and proof snapshots. Full decisions remains
+available for exact appraisal inspection.
+
+Verification at fc1c7aa7aacd9e19ad95814ee9d1ee6b108dd6ae:
+4/4 focused actual-source staged extraction test bodies passed
+in adapted V8; 11/11 existing subjective valuation test bodies
+passed at 4bb315c. The actual matrix structure test passed in
+isolation with runtime imports not invoked, and changed module
+syntax and a compact trace projection were checked. A combined
+larger source load exceeded the connector per-call tool budget;
+the full coupled outage/restore regression remains unexecuted.
+Six new native tests are committed (four focused, one matrix
+structure, one coupled). No remote CI invoked. Do not claim
+post-default recovery until the matched native experiment is run.
+
+Native commands:
+
+```powershell
+git pull --ff-only
+node --test historical-simulator/staged-extraction.test.mjs historical-simulator/staged-extraction-market.test.mjs
+node historical-simulator/run-market-experiments.mjs --suite=prospective-recovery --horizon=18 --diagnostics=recovery > market-b6-recovery.json
+node historical-simulator/run-market-experiments.mjs --suite=prospective-recovery --scenario=motivated-staged-importance-readiness-outage-recovery --horizon=36 --diagnostics=recovery > market-b6-recovery-outage-36.json
+node historical-simulator/run-market-experiments.mjs --suite=prospective-recovery --scenario=motivated-staged-importance-readiness-recovery --horizon=36 --diagnostics=recovery > market-b6-recovery-36.json
+$tests = Get-ChildItem historical-simulator -Filter "*.test.mjs" -Recurse
+node --test $tests.FullName
+```
+
+Next compare actual extraction selections, conditional formation
+and return estimates, staged transfers and post-outage intervals.
+If extraction is still unselected, distinguish low perceived
+return from missing knowledge, timing or opportunity competition;
+if selected but funding fails, inspect subsequent bilateral
+appraisal. Do not manufacture positive recovery by changing the
+gain threshold or replacing failed experience. H6 still requires
+full native, geographic/HTTP/browser and scale acceptance.
