@@ -16,9 +16,9 @@ function createProductionMemory({maxAge=12n,maxRoutes=64,maxReports=8}={}){
   const c=row?.capability,ad=normalizeProductionAdvertisements([row?.advertisement])[0];
   if(!c||!nat(c.observer)||c.observer===ad.actor||c.actor!==ad.actor||c.mechanism!==ad.mechanism||!nat(c.observedAt)||!event(c.event)||c.delay!==nextAdvertisedCycle(ad,c.observedAt).due-c.observedAt||!same(c.input,ad.input)||!same(c.output,ad.output)||!Array.isArray(row.evidence)||row.evidence.length>64||row.evidence.some(x=>!event(x))||!row.evidence.includes(c.event)||!Array.isArray(row.observations)||row.observations.length>64)throw Error("Invalid remembered production capability");
   for(const o of row.observations){
-   if(o.observer!==c.observer||o.actor!==ad.actor||o.mechanism!==ad.mechanism||!nat(o.sourceAt)||!nat(o.observedAt)||o.sourceAt>o.observedAt||o.observedAt>c.observedAt||!event(o.event)||!["completed","failed","unknown"].includes(o.outcome)||!Array.isArray(o.causes)||o.causes.length>64||!o.causes.includes(o.event)||o.causes.some(x=>!event(x)||x>c.event))throw Error("Invalid remembered production report");
+   if(o.observer!==c.observer||o.actor!==ad.actor||o.mechanism!==ad.mechanism||!nat(o.sourceAt)||!nat(o.observedAt)||o.sourceAt>o.observedAt||o.sourceAt<ad.first+ad.duration||(o.sourceAt-ad.first-ad.duration)%ad.every!==0n||o.observedAt>c.observedAt||!event(o.event)||!["completed","failed","unknown"].includes(o.outcome)||!Array.isArray(o.causes)||o.causes.length>64||!o.causes.includes(o.event)||o.causes.some(x=>!event(x)||x>c.event))throw Error("Invalid remembered production report");
   }
-  if(new Set(row.observations.map(o=>o.event)).size!==row.observations.length)throw Error("Duplicate remembered production report");
+  if(new Set(row.observations.map(o=>o.event)).size!==row.observations.length||new Set(row.observations.map(o=>o.sourceAt)).size!==row.observations.length)throw Error("Duplicate remembered production report");
   return structuredClone({capability:c,advertisement:ad,observations:row.observations,evidence:links(row.evidence)});
  }
  function prune(at){
@@ -33,12 +33,13 @@ function createProductionMemory({maxAge=12n,maxRoutes=64,maxReports=8}={}){
   const observations=new Map();
   // Changed terms invalidate previous outcome interpretation. Silence
   // or a censored report never overwrites a previously known result.
-  if(old&&same(old.advertisement,r.advertisement))for(const o of old.observations)observations.set(o.event,o);
+  if(old&&same(old.advertisement,r.advertisement))for(const o of old.observations)observations.set(o.sourceAt,o);
   for(const o of r.observations){
-   const previous=observations.get(o.event);
-   if(previous&&previous.sourceAt!==o.sourceAt)throw Error("Conflicting remembered cycle identity");
+   const previous=observations.get(o.sourceAt);
+   // Delivery identity can change as the speaker's observation window
+   // rolls forward. The advertised due tick identifies the cycle.
    if(previous&&previous.outcome!=="unknown"&&o.outcome==="unknown")continue;
-   observations.set(o.event,o);
+   observations.set(o.sourceAt,o);
   }
   r.observations=[...observations.values()].filter(o=>c.observedAt-o.sourceAt<=maxAge).sort((a,b)=>cmp(b.sourceAt,a.sourceAt)||cmp(b.event,a.event)).slice(0,maxReports).sort((a,b)=>cmp(a.event,b.event));
   // Keep advertisement provenance separate from retained report provenance.
