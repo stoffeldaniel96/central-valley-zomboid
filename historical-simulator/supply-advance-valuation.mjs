@@ -10,7 +10,7 @@ const copy=x=>structuredClone(x),anchors=xs=>[...new Set(xs)].sort(cmp);
 const use=(id,delay,costs,outcomes,evidence,extra={})=>({id,delay,costs,outcomes,evidence,...extra});
 function assessSupplyAdvance({definition,context,terms,role,returnDelay,returnBps,recipe=null,evidence=[]}){
  const x=terms?.exchange;
- if(x?.version!==1||!validLot(x.advance)||!validLot(x.return)||x.advance.unit===x.return.unit||!["advancer","producer"].includes(role)||typeof returnDelay!=="bigint"||returnDelay<=0n||returnDelay>=context?.horizon||!bps(returnBps)||!Array.isArray(evidence)||evidence.length>64||evidence.some(n=>!Number.isSafeInteger(n)||n<1)||!Array.isArray(context.uses)||context.uses.length>5||context.offer!==undefined||!Array.isArray(context.plans)||context.timeline?.externalActivities?.length)throw Error("Invalid supply advance appraisal");
+ if(x?.version!==1||!validLot(x.advance)||!validLot(x.return)||x.advance.unit===x.return.unit||!["advancer","producer"].includes(role)||typeof returnDelay!=="bigint"||returnDelay<=0n||returnDelay>=context?.horizon||!bps(returnBps)||!Array.isArray(evidence)||evidence.length>64||evidence.some(n=>!Number.isSafeInteger(n)||n<1)||!Array.isArray(context.uses)||context.uses.length>8||context.offer!==undefined||!Array.isArray(context.plans)||context.timeline?.externalActivities?.length)throw Error("Invalid supply advance appraisal");
  const model=compileSubjectiveValuation(definition);
  if(model.definition.temporal?.version!==2)throw Error("Supply advance needs temporal physical valuation");
  const source=anchors(evidence),proofEvidence=anchors([...(context.evidence??[]),...source]);
@@ -28,9 +28,9 @@ function assessSupplyAdvance({definition,context,terms,role,returnDelay,returnBp
  const ids=mandatory.map(u=>u.id);
  if(context.uses.some(u=>ids.includes(u.id)))throw Error("Supply advance use collision");
  // Producer's same recipe cannot also be counted as independent production.
- const uses=copy(context.uses).filter(u=>role!=="producer"||u.id!=="future-work:"+recipe.id);
+ const uses=copy(context.uses).filter(u=>(role!=="producer"||u.id!=="future-work:"+recipe.id)&&(role!=="advancer"||u.id!=="exchange-"+x.return.unit+".0"));
  const available=new Set(uses.map(u=>u.id));
- const portfolios=[{id:"supply-only",uses:ids},...context.plans.filter(p=>p.uses.every(id=>available.has(id))).map((p,i)=>({id:"supply-plan."+i,uses:[...p.uses,...ids]}))];
+ const portfolios=[{id:"supply-only",uses:ids},...context.plans.filter(p=>p.uses.length+ids.length<=8&&p.uses.every(id=>available.has(id))).map((p,i)=>({id:"supply-plan."+i,uses:[...p.uses,...ids]}))];
  const snapshot={...base,evidence:proofEvidence,uses:[...uses,...mandatory],plans:portfolios},projection=model.evaluate(snapshot);
  const attempted=(o,id)=>o.actions.some(a=>a.id===id&&a.kind==="use"&&a.status==="attempted");
  const honest=p=>p.outcomes.every(o=>{
