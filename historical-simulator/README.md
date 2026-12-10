@@ -1031,8 +1031,8 @@ The inspector exposes food stocks, shopping intentions, checkout attempts, fulfi
 | H3K | Implemented foundation: independent service, settled boundaries, exclusive realization leases, idempotent host commands and local JSON-lines adapter |
 | H4 | Implemented baseline: typed causal occurrences, resource effects, explicit constrained batch elaboration, historical hooks, independent residue discovery and authoritative residue lifecycle; native archive benchmarks |
 | H5 | Reference-engine acceptance complete (H5A–I verified): ordinary/Knox forks, persistent identities, causal lifecycle, mobility, resources, institutions, residue, versioned geographic/demographic ingestion, sourced statewide population controls and measured multi-area workloads; finer geography, empirical policy calibration and wider stress profiling remain follow-on work |
-| H6 | Standalone inspector: regional populations, time controls, citizen/event traces and horde flows |
-| H7 | Durable versioned checkpoints, deterministic continuation, event log compaction and integrity tests |
+| H6 | Reference milestone accepted (2026-12-10): native regression, B6 report integrity, deterministic restoration, HTTP/browser integration and all five reference scale gates passed |
+| H7 | Active: durable versioned checkpoints, deterministic continuation, event log compaction and integrity tests |
 | H8 | Live scheduling with mandatory deadlines, preemptible optional work and host-safe resource budgets |
 | H9 | Zomboid adapter, exclusive entity realization/return, native event ingress and population reconciliation |
 | H10 | Replace ungrounded native meta-events and realize historical tableaux; gameplay tests for save/load, migration and duplicate prevention |
@@ -3335,3 +3335,40 @@ and close the milestone. The existing roadmap then proceeds to
 H7 durable versioned archive/checkpoints, compaction and
 integrity, followed by H8 host-safe live scheduling and budgets.
 No new behavioral expansion or milestone renumbering is needed.
+
+
+### H6 final reference acceptance (2026-12-10)
+
+The user-supplied browser-only run at clean tracked HEAD
+a6b707c8cce3004e0edb10cb425c60090c46ddd1, Node v26.4.0,
+Windows x64, 174 test files, passed both browser gates:
+town 1179 ms and geography 10598 ms. The town suite verifies
+controls, disruption, household inspection, citizen paging,
+occurrences and reset. The geography suite verifies authored
+geography, nine views, citizen/occurrence selection, branch
+fork and timeline restore, detailed city, weekly schedules,
+commerce, competing opportunities, temporal forces, institutional
+capacity, organizations, interpersonal contacts, epistemic
+diagnostics and consolidated governance. No browser failures.
+
+Together with the two clean 757/757 native regression runs
+and five scale passes at
+7e9f91d497004013cf2e2b500743e6f9fee616da, and the separately
+passed 41-run B6 report audit, all eight driver gates have
+now passed across the two pinned revisions. The intervening
+changes are limited to browser harness/driver and documentation;
+no engine or benchmark policy changes. This is combined
+evidence, not a claim that one invocation passed all eight
+gates or that the entire native suite ran at the browser SHA.
+No remote CI used.
+
+**H6 reference milestone: ACCEPTED. H7 is the active milestone.**
+This closes the defined reference delivery, not every societal
+domain, historical calibration, full biographical reconstruction,
+production-scale detailed simulation or host integration. The
+existing optional model policies and all documented limitations
+remain. The detailed town maximum case is a baseline, not
+a frame-time guarantee. H7 must preserve exact authoritative
+occurrences, identities and causal relations, even if their
+storage representation changes. H8 and H9/H10 remain separate.
+No merge to main or terrain changes.
