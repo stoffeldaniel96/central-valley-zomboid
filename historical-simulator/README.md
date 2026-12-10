@@ -3045,3 +3045,37 @@ actual-source focused tests and the isolated matrix structure
 test passed, along with eleven existing subjective valuation
 tests; native coupled execution and full regression remain
 outstanding. No remote CI used.
+
+
+### B6 native recovery result and contact-timed extraction ablation
+
+The supplied native prospective-recovery report executed all 30 cases
+and 34 matched comparisons at tick 18; all 150 samples reconciled.
+The separate 36-tick outage run reconciled all five samples. None of
+the five staged-extraction variants changed its matched control's final
+fulfillment, extraction, manufacturing, immediate settlements or
+arranged supply totals. In 90 extraction choices across those variants,
+neither best portfolio selected staged funding. The longer outage run
+remains at 26 fulfilled of 144 requirements, two extraction and two
+manufacturing completions, two funded defaults and no further exchange.
+After restoration at tick 12, the route is estimated but work gain is
+nonpositive. Aging out default evidence does not restart extraction.
+
+The older extraction menu evaluates a delay-zero note purchase using
+conditional exchange experience without establishing a current contact,
+while raw barter and staged funding are delayed. The opt-in
+contactTimedExtraction flag replaces both direct tenders with
+same-completion-tick, contact-adjusted alternatives, grounded in own
+recorded messages and remembered capability. This is an isolated
+opportunity-construction correction, not a changed gain threshold,
+physical yield or reliability prior. The reference does not read
+counterparty stock or assert contact is guaranteed.
+
+--suite=prospective-contact-timed adds five matched variants (35 cases,
+40 contrasts with the default disruption). Recovery diagnostics now
+include best feasible per-opportunity portfolios with and without
+work, attempt/receipt probabilities and gain against best retention,
+excluding portfolios where the use is only listed and never attempted.
+These diagnostic views do not alter or enter the replayable proof.
+See [prospective-agency-design.md](prospective-agency-design.md) for
+verification and native commands. Full new coupled execution is pending.
