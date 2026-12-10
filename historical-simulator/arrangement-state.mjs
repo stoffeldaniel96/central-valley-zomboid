@@ -95,6 +95,24 @@ function transition(w,prior,p,at,id,region){
  }
  throw Error("Unknown arrangement transition");
 }
+const transferAppraisal="agency.arranged-transfer-appraisal.v1";
+function transferScope(row,stage,at,region){
+ if(!row||row.status!=="agreed"||!row.terms.exchange||region!==row.terms.region||stage==="advance"&&(row.advanceEvent!==undefined||at>=row.terms.from)||stage==="return"&&(!row.advanceEvent||at<row.terms.from||at>=row.terms.until)||!["advance","return"].includes(stage))throw Error("Invalid arranged transfer stage");
+}
+function verifyTransferAppraisals(w,row,stage,ids,{at,region,before}){
+ transferScope(row,stage,at,region);
+ if(!Array.isArray(ids)||ids.length!==2||new Set(ids).size!==2)throw Error("Two independent arranged transfer appraisals required");
+ const actors=new Set(),causes=[row.agreementEvent,row.lastEvent,...(row.advanceEvent?[row.advanceEvent]:[])];let contact=null;
+ for(const id of ids){
+  const e=atEvent(w,id),p=e?.evidence?.arrangedTransferAppraisal;
+  if(!e||id>=before||id<=row.lastEvent||e.at!==at||e.region!==region||e.activityId!==transferAppraisal||!e.assessment||p?.version!==1||p.arrangement!==row.id||p.stage!==stage||p.frontier!==row.lastEvent||p.assent!==true||![row.proposer,row.recipient].includes(p.actor)||actors.has(p.actor)||!exact(e,p.actor)||!token(p.reason)||!e.causes.includes(row.lastEvent))throw Error("Invalid independent arranged transfer appraisal");
+  const other=p.actor===row.proposer?row.recipient:row.proposer;
+  validatePerception(w,p.perception,p.actor,other,at,region,id);
+  if(contact!==null&&contact!==p.perception.eventId||!e.causes.includes(p.perception.eventId)||p.perception.causes.some(c=>!e.causes.includes(c)))throw Error("Arranged transfer appraisal contact mismatch");
+  contact=p.perception.eventId;actors.add(p.actor);causes.push(id,contact,...p.perception.causes);
+ }
+ return links(causes);
+}
 class ArrangementState{
  #world;#intentions;#cursor=0;#rows=new Map();#active=new Map();#latestByIntention=new Map();#history=new Map();#limit;
  constructor(world,{intentions,maxActivePerActor=16}={}){
@@ -125,6 +143,13 @@ class ArrangementState{
   const row=this.get(id);if(!row||row.status!=="proposed"||actor!==row.recipient||this.#world.time>=row.terms.from)throw Error("Invalid arrangement appraisal scope");
   return assess(this.#world,{id,actor,decision,reason,evidence:[...evidence,row.proposalEvent],basis},options);
  }
+ appraiseTransfer({id,actor,stage,assent,reason,perception,evidence=[],basis=null},{expectedRevision=this.#world.revision}={}){
+  const w=this.#world,row=this.get(id),person=w.locate(actor);
+  if(expectedRevision!==w.revision||perception?.revision!==expectedRevision||typeof assent!=="boolean"||!token(reason)||!Array.isArray(evidence)||evidence.length>64||evidence.some(n=>!event(n)||n>w.eventCount)||!row||![row.proposer,row.recipient].includes(actor))throw Error("Invalid arranged transfer appraisal request");
+  transferScope(row,stage,w.time,person.region);
+  validatePerception(w,perception,actor,actor===row.proposer?row.recipient:row.proposer,w.time,person.region,w.eventCount+1);
+  return w.recordAssessment({expectedRevision,region:person.region,activityId:transferAppraisal,template:person.template,state:person.state,ranges:range(actor),reason:"Independent staged transfer appraisal",causes:links([row.lastEvent,perception.eventId,...perception.causes,...evidence]),evidence:{arrangedTransferAppraisal:{version:1,arrangement:id,actor,stage,frontier:row.lastEvent,assent,reason,perception:copy(perception),...(basis===null?{}:{basis:copy(basis)})}}});
+ }
  change(request,{expectedRevision=this.#world.revision}={}){
   const w=this.#world;this.sync();if(expectedRevision!==w.revision)throw Error("Stale arrangement decision");
   if(!request||Object.hasOwn(request,"version")||Object.hasOwn(request,"previous")||request.evidence!==undefined&&!Array.isArray(request.evidence))throw Error("Invalid arrangement request");
@@ -147,4 +172,4 @@ class ArrangementState{
   this.sync();return {event:e.id,arrangement:this.get(id)};
  }
 }
-export {ArrangementState};
+export {ArrangementState,verifyTransferAppraisals};
