@@ -741,3 +741,87 @@ policy, repeat the prior six-tick command with --purchase=physical.
 Compare to the matching six-tick run without that flag. Optionally
 repeat the four-tick contrast separately. Do not claim restored
 circulation from focused valuation tests.
+
+
+## B4d2b ordinary actor-local acquisition forecasts
+
+Opt-in observedPurchaseForecast requires physicalPurchaseForecast.
+purchaseContactPrior optionally supplies the same explicit 1:1
+contact pseudocount prior used by the contingent contact estimator.
+CLI --purchase=observed or --purchase=prior enables physical receipt
+and actor-local acquisition together, without changing the existing
+--purchase=physical ablation. The ordinary contact prior is independent
+of --contingent; both can be matched for a controlled comparison.
+
+ordinary-purchase.mjs discovers reference trading routes from received
+proposals/counters, observed settled receipts, and the current
+communicated public specialty. It uses only scoped actor-local history
+and the current inbound communication; it has no world or ledger
+dependency. Historical offers and receipts are route knowledge rather
+than evidence of current stock. Availability is explicitly unknown.
+A failed or refused exchange is not a stock observation. The same
+counterparty-specific conditional assent and settlement estimator and
+recorded-contact estimator used by the contingent chain are applied.
+The conditional exchange estimate already includes settlement risk;
+no additional independent stock probability is invented.
+
+For the current communicating peer, forecast windows are anchored to
+the current encounter. A different retained peer is anchored to that
+peer's latest retained negotiating contact, and target delay measured
+from that anchor includes elapsed time. The latter is a conservative
+phase-from-last-contact reference approximation: its windows close at
+that anchor, not at current time. It is not an active search or meeting
+commitment model. The retained history is age-filtered as of decision
+time. Only positive delays strictly before the last consumption
+opportunity are considered. Each good retains one ordinary purchase
+slot, ranked by contact-adjusted probability, earlier timing, then
+counterparty identity. Unknown or zero estimate produces a no-receipt,
+no-payment placeholder, preserving contingent substitution. This
+bounded ranking is not a complete utility-based portfolio search over
+suppliers and dates. No simultaneous ordinary/contingent claim on the
+same slot is introduced. Ordinary and contingent alternatives may use
+different counterparties; the substitution is a conservative menu
+limit, not an assertion of physical competition between those parties.
+
+The reference policy does not yet communicate current inventory
+quantities or forecast their persistence, independently estimate
+physical availability conditional on contact, or authenticate all
+subjective forecast inputs on replay. Contact observations are
+retained negotiation messages rather than all perceived encounters.
+As in the contingent adapter, contact probability is inferred from
+closed retained-message windows, not guaranteed physical access.
+The observed ordinary policy therefore improves evidence comparability,
+but complete availability evidence and active coordination remain
+open. Current route advertisements are synthetic reference statements.
+Decision diagnostics expose candidates, selected estimate, dated
+anchor, conditional components and unknown availability. Selected
+use evidence and probability/timing are recorded in the valuation
+snapshot; the complete diagnostic candidate set is not persisted as
+authoritative historical evidence.
+
+Verification: 3/3 new focused actual-source test bodies passed in
+adapted V8 at 8c40a2ffa05e7b0376356ef85b9e386ac1ce50b8 using actual
+ordinary-purchase, contact-forecast and contingent-experience source,
+with adapted ESM and Node test/assert and a synthetic actor-local
+experience provider. Cases cover observed four-tick return and 40%
+combined probability, unknown contact, explicit prior, failed exchange
+not stock evidence, inbound gating, other-peer anchor and expiry.
+The coupled market regression with both policies enabled, six-tick
+horizon, diagnostics, conservation and checkpoint restoration is
+committed but not executed here. No remote CI invoked.
+
+Native:
+```powershell
+git pull --ff-only
+node --test historical-simulator/ordinary-purchase.test.mjs historical-simulator/supply-opportunity.test.mjs historical-simulator/market-experiment.test.mjs
+```
+
+Compare physical-only controls against observed and prior-assisted
+ordinary purchase forecasts at matched horizons; compare contingent
+off/on separately and match the explicit contact priors. Do not
+interpret suppressed startup trades as proof of a broken evaluator;
+the observation-only model can have no usable contact evidence.
+Next B4d3: prospective extraction output as a conditional local
+resource enabling a sale and external production/reacquisition
+opportunity, with exact gates and resource competition; retain the
+distinction between predicted cooperation and independent assent.
