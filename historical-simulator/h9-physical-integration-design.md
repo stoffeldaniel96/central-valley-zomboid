@@ -575,3 +575,19 @@ physicalIngress contract pin (old empty providers compatible).
 The generic command wire envelope is unchanged. Native process
 fixture has no ingress policy by default. H9D durable generation/
 cross-process synchronization and H9E physical validation remain.
+
+H9C hardening: provider contracts explicitly select compressed exact
+subject ranges or "all"; no implicit broad population permission.
+Report-only and effect-only contracts normalize idempotently. The
+reference leaf-transfer path refuses source/destination transit
+containers, even if a configured edge names one, because existing
+scheduled traversal and compressed journeys own their occupancy and
+capacity commitments. Other provider-specific reservations must be
+excluded by the scenario's explicit subject scope; general arbitration
+is not inferred by this reference path. H9C next: a real bound movement
+provider handoff before any exclusive execution grant.
+Host checkpoint v4 also pins the last observation event ID and
+checks its physical ingress evidence against the retained lease,
+native session/handle, branch and observation sequence on restore.
+This is a latest evidence consistency check, not a full historical
+host input log. The wire exposes physicalContracts for inspection.

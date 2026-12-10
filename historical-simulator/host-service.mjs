@@ -100,7 +100,7 @@ class HostService{
     const entity=this.#world.locate(l.ordinal),v={host:l.host,token:l.token,entity};
     if(l.phase!==undefined)Object.assign(v,{realization:{phase:l.phase,anchor:{...l.anchor},anchorFidelity:"region-only",
       anchorCurrent:anchorMatches(l.anchor,entity),nativeSession:l.nativeSession??null,nativeHandle:l.nativeHandle??null,
-      authority:"representation-only",observationSequence:l.observationSequence??0n}});
+      authority:"representation-only",observationSequence:l.observationSequence??0n,lastObservationEvent:l.lastObservationEvent??null}});
     return v;
   }
   #insertLease(l){
@@ -250,12 +250,16 @@ class HostService{
     if(disposition!=="effect"){
       event=this.#world.recordAssessment({...args,region:entity.region,state:entity.state,activityId:"host.physical-report.v1"});
     }else if(action==="movement"){
+      // Existing journey providers own transit occupancy/reservation.
+      // Only ordinary leaf transfer is admitted by this reference path.
+      const source=this.#world.summary(entity.region),destination=this.#world.summary(to);
+      if(source.kind==="transit"||destination.kind==="transit")throw Error("Physical ingress cannot bypass transit provider");
       event=this.#world.transferRanges({...args,from:entity.region,to,state:entity.state,movementId:"host.physical-movement.v1"});
       l.anchor={...l.anchor,region:to};
     }else{
       event=this.#world.transitionRanges({...args,from:entity.state,to});
     }
-    l.observationSequence=obs;
+    l.observationSequence=obs;l.lastObservationEvent=event.id;
     if(disposition==="effect"&&action==="lifecycle")this.#setPhase(l,"returning");
     else this.#projectionRevision++;
     return {classification:evidence.classification,event,observationSequence:obs,
@@ -352,15 +356,22 @@ class HostService{
         lease.phase=l.phase;lease.anchor=validateAnchor(l.anchor);
         if(l.observationSequence!==undefined){
           if(c.version!==4||!["active","returning"].includes(l.phase)||typeof l.observationSequence!=="bigint"||l.observationSequence<1n)throw Error("Invalid saved physical observation sequence");
-          lease.observationSequence=l.observationSequence;
-        }
+          const id=l.lastObservationEvent;
+          if(!Number.isSafeInteger(id)||id<1||id>service.#world.eventCount)throw Error("Invalid saved physical observation event");
+          const event=service.#world.events(id-1,1)[0],proof=event?.evidence;
+          if(proof?.kind!=="physical-ingress"||proof.version!==1||proof.world!==service.#world.id||proof.branch!==run.branch||
+             proof.ordinal!==lease.ordinal||proof.leaseToken!==lease.token||proof.host!==lease.host||
+             proof.nativeSession!==l.nativeSession||proof.nativeHandle!==l.nativeHandle||proof.observationSequence!==l.observationSequence||
+             proof.observedAt!==event.at)throw Error("Saved physical observation evidence mismatch");
+          lease.observationSequence=l.observationSequence;lease.lastObservationEvent=id;
+        }else if(l.lastObservationEvent!==undefined)throw Error("Unexpected saved physical observation event");
         if(l.phase!=="reserved")lease.nativeSession=nativeText(l.nativeSession,"saved native session");
         else if(l.nativeSession!==undefined)throw Error("Unexpected saved native session");
         if(l.phase==="active"||l.phase==="returning"){
           lease.nativeHandle=nativeText(l.nativeHandle,"saved native handle");
           if(service.#native.has(nativeKey(l.host,lease.nativeSession,lease.nativeHandle)))throw Error("Duplicate saved native handle");
         }else if(l.nativeHandle!==undefined)throw Error("Unexpected saved native handle");
-      }else if(l.anchor!==undefined||l.nativeSession!==undefined||l.nativeHandle!==undefined||l.observationSequence!==undefined)throw Error("Invalid legacy realization data");
+      }else if(l.anchor!==undefined||l.nativeSession!==undefined||l.nativeHandle!==undefined||l.observationSequence!==undefined||l.lastObservationEvent!==undefined)throw Error("Invalid legacy realization data");
       service.#insertLease(lease);
     }
     for(const [host,h] of c.hosts){

@@ -3945,3 +3945,7 @@ updates projection anchor; state transition requires native teardown.
 Macro execution remains active; provider-specific exclusive delegation,
 damage/continuous navigation and durable synchronization remain open.
 Host checkpoints v4 read v1-v3. See H9 design for scope and limitations.
+
+Physical contracts explicitly declare ordinal scope, and reference
+leaf transfer refuses transit containers; last physical observation
+sequence is checked against its retained ledger event on restore.

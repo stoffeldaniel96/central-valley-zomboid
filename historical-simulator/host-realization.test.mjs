@@ -5,16 +5,20 @@ import { MacroWorld } from "./macro-world.mjs";
 import { ActivationScheduler } from "./activation.mjs";
 import { HostService } from "./host-service.mjs";
 import { encodeCheckpoint, decodeCheckpoint } from "./checkpoint-codec.mjs";
+import { physicalIngressContracts } from "./physical-ingress.mjs";
 
 const big=9007199254740993n,total=big+2n;
 const registry=new ScenarioRegistry();
 registry.register({id:"realization",version:"1",physicalIngress:[{
-  id:"fixture-physical",version:"1",hosts:["a"],template:"human",reportActions:["movement","lifecycle"],
-  movement:[{state:"living",from:"farm",to:"town"},{state:"living",from:"town",to:"farm"}],
+  id:"fixture-physical",version:"1",hosts:["a"],template:"human",subjects:[{start:big,end:total}],reportActions:["movement","lifecycle"],
+  movement:[{state:"living",from:"farm",to:"town"},{state:"living",from:"town",to:"farm"},{state:"living",from:"farm",to:"lane"}],
   lifecycle:[{region:"farm",from:"living",to:"dead"},{region:"town",from:"living",to:"dead"}]
+},{
+  id:"effect-only",version:"1",hosts:["a"],template:"human",subjects:[{start:big,end:big+1n}],
+  movement:[{state:"living",from:"farm",to:"town"}]
 }],initialize:()=>{
   const w=new MacroWorld({id:"realization-world",templates:[{id:"human",states:["living","dead"]}],populations:[{template:"human",state:"living",count:total}]});
-  w.partition("world",[{id:"town",count:big},{id:"farm",count:2n}]);return w;
+  w.partition("world",[{id:"town",count:big},{id:"farm",count:2n},{id:"lane",kind:"transit",count:0n}]);return w;
 },bind:({world,resume})=>{
   const scheduler=new ActivationScheduler({world});
   scheduler.register({id:"death",execute:({world,activation})=>world.transitionEntity({ordinal:activation.payload,expectedRevision:world.revision,to:"dead",reason:activation.key})});
@@ -239,7 +243,7 @@ test("physical admission fails closed for unknown contract, forbidden edge, stal
   const {run,service:s}=fixture(),p=activate(s),base=encodeCheckpoint(s.checkpoint()),body=physical(s,p);
   for(const [over,error] of [
     [{contract:"missing"},/not authorized/],[{contractVersion:"2"},/not authorized/],
-    [{to:"unknown"},/edge not authorized/],[{observed:{region:"town",template:"human",state:"living"}},/Stale physical anchor/],
+    [{to:"unknown"},/edge not authorized/],[{to:"lane"},/cannot bypass transit provider/],[{observed:{region:"town",template:"human",state:"living"}},/Stale physical anchor/],
     [{nativeHandle:"wrong"},/Stale native handle/],[{causes:[s.status().eventCount+1]},/Invalid physical causal links/],
     [{observationSequence:2n},/Out-of-order/],[{damage:10},/Invalid physical observation field/]
   ])assert.throws(()=>cmd(s,"a",4,{...body,...over}),error);
@@ -255,9 +259,34 @@ test("physical contract is pinned to scenario and not granted by representation 
     observed:{region:e.region,template:e.template,state:e.state},contract:"fixture-physical",contractVersion:"1",
     action:"movement",disposition:"effect",to:"town",reason:"not authorized"};
   assert.throws(()=>cmd(s,"b",4,req),/not authorized/);
-  const cp=s.checkpoint(),bad=decodeCheckpoint(encodeCheckpoint(cp));bad.run.physicalIngress[0].hosts.push("b");
+  const cp=s.checkpoint(),bad=decodeCheckpoint(encodeCheckpoint(cp));bad.run.physicalIngress.find(c=>c.id==="fixture-physical").hosts.push("b");
   assert.throws(()=>HostService.restore({registry,checkpoint:bad}),/Physical ingress provider contract mismatch/);
-  const contracts=s.physicalContracts();contracts[0].hosts.push("b");
+  const contracts=s.physicalContracts();contracts.find(c=>c.id==="fixture-physical").hosts.push("b");
   assert.throws(()=>cmd(s,"b",4,req),/not authorized/);
   assert.equal(view(s,"b").realization.observationSequence,0n);
+});
+
+test("physical provider normalization is idempotent, explicit, and exact for compressed subject ranges",()=>{
+  const base={id:"only",version:"1",hosts:["z","a"],template:"human",subjects:[{start:big+1n,end:total},{start:big,end:big+1n}],
+    movement:[{state:"living",from:"farm",to:"town"}]};
+  const c=physicalIngressContracts([base]);
+  assert.deepEqual(c,physicalIngressContracts(c));assert.deepEqual(c[0].reportActions,[]);
+  assert.deepEqual(c[0].subjects,[{start:big,end:total}]);
+  assert.throws(()=>physicalIngressContracts([{...base,subjects:undefined}]),/Explicit physical subject scope/);
+  assert.throws(()=>physicalIngressContracts([{...base,subjects:[{start:big,end:total},{start:big+1n,end:total}]}]),/Overlapping/);
+  assert.throws(()=>physicalIngressContracts([{...base,subjects:[{start:Number(big),end:total}]}]),/Invalid subject start/);
+  assert.deepEqual(physicalIngressContracts([{...base,subjects:"all"}])[0].subjects,"all");
+});
+test("effect-only contract denies report and identity outside explicit range; valid effect roundtrips checkpoint",()=>{
+  const {service:s}=fixture(),p=activate(s,big+1n);
+  assert.throws(()=>cmd(s,"a",4,physical(s,p,{contract:"effect-only"})),/not authorized/);
+  const other=fixture().service,k=activate(other);
+  assert.throws(()=>cmd(other,"a",4,physical(other,k,{contract:"effect-only",disposition:"attempted"})),/report not authorized/);
+  const result=cmd(other,"a",4,physical(other,k,{contract:"effect-only"}));
+  settle(other);const cp=other.checkpoint(),restored=HostService.restore({registry,checkpoint:cp});
+  assert.equal(view(restored).realization.lastObservationEvent,result.event.id);
+  const bad=decodeCheckpoint(encodeCheckpoint(cp));bad.leases[0].observationSequence=2n;
+  assert.throws(()=>HostService.restore({registry,checkpoint:bad}),/observation evidence mismatch/);
+  bad.leases[0].lastObservationEvent=0;
+  assert.throws(()=>HostService.restore({registry,checkpoint:bad}),/observation event/);
 });
