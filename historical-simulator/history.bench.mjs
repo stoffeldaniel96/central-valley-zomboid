@@ -8,9 +8,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { writeCheckpointGeneration, readCheckpointGeneration } from "./checkpoint-segments.node.mjs";
 
-const config={};let segmented=false,archivePageRows=256;
+const config={};let segmented=false,archivePageRows=256,compact=false;
 for(const arg of process.argv.slice(2)){
   if(arg==="--segmented"){segmented=true;continue}
+  if(arg==="--compact"){compact=true;continue}
   const pageOption=/^--archive-page-rows=(\d+)$/.exec(arg);
   if(pageOption){archivePageRows=Number(pageOption[1]);if(!Number.isSafeInteger(archivePageRows)||archivePageRows<1||archivePageRows>100000)throw Error("Invalid archive page rows");continue}
   const m=/^--(regions|pairs|scale|seed|ticks|budget)=(\d+)$/.exec(arg);
@@ -49,11 +50,19 @@ const contractStart=now();world.bindHistoryContract({sites,hooks});
 const archive=new HistoricalArchive({world,...world.historyContract(),isSettled:()=>{const n=scheduler.next();return !n||n.at>world.time}});
 const contractMs=now()-contractStart,memoryBuilt=memory();
 let advanceMs=0,archiveMs=0,maxStageMs=0,stages=0,calls=0;
+let compactMs=0,compactedPages=0;
+function compactWorld(){
+  if(!compact)return;
+  const t=now();let result;
+  do{result=world.compactHistory({budget:16});compactedPages+=result.pages}while(!result.complete);
+  world.clearHistoryCache();compactMs+=now()-t;
+}
 for(let target=Math.min(c.ticks,12);;target=Math.min(c.ticks,target+12)){
   let r,t=now();
   do{r=scheduler.advance(target,{budget:c.budget});calls++;if(calls>1000000)throw Error("Nonconvergent benchmark")}while(!r.complete);
   advanceMs+=now()-t;t=now();archive.sync();
   const elapsed=now()-t;archiveMs+=elapsed;maxStageMs=Math.max(maxStageMs,elapsed);stages++;
+  compactWorld();
   if(target===c.ticks)break;
 }
 const generation=archive.stats(),memoryIndexed=memory();
@@ -82,7 +91,9 @@ const mutationMs=now()-mutateStart,mutationSyncStart=now();archive.sync();
 const mutationSyncMs=now()-mutationSyncStart;
 assert(first.every(r=>archive.residueState(r.id).availability.site===sites[1].id),"Record transfer failed");
 assert(first.every(r=>archive.trace({site:sites[0].id,id:r.id}).residue.site===sites[0].id),"Historical origin changed");
+compactWorld();
 const finalStats=archive.stats(),memoryMutated=memory();
+const runtimeHistory=world.historyStorageStats();
 const cpStart=now(),checkpoint=encodeCheckpoint(world.checkpoint()),checkpointMs=now()-cpStart;
 const restoredStart=now(),restored=MacroWorld.fromCheckpoint(decodeCheckpoint(checkpoint)),restoreWorldMs=now()-restoredStart;
 const replayStart=now(),replay=new HistoricalArchive({world:restored,...restored.historyContract()});replay.sync();
@@ -113,6 +124,7 @@ console.log(JSON.stringify({
   config:c,represented:String(world.total),stages,calls,generation,finalStats,
   measurements:{buildMs,contractMs,advanceMs,archiveMs,maxStageMs,queryMs,queryCount,mutationMs,mutationSyncMs,mutations:first.length,checkpointBytes:Buffer.byteLength(checkpoint),checkpointMs,restoreWorldMs,replayMs},
   memory:{start:startMemory,built:memoryBuilt,indexed:memoryIndexed,mutated:memoryMutated,replayed:memory()},
+  runtimeHistory:{compact,compactMs,compactedPages,afterMutation:runtimeHistory,afterQueries:world.historyStorageStats()},
   ...(segmented?{segmentedStorage}:{})
 },null,2));
 }finally{if(storageRoot)await rm(storageRoot,{recursive:true,force:true})}

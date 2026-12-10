@@ -313,3 +313,23 @@ scans stream rows and copy only matches. HistoricalArchive, citizen
 indexes and host interfaces continue to use public world APIs.
 Derived index growth and full checkpoint materialization remain.
 Native regression and runtime memory measurements pending.
+
+### H7D focused validation and bounded index catch-up
+
+Seven native test bodies cover page/cache bounds, rejection of a
+non-roundtrippable value, budget-one scheduler continuation with
+stock/condition/causal/entity/change cursor parity, group replay,
+public copy isolation, fork and incremental archive catch-up.
+HistoricalArchive.syncPage({budget}) is opt-in and reports exact
+processed occurrence count, cursor, current target and completeness.
+Existing sync() and queries retain their unlimited compatibility
+behavior. An incomplete world event page is now an explicit error.
+Budget counts events, not hooks; one occurrence can be expensive.
+
+history.bench.mjs --compact measures explicit full-page sealing after
+each settled stage and after residue mutation, clears decoded caches,
+and reports compaction time, sealed pages and cache statistics.
+Compare otherwise identical invocations in separate processes.
+This still retains encoded history in memory, and checkpoint/replay
+materializes the full history. No host-backed page eviction or
+byte-bounded reconstruction yet. Native results pending.

@@ -3441,3 +3441,14 @@ benchmarks passed. Use --archive-page-rows=32 to exercise prefix reuse.
 MacroWorld now uses host-neutral append-only paged journals with explicit
 budgeted encoding, bounded decoded cache, unchanged IDs/cursors and
 checkpoint shape. See H7 design for limits; native regression pending.
+
+Seven focused runtime journal/index tests and opt-in --compact
+reference benchmark added. Existing queries remain synchronous
+and exact; syncPage({budget}) offers explicit bounded index catch-up.
+
+```powershell
+node --test historical-simulator/history-journal.test.mjs historical-simulator/checkpoint-segments.node.test.mjs
+node --expose-gc historical-simulator/history.bench.mjs --segmented --archive-page-rows=32
+node --expose-gc historical-simulator/history.bench.mjs --ticks=120
+node --expose-gc historical-simulator/history.bench.mjs --ticks=120 --compact
+```

@@ -39,11 +39,21 @@ class HistoricalArchive{
   stats(){return {events:this.#cursor,residue:this.#residue.length,sites:this.#sites.size,hooks:this.#byHook.size,hookCandidates:this.#hookCandidates}}
   get cursor(){return this.#cursor}
   sync(){
+    this.syncPage({budget:Number.MAX_SAFE_INTEGER});
+    return {world:this.#world.id,branch:this.#branch,events:this.cursor,residue:this.#residue.length,sites:this.#sites.size};
+  }
+  // Explicit incremental catch-up; compatibility queries still use sync().
+  // The budget is committed occurrences, not hooks or wall-clock time.
+  syncPage({budget=1024}={}){
+    if(!Number.isSafeInteger(budget)||budget<0)throw Error("Invalid historical index budget");
     if(!this.#settled())throw Error("Historical archive requires settled boundary");
-    const count=this.#world.eventCount;
-    if(count<this.cursor)throw Error("Historical ledger rewound");
-    while(this.cursor<count){
-      for(const event of this.#world.events(this.cursor,Math.min(1024,count-this.cursor))){
+    const count=this.#world.eventCount,start=this.cursor;
+    if(count<start)throw Error("Historical ledger rewound");
+    const target=start+Math.min(budget,count-start);
+    while(this.cursor<target){
+      const size=Math.min(1024,target-this.cursor),events=this.#world.events(this.cursor,size);
+      if(events.length!==size)throw Error("Incomplete authoritative historical page");
+      for(const event of events){
         if(event.id!==this.cursor+1)throw Error("Noncontiguous historical ledger");
         const o=this.#project(event),records=[];
         if(event.kind==="residue-change")this.#applyAvailability(event);
@@ -70,7 +80,8 @@ class HistoricalArchive{
         this.#cursor++;
       }
     }
-    return {world:this.#world.id,branch:this.#branch,events:this.cursor,residue:this.#residue.length,sites:this.#sites.size};
+    return {world:this.#world.id,branch:this.#branch,cursor:this.cursor,processed:this.cursor-start,
+      target:count,complete:this.cursor===count,residue:this.#residue.length,sites:this.#sites.size};
   }
   #present(site){if(!this.#presentSites.has(site))this.#presentSites.set(site,new Map());return this.#presentSites.get(site)}
   #applyAvailability(event){
