@@ -2,12 +2,12 @@
 import {runMarketExperiment,referenceExperimentSuite,compareExperiments,prospectiveExperimentSuite,compareProspectiveExperiments} from "./market-experiment.mjs";
 const args=process.argv.slice(2);
 if(args.includes("--help")){
- console.log("node historical-simulator/run-market-experiments.mjs [--suite=prospective] [--horizon=36] [--scenario=renewable-valued-rest] [--budget=100] [--restore=12] [--service=prospective] [--diagnostics=decisions] [--pairing=rotated] [--knowledge=production] [--contingent=observed|prior] [--planning=6] [--purchase=physical|observed|prior] [--extraction=long|chain|remembered] [--contact=directed] [--preferences=contextual]");
+ console.log("node historical-simulator/run-market-experiments.mjs [--suite=prospective] [--horizon=36] [--scenario=renewable-valued-rest] [--budget=100] [--restore=12] [--service=prospective] [--diagnostics=decisions] [--pairing=rotated] [--knowledge=production] [--contingent=observed|prior] [--planning=6] [--purchase=physical|observed|prior] [--extraction=long|chain|remembered] [--contact=directed] [--preferences=contextual] [--supply=staged]");
  process.exit(0);
 }
 const options=new Map();
 for(const arg of args){
- const match=/^--(suite|horizon|scenario|budget|restore|service|diagnostics|pairing|knowledge|contingent|planning|purchase|extraction|contact|preferences)=(.+)$/.exec(arg);
+ const match=/^--(suite|horizon|scenario|budget|restore|service|diagnostics|pairing|knowledge|contingent|planning|purchase|extraction|contact|preferences|supply)=(.+)$/.exec(arg);
  if(!match||options.has(match[1]))throw Error("Invalid experiment CLI argument: "+arg);
  options.set(match[1],match[2]);
 }
@@ -23,7 +23,7 @@ const disruption={from:horizon/3n,until:2n*horizon/3n};
 const budget=count("budget",Number.MAX_SAFE_INTEGER),restore=options.has("restore")?BigInt(count("restore",0)):null;
 const suite=options.get("suite");
 if(suite!==undefined&&suite!=="prospective")throw Error("Unknown experiment suite");
-if(suite&&["service","pairing","knowledge","contingent","planning","purchase","extraction","contact","preferences"].some(k=>options.has(k)))throw Error("Prospective suite pins policy controls; select a named scenario instead");
+if(suite&&["service","pairing","knowledge","contingent","planning","purchase","extraction","contact","preferences","supply"].some(k=>options.has(k)))throw Error("Prospective suite pins policy controls; select a named scenario instead");
 const matrix=suite?prospectiveExperimentSuite({checkpoints,disruption}):null;
 const scenario=options.get("scenario"),specs=(matrix?.specs??referenceExperimentSuite({checkpoints,disruption})).filter(s=>!scenario||s.id===scenario);
 if(!specs.length)throw Error("Unknown experiment scenario: "+scenario);
@@ -56,6 +56,9 @@ if(contact)for(const spec of specs){spec.market.activeContactSearch=true;spec.id
 const preferences=options.get("preferences");
 if(preferences!==undefined&&preferences!=="contextual")throw Error("Unknown market preference policy");
 if(preferences)for(const spec of specs){spec.market.contextualPreferences=true;spec.id+="-ctx"}
+const supply=options.get("supply");
+if(supply!==undefined&&supply!=="staged")throw Error("Unknown market supply policy");
+if(supply)for(const spec of specs){spec.market.stagedSupply=true;spec.id+="-staged"}
 const runs=[];
 for(const spec of specs){
  console.error("Running "+spec.id+" through tick "+horizon);
