@@ -5,7 +5,7 @@ const cmp=(a,b)=>a<b?-1:a>b?1:0;
 const tick=x=>typeof x==="bigint"&&x>=0n;
 const token=x=>typeof x==="string"&&/^[a-z][a-z0-9-]{0,63}$/.test(x);
 const plain=(x,keys)=>{if(!x||typeof x!=="object"||Array.isArray(x)||Object.keys(x).some(k=>!keys.includes(k)))throw Error("Invalid experiment specification")};
-const flags=["learning","variedQuantities","discoverQuotes","temporal","productive","productionChoice","productionLearning","upstream","sourcing","extractionChoice","renewable","effort","effortChoice","prospectiveService","rotatedEncounters","productionKnowledge","contingentSupply","contingentPrior","extendedNegotiationHorizon","physicalPurchaseForecast","observedPurchaseForecast","purchaseContactPrior","extendedExtractionHorizon","contingentExtraction","rememberedProduction","activeContactSearch"];
+const flags=["learning","variedQuantities","discoverQuotes","temporal","productive","productionChoice","productionLearning","upstream","sourcing","extractionChoice","renewable","effort","effortChoice","prospectiveService","rotatedEncounters","productionKnowledge","contingentSupply","contingentPrior","extendedNegotiationHorizon","physicalPurchaseForecast","observedPurchaseForecast","purchaseContactPrior","extendedExtractionHorizon","contingentExtraction","rememberedProduction","activeContactSearch","contextualPreferences"];
 function normalizeExperiment(raw){
  plain(raw,["id","market","checkpoints","outages"]);
  if(!token(raw.id)||!Array.isArray(raw.checkpoints)||!raw.checkpoints.length||raw.checkpoints.length>64||raw.checkpoints.some((t,i)=>!tick(t)||t===0n||t>1000n||i&&t<=raw.checkpoints[i-1]))throw Error("Invalid experiment checkpoints");
