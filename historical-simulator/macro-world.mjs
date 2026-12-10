@@ -68,7 +68,7 @@ function groupPlan(groups,{kind,fromGroup,toGroup,ranges}){
 
 class MacroWorld {
   #id; #root; #nodes=new Map(); #owners=new OwnershipIndex(); #deadlines=new DeadlineIndex(); #lifecycleStats={leafReindexes:0,leafMaterializations:0,deadlineLeaves:0}; #changes; #events; #historyOptions; #compactTurn=0; #archiveTurn=0; #total=0n;
-  #templates=new Map(); #groups=new Map(); #details=new Map(); #detailProfiles=new Map(); #resources=new Map(); #conditions=new Map(); #revision=0; #effectRevision=0; #time=0n; #historyContract=null; #residueStates=new Map(); #conditionJournal=null; #groupJournal=null; #resourceJournal=null; #lifecyclePhase=null; #plannerToken=null; #plannerReading=false;
+  #templates=new Map(); #groups=new Map(); #details=new Map(); #detailProfiles=new Map(); #resources=new Map(); #conditions=new Map(); #revision=0; #effectRevision=0; #time=0n; #historyContract=null; #residueStates=new Map(); #conditionJournal=null; #groupJournal=null; #resourceJournal=null; #lifecyclePhase=null; #plannerToken=null; #plannerReading=false; #optionalReading=false;
 
   constructor({id,root="world",count,initialState="living",templates,populations,historyPageRows=256,historyCachePages=2}){
     this.#historyOptions={pageRows:historyPageRows,cachePages:historyCachePages};
@@ -678,11 +678,19 @@ class MacroWorld {
   #assertWritable(){
     this.#assertBoundary();
     if(this.#plannerToken!==null)throw Error("Planner reconciliation cannot mutate world");
+    if(this.#optionalReading)throw Error("Optional work cannot mutate world");
+  }
+  // Synchronous read-only capability for trusted optional operators.
+  withOptionalRead(read){
+    this.#assertBoundary();
+    if(this.#optionalReading||this.#plannerToken!==null||typeof read!=="function")throw Error("Invalid optional read");
+    this.#optionalReading=true;
+    try{return read()}finally{this.#optionalReading=false}
   }
   // Internal single-writer scheduler capability. No host time or token is
   // serialized. Callbacks can read world facts only while admitted.
   beginPlannerReconciliation(token){
-    this.#assertBoundary();
+    this.#assertWritable();
     if(!token||typeof token!=="object"||this.#plannerToken!==null)throw Error("Invalid planner reconciliation owner");
     this.#plannerToken=token;
   }
@@ -729,6 +737,7 @@ class MacroWorld {
   // same boundary. No historical row copies are needed for work telemetry.
   // This phase is deliberately not checkpointable.
   advanceLifecycleSlice(target){
+    if(this.#optionalReading)throw Error("Optional work cannot mutate world");
     if(this.#plannerToken!==null)throw Error("Unsettled planner reconciliation");
     target=quantity(target,"target time");
     if(this.#lifecyclePhase?.failed)throw Error("Failed lifecycle phase; restore a settled checkpoint");

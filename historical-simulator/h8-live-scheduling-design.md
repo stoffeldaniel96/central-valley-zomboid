@@ -447,3 +447,49 @@ restore, zero budgets, explicit prefix/current availability,
 shared mandatory-first admission, accepted target debt, and
 residue mutation invalidation. Native gate pending. General
 optional job admission, invalidation and prioritization follow.
+
+## H8C — Bounded optional job admission and invalidation
+
+The initial archive path's six focused bodies and the previous
+20 scheduling bodies passed actual-source adapted V8 at 3abc1b6.
+OptionalWorkQueue adds bounded, keyed synchronous resumable jobs
+(default capacity 256, configurable). Higher numeric priority
+is selected first; equal-priority unfinished jobs rotate. Hosts
+can cancel or reprioritize. Capacity rejection is explicit and
+does not evict other jobs. Selection, invalidation and callback
+steps all consume admission; zero budget does not scan the queue.
+A finite queue selection scan is still an atomic cost. Completed,
+failed and invalidated results are returned to the caller and
+not retained indefinitely; pending closure/payload bytes are
+not bounded by job count alone.
+
+Default revision-scoped jobs pin the current settled revision;
+explicit basis can be supplied while unsettled. A mismatching
+revision invalidates before invocation. Immutable-prefix jobs
+can resume across later revisions and receive a bounded event
+reader capped at their pinned event cursor, not a mutable-world
+argument. Prefix operators must only use facts in that prefix.
+A job is a trusted synchronous derived operator, not a sandbox;
+closures must not mutate provider-private state or other external
+systems in a way that affects authority. The scheduler/world
+read-only capability rejects public mutation, scheduling,
+checkpoint and recursive execution during the callback; it
+is released even on failure. Failed jobs are removed and reported,
+not retried or committed. Async callbacks are unsupported.
+Optional job state/results and priority are not serialized;
+restore/fork rebuilds only authoritative state and starts empty.
+
+Optional service refuses unsettled boundaries or accepted
+mandatory debt. HistoricalRun.slice now accepts optionalBudget
+(default zero) alongside historyBudget, with shared admission.
+Mandatory stage completion always precedes optional work;
+optionalOrder selects history-first (default) or jobs-first.
+Hosts may use relevance and bounded service budgets to prevent
+optional category starvation. No guarantee that optional work
+will progress under mandatory saturation; debt takes precedence.
+No optional result may be required by a causal decision.
+
+Six further focused bodies cover capacity, priority and rotation,
+revision invalidation and prefix continuation, guarded mutation
+and failures, mandatory saturation, fake-clock overrun and
+shared archive/job quotas with restore. Native gate pending.

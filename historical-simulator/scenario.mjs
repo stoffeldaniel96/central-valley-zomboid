@@ -1,5 +1,6 @@
 import { HistoricalArchive, historicalContract } from "./history.mjs";
 import { WorkAdmission } from "./live-scheduling.mjs";
+import { OptionalWorkQueue } from "./optional-work.mjs";
 import { captureCheckpoint, captureCheckpointParts, restoreWorld, restoreWorldParts, encodeCheckpoint, decodeCheckpoint } from "./checkpoint.mjs";
 
 function scText(v,k){if(typeof v!=="string"||!v.trim())throw Error("Invalid "+k);return v}
@@ -26,11 +27,11 @@ class ScenarioRegistry{
 }
 
 class HistoricalRun{
-  #registry;#def;#configuration;#world;#scheduler;#stages;#cursor=0;#branch;#parent;#playable=false;#history;
+  #registry;#def;#configuration;#world;#scheduler;#stages;#cursor=0;#branch;#parent;#playable=false;#history;#optional;
   constructor({registry,definition,configuration,world,scheduler,stages,branch,parent=null,cursor=0,playable=false}){
     if(scheduler.world!==world)throw Error("Scenario scheduler/world mismatch");
     this.#registry=registry;this.#def=definition;this.#configuration=scClone(configuration);this.#world=world;this.#scheduler=scheduler;
-    this.#stages=scClone(stages);this.#branch=scText(branch,"branch");this.#parent=scClone(parent);this.#cursor=cursor;this.#playable=playable;world.bindHistoryContract(this.#def.historyContract);this.#history=this.#makeHistory();
+    this.#stages=scClone(stages);this.#branch=scText(branch,"branch");this.#parent=scClone(parent);this.#cursor=cursor;this.#playable=playable;world.bindHistoryContract(this.#def.historyContract);this.#history=this.#makeHistory();this.#optional=new OptionalWorkQueue({scheduler});
   }
   #makeHistory(){return new HistoricalArchive({world:this.#world,branch:this.#branch,...this.#def.historyContract,isSettled:()=>{const n=this.#scheduler.next();return !n||n.at>this.#world.time},isReady:()=>this.#scheduler.readiness().ready})}
   get history(){this.#history.sync();return this.#history}
@@ -81,6 +82,11 @@ class HistoricalRun{
   }
   advanceCooperative(options={}){return this.#advanceCooperative(options)}
   historyReadiness(){return this.#history.readiness()}
+  get optionalWork(){return this.#optional}
+  configureOptionalWork({capacity=256}={}){
+    if(this.#optional.status().pending)throw Error("Optional queue must be empty before reconfiguration");
+    this.#optional=new OptionalWorkQueue({scheduler:this.#scheduler,capacity});return this.#optional.status();
+  }
   queryHistoryReady(method,input,options){return this.#history.queryReady(method,input,options)}
   #syncHistory(admission,historyBudget){
     const start=this.#history.readiness();
@@ -109,13 +115,18 @@ class HistoricalRun{
   // Shared admission: mandatory first, optional only after the accepted
   // stage target completes, and only from the unused slice budget.
   slice(options={}){
-    const historyBudget=options.historyBudget??0;
+    const historyBudget=options.historyBudget??0,optionalBudget=options.optionalBudget??0,order=options.optionalOrder??"history-first";
     if(!Number.isSafeInteger(historyBudget)||historyBudget<0)throw Error("Invalid history budget");
+    if(!Number.isSafeInteger(optionalBudget)||optionalBudget<0)throw Error("Invalid optional budget");
+    if(!["history-first","jobs-first"].includes(order))throw Error("Invalid optional order");
     const admission=new WorkAdmission(options);
     const result=this.#advanceCooperative(options,admission);
-    const derived=historyBudget>0&&result.work.complete?this.#syncHistory(admission,historyBudget):
-      {...result.history,processed:0,blockedReason:result.work.complete?"history-budget":"mandatory-debt",admission:admission.report()};
-    return {...result,history:derived,admission:admission.report()};
+    let history={...result.history,processed:0,blockedReason:result.work.complete?"history-budget":"mandatory-debt",admission:admission.report()};
+    let optional={...this.#optional.status(),processed:0,results:[],blockedReason:result.work.complete?"optional-budget":"mandatory-debt",admission:admission.report()};
+    const index=()=>{if(historyBudget>0)history=this.#syncHistory(admission,historyBudget)};
+    const jobs=()=>{if(optionalBudget>0)optional=this.#optional.service({optionalBudget},admission)};
+    if(result.work.complete){if(order==="history-first"){index();jobs()}else{jobs();index()}}
+    return {...result,history,optional,admission:admission.report()};
   }
   extendStages(stages){
     const next=this.#scheduler.next();

@@ -3676,3 +3676,22 @@ Per-event hook work and query/I/O costs remain atomic.
 ```powershell
 node --test historical-simulator/live-history.test.mjs historical-simulator/live-scheduling.test.mjs historical-simulator/scenario.test.mjs historical-simulator/history-journal.test.mjs
 ```
+
+### H8C — Optional derived jobs
+
+`run.optionalWork.submit({key,priority,basis,step})` queues trusted,
+synchronous derived steps. Default revision basis invalidates
+stale projections; explicit `{kind:"prefix",throughEvent}` jobs
+receive a capped immutable event reader. A step returns
+`{done:boolean,value?}`; completed/failed/invalidated results
+are returned to the host, not persisted. Higher priority first,
+equal-priority rotation, cancel/reprioritize and capacity rejection.
+Optional callbacks cannot mutate world or scheduler through
+public execution APIs. Queue capacity defaults to 256;
+`run.configureOptionalWork({capacity})` changes an empty queue.
+
+`run.slice({workBudget,timeBudgetMs,clock,historyBudget,optionalBudget,
+optionalOrder:"history-first"})` shares one admission; mandatory
+work always precedes archive/jobs, optional defaults to zero.
+Jobs can also be serviced explicitly at a settled boundary without
+accepted mandatory debt. See H8 design for trust and cost limits.

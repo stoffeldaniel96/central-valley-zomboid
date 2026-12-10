@@ -35,15 +35,23 @@ class ActivationHeap {
 }
 
 class ActivationScheduler {
-  #world; #rules=new Map(); #explicit=new Map(); #queue=new ActivationHeap(); #queueStats={refreshes:0,upserts:0,removals:0,legacyTasks:0,deltaTasks:0,deltaRemovals:0,deltaCalls:0}; #blocked=new Map(); #revisit=new Map(); #cacheRevision=null; #effectRevision=null; #dirty=true; #running=false; #lastSettled=null; #refreshPhase=null; #plannerToken={}; #plannerReading=false; #cooperativeTarget=null;
+  #world; #rules=new Map(); #explicit=new Map(); #queue=new ActivationHeap(); #queueStats={refreshes:0,upserts:0,removals:0,legacyTasks:0,deltaTasks:0,deltaRemovals:0,deltaCalls:0}; #blocked=new Map(); #revisit=new Map(); #cacheRevision=null; #effectRevision=null; #dirty=true; #running=false; #lastSettled=null; #refreshPhase=null; #plannerToken={}; #plannerReading=false; #cooperativeTarget=null; #optionalReading=false;
   constructor({world}){if(!world||typeof world.nextLifecycleDeadline!=="function")throw new Error("Macro world required");this.#world=world}
   get time(){return this.#world.time}
   get world(){return this.#world}
   #assertSchedulerBoundary(read=false){
+    if(this.#optionalReading)throw Error("Optional work cannot access scheduler execution state");
     if(this.#world.lifecyclePending===true)throw Error("Unsettled lifecycle boundary");
     if((this.#refreshPhase!==null||this.#world.plannerReconciliationPending===true)&&!(read&&this.#plannerReading))throw Error("Unsettled planner reconciliation");
   }
   queueStats(){return {...this.#queueStats,pending:this.#queue.size}}
+  withOptionalRead(read){
+    this.#assertSchedulerBoundary();
+    const r=this.readiness();
+    if(!r.ready||r.acceptedTarget!==null||typeof read!=="function"||typeof this.#world.withOptionalRead!=="function")throw Error("Optional work requires a settled boundary without mandatory debt");
+    this.#optionalReading=true;
+    try{return this.#world.withOptionalRead(read)}finally{this.#optionalReading=false}
+  }
   // Non-refreshing observation. Never copy a task payload or invoke a provider.
   readiness(){
     const time=this.time,lifecyclePending=this.#world.lifecyclePending===true,
@@ -329,6 +337,7 @@ class ActivationScheduler {
   // Reconciliation and due leaves resume before any activation admission.
   // Each individual provider callback and payload remains atomic.
   advanceCooperative(target,options={},sharedAdmission=null){
+    if(this.#optionalReading)throw Error("Optional work cannot access scheduler execution state");
     target=simTick(target);
     if(target<this.time)throw Error("Invalid advance");
     this.#checkCooperativeTarget(target);
