@@ -3871,3 +3871,14 @@ node historical-simulator/run-h6-verification.mjs
 ```
 
 Native verification pending.
+
+### H9A extension — Host-directed temporal inquiry (design)
+
+Hosts may request scoped past/future intervals at a desired resolution,
+including committed queries, exact reconstruction, constrained
+elaboration, causal explanation, forecasts and isolated branch
+simulation. These are distinct from authoritative advancement. Reuse
+existing archive, citizen explanation, checkpoint and cooperative
+optional-work primitives; preserve pinned basis/provenance, explicit
+unknowns and authority classification. See H9 design extension for
+invariants, delivery scope and acceptance. Proposed, not implemented.

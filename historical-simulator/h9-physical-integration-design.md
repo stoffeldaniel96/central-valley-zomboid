@@ -208,3 +208,95 @@ source distributed across incremental archives/patches. No native
 spawn/stream/kill/save hook or transport is selected by this H9A
 increment. Full game-source and installed API audit is required
 before H9E; HE remains independent.
+
+## H9A extension — Host-directed temporal inquiry and refinement (design)
+
+A host is not merely a consumer of present-state projections. It may
+request arbitrary past or future intervals, bounded by declared
+scenario/model capabilities and available evidence, scoped by geography,
+identity/range, cohort, institution, domain, mechanism and desired
+resolution. HE owns the interpretation and computation; Zomboid is
+only one consumer. This extends the generic service boundary, not H10
+tableau/narrative materialization.
+
+Distinguish the following explicit request modes:
+- committed-history: query immutable facts, including exact identity,
+  occurrence, provenance and historical time/region;
+- reconstruct: recover an as-of state from a valid checkpoint and
+  replayable inputs, or exact historical projections where supported;
+  report unsupported fields/intervals rather than inventing state;
+- elaborate: refine coarse committed history within its constraints
+  using versioned model semantics and deterministic identity/time keys;
+  preserve aggregate counts, stock, ownership, chronological ordering,
+  existing details and cross-boundary consequences. Distinguish exact
+  derived facts, conditional compatible detail and unresolvable gaps;
+- explain: trace causal links and recorded model evaluations, reconstruct
+  pre-event inputs where supported, or supply explicitly conditional
+  hypotheses; separate objective events, engine attribution, subjective
+  experience, remembered experience and expressed rationale;
+- forecast: project possible future outcomes from a pinned basis,
+  declared assumptions and model version, with uncertainty and horizon;
+- simulate-branch: execute an isolated hypothetical future (or a
+  counterfactual from a retained past boundary) using ordinary engine
+  operators and explicit scenario inputs. Its committed facts belong
+  only to that branch; no automatic merge into the live world;
+- advance-authority: explicitly ordered mandatory demand through the
+  existing service. Not an implicit side effect of a query or forecast.
+
+Backfill is not arbitrary canonical rewriting or mandatory dense
+simulation of every past instant. Historical replay may require
+dependencies outside the requested spatial/domain/time window; admit
+them or report insufficient evidence. Missing events are not evidence
+of non-occurrence. Do not introduce retroactive events with material
+unaccounted effects. If an elaborated detail must become persistent
+because it later matters, use a distinct validated deterministic
+refinement/commit contract; optional job completion order must not
+decide facts. A requested consequential refinement must block dependent
+authoritative work until its prerequisites settle, rather than silently
+substitute a lower fidelity answer. Any actual historical revision
+requires a distinct branch/explicit scenario policy, not a host read.
+
+A future projection may include already scheduled commitments,
+conditional forecasts, and isolated forward replay. A committed future
+in a live interactive world is not knowable without executing through
+its logical inputs. Invalidate or mark live-basis forecasts stale
+after relevant revision/input/model changes; do not accept forecast
+results as observed facts or use speculative future evidence in past
+explanations. Read-only computation must never mutate the live branch,
+advance its clock, consume identity counters, acquire representation
+leases or use its authoritative random streams.
+
+Prefer a versioned declarative request descriptor (request id,
+world/branch, settled basis revision/event frontier, mode, interval,
+scope, resolution/model profile, assumptions and output limits).
+Return bounded pages with provenance, epistemic/authority classification,
+coverage, missing dependencies, continuation and explicit readiness.
+Separate logical result identity from mutable execution budgets.
+Requests are resumable and deduplicated, with cancellation and admission
+limits; optional computations yield to mandatory work, while an
+explicitly accepted consequential prerequisite is ordered mandatory
+work. Pinned prefix/branch results are not mislabeled as current
+observations. Forecast branch resource admission and retained snapshots
+need separate policies; no assumption of unlimited clone memory.
+
+Reuse H4 archive occurrence elaboration and causal traces, H6 citizen
+and retrospective decision/subjective-history APIs, H7 checkpoint and
+page facilities, and H8 history readiness/scans/optional jobs. The
+existing APIs establish useful primitives, not arbitrary as-of replay
+or universal explainability. Start with bounded declarative history
+queries and explanations over supported providers; then evaluate
+checkpoint-based reconstruction and isolated forecast/branch execution.
+Do not expose arbitrary executable callbacks over the host wire.
+Generic persistent refinement and broad model-specific explanation
+coverage are later work; H9B/C/D/E remain separate delivery gates.
+
+Acceptance: overlapping requests, different work budgets/order and
+restart produce the same exact supported results at the same pinned
+basis; no changes to live authoritative checkpoint for read-only work;
+no future leakage into historical explanations; explicit stale
+forecasts and incomplete coverage; bounded requests and cancellation;
+isolated branch conservation and exact ordinary continuation; no
+automatic promotion of conditional details to facts. A fake-host
+fixture should exercise past, present and future requests without
+requiring a physical game adapter. No implementation or test result
+claimed by this design addition.
