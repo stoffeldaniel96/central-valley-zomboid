@@ -3495,3 +3495,19 @@ prefix and failed-publication preservation against a test store.
 The expanded 32-body focused native suite, external/streamed
 benchmark diagnostics and periodic full native regression remain
 pending at this increment. See H7 design for exact scope.
+
+### H7E — Paged restoration and direct immutable references
+
+32/32 focused native tests passed before this increment. External
+eviction reduced live heap by about 37% versus expanded journals.
+New restoreCheckpointGenerationPaged validates every row through
+the shared world validator without constructing complete journal
+arrays. Streamed generation writer directly reuses aligned verified
+archived pages and re-audits their chunks without decoding rows.
+Native tests and longer diagnostics pending.
+
+```powershell
+node --test historical-simulator/checkpoint-stream.node.test.mjs historical-simulator/history-page-store.node.test.mjs historical-simulator/history-journal.test.mjs historical-simulator/checkpoint-segments.node.test.mjs
+node --expose-gc historical-simulator/history.bench.mjs --ticks=120 --external --streamed --paged-restore --persistence-only
+node --expose-gc historical-simulator/history.bench.mjs --ticks=480 --external --streamed --paged-restore --persistence-only
+```

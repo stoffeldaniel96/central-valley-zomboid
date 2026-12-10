@@ -477,3 +477,69 @@ path, measure sustained longer histories and ensure derived
 indexes do not defeat the intended working-set bounds. Direct
 reuse of aligned archived page descriptors without re-encoding
 is a subsequent optimization, not part of the current result.
+
+## H7D/E native reference results
+
+User supplied 32/32 focused native tests, 2185 ms, Windows Node
+v26.4.0. No independent HEAD/cleanliness header or new full
+regression yet. Both 120-tick external modes reproduced 5,071
+events, 5,096 changes, 9,814 residue, identical 8,307,627-byte
+legacy checkpoint and query parity. External-only live heap
+14,628,376 bytes vs previous expanded 23,249,696 (-37.1%).
+Peak RSS 237,752 KiB vs 238,372 KiB expanded; query 333.94 ms
+vs 174.23 ms expanded. 38 external pages / 7,129,528 bytes,
+zero resident encoded pages, one expanded tail per journal.
+Maintenance 211.06 ms. External+streamed initial save reused
+38 chunks; initial/incremental/unchanged published 1,127,882 /
+1,191,130 / 10,189 bytes, save 165.50 / 150.33 / 145.94 ms.
+The combined workload includes full legacy and full segmented
+restores; peak RSS cannot isolate streaming benefits. The old
+streamed writer re-read and re-encoded complete archived pages.
+
+## H7E — Validated paged world restoration and direct descriptor reuse
+
+MacroWorld.fromCheckpointParts uses the same private validator
+as legacy fromCheckpoint. Journal inputs are read through
+HistoryJournal instead of flat arrays. Full external references
+form an immutable prefix; partial tails are decoded into owned
+rows. The validator still scans all events and changes, replays
+residue and groups, and checks direct detail references. Multiple
+passes intentionally preserve existing validation semantics; they
+can cause repeated reads. No full historical array is constructed
+by the new host adapter. Mutable state and derived validation
+indexes remain proportional to their own data. Generic unbacked
+parts sources may still retain expanded pages; the bounded path
+is specifically the verified Node generation adapter.
+
+restoreCheckpointGenerationPaged selects and validates a committed
+manifest, verifies the state, creates immutable page references
+in the same object namespace and runs shared world validation
+before return. For macro-world and simulation it returns the world
+(the simulation scheduler snapshot is in state for provider
+binding); historical-run requires registry and restores the whole
+run with provider and activation checks. The decoded cache is
+cleared before return. No lazy acceptance of corrupt historical
+pages, no new format, no automatic GC. Host reads and validator
+are still synchronous once the manifest/state are obtained; this
+is bounded journal payload residency, not frame-safe scheduling.
+
+Captured parts can now expose an aligned external page reference.
+The streamed writer recognizes only the Node store's previously
+verified immutable descriptors in the same object directory and
+matching chunk layout. It re-verifies every referenced chunk and
+aggregate digest before publication without decoding/re-encoding.
+Incompatible layout/store falls back to row capture. The parts
+provider remains a trusted immutable snapshot contract; this is
+not an arbitrary untrusted callback API. New metrics:
+referencedPages and encodedJournalPages. Existing digest, unique
+chunk accounting and manifest format are preserved.
+
+Five focused tests cover aligned direct reuse/fallback, missing
+referenced content despite a cached row, paged restore/append/save,
+semantic corruption rejection, and simulation/historical-run
+continuation. --paged-restore selects validated paged reconstruction.
+--persistence-only disables full legacy materialization and uses
+bounded exact state/row comparisons as the correctness oracle.
+The benchmark still retains the source and restored worlds and
+their archive indexes, so peak RSS is not isolated per-world memory.
+Native validation and long-history measurements pending.

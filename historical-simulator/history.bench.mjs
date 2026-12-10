@@ -6,13 +6,15 @@ import { encodeCheckpoint, decodeCheckpoint } from "./checkpoint.mjs";
 import { mkdtemp, readdir, stat, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { writeCheckpointGeneration, writeCheckpointGenerationFromParts, readCheckpointGeneration } from "./checkpoint-segments.node.mjs";
+import { writeCheckpointGeneration, writeCheckpointGenerationFromParts, readCheckpointGeneration, restoreCheckpointGenerationPaged } from "./checkpoint-segments.node.mjs";
 import { NodeHistoryPageStore } from "./history-page-store.node.mjs";
 
-const config={};let segmented=false,archivePageRows=256,compact=false,external=false,streamed=false;
+const config={};let segmented=false,archivePageRows=256,compact=false,external=false,streamed=false,pagedRestore=false,persistenceOnly=false;
 for(const arg of process.argv.slice(2)){
   if(arg==="--segmented"){segmented=true;continue}
   if(arg==="--streamed"){segmented=true;streamed=true;continue}
+  if(arg==="--paged-restore"){pagedRestore=true;continue}
+  if(arg==="--persistence-only"){persistenceOnly=true;continue}
   if(arg==="--compact"){compact=true;continue}
   if(arg==="--external"){external=true;continue}
   const pageOption=/^--archive-page-rows=(\d+)$/.exec(arg);
@@ -25,6 +27,8 @@ const now=()=>performance.now();
 const memory=()=>{global.gc?.();const {rss,heapUsed,heapTotal}=process.memoryUsage();return {rss,heapUsed,heapTotal}};
 const assert=(v,m)=>{if(!v)throw Error(m)};
 if(compact&&external)throw Error("Choose --compact or --external");
+if((pagedRestore||persistenceOnly)&&!segmented)throw Error("Paged restore and persistence-only require segmented storage");
+if(persistenceOnly&&!pagedRestore)throw Error("Persistence-only requires paged restore");
 const storageRoot=segmented||external?await mkdtemp(join(tmpdir(),"he-history-bench-")):null;
 const stream=storageRoot&&join(storageRoot,"run");
 async function sumFiles(dir){
@@ -100,22 +104,43 @@ assert(first.every(r=>archive.trace({site:sites[0].id,id:r.id}).residue.site===s
 compactWorld();
 const finalStats=archive.stats(),memoryMutated=memory();
 const runtimeHistory=world.historyStorageStats(),externalAtMutation=pageStore?.stats();
-const cpStart=now(),checkpoint=encodeCheckpoint(world.checkpoint()),checkpointMs=now()-cpStart;
-const restoredStart=now(),restored=MacroWorld.fromCheckpoint(decodeCheckpoint(checkpoint)),restoreWorldMs=now()-restoredStart;
+let checkpoint,checkpointMs,restoreWorldMs,replayMs;
+if(!persistenceOnly){
+const cpStart=now();checkpoint=encodeCheckpoint(world.checkpoint());checkpointMs=now()-cpStart;
+const restoredStart=now(),restored=MacroWorld.fromCheckpoint(decodeCheckpoint(checkpoint));restoreWorldMs=now()-restoredStart;
 const replayStart=now(),replay=new HistoricalArchive({world:restored,...restored.historyContract()});replay.sync();
-const replayMs=now()-replayStart;
+replayMs=now()-replayStart;
 assert(encodeCheckpoint(replay.stats())===encodeCheckpoint(finalStats),"Archive replay mismatch");
 for(const site of [sites[0].id,sites[1].id,...querySites]){
   assert(encodeCheckpoint(replay.discover({site,limit:64}))===encodeCheckpoint(archive.discover({site,limit:64})),"Historical replay mismatch");
   assert(encodeCheckpoint(replay.available({site,limit:64}))===encodeCheckpoint(archive.available({site,limit:64})),"Availability replay mismatch");
 }
+
+}
 let segmentedStorage;
 if(segmented){
   const incremental=await saveGeneration(world,1),unchanged=await saveGeneration(world,2);
   assert(unchanged.newSegments===0,"Unchanged checkpoint wrote new objects");
-  let t=now();const loaded=await readCheckpointGeneration(stream,{expectedLatestGeneration:3}),readMs=now()-t;
-  assert(encodeCheckpoint(loaded.checkpoint)===checkpoint,"Segmented checkpoint differs from legacy codec");
-  t=now();const restored=MacroWorld.fromCheckpoint(loaded.checkpoint),restoreWorldMs=now()-t;
+  let t=now(),restored,readMs,restoreWorldMs,pagedRestoreMs,restoredHistory;
+  if(pagedRestore){
+    const loaded=await restoreCheckpointGenerationPaged(stream,{expectedLatestGeneration:3});
+    pagedRestoreMs=now()-t;restored=loaded.world;restoredHistory=restored.historyStorageStats();
+    if(checkpoint!==undefined)assert(encodeCheckpoint(restored.checkpoint())===checkpoint,"Paged checkpoint differs from legacy codec");
+    else{
+      // Bounded exact comparison of state and every journal row.
+      const a=world.checkpointParts(),b=restored.checkpointParts();
+      assert(encodeCheckpoint(a.state)===encodeCheckpoint(b.state),"Paged state mismatch");
+      assert(encodeCheckpoint(a.counts)===encodeCheckpoint(b.counts),"Paged cursor mismatch");
+      for(const name of ["events","changes"])for(let at=0;at<a.counts[name];at+=archivePageRows){
+        const n=Math.min(archivePageRows,a.counts[name]-at);
+        assert(encodeCheckpoint(a.readJournal(name,at,n))===encodeCheckpoint(b.readJournal(name,at,n)),"Paged journal mismatch");
+      }
+    }
+  }else{
+    const loaded=await readCheckpointGeneration(stream,{expectedLatestGeneration:3});readMs=now()-t;
+    assert(encodeCheckpoint(loaded.checkpoint)===checkpoint,"Segmented checkpoint differs from legacy codec");
+    t=now();restored=MacroWorld.fromCheckpoint(loaded.checkpoint);restoreWorldMs=now()-t;
+  }
   t=now();const rebuilt=new HistoricalArchive({world:restored,...restored.historyContract()});rebuilt.sync();
   const archiveReplayMs=now()-t;
   assert(encodeCheckpoint(rebuilt.stats())===encodeCheckpoint(finalStats),"Segmented archive replay mismatch");
@@ -123,12 +148,12 @@ if(segmented){
     assert(encodeCheckpoint(rebuilt.discover({site,limit:64}))===encodeCheckpoint(archive.discover({site,limit:64})),"Segmented history mismatch");
     assert(encodeCheckpoint(rebuilt.available({site,limit:64}))===encodeCheckpoint(archive.available({site,limit:64})),"Segmented availability mismatch");
   }
-  segmentedStorage={streamed,pageRows:archivePageRows,initial:initialStorage,incremental,unchanged,readMs,restoreWorldMs,archiveReplayMs,memoryRestored:memory()};
+  segmentedStorage={streamed,pagedRestore,persistenceOnly,pageRows:archivePageRows,initial:initialStorage,incremental,unchanged,readMs,restoreWorldMs,pagedRestoreMs,restoredHistory,archiveReplayMs,memoryRestored:memory()};
 }
 console.log(JSON.stringify({
   environment:{node:process.version,platform:process.platform,arch:process.arch,explicitGc:typeof global.gc==="function",peakRssKiB:process.resourceUsage().maxRSS},
   config:c,represented:String(world.total),stages,calls,generation,finalStats,
-  measurements:{buildMs,contractMs,advanceMs,archiveMs,maxStageMs,queryMs,queryCount,mutationMs,mutationSyncMs,mutations:first.length,checkpointBytes:Buffer.byteLength(checkpoint),checkpointMs,restoreWorldMs,replayMs},
+  measurements:{buildMs,contractMs,advanceMs,archiveMs,maxStageMs,queryMs,queryCount,mutationMs,mutationSyncMs,mutations:first.length,checkpointBytes:checkpoint===undefined?undefined:Buffer.byteLength(checkpoint),checkpointMs,restoreWorldMs,replayMs},
   memory:{start:startMemory,built:memoryBuilt,indexed:memoryIndexed,mutated:memoryMutated,replayed:memory()},
   runtimeHistory:{compact,external,compactMs,compactedPages,afterMutation:runtimeHistory,afterQueries:world.historyStorageStats(),...(external?{externalAtMutation,externalFinal:pageStore.stats(),objects:await sumFiles(join(storageRoot,"historical-checkpoint-segments-v1"))}:{})},
   ...(segmented?{segmentedStorage}:{})

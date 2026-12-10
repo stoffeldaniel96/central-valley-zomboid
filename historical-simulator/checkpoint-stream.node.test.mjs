@@ -10,7 +10,7 @@ import { makeScenarioRegistry } from "./scenario.fixture.mjs";
 import { createSupplyFixture } from "./network.fixture.mjs";
 import { NodeHistoryPageStore } from "./history-page-store.node.mjs";
 import { writeCheckpointGeneration, writeCheckpointGenerationFromParts, readCheckpointGeneration,
-  openCheckpointGeneration } from "./checkpoint-segments.node.mjs";
+  openCheckpointGeneration, restoreCheckpointGenerationPaged } from "./checkpoint-segments.node.mjs";
 
 const same=(a,b)=>assert.equal(encodeCheckpoint(a),encodeCheckpoint(b));
 const settings={pageRows:2,chunkBytes:256,expectedGeneration:0};
@@ -90,4 +90,88 @@ test("incomplete streamed source cannot publish a generation",()=>fixture(async 
   const invalid={...parts,readJournal(name,start,n){return name==="changes"?[]:parts.readJournal(name,start,n)}};
   await assert.rejects(writeCheckpointGenerationFromParts(stream,invalid,{...settings,expectedGeneration:1}),/incomplete/);
   same((await readCheckpointGeneration(stream)).checkpoint,before);
+}));
+
+test("aligned external pages skip journal encoding while preserving generation digest",()=>fixture(async root=>{
+  const {w}=worldFixture(),store=new NodeHistoryPageStore(root,{chunkBytes:256});
+  w.archiveHistory({store,budget:100});w.clearHistoryCache();
+  const before=w.checkpoint(),legacy=await writeCheckpointGeneration(join(root,"legacy"),before,settings);
+  w.clearHistoryCache();
+  const reads=store.stats().gets,parts=w.checkpointParts();
+  const result=await writeCheckpointGenerationFromParts(join(root,"direct"),{
+    ...parts,readJournal(name,start,n){
+      assert.equal(parts.referenceJournal(name,start,n),null,"archived page should not be decoded");
+      return parts.readJournal(name,start,n)
+    }},settings);
+  assert.equal(result.sha256,legacy.sha256);assert.equal(result.newSegments,0);
+  assert.equal(result.referencedPages,Math.floor(w.eventCount/2)+Math.floor(w.effectRevision/2));
+  assert.equal(store.stats().gets,reads);
+  same((await readCheckpointGeneration(join(root,"direct"))).checkpoint,before);
+  // A mismatched layout must fall back to actual row encoding.
+  const different=await writeCheckpointGenerationFromParts(join(root,"different"),parts,{...settings,pageRows:3});
+  assert.equal(different.referencedPages,0);
+  assert.ok(different.encodedJournalPages>0);
+  same((await readCheckpointGeneration(join(root,"different"))).checkpoint,before);
+}));
+test("referenced chunk corruption rejects publication even when decoded page is cached",()=>fixture(async root=>{
+  const {w}=worldFixture(),store=new NodeHistoryPageStore(root,{chunkBytes:256});
+  w.archiveHistory({store,budget:100});
+  const parts=w.checkpointParts(),ref=parts.referenceJournal("events",0,2).reference;
+  const stream=join(root,"run");
+  await writeCheckpointGenerationFromParts(stream,parts,settings);
+  w.events(0,1);
+  const missing=join(root,"historical-checkpoint-segments-v1",ref.chunks[0].sha256);
+  await unlink(missing);
+  await assert.rejects(writeCheckpointGenerationFromParts(stream,parts,{...settings,expectedGeneration:1}),/ENOENT/);
+  const handle=await openCheckpointGeneration(stream);
+  assert.equal(handle.generation,1);
+}));
+test("paged restoration retains only complete external pages and exact mutable tails",()=>fixture(async root=>{
+  const {w,move}=worldFixture(),stream=join(root,"run"),before=w.checkpoint();
+  await writeCheckpointGeneration(stream,before,settings);
+  const loaded=await restoreCheckpointGenerationPaged(stream,{historyCachePages:1});
+  const restored=loaded.world,stats=restored.historyStorageStats();
+  assert.equal(stats.events.externalPages,2);assert.equal(stats.events.expandedPages,1);
+  assert.equal(stats.events.cachePages,0);assert.equal(stats.events.encodedCodeUnits,0);
+  same(restored.checkpoint(),before);
+  move();restored.transfer({from:"b",to:"a",count:1n,state:"living",reason:"move"});
+  same(restored.checkpoint(),w.checkpoint());
+  const result=await writeCheckpointGenerationFromParts(stream,restored.checkpointParts(),{...settings,expectedGeneration:1});
+  assert.ok(result.referencedPages>=2);
+  same((await readCheckpointGeneration(stream)).checkpoint,w.checkpoint());
+}));
+test("paged restore rejects semantically invalid history and missing unread pages",()=>fixture(async root=>{
+  const {w}=worldFixture(),cp=w.checkpoint();
+  // Structurally valid segment writer accepts dense IDs; world validator
+  // must still reject a forward causal reference on the final page.
+  cp.events.at(-1).causes=[cp.events.at(-1).id];
+  const invalid=join(root,"invalid");
+  await writeCheckpointGeneration(invalid,cp,settings);
+  await assert.rejects(restoreCheckpointGenerationPaged(invalid),/causal reference/);
+  assert.throws(()=>MacroWorld.fromCheckpoint(cp),/causal reference/);
+  const valid=join(root,"valid");await writeCheckpointGeneration(valid,w.checkpoint(),settings);
+  const rec=JSON.parse(JSON.parse(await readFile(join(valid,"0000000000000001.json"),"utf8")).payload);
+  await unlink(join(root,"historical-checkpoint-segments-v1",rec.manifest.events.pages[1].chunks[0].sha256));
+  await assert.rejects(restoreCheckpointGenerationPaged(valid),/ENOENT/);
+}));
+test("paged restore preserves simulation activation and historical-run divergent continuation",()=>fixture(async root=>{
+  const f=createSupplyFixture({outage:true});f.scheduler.advance(4);
+  const cp=captureCheckpoint({world:f.w,scheduler:f.scheduler,scenario:"supply"});
+  const sim=join(root,"simulation");await writeCheckpointGeneration(sim,cp,settings);
+  const loaded=await restoreCheckpointGenerationPaged(sim,{historyCachePages:1});
+  const resumed=createSupplyFixture({outage:true,restoredWorld:loaded.world});
+  resumed.scheduler.restoreCheckpoint(loaded.state.scheduler);
+  f.scheduler.advance(12);resumed.scheduler.advance(12);
+  same(loaded.world.checkpoint(),f.w.checkpoint());same(resumed.scheduler.checkpoint(),f.scheduler.checkpoint());
+  const registry=makeScenarioRegistry(),parent=HistoricalRun.start({registry,scenario:"supply",branch:"base",
+    stages:[{id:"a",at:4},{id:"b",at:12,playable:true}]});
+  parent.advance();const fork=parent.fork({branch:"outage",stages:[{id:"b",at:12,playable:true}],
+    signals:[{rule:"grid-signal",key:"outage",at:5,priority:-2000,payload:false}]});
+  const path=join(root,"fork");await writeCheckpointGenerationFromParts(path,fork.checkpointParts(),settings);
+  await assert.rejects(restoreCheckpointGenerationPaged(path),/registry/);
+  const result=await restoreCheckpointGenerationPaged(path,{registry,historyCachePages:1});
+  same(result.restored.checkpoint(),fork.checkpoint());
+  parent.advance();fork.advance();result.restored.advance();
+  same(result.restored.checkpoint(),fork.checkpoint());
+  assert.notEqual(encodeCheckpoint(result.world.events()),encodeCheckpoint(parent.world.events()));
 }));
