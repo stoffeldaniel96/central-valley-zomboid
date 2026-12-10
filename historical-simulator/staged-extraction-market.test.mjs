@@ -43,3 +43,50 @@ test("actual staged extraction appraisal remains physical, scoped, reconciled an
  const plain=runMarketExperiment(spec);
  assert.deepEqual(plain.final,a.final);assert.deepEqual(plain.samples,a.samples);
 });
+
+test("contact-timed matrix preserves the native recovery controls and adds only contact-timing variants",()=>{
+ const old=prospectiveExperimentSuite({...options,stagedExtraction:true}),full=prospectiveExperimentSuite({...options,stagedExtraction:true,contactTimedExtraction:true});
+ assert.equal(full.specs.length,35);assert.equal(full.comparisons.length,40);
+ assert.deepEqual(full.specs.slice(0,30),old.specs);assert.deepEqual(full.comparisons.slice(0,34),old.comparisons);
+ const byId=new Map(full.specs.map(s=>[s.id,s]));
+ for(const p of full.comparisons.slice(34)){
+  const a=byId.get(p.control),b=byId.get(p.variant);
+  assert.deepEqual(a.checkpoints,b.checkpoints);
+  if(p.policy==="funded-return-disruption"){
+   assert.deepEqual(a.market,b.market);assert.deepEqual(b.outages,[{condition:"speech",from:8n,until:12n}]);
+  }else{
+   assert.equal(p.policy,"contact-timed-extraction");
+   assert.deepEqual(b.market,{...a.market,contactTimedExtraction:true});assert.deepEqual(a.outages,b.outages);
+  }
+ }
+ assert.throws(()=>prospectiveExperimentSuite({contactTimedExtraction:true}),/Invalid contact-timed extraction matrix option/);
+});
+test("coupled contact-timed extraction uses the same future contact for note and raw tenders and restores exactly",()=>{
+ const matrix=prospectiveExperimentSuite({...options,stagedExtraction:true,contactTimedExtraction:true});
+ const spec=matrix.specs.find(s=>s.id==="motivated-staged-importance-readiness-outage-recovery-contact-timed");
+ const a=runMarketExperiment(spec,{diagnostics:"recovery"}),b=runMarketExperiment(spec,{diagnostics:"recovery",budget:1,restoreAt:8n});
+ assert.deepEqual(a.samples,b.samples);assert.deepEqual(a.final,b.final);assert.deepEqual(a.diagnostics,b.diagnostics);
+ assert.ok(a.samples.every(s=>s.measurement.reconciled&&s.measurement.monetary.held===12n));
+ const traces=a.diagnostics.traces,forecast=traces.filter(t=>t.kind==="extraction"&&t.stage==="contact-timed"&&t.exchanges);
+ assert.ok(forecast.length);
+ for(const t of forecast){
+  const [note,raw]=t.exchanges;
+  assert.equal(note.use.id,"trade-note");assert.equal(raw.use.id,"trade-raw");
+  assert.equal(note.use.delay,1n);assert.equal(raw.use.delay,note.use.delay);
+  assert.equal(t.contact.actor,t.actor);
+  assert.equal(note.use.forecast.arrivalBps,raw.use.forecast.arrivalBps);
+  assert.equal(note.use.forecast.arrivalBps,t.contact.probabilityBps);
+  for(const x of t.exchanges){
+   assert.equal(x.exchange.asOf,t.at);
+   assert.equal(x.use.forecast.conditionalBps,x.exchange.probabilityBps);
+   assert.ok(x.use.evidence.length<=64);
+  }
+ }
+ const choices=traces.filter(t=>t.kind==="production"&&t.stage==="choice"&&t.recipe.startsWith("extract-"));
+ assert.ok(choices.some(t=>t.choice.opportunities?.includes("trade-note")));
+ assert.ok(choices.every(t=>!t.choice.opportunities?.includes("trade-immediate")));
+ const alternatives=traces.filter(t=>t.kind==="extraction"&&t.stage==="alternatives");
+ assert.ok(alternatives.some(t=>t.diagnostic.alternatives.some(x=>x.use==="trade-note"&&x.retain)));
+ const plain=runMarketExperiment(spec);
+ assert.deepEqual(a.final,plain.final);assert.deepEqual(a.samples,plain.samples);
+});
