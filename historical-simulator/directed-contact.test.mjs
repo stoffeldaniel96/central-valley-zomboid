@@ -47,7 +47,9 @@ test("absence and incomplete search coverage are censored to the same actor-loca
 });
 test("in-flight directed search restores with commitment, deterministic draw and exact history",()=>{
  const a=fixture(),b=fixture();for(const f of [a,b])f.search.start({actor:0n,intentionId:"find-peer"});
- a.scheduler.advance(2n);b.scheduler.advance(1n);
+ // Compare identical external clock boundaries; an extra explicit clock
+ // jump increments the MacroWorld revision independently of search.
+ a.scheduler.advance(1n);a.scheduler.advance(2n);b.scheduler.advance(1n);
  const c=fixture({checkpoint:b.checkpoint()});assert.ok(c.commitments.owner(0n));while(!c.scheduler.advance(2n,{budget:1}).complete){}
  assert.deepEqual(c.checkpoint(),a.checkpoint());assert.equal(c.dispatched.length,1);
  const args={world:a.w.id,actor:0n,counterpart:1n,intention:"find-peer",at:0n};assert.equal(contactSearchDraw(args),contactSearchDraw(args));
