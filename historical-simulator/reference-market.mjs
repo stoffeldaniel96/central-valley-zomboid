@@ -47,7 +47,7 @@ function createReferenceMarket({world=null,config=null,seed=true,learning=false,
  if(typeof observedPurchaseForecast!=="boolean"||typeof purchaseContactPrior!=="boolean"||observedPurchaseForecast&&!physicalPurchaseForecast||purchaseContactPrior&&!observedPurchaseForecast)throw Error("Invalid observed purchase forecast policy");
  if(typeof extendedExtractionHorizon!=="boolean"||typeof contingentExtraction!=="boolean"||extendedExtractionHorizon&&(!extractionChoice||!prospectiveService||effortChoice)||contingentExtraction&&!extendedExtractionHorizon)throw Error("Invalid extraction chain policy");
  if(typeof rememberedProduction!=="boolean"||rememberedProduction&&(!contingentExtraction||!productionKnowledge))throw Error("Invalid remembered production policy");
- if(typeof activeContactSearch!=="boolean"||activeContactSearch&&(!rememberedProduction||!observedPurchaseForecast||effort))throw Error("Invalid active market contact policy");
+ if(typeof activeContactSearch!=="boolean"||activeContactSearch&&(!rememberedProduction||!observedPurchaseForecast||!purchaseContactPrior||effort))throw Error("Invalid active market contact policy");
  const extractionHorizon=extendedExtractionHorizon?8n:4n;
  const negotiationHorizon=extendedNegotiationHorizon?6n:4n;
  if(typeof contingentSupply!=="boolean"||typeof contingentPrior!=="boolean"||contingentPrior&&!contingentSupply||contingentSupply&&(!productionKnowledge||!upstream))throw Error("Invalid reference contingent supply policy");
@@ -161,7 +161,7 @@ function createReferenceMarket({world=null,config=null,seed=true,learning=false,
  // Input trades may enable a later work cycle. Only the actor's own
  // declared recipe, locally available conditions and own history are used.
  // No inspection of the counterparty's stock or private willingness.
- function upstreamContext(base,last,contact,region,purchaseDiagnostics){
+ function upstreamContext(base,last,contact,region,purchaseDiagnostics,knownRoutes=[]){
   const actor=base.actor,at=base.at,next=2n-at%2n;
   const mealDelays=[];for(let delay=next;delay<=base.horizon;delay+=2n)mealDelays.push(delay);
   const uses=goods.flatMap(unit=>mealDelays.map((delay,i)=>({id:"consume-"+unit+"-"+i,costs:[{unit,quantity:1n}],delay,outcomes:[{probabilityBps:10000,effects:{[unit]:{unit:"lot",delta:1}}}],evidence:[]})));
@@ -178,7 +178,7 @@ function createReferenceMarket({world=null,config=null,seed=true,learning=false,
   }
   const prospectiveGoods=recipe?goods.filter(unit=>unit!==recipe.id):goods;
   if(observedPurchaseForecast)for(const unit of prospectiveGoods){
-   const projected=projectOrdinaryPurchase({actor,at,horizon:base.horizon,region,unit,mealDelays,contact,experience,maxAge:12n,prior:purchaseContactPrior?{success:1,failure:1}:null});
+   const projected=projectOrdinaryPurchase({actor,at,horizon:base.horizon,region,unit,mealDelays,contact,experience,maxAge:12n,prior:purchaseContactPrior?{success:1,failure:1}:null,knownRoutes});
    uses.push(projected.use);purchaseDiagnostics.push(projected.diagnostic);
   }
   return bindEffort(buildTemporalProspectiveContext({experience,base,cashflow:true,directUses:uses,maxUses:extendedNegotiationHorizon?8:6,
@@ -328,20 +328,33 @@ function createReferenceMarket({world=null,config=null,seed=true,learning=false,
    if(w.locate(actor).region!=="market")return [];
    syncDemand();const p=w.locate(actor),last=demand.get(actor),stock=[...units,"bean-input","water-input"].map(unit=>({unit,...held(actor,unit)}));
    const base={actor,subject:{template:p.template,state:p.state,tags:w.templates().find(t=>t.id===p.template).tags??[]},at,horizon:4n,holdings:stock.map(({unit,quantity})=>({unit,quantity})),measurements:Object.fromEntries(goods.map(unit=>[unit,{unit:"lot",value:2}])),evidence:[...new Set([...stock.map(x=>x.event),last?.event].filter(Number.isSafeInteger))].sort(cmp)};
-   const context=upstreamContext(base,last,null,"market",[]),messages=experience.negotiationObservations(actor),candidates=[];
-   for(const counterpart of [2n,3n]){
-    const product=specialty(counterpart),known=productionMemory.recall({observer:actor,counterpart,region:"market",mechanism:product,at});
-    if(!known)continue;
+   const remembered=[2n,3n].map(counterpart=>({counterpart,product:specialty(counterpart),known:productionMemory.recall({observer:actor,counterpart,region:"market",mechanism:specialty(counterpart),at})})).filter(r=>r.known);
+   const routes=remembered.map(({counterpart,product,known})=>({observer:actor,counterpart,region:"market",unit:product,observedAt:known.capability.observedAt,event:known.capability.event}));
+   const context=upstreamContext(base,last,null,"market",[],routes),messages=experience.negotiationObservations(actor),candidates=[];
+   for(const {counterpart,product,known} of remembered){
     const arrival=searchExperience.estimate({actor,counterpart,region:"market",at,messages});
     const raw=product==="beans"?"bean-input":"water-input",alternate=product==="beans"?"water":"beans";
     for(const tender of ["note",raw,alternate]){
      if(!stock.some(x=>x.unit===tender&&x.quantity>0n))continue;
      const route={counterpart,product,tender,region:"market"};
      const exchange=observedExchangeProbability(experience,{actor,counterpart,region:"market",at,give:[{unit:tender,quantity:1n}],receive:[{unit:product,quantity:1n}]});
-     const evidence=[...new Set([...known.evidence,...arrival.causes,...exchange.causes])].sort(cmp);
+     const local=messages.filter(m=>m.counterpart===counterpart&&m.region==="market"&&m.sourceAt<=at&&at-m.sourceAt<=12n);
+     const anchor=[...local,{sourceAt:known.capability.observedAt,sourceEvent:known.capability.event}].sort((a,b)=>cmp(b.sourceAt,a.sourceAt)||cmp(b.sourceEvent,a.sourceEvent))[0];
+     const passiveAlternatives=[],passiveContacts=[];
+     // Same exact terms and same remembered route, with waiting instead
+     // of active search. All earlier usable delays compete by utility.
+     for(let delay=1n;delay<base.horizon;delay++){
+      const contact=estimateRecordedContact({actor,counterpart,region:"market",at:anchor.sourceAt,encounter:anchor.sourceEvent,observations:local.filter(o=>o.sourceAt<anchor.sourceAt),delay:at-anchor.sourceAt+delay,maxAge:12n,prior:{success:1,failure:1}});
+      const q=Math.floor(contact.probabilityBps*exchange.probabilityBps/10000);
+      const evidence=[...new Set([...known.evidence,...contact.causes,...exchange.causes])].sort(cmp);
+      passiveContacts.push({delay,contact,probabilityBps:q});
+      if(evidence.length>64)continue;
+      passiveAlternatives.push({id:"exchange-"+product+".0",delay,costs:[{unit:tender,quantity:1n}],outcomes:[...(q?[{probabilityBps:q,effects:{},receive:[{unit:product,quantity:1n}]}]:[]),...(q<10000?[{probabilityBps:10000-q,effects:{},costs:[]}]:[])],evidence,forecast:{version:1,arrivalBps:contact.probabilityBps,conditionalBps:exchange.probabilityBps,topic:"exchange-"+product+"-"+tender}});
+     }
+     const evidence=[...new Set([...known.evidence,...arrival.causes,...exchange.causes,...passiveAlternatives.flatMap(u=>u.evidence)])].sort(cmp);
      if(new Set([...context.evidence,...evidence]).size>64)continue;
-     const proof=projectMarketContactChoice({definition:contactDefinition,context,route,duration,searchBps:arrival.probabilityBps,exchangeBps:exchange.probabilityBps,evidence});
-     candidates.push({route,eligible:proof.eligible,gain:proof.gain,proof,forecast:{arrival,exchange,capability:known.capability},evidence:[...new Set([...evidence,...context.evidence,...context.uses.flatMap(u=>u.evidence??[])])].sort(cmp)});
+     const proof=projectMarketContactChoice({definition:contactDefinition,context,route,duration,searchBps:arrival.probabilityBps,exchangeBps:exchange.probabilityBps,evidence,passiveAlternatives});
+     candidates.push({route,eligible:proof.eligible,gain:proof.gain,proof,forecast:{arrival,exchange,passiveContacts,capability:known.capability},evidence:[...new Set([...evidence,...context.evidence,...context.uses.flatMap(u=>u.evidence??[])])].sort(cmp)});
     }
    }
    return candidates;
