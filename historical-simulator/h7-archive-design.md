@@ -333,3 +333,26 @@ Compare otherwise identical invocations in separate processes.
 This still retains encoded history in memory, and checkpoint/replay
 materializes the full history. No host-backed page eviction or
 byte-bounded reconstruction yet. Native results pending.
+
+### H7D source-level verification
+
+Five of seven new test bodies executed successfully against actual
+source fetched at 1cce2ebf22f36d3777c46241bfa24d5712b92248 in
+an adapted V8 harness (14 source files): journal sealing and LRU,
+non-roundtrippable value rejection, group reverse replay, copy
+isolation/restoration and bounded archive catch-up. Node test/assert
+were adapted; network/scenario imports were unused stubs for these
+five selected tests. No native Node result is implied. An attempt
+to load the complete integration dependency graph exceeded the
+connector's per-script tool call limit. The remaining two test
+bodies require native execution, including the strengthened
+actual live compacted-parent fork test in this increment.
+
+Run the focused native test pair, reference page-size diagnostic
+and compact/noncompact benchmarks documented in README. Because
+MacroWorld internals and codec imports changed, run a complete
+native regression before accepting H7D or introducing a host-backed
+runtime page store. H7E remains open: full checkpoint capture and
+validation still materialize all history; existing query calls can
+perform unlimited catch-up; no external page eviction or proof
+of sustained bounded memory.

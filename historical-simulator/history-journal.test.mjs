@@ -5,7 +5,7 @@ import { MacroWorld } from "./macro-world.mjs";
 import { encodeCheckpoint, captureCheckpoint, restoreWorld } from "./checkpoint.mjs";
 import { createSupplyFixture } from "./network.fixture.mjs";
 import { HistoricalArchive } from "./history.mjs";
-import { HistoricalRun } from "./scenario.mjs";
+import { HistoricalRun, ScenarioRegistry } from "./scenario.mjs";
 import { makeScenarioRegistry } from "./scenario.fixture.mjs";
 
 const same=(a,b)=>assert.equal(encodeCheckpoint(a),encodeCheckpoint(b));
@@ -84,19 +84,18 @@ test("compacted history is not exposed as mutable data and supports exact restor
   assert.equal(w.events(1,0).length,0);
 });
 test("historical fork and continuation preserve compacted parent occurrences",()=>{
-  const registry=makeScenarioRegistry();
+  const provider=makeScenarioRegistry().get("supply"),registry=new ScenarioRegistry();
+  registry.register({id:provider.id,version:provider.version,bind:provider.bind,
+    initialize:()=>MacroWorld.fromCheckpoint(provider.initialize().checkpoint(),{historyPageRows:1,historyCachePages:1})});
   const parent=HistoricalRun.start({registry,scenario:"supply",branch:"base",stages:[{id:"a",at:4},{id:"b",at:12,playable:true}]});
   parent.advance();const old=parent.checkpoint();
-  // A small-page restore exercises genuine sealed history before the fork.
-  const world=MacroWorld.fromCheckpoint(old.simulation.world,{historyPageRows:1});
-  compactAll(world);assert.ok(world.historyStorageStats().events.encodedPages>0);
-  old.simulation.world=world.checkpoint();
+  compactAll(parent.world);assert.ok(parent.world.historyStorageStats().events.encodedPages>0);
   const restored=HistoricalRun.restore({registry,checkpoint:old});
-  const fork=restored.fork({branch:"outage",stages:[{id:"b",at:12,playable:true}],signals:[{rule:"grid-signal",key:"outage",at:5,priority:-2000,payload:false}]});
-  same(parent.checkpoint(),old);same(restored.world.events(),fork.world.events());
+  const fork=parent.fork({branch:"outage",stages:[{id:"b",at:12,playable:true}],signals:[{rule:"grid-signal",key:"outage",at:5,priority:-2000,payload:false}]});
+  same(parent.checkpoint(),old);same(parent.world.events(),fork.world.events());
   parent.advance();restored.advance();fork.advance();
   same(parent.checkpoint(),restored.checkpoint());
-  assert.notEqual(encodeCheckpoint(restored.world.events()),encodeCheckpoint(fork.world.events()));
+  assert.notEqual(encodeCheckpoint(parent.world.events()),encodeCheckpoint(fork.world.events()));
 });
 
 test("archive bounded index catch-up over compacted pages, including intervening appends",()=>{

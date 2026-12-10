@@ -3452,3 +3452,9 @@ node --expose-gc historical-simulator/history.bench.mjs --segmented --archive-pa
 node --expose-gc historical-simulator/history.bench.mjs --ticks=120
 node --expose-gc historical-simulator/history.bench.mjs --ticks=120 --compact
 ```
+
+Five selected new test bodies passed actual-source adapted V8
+execution; two full-engine bodies and native regression remain
+pending. See H7 design for exact verification scope. Run
+node historical-simulator/run-h6-verification.mjs for the
+periodic full native regression after the focused tests.
