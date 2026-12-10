@@ -2,7 +2,7 @@
 import {runMarketExperiment,referenceExperimentSuite,compareExperiments} from "./market-experiment.mjs";
 const args=process.argv.slice(2);
 if(args.includes("--help")){
- console.log("node historical-simulator/run-market-experiments.mjs [--horizon=36] [--scenario=renewable-valued-rest] [--budget=100] [--restore=12] [--service=prospective] [--diagnostics=decisions] [--pairing=rotated] [--knowledge=production] [--contingent=observed|prior] [--planning=6] [--purchase=physical|observed|prior] [--extraction=long|chain]");
+ console.log("node historical-simulator/run-market-experiments.mjs [--horizon=36] [--scenario=renewable-valued-rest] [--budget=100] [--restore=12] [--service=prospective] [--diagnostics=decisions] [--pairing=rotated] [--knowledge=production] [--contingent=observed|prior] [--planning=6] [--purchase=physical|observed|prior] [--extraction=long|chain|remembered]");
  process.exit(0);
 }
 const options=new Map();
@@ -44,8 +44,8 @@ const purchase=options.get("purchase");
 if(purchase!==undefined&&!["physical","observed","prior"].includes(purchase))throw Error("Unknown purchase forecast policy");
 if(purchase)for(const spec of specs){spec.market.physicalPurchaseForecast=true;if(purchase!=="physical"){spec.market.observedPurchaseForecast=true;spec.market.purchaseContactPrior=purchase==="prior"}spec.id+=purchase==="physical"?"-physical":purchase==="prior"?"-pp":"-po"}
 const extraction=options.get("extraction");
-if(extraction!==undefined&&!["long","chain"].includes(extraction))throw Error("Unknown extraction appraisal policy");
-if(extraction)for(const spec of specs){spec.market.extendedExtractionHorizon=true;spec.market.contingentExtraction=extraction==="chain";spec.id+=extraction==="chain"?"-xc":"-x8"}
+if(extraction!==undefined&&!["long","chain","remembered"].includes(extraction))throw Error("Unknown extraction appraisal policy");
+if(extraction)for(const spec of specs){spec.market.extendedExtractionHorizon=true;spec.market.contingentExtraction=extraction!=="long";if(extraction==="remembered"){spec.market.productionKnowledge=true;spec.market.rememberedProduction=true}spec.id+=extraction==="remembered"?"-xm":extraction==="chain"?"-xc":"-x8"}
 const runs=[];
 for(const spec of specs){
  console.error("Running "+spec.id+" through tick "+horizon);
