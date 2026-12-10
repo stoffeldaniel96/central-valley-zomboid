@@ -3290,3 +3290,48 @@ node historical-simulator/verify-market-acceptance.mjs market-b6-terminal.json m
 
 If an existing Playwright install is available, reuse it instead
 and ensure its Chromium binary is installed. No remote CI was used.
+
+
+### B6 accepted; exact native H6 baseline confirmed (2026-12-10)
+
+The complete user-supplied historical-engine-h6-regression.txt and
+historical-engine-h6-acceptance.txt establish the same exact clean
+tracked checkout: 7e9f91d497004013cf2e2b500743e6f9fee616da,
+Windows x64, Node v26.4.0, 174 test files. Two independent native
+invocations each report 757/757 passing, no failures, skips,
+cancellations or todos (119703.054 and 117164.9898 ms).
+Both explicitly pass the B6 coupled acceptance and extended
+post-outage budget-one restoration cases, terminal matrix and
+coupled checkpoint cases, and town/geographic HTTP integration.
+All five scale gates pass in the second invocation as documented
+above. Both browser gates remain setup-blocked in that invocation;
+neither reached Chromium. No new browser result is supplied.
+
+The separately supplied native verify-market-acceptance.mjs JSON
+reports status report-integrity-passed: 40 matrix runs, 200 samples,
+46 comparisons, 90 terminal choices, 34 adaptive portfolios;
+one extended outage run, five samples, 36 terminal choices and
+12 adaptive portfolios. The extended result is 34/144 fulfilled,
+eight extraction and six manufacturing completions, six advances,
+four returns and two defaults. The standalone audit output itself
+does not print a Git SHA or Node version.
+
+**B6 reference behavioral and native acceptance: CLOSED.**
+All previously specified B6 gates are now evidenced. This does
+not promote opt-in reference policies to defaults or claim
+historical calibration, general stochastic planning, arbitrary
+resource/motivation recursion or composition of terminal service
+with effort and carrying. Preserve these as deferred extensions.
+
+**H6:** native regression, HTTP integration and reference scale
+gates passed at the pinned source; browser acceptance remains
+open. Subsequent browser harness changes are not part of that
+native regression baseline; engine source is unchanged. Run only
+the two browser gates after configuring Playwright, using
+run-h6-verification.mjs --browser-only. Do not repeat the market
+matrix, report audit or full native suite solely to resolve
+browser setup. After actual browser success, review H6 scope
+and close the milestone. The existing roadmap then proceeds to
+H7 durable versioned archive/checkpoints, compaction and
+integrity, followed by H8 host-safe live scheduling and budgets.
+No new behavioral expansion or milestone renumbering is needed.
