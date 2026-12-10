@@ -20,10 +20,10 @@ function validateTerms(t,at){
  if(!t||Object.keys(t).some(k=>!["kind","target","mechanism","region","from","until"].includes(k))||![t.kind,t.target,t.mechanism,t.region].every(token)||[message,resolution,appraisal,"agency.intention.v1"].includes(t.mechanism)||!nat(t.from)||!nat(t.until)||t.from<=at||t.until<=t.from)throw Error("Invalid arrangement terms");
  return copy(t);
 }
-function assess(w,{id,actor,decision,reason,evidence=[]},{expectedRevision=w.revision}={}){
+function assess(w,{id,actor,decision,reason,evidence=[],basis=null},{expectedRevision=w.revision}={}){
  if(!token(id)||!nat(actor)||!["accept","decline"].includes(decision)||!token(reason)||!Array.isArray(evidence)||evidence.length>64)throw Error("Invalid arrangement appraisal");
  const p=w.locate(actor);
- return w.recordAssessment({expectedRevision,region:p.region,activityId:appraisal,template:p.template,state:p.state,ranges:range(actor),reason:"Independent arrangement appraisal",causes:links(evidence),evidence:{arrangementAppraisal:{version:1,id,actor,decision,reason}}});
+ return w.recordAssessment({expectedRevision,region:p.region,activityId:appraisal,template:p.template,state:p.state,ranges:range(actor),reason:"Independent arrangement appraisal",causes:links(evidence),evidence:{arrangementAppraisal:{version:1,id,actor,decision,reason,...(basis===null?{}:{basis:copy(basis)})}}});
 }
 function validatePerception(w,p,actor,other,at,region,before){
  if(p?.version!==1||p.actor!==actor||p.other!==other||p.at!==at||!event(p.eventId)||p.eventId>=before||!Array.isArray(p.causes)||p.causes.length>64||p.causes.some(n=>!event(n)||n>=before)||!same(p.result,replayEncounterContext(p.input))||!p.result.outbound.received)throw Error("Arrangement message not received");
@@ -107,9 +107,9 @@ class ArrangementState{
  sync(){const page=this.#world.mechanismEvents(this.#cursor,[message,resolution]);for(const e of page.events){this.#apply(e);this.#cursor=e.id}this.#cursor=page.next}
  get(id){this.sync();return copy(this.#rows.get(id)??null)}
  active(actor){this.sync();return [...this.#ids(actor)].sort(cmp).map(id=>copy(this.#rows.get(id)))}
- appraise({id,actor,decision,reason,evidence=[]},options={}){
+ appraise({id,actor,decision,reason,evidence=[],basis=null},options={}){
   const row=this.get(id);if(!row||row.status!=="proposed"||actor!==row.recipient||this.#world.time>=row.terms.from)throw Error("Invalid arrangement appraisal scope");
-  return assess(this.#world,{id,actor,decision,reason,evidence:[...evidence,row.proposalEvent]},options);
+  return assess(this.#world,{id,actor,decision,reason,evidence:[...evidence,row.proposalEvent],basis},options);
  }
  change(request,{expectedRevision=this.#world.revision}={}){
   const w=this.#world;this.sync();if(expectedRevision!==w.revision)throw Error("Stale arrangement decision");
