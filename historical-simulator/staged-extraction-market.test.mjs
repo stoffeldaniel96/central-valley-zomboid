@@ -90,3 +90,49 @@ test("coupled contact-timed extraction uses the same future contact for note and
  const plain=runMarketExperiment(spec);
  assert.deepEqual(a.final,plain.final);assert.deepEqual(a.samples,plain.samples);
 });
+
+test("terminal service matrix preserves all matched contact-timing controls",()=>{
+ const opts={...options,stagedExtraction:true,contactTimedExtraction:true};
+ const old=prospectiveExperimentSuite(opts),full=prospectiveExperimentSuite({...opts,terminalServiceExtraction:true});
+ assert.equal(full.specs.length,40);assert.equal(full.comparisons.length,46);
+ assert.deepEqual(full.specs.slice(0,35),old.specs);assert.deepEqual(full.comparisons.slice(0,40),old.comparisons);
+ const byId=new Map(full.specs.map(s=>[s.id,s]));
+ for(const p of full.comparisons.slice(40)){
+  const a=byId.get(p.control),b=byId.get(p.variant);
+  assert.deepEqual(a.checkpoints,b.checkpoints);
+  if(p.policy==="funded-return-disruption"){
+   assert.deepEqual(a.market,b.market);assert.deepEqual(b.outages,[{condition:"speech",from:8n,until:12n}]);
+  }else{
+   assert.equal(p.policy,"terminal-service-extraction");
+   assert.deepEqual(b.market,{...a.market,terminalServiceExtraction:true});assert.deepEqual(a.outages,b.outages);
+  }
+ }
+ assert.throws(()=>prospectiveExperimentSuite({terminalServiceExtraction:true}),/Invalid terminal service matrix option/);
+});
+test("terminal service is an actor-local optional forecast with deterministic coupled restoration",()=>{
+ const matrix=prospectiveExperimentSuite({...options,stagedExtraction:true,contactTimedExtraction:true,terminalServiceExtraction:true});
+ const spec=matrix.specs.find(s=>s.id==="motivated-staged-importance-readiness-outage-recovery-contact-timed-terminal");
+ const a=runMarketExperiment(spec,{diagnostics:"recovery"}),b=runMarketExperiment(spec,{diagnostics:"recovery",budget:1,restoreAt:8n});
+ assert.deepEqual(a.samples,b.samples);assert.deepEqual(a.final,b.final);assert.deepEqual(a.diagnostics,b.diagnostics);
+ assert.ok(a.samples.every(s=>s.measurement.reconciled&&s.measurement.monetary.held===12n));
+ const forecasts=a.diagnostics.traces.filter(t=>t.kind==="extraction"&&t.stage==="terminal-service");
+ assert.ok(forecasts.length);
+ assert.ok(forecasts.some(t=>t.forecast.options.length===2));
+ for(const t of forecasts){
+  assert.equal(t.forecast.contactDelay,8n);assert.equal(t.forecast.serviceDelay,9n);
+  assert.equal((t.at+t.forecast.serviceDelay)%2n,0n);
+  assert.equal(t.forecast.weight,1);
+  assert.deepEqual(t.forecast.requirements.map(r=>[r.metric,r.quantity]),[["beans",1n],["water",1n]]);
+  for(const o of t.forecast.options){assert.ok(o.evidence.length>0&&o.evidence.length<=64);assert.equal(o.receive.length,1);assert.equal(o.receive[0].quantity,1n);}
+  if(t.at>=8n&&t.at<12n)assert.equal(t.forecast.options.length,0);
+ }
+ const reports=a.diagnostics.traces.filter(t=>t.kind==="extraction"&&t.stage==="alternatives"&&t.diagnostic.terminalService);
+ assert.equal(reports.length,forecasts.length);
+ for(const t of reports)for(const p of [t.diagnostic.terminalService.retain,t.diagnostic.terminalService.work].filter(Boolean)){
+  assert.ok(Math.abs(p.routes.reduce((n,r)=>n+r.selectionProbability,0)-1)<1e-10);
+  assert.ok(p.routes.every(r=>r.receiptProbability<=r.selectionProbability+1e-10));
+  assert.ok(p.expectedService.every(s=>s.quantity>=0&&s.quantity<=1+1e-10));
+ }
+ const plain=runMarketExperiment(spec);
+ assert.deepEqual(a.final,plain.final);assert.deepEqual(a.samples,plain.samples);
+});
