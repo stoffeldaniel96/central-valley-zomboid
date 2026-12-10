@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {estimateRecordedContact} from "./contact-forecast.mjs";
 import {augmentContingentSupply} from "./supply-opportunity.mjs";
-import {buildProspectiveContext} from "./exchange-search.mjs";
+import {buildProspectiveContext,buildTemporalProspectiveContext} from "./exchange-search.mjs";
 import {compileSubjectiveValuation} from "./subjective-valuation.mjs";
 const lot=(unit,quantity)=>({unit,quantity});
 const obs=(sourceAt,sourceEvent,counterpart=1n)=>({sourceAt,sourceEvent,counterpart,region:"market"});
@@ -75,5 +75,49 @@ test("six-tick planning admits an observed four-tick return interval without inv
  assert.ok(long.context.plans.every(p=>p.uses.length<=8));
  const v=model.evaluate({...long.context,offer:f.offer});
  assert.equal(v.score,0.25);assert.equal(v.current.selected.score,0.75);assert.equal(v.candidate.selected.score,0.5);
+ assert.deepEqual(model.evaluate(v.snapshot),v);
+});
+
+test("physical ordinary purchase forecasts credit one receipt only, with later funded consumption and no failed payment",()=>{
+ const f=fixture(),{uses,plans,timeline,...base}=f.context;
+ const experience={estimate:(actor,topic,amount)=>({actor,asOf:base.at,topic:{give:"note"},amount,probabilityBps:5000,causes:[1]})};
+ const meal=uses[1];
+ const directUses=[{...meal,id:"early",delay:3n},{...meal,id:"later",delay:4n},{...meal,id:"second",delay:4n}];
+ const {context}=buildTemporalProspectiveContext({experience,base,cashflow:true,directUses,opportunities:[{id:"exchange-food",topic:"buy-food",amount:1n,firstDelay:3n,every:2n,count:1,arrivalBps:10000,effects:{},receive:[lot("food",1n)],evidence:[]}]});
+ const buy=context.uses.find(u=>u.id==="exchange-food.0");
+ assert.deepEqual(buy.outcomes,[{probabilityBps:5000,effects:{},receive:[lot("food",1n)]},{probabilityBps:5000,effects:{},costs:[],receive:[]}]);
+ const v=model.evaluate({...context,offer:{give:[],receive:[]}});
+ const plan=ids=>v.current.plans.find(p=>p.uses.length===ids.length&&ids.every(id=>p.uses.includes(id)));
+ assert.equal(plan([buy.id]).score,1);
+ assert.equal(plan([buy.id,"early"]).score,1);
+ assert.equal(plan([buy.id,"later"]).score,0.5);
+ const both=plan([buy.id,"early","later","second"]);
+ assert.equal(both.score,0.5);
+ const success=both.outcomes.find(o=>o.actions.some(a=>a.id===buy.id&&a.outcome===0));
+ const failure=both.outcomes.find(o=>o.actions.some(a=>a.id===buy.id&&a.outcome===1));
+ assert.equal(success.actions.filter(a=>["later","second"].includes(a.id)&&a.status==="attempted").length,1);
+ assert.equal(success.actions.find(a=>a.id==="early").status,"unfunded");
+ assert.equal(failure.actions.filter(a=>["early","later","second"].includes(a.id)&&a.status==="attempted").length,0);
+ assert.equal(success.holdings.find(h=>h.unit==="note").quantity,4n);
+ assert.equal(failure.holdings.find(h=>h.unit==="note").quantity,5n);
+ const poor=structuredClone(context);poor.holdings.find(h=>h.unit==="note").quantity=0n;
+ const unfunded=model.evaluate({...poor,offer:{give:[],receive:[]}});
+ assert.equal(unfunded.current.selected.score,1);
+ assert.deepEqual(model.evaluate(v.snapshot),v);
+});
+
+test("ordinary and contingent receipts have equal service value at equivalent timing and probability",()=>{
+ const f=fixture();
+ const ordinary=f.context.uses[0];
+ ordinary.delay=3n;
+ ordinary.outcomes=[{probabilityBps:5000,effects:{},receive:[lot("food",1n)]},{probabilityBps:5000,effects:{},costs:[],receive:[]}];
+ const r=augmentContingentSupply(f);
+ assert.equal(r.forecast.status,"estimated");
+ assert.equal(r.forecast.use.delay,ordinary.delay);
+ assert.equal(r.forecast.use.outcomes[0].probabilityBps,5000);
+ const v=model.evaluate({...r.context,offer:f.offer});
+ assert.equal(v.current.plans.find(p=>p.id==="ordinary-meal").score,0.5);
+ assert.equal(v.candidate.plans.find(p=>p.id==="contingent.ordinary-meal").score,0.5);
+ assert.equal(v.score,0);
  assert.deepEqual(model.evaluate(v.snapshot),v);
 });
