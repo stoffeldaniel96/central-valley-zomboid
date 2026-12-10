@@ -613,3 +613,69 @@ No remote CI was used. Next run native tests and the four ablations
 diagnose whether limited contact evidence, horizon, or competing
 ordinary opportunities prevent circulation. Do not claim restored
 market circulation from controlled valuation tests alone.
+
+
+## B4d1 separate negotiation-horizon ablation
+
+The four supplied native 18-tick contingent reports matched the previous
+rotated control aggregate outcomes. Standing observed/prior fulfilled
+26/72 requirements with 18 completed extractions, two raw trades and two
+manufacturing completions; motivated observed/prior fulfilled 22/72,
+two completed extractions, no raw trade or manufacturing. All four
+conserved twelve notes and reconciled. The prior enables contingent
+estimates but neither policy restored circulation. The analysis exposed
+an opportunity timing limitation: the compatible standing extractors
+return to their manufacturers at four-tick intervals, while the existing
+post-completion forecast search with a four-tick consumption horizon
+typically considers a three-tick return. Ordinary direct-service
+purchase forecasts also dominate contingent receipts requiring a later
+consumption, and extraction decisions do not yet incorporate prospective
+contingent sale/reacquisition opportunities.
+
+The opt-in extendedNegotiationHorizon flag requires upstream temporal
+prospective-service appraisal and sets negotiation horizon to six ticks.
+All negotiation participants use the same horizon. Upstream consumption
+uses are generated at each recurring due date within the horizon
+(three per good rather than two); requirements use the existing recurring
+timeline generator. Ordinary purchases and known own production retain
+their previous occurrence counts. Manufacturing, extraction, recovery,
+actual requirements, production cadence, money supply, prices, weights
+and acceptance thresholds are unchanged. Provider configuration pins the
+horizon, and the experiment flag is included on restoration.
+
+The temporal cashflow reference search may explicitly expand from six to
+eight base uses (up to 255 subsets). Non-expanded search retains its
+six-use limit. The evaluator accepts larger bounded cashflow menus:
+256 supplied plans for seven/eight uses and 512 for more than eight,
+with the existing 128 external-stage limit for six or fewer uses.
+The per-plan eight-use and 256 combined outcome limits remain unchanged.
+The contingent adapter substitutes the relevant ordinary purchase,
+retains the original portfolios, and allows the expanded bounded menu.
+These are explicit experimental computational bounds rather than an
+unbounded search or adaptive planning policy.
+
+CLI --planning=6 selects this ablation independently of --contingent,
+with suffix -h6. Use six-tick controls without contingent supply as well
+as observed/prior policies to separate the horizon effect from the
+contingent opportunity effect. Native coupled regression checks all
+negotiation menus cover the full due schedule, bounds, conservation,
+checkpoint parity and a considered contact delay of at least four ticks.
+Native execution remains outstanding.
+
+Actual-source adapted V8 run: 20/20 bodies passed (four supply
+opportunity, eleven subjective valuation, five contingent forecast).
+New fixture compares observed four-tick contact spacing across horizons,
+retains all 255 original extended alternatives, adds 64 substituted
+portfolios, verifies scoped marginal gain 0.25 and deterministic replay.
+The unused exchange-experience adapter was stubbed to fail if called;
+plain-data clone and assertions were adapted. No remote CI used.
+
+Next B4d2: comparable ordinary purchase forecasts using actor-attributed
+availability, contact, assent and settlement evidence, with actual receipt
+and consumption accounting rather than direct motivational credit.
+Do not infer private stock from an unsuccessful negotiation or treat
+absence of observations as objective depletion. B4d3: propagate future
+supply/reacquisition opportunity value into upstream activity choices
+without requiring already-held output. B4d4: actor-directed coordination
+and future contact arrangements. Do not tune economic parameters merely
+to force circulation.
