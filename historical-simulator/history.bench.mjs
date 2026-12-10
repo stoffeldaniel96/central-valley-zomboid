@@ -6,12 +6,13 @@ import { encodeCheckpoint, decodeCheckpoint } from "./checkpoint.mjs";
 import { mkdtemp, readdir, stat, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { writeCheckpointGeneration, readCheckpointGeneration } from "./checkpoint-segments.node.mjs";
+import { writeCheckpointGeneration, writeCheckpointGenerationFromParts, readCheckpointGeneration } from "./checkpoint-segments.node.mjs";
 import { NodeHistoryPageStore } from "./history-page-store.node.mjs";
 
-const config={};let segmented=false,archivePageRows=256,compact=false,external=false;
+const config={};let segmented=false,archivePageRows=256,compact=false,external=false,streamed=false;
 for(const arg of process.argv.slice(2)){
   if(arg==="--segmented"){segmented=true;continue}
+  if(arg==="--streamed"){segmented=true;streamed=true;continue}
   if(arg==="--compact"){compact=true;continue}
   if(arg==="--external"){external=true;continue}
   const pageOption=/^--archive-page-rows=(\d+)$/.exec(arg);
@@ -32,8 +33,9 @@ async function sumFiles(dir){
   return {files:names.length,bytes};
 }
 async function saveGeneration(world,expectedGeneration){
-  let t=now();const cp=world.checkpoint(),captureMs=now()-t;t=now();
-  const {directory,...saved}=await writeCheckpointGeneration(stream,cp,{expectedGeneration,pageRows:archivePageRows});
+  let t=now();const cp=streamed?world.checkpointParts():world.checkpoint(),captureMs=now()-t;t=now();
+  const write=streamed?writeCheckpointGenerationFromParts:writeCheckpointGeneration;
+  const {directory,...saved}=await write(stream,cp,{expectedGeneration,pageRows:archivePageRows});
   const saveMs=now()-t;
   const objects=await sumFiles(join(storageRoot,"historical-checkpoint-segments-v1"));
   const manifests=await sumFiles(stream);
@@ -121,7 +123,7 @@ if(segmented){
     assert(encodeCheckpoint(rebuilt.discover({site,limit:64}))===encodeCheckpoint(archive.discover({site,limit:64})),"Segmented history mismatch");
     assert(encodeCheckpoint(rebuilt.available({site,limit:64}))===encodeCheckpoint(archive.available({site,limit:64})),"Segmented availability mismatch");
   }
-  segmentedStorage={pageRows:archivePageRows,initial:initialStorage,incremental,unchanged,readMs,restoreWorldMs,archiveReplayMs,memoryRestored:memory()};
+  segmentedStorage={streamed,pageRows:archivePageRows,initial:initialStorage,incremental,unchanged,readMs,restoreWorldMs,archiveReplayMs,memoryRestored:memory()};
 }
 console.log(JSON.stringify({
   environment:{node:process.version,platform:process.platform,arch:process.arch,explicitGc:typeof global.gc==="function",peakRssKiB:process.resourceUsage().maxRSS},

@@ -3475,3 +3475,17 @@ GC. Native tests and external benchmark pending:
 node --test historical-simulator/history-page-store.node.test.mjs historical-simulator/history-journal.test.mjs historical-simulator/checkpoint-segments.node.test.mjs
 node --expose-gc historical-simulator/history.bench.mjs --ticks=120 --external
 ```
+
+### H7E — Streamed generation capture
+
+New checkpointParts APIs pin immutable journal prefixes and copied
+state, and writeCheckpointGenerationFromParts publishes bounded
+pages without building all journal arrays or retaining all encoded
+payloads. openCheckpointGeneration reads a pinned generation one
+verified page at a time; full world restore is still materialized.
+
+```powershell
+node --test historical-simulator/checkpoint-stream.node.test.mjs historical-simulator/history-page-store.node.test.mjs historical-simulator/history-journal.test.mjs historical-simulator/checkpoint-segments.node.test.mjs
+node --expose-gc historical-simulator/history.bench.mjs --ticks=120 --external
+node --expose-gc historical-simulator/history.bench.mjs --ticks=120 --external --streamed
+```

@@ -199,20 +199,29 @@ async function readSegmentedCheckpoint(path,settings={}){
   const o=options(settings),target=resolve(path),dir=join(dirname(target),segmentDirectory);
   return restoreManifest(await readManifest(target,o),dir);
 }
-async function restoreManifest(m,dir){
-  async function page(p){
-    const bytes=Buffer.alloc(p.bytes);let offset=0;
-    for(const c of p.chunks){const part=await checkedChunk(dir,c);part.copy(bytes,offset);offset+=part.length}
-    if(digest(bytes)!==p.sha256)fail("corrupted or reordered page");
-    return decodeCheckpoint(utf8(bytes));
-  }
-  const cp=await page(m.state),world=worldOf(cp);
+async function readPage(dir,p){
+  const bytes=Buffer.alloc(p.bytes);let offset=0;
+  for(const c of p.chunks){const part=await checkedChunk(dir,c);part.copy(bytes,offset);offset+=part.length}
+  if(digest(bytes)!==p.sha256)fail("corrupted or reordered page");
+  return decodeCheckpoint(utf8(bytes));
+}
+async function readState(m,dir){
+  const cp=await readPage(dir,m.state),world=worldOf(cp);
   if(world.events.length||world.changes.length||world.effectRevision!==m.changes.count)fail("state and journal mismatch");
+  return cp;
+}
+async function readJournalPage(m,dir,name,index){
+  if(!["events","changes"].includes(name)||!nat(index)||index>=m[name].pages.length)fail("invalid journal page index");
+  const p=m[name].pages[index],rows=await readPage(dir,p);
+  if(!Array.isArray(rows)||rows.length!==p.count)fail("decoded journal range mismatch");
+  if(name==="events")checkEvents(rows,p.start);
+  return {start:p.start,count:p.count,rows};
+}
+async function restoreManifest(m,dir){
+  const cp=await readState(m,dir),world=worldOf(cp);
   for(const name of ["events","changes"]){
-    for(const p of m[name].pages){
-      const rows=await page(p);
-      if(!Array.isArray(rows)||rows.length!==p.count)fail("decoded journal range mismatch");
-      if(name==="events")checkEvents(rows,p.start);
+    for(let i=0;i<m[name].pages.length;i++){
+      const {rows}=await readJournalPage(m,dir,name,i);
       for(const row of rows)world[name].push(row);
     }
   }
@@ -296,35 +305,114 @@ async function publishGeneration(stream,generation,bytes){
     await syncDirectory(stream);
   }finally{await removeTemp(temp)}
 }
+async function checkGenerationSlot(stream,expected,o,maxGenerationEntries){
+  await mkdir(stream).catch(e=>{if(e.code!=="EEXIST")throw e});
+  const c=await catalog(stream,maxGenerationEntries);requireContiguous(c);
+  if(c.latest!==expected)fail("generation conflict: expected "+expected+", found "+c.latest);
+  if(c.examined>=maxGenerationEntries)fail("generation catalog budget exceeded");
+  if(expected)await readGenerationRecord(stream,expected,o);
+}
 async function writeCheckpointGeneration(directory,checkpoint,settings={}){
   const o=options(settings,true),{maxGenerationEntries}=generationLimits(settings);
   const {stream,dir}=streamPaths(directory),expected=settings.expectedGeneration;
   if(!nat(expected)||expected===Number.MAX_SAFE_INTEGER)fail("expectedGeneration is required and must be a valid predecessor");
   const generation=expected+1,plan=prepare(checkpoint,o),envelope=generationEnvelope(plan,generation,o);
-  await mkdir(stream).catch(e=>{if(e.code!=="EEXIST")throw e});
-  const c=await catalog(stream,maxGenerationEntries);requireContiguous(c);
-  if(c.latest!==expected)fail("generation conflict: expected "+expected+", found "+c.latest);
-  if(c.examined>=maxGenerationEntries)fail("generation catalog budget exceeded");
-  // Verify the latest committed manifest metadata, but do not claim an
-  // audit of every old generation or its unreferenced object payloads.
-  if(expected)await readGenerationRecord(stream,expected,o);
+  await checkGenerationSlot(stream,expected,o,maxGenerationEntries);
   const stats=await publishChunks(dir,plan);
   await publishGeneration(stream,generation,envelope.bytes);
   return {directory:stream,generation,sha256:envelope.hash,logicalBytes:plan.logicalBytes,
+    manifestBytes:envelope.bytes.length,...stats,bytesWritten:stats.newSegmentBytes+envelope.bytes.length};
+}
+// Stream one encoded page at a time from an immutable captured prefix.
+// Mutable state is encoded synchronously before the first await. The
+// parts producer must supply stable, independent journal rows (the
+// MacroWorld/HistoricalRun capture methods provide that contract).
+async function writeCheckpointGenerationFromParts(directory,parts,settings={}){
+  const o=options(settings,true),{maxGenerationEntries}=generationLimits(settings);
+  const {stream,dir}=streamPaths(directory),expected=settings.expectedGeneration;
+  if(!nat(expected)||expected===Number.MAX_SAFE_INTEGER)fail("expectedGeneration is required and must be a valid predecessor");
+  const generation=expected+1,world=worldOf(parts?.state);
+  const counts={events:parts.counts?.events,changes:parts.counts?.changes};
+  if(world.events.length||world.changes.length||!nat(counts.events)||!nat(counts.changes)||
+     world.effectRevision!==counts.changes||counts.events>counts.changes||typeof parts.readJournal!=="function")fail("invalid captured journal source");
+  const read=parts.readJournal.bind(parts);
+  let stateBytes=Buffer.from(encodeCheckpoint(parts.state),"utf8");
+  if(stateBytes.length>o.maxPageBytes||stateBytes.length>o.maxCheckpointBytes)fail("checkpoint byte budget exceeded");
+  await checkGenerationSlot(stream,expected,o,maxGenerationEntries);
+  await mkdir(dir).catch(e=>{if(e.code!=="EEXIST")throw e});
+  let logicalBytes=0,descriptorBytes=0;
+  const seen=new Map(),stats={newSegments:0,reusedSegments:0,newSegmentBytes:0,reusedSegmentBytes:0};
+  async function page(bytes){
+    if(bytes.length>o.maxPageBytes||bytes.length>o.maxCheckpointBytes-logicalBytes)fail("checkpoint byte budget exceeded");
+    logicalBytes+=bytes.length;const chunks=[];
+    // Check metadata budget as descriptors are accumulated, before
+    // allocating an unbounded manifest. Final envelope check is exact.
+    for(let at=0;at<bytes.length;at+=o.chunkBytes){
+      const part=bytes.subarray(at,at+o.chunkBytes),hash=digest(part),c={sha256:hash,bytes:part.length};
+      descriptorBytes+=Buffer.byteLength(JSON.stringify(c));
+      if(descriptorBytes>o.maxManifestBytes)fail("manifest byte budget exceeded");
+      chunks.push(c);
+      if(seen.has(hash)){
+        if(seen.get(hash)!==part.length)fail("inconsistent chunk size");
+        continue;
+      }
+      seen.set(hash,part.length);
+      if(await publishChunk(dir,hash,part)){stats.newSegments++;stats.newSegmentBytes+=part.length}
+      else{stats.reusedSegments++;stats.reusedSegmentBytes+=part.length}
+    }
+    return {bytes:bytes.length,sha256:digest(bytes),chunks};
+  }
+  const state=await page(stateBytes);stateBytes=null;
+  async function journal(name){
+    const count=counts[name],pages=[];
+    for(let start=0;start<count;start+=o.pageRows){
+      const n=Math.min(o.pageRows,count-start),rows=read(name,start,n);
+      if(!Array.isArray(rows)||rows.length!==n)fail("incomplete captured journal page");
+      if(name==="events")checkEvents(rows,start);
+      const p=await page(Buffer.from(encodeCheckpoint(rows),"utf8"));
+      descriptorBytes+=Buffer.byteLength(JSON.stringify({start,count:n,bytes:p.bytes,sha256:p.sha256}));
+      if(descriptorBytes>o.maxManifestBytes)fail("manifest byte budget exceeded");
+      pages.push({start,count:n,...p});
+    }
+    return {count,pages};
+  }
+  const manifest={format,version,pageRows:o.pageRows,chunkBytes:o.chunkBytes,state,
+    events:await journal("events"),changes:await journal("changes")};
+  validateManifest(manifest,o);
+  const envelope=generationEnvelope({manifest},generation,o);
+  await syncDirectory(dir);await syncDirectory(dirname(dir));
+  await publishGeneration(stream,generation,envelope.bytes);
+  return {directory:stream,generation,sha256:envelope.hash,logicalBytes,
     manifestBytes:envelope.bytes.length,...stats,bytesWritten:stats.newSegmentBytes+envelope.bytes.length};
 }
 async function loadGeneration(stream,dir,generation,o){
   const record=await readGenerationRecord(stream,generation,o);
   return {generation,sha256:record.sha256,checkpoint:await restoreManifest(record.manifest,dir)};
 }
-async function readCheckpointGeneration(directory,settings={}){
+async function selectGeneration(directory,settings){
   const o=options(settings),{maxGenerationEntries}=generationLimits(settings),{stream,dir}=streamPaths(directory);
   const c=await catalog(stream,maxGenerationEntries);requireContiguous(c);
   const expected=settings.expectedLatestGeneration;
   if(expected!==undefined&&(!positive(expected)||expected!==c.latest))fail("latest generation mismatch: expected "+expected+", found "+c.latest);
   const generation=settings.generation??c.latest;
   if(!positive(generation)||generation>c.latest)fail("unknown committed generation");
-  return {...await loadGeneration(stream,dir,generation,o),ignoredTemporaryFiles:c.ignoredTemporaryFiles};
+  return {stream,dir,generation,o,ignoredTemporaryFiles:c.ignoredTemporaryFiles};
+}
+async function readCheckpointGeneration(directory,settings={}){
+  const {stream,dir,generation,o,ignoredTemporaryFiles}=await selectGeneration(directory,settings);
+  return {...await loadGeneration(stream,dir,generation,o),ignoredTemporaryFiles};
+}
+// Pin one validated manifest. Only requested pages are loaded, and
+// each is verified independently. This is not a fully validated world
+// restore or an integrity audit of pages that have not been read.
+async function openCheckpointGeneration(directory,settings={}){
+  const {stream,dir,generation,o,ignoredTemporaryFiles}=await selectGeneration(directory,settings);
+  const {manifest:m,sha256}=await readGenerationRecord(stream,generation,o);
+  return Object.freeze({generation,sha256,ignoredTemporaryFiles,pageRows:m.pageRows,
+    counts:Object.freeze({events:m.events.count,changes:m.changes.count}),
+    pageCounts:Object.freeze({events:m.events.pages.length,changes:m.changes.pages.length}),
+    readState:()=>readState(m,dir),
+    readJournalPage:(name,index)=>readJournalPage(m,dir,name,index)});
 }
 // Recovery is an explicit operation, not an implicit fallback on normal
 // restore. Return all failed candidates and catalog gaps to the caller.
@@ -347,4 +435,4 @@ async function recoverCheckpointGeneration(directory,settings={}){
 }
 
 export { writeSegmentedCheckpoint, readSegmentedCheckpoint, importLegacyCheckpoint, exportLegacyCheckpoint,
-  writeCheckpointGeneration, readCheckpointGeneration, recoverCheckpointGeneration };
+  writeCheckpointGeneration, writeCheckpointGenerationFromParts, readCheckpointGeneration, openCheckpointGeneration, recoverCheckpointGeneration };

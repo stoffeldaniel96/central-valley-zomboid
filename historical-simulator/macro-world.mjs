@@ -107,12 +107,32 @@ class MacroWorld {
   }
 
   // Versioned authoritative state; indexes are deliberately derived on load.
-  checkpoint(){
-    return structuredCopy({format:"macro-world",version:1,id:this.#id,root:this.#root,total:this.#total,time:this.#time,revision:this.#revision,effectRevision:this.#effectRevision,
-      templates:this.templates(),nodes:[...this.#nodes.values()],events:this.#events.toArray(),changes:this.#changes.toArray(),
+  // Pin mutable state and the committed journal prefixes synchronously.
+  // Later appends cannot enter this capture. Journal rows are immutable;
+  // representation maintenance may move them but never changes their data.
+  checkpointParts(){
+    const counts=Object.freeze({events:this.#events.length,changes:this.#changes.length});
+    const state=structuredCopy({format:"macro-world",version:1,id:this.#id,root:this.#root,total:this.#total,time:this.#time,revision:this.#revision,effectRevision:this.#effectRevision,
+      templates:this.templates(),nodes:[...this.#nodes.values()],events:[],changes:[],
       resources:[...this.#resources].flatMap(([region,stocks])=>[...stocks].map(([id,s])=>({region,id,...s}))),
       conditions:[...this.#conditions].map(([key,s])=>({key,...s})),groups:[...this.#groups.values()],
       profiles:[...this.#detailProfiles],details:[...this.#details].map(([id,profiles])=>[id,[...profiles]]),...(this.#historyContract?{historyContract:this.#historyContract}:{})});
+    const readJournal=(name,start,count)=>{
+      if(!Object.hasOwn(counts,name)||!Number.isSafeInteger(start)||start<0||
+         !Number.isSafeInteger(count)||count<0||start>counts[name]||count>counts[name]-start)
+        throw RangeError("Invalid captured journal range");
+      const journal=name==="events"?this.#events:this.#changes;
+      const rows=Array.from(journal.range(start,start+count),structuredCopy);
+      if(rows.length!==count)throw Error("Incomplete captured journal range");
+      return rows;
+    };
+    return {state,counts,readJournal};
+  }
+  checkpoint(){
+    const {state,counts,readJournal}=this.checkpointParts();
+    state.events=readJournal("events",0,counts.events);
+    state.changes=readJournal("changes",0,counts.changes);
+    return state;
   }
   static fromCheckpoint(snapshot,{historyPageRows=256,historyCachePages=2}={}){
     const s=structuredCopy(snapshot);

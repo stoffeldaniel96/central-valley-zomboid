@@ -408,3 +408,44 @@ reports publication/read counts and retained object lengths.
 Full checkpoint/restore remains materialized, and both historical
 derived indexes and page metadata grow with history. Native host
 store tests and measurements pending.
+
+## H7E — Pinned-prefix streamed capture and bounded page reads (initial)
+
+MacroWorld.checkpointParts pins a copied mutable-state skeleton and
+immutable event/change prefix counts at capture time. readJournal
+returns copied rows within those captured bounds. Subsequent
+simulation appends and page maintenance do not change the captured
+prefix; the live world/store must remain available until publication.
+captureCheckpointParts and HistoricalRun.checkpointParts preserve
+scheduler state, provider bindings, branch metadata and wrapper
+ordering without materializing journals. The ordinary checkpoint()
+API still returns the existing complete plain checkpoint.
+
+writeCheckpointGenerationFromParts encodes state synchronously,
+then consumes one bounded journal page at a time, publishes its
+chunks, and discards page buffers. The manifest format, generation
+commit point and deduplication metrics are unchanged. Identical
+capture and page/chunk settings produce identical generation
+digests. State, page descriptors and unique chunk IDs remain
+resident; bounds are not strict heap limits, and all old pages
+are still read and encoded. Failed source reads never publish the
+generation; orphan chunks may remain. Source providers are trusted
+to return the pinned immutable prefix, not arbitrary mutable rows.
+No second authoritative ledger or checkpoint version.
+
+openCheckpointGeneration pins a validated manifest and exposes
+independent verified state and single-page reads, with exact
+range/count/identity checks. A valid manifest does not imply every
+object has been verified. An unread corrupt page is reported when
+accessed. This is a bounded historical access primitive, not full
+world restoration: MacroWorld.fromCheckpoint still requires
+complete arrays for its cross-history validation. That work and
+direct reuse of existing page descriptors without re-encoding
+remain open. No host I/O introduced into the codec or kernel.
+
+Five new native tests cover immutable capture across append and
+eviction, scheduler mutation during publication, HistoricalRun
+fork continuation, pinned selective reads and failed publication.
+--streamed selects the bounded journal writer in history.bench;
+--external can be combined with --streamed (same object directory).
+Full reference measurements and native verification pending.

@@ -1,5 +1,5 @@
 import { HistoricalArchive, historicalContract } from "./history.mjs";
-import { captureCheckpoint, restoreWorld, encodeCheckpoint, decodeCheckpoint } from "./checkpoint.mjs";
+import { captureCheckpoint, captureCheckpointParts, restoreWorld, encodeCheckpoint, decodeCheckpoint } from "./checkpoint.mjs";
 
 function scText(v,k){if(typeof v!=="string"||!v.trim())throw Error("Invalid "+k);return v}
 
@@ -73,8 +73,15 @@ class HistoricalRun{
     this.#stages.push(...extra);
     return this.status();
   }
+  #checkpointWrapper(simulation){
+    return {format:"historical-run",version:1,providerVersion:this.#def.version,...(this.#def.historyContract.hooks.length||this.#def.historyContract.sites.length||this.#def.historyContract.elaborations.length?{historyContract:scClone(this.#def.historyContract)}:{}),branch:this.#branch,parent:scClone(this.#parent),stages:scClone(this.#stages),cursor:this.#cursor,playable:this.#playable,simulation};
+  }
   checkpoint(){
-    return {format:"historical-run",version:1,providerVersion:this.#def.version,...(this.#def.historyContract.hooks.length||this.#def.historyContract.sites.length||this.#def.historyContract.elaborations.length?{historyContract:scClone(this.#def.historyContract)}:{}),branch:this.#branch,parent:scClone(this.#parent),stages:scClone(this.#stages),cursor:this.#cursor,playable:this.#playable,simulation:captureCheckpoint({world:this.#world,scheduler:this.#scheduler,scenario:this.#def.id,configuration:this.#configuration})};
+    return this.#checkpointWrapper(captureCheckpoint({world:this.#world,scheduler:this.#scheduler,scenario:this.#def.id,configuration:this.#configuration}));
+  }
+  checkpointParts(){
+    const parts=captureCheckpointParts({world:this.#world,scheduler:this.#scheduler,scenario:this.#def.id,configuration:this.#configuration});
+    return {...parts,state:this.#checkpointWrapper(parts.state)};
   }
   fork({branch,stages,signals=[]}){
     scText(branch,"branch");if(branch===this.#branch)throw Error("Branch must differ");
