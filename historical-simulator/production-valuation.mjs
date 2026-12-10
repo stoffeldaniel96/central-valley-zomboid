@@ -35,7 +35,7 @@ function assessRest({definition,context,duration,recovery,probabilityBps=10000,e
 }
 function assessActivity(definition,context,use,label){
  const model=compileSubjectiveValuation(definition);
- if(model.definition.temporal?.version!==2||context.offer!==undefined||!Array.isArray(context.uses)||context.uses.length>5||context.uses.some(u=>u.id===use.id)||context.plans!==undefined)throw Error("Invalid productive valuation context");
+ if(model.definition.temporal?.version!==2||context.offer!==undefined||!Array.isArray(context.uses)||context.uses.length>(context.timeline?.externalActivities?.length?7:5)||context.uses.some(u=>u.id===use.id)||context.plans!==undefined)throw Error("Invalid productive valuation context");
  const uses=[...structuredClone(context.uses),use].sort((a,b)=>cmp(a.id,b.id));
  const plans=[];
  for(let mask=1;mask<2**uses.length;mask++)plans.push({id:"production-plan."+String(mask).padStart(2,"0"),uses:uses.filter((_,i)=>mask&(1<<i)).map(u=>u.id)});
@@ -43,7 +43,7 @@ function assessActivity(definition,context,use,label){
  return evaluateActivitySnapshot(model,snapshot,use.id,label);
 }
 function evaluateActivitySnapshot(model,snapshot,useId,label){
- if(model.definition.temporal?.version!==2||snapshot.offer?.give?.length!==0||snapshot.offer?.receive?.length!==0||snapshot.uses.length>6)throw Error("Invalid productive valuation snapshot");
+ if(model.definition.temporal?.version!==2||snapshot.offer?.give?.length!==0||snapshot.offer?.receive?.length!==0||snapshot.uses.length>(snapshot.timeline?.externalActivities?.length?8:6))throw Error("Invalid productive valuation snapshot");
  const use=snapshot.uses.find(u=>u.id===useId);if(!use)throw Error("Missing productive use");
  const v=model.evaluate(snapshot),rows=v.current.plans;
  const best=want=>rows.filter(p=>p.uses.includes(useId)===want&&p.status==="estimated"&&!p.constraintFailures.length&&(!want||p.outcomes.every(o=>o.actions.some(a=>a.id===useId&&a.kind==="use"&&a.status==="attempted")))).sort((a,b)=>a.score-b.score||cmp(a.id,b.id))[0]??null;
