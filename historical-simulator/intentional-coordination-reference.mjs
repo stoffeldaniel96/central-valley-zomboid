@@ -76,7 +76,7 @@ function createCoordinationReference({checkpoint=null,mode="cooperate",contactMo
    else if(time>=i.reviewAt&&commitments.owner(0n)===null&&(!activeArrangement||searchWindow)){
     // This reference permits retry after communication failure only; the
     // other variants deliberately stop seeking after a resolved proposal.
-    const previous=i.attempts?arrangements.get("meeting."+String(i.attempts-1)):null;
+    const previous=arrangements.latestForIntention(i.actor,i.id);
     if(previous&&!["proposed","agreed"].includes(previous.status)){
      intentions.change({actor:0n,id:i.id,action:"abandon",reason:"arrangement-resolved",evidence:[previous.lastEvent]});
     }else{
