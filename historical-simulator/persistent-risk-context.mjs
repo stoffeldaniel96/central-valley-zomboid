@@ -15,7 +15,7 @@ function readPersistentRiskContext({world,policy,actor,states,expectedRevision=w
  if(used.has(undefined))throw Error("Missing persistent risk source");
  let remaining=budget;
  for(const state of used){
-  const status=state.sync({budget:remaining});remaining-=status.work;
+  const status=state.sync({budget:remaining});remaining-=status.scanned;
   if(!status.complete)return {status:"work-budget",work:budget-remaining};
  }
  const observations=policy.inputs.map(i=>{
