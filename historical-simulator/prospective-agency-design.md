@@ -1106,3 +1106,140 @@ library experiment checkpoints above; use matched boundaries for
 comparisons. Continue B4d4 market appointment integration and B5
 dynamic psychological state; preserve the separation of remembered
 facts, predictions, intentions, agreements and actual execution.
+
+
+## B5a — Contextual prospective downside policy
+
+Contextual risk is an optional, versioned per-force operator over
+actor-attributed micro-ratio observations. The static risk definition
+remains pinned; signed configurable input coefficients derive bounded
+effective downside weights at appraisal time. It does not modify
+physical outcomes, forecast probabilities, objective holdings, hard
+pressure constraints or the minimum gain. Multiple distinct inputs
+can contribute to each force; no universal mood multiplier is assumed.
+The snapshot pins actor, source model/field/version, observed value,
+anchor, evidence and explicit validity interval. Replaying the same
+snapshot uses its historical context, not present-day beliefs.
+The separate bounded derived-product cache compares relevant observation
+identity and values, policy and baseline; unrelated world revisions
+are not cache keys. Expired contexts cannot be reused. This initial
+cache is available to callers, not a globally installed optimization.
+
+The persistent-state bridge prepares a bounded projection, reads exact
+actor-scoped micro-ratio values and uses a conservative one-tick expiry
+because decay may occur without a new event. It returns an explicit
+work-budget status when not prepared. The reference market uses a
+100000-event preparation budget and fails explicitly if it is exceeded.
+The optional contextualPreferences policy requires upstream,
+prospectiveService and no effort model. It binds the same preference
+definition across negotiation, productive work, extraction and
+directed-contact appraisal. Own missed requirements supply an authored
+250000 micro-ratio salience impulse for the corresponding good; the
+salience relaxes toward zero with an eight-tick half-life. A served
+requirement gives no additional impulse. The reference maps each
+good's salience to its downside weight (0..10000 bps), with a fixed
+2000-bps tail. These are illustrative, uncalibrated policy choices, not
+an asserted human psychological law or parameters chosen to force
+market recovery. A shortfall is not debited again from future needs.
+State rebuilds from actual actor-attributed demand events; configuration
+is pinned. The static policy remains unchanged by default.
+
+The operator verifies context structure, identity, dated evidence
+membership and source definition, not authenticity of every supplied
+subjective observation against authoritative world history. More
+general effective tradeoffs and memory retrieval/interpretation,
+state-dependent subjective forecasts, richer affect/disposition
+composition and cross-domain scheduling remain outstanding. This is
+B5a, not full autobiographical psychology or final B5 acceptance.
+
+Verification at 7a1385ab6f18f025dc1e04995edfbde09053c950: 28/28
+selected actual-source test bodies passed in adapted V8 (3 contextual
+risk, 11 subjective valuation, 3 market-contact choice, 7 production
+valuation, 3 directed-market and 1 new coupled market experiment).
+The larger combined invocation timed out; split verification succeeded.
+Existing unchanged dependency source bundles plus changed candidate
+source were used, adapting ESM, test/assert and structuredClone;
+no production stubs in coupled runs. Controlled history-driven stress
+changes risky vs safe selection for the same physical menu; unrelated
+actor events preserve reusable context, own events and elapsed time
+invalidate it, and prior decisions replay exactly after state changes.
+
+Matched actual 18-tick contextual versus static directed market
+comparison: both fulfilled 26/72 requirements, completed four
+extraction and two manufacturing cycles, settled seven exchanges,
+transferred zero notes and conserved 12 notes. All checkpoints
+reconciled. Both ran 32 search appraisals and selected none.
+Maximum directed-search incremental gain fell from 0.02085 to
+0.010425 with contextual preferences. Of 92 contextual negotiation
+menus, 61 had nonzero state. Full final checkpoint, samples and
+diagnostics matched after tick-eight restoration with scheduler
+budget one. This demonstrates actual preference variation and
+determinism, not recovered trade or calibrated psychology.
+
+## B6 candidate ablation matrix — first execution
+
+The prospectiveExperimentSuite exposes fourteen scenarios and thirteen
+named matched comparisons. Each contrast changes only one policy
+flag or the speech disruption; the older default experiment suite
+is unchanged. Separate standing and motivated rotated contingent
+controls retain the six-tick negotiation horizon and observed/prior
+contact alternatives. The motivated progression independently enables
+physical receipt, actor-local observed purchase, contact prior,
+extraction horizon, conditional extraction chain, remembered
+capability, directed acquisition and contextual downside. Composite
+scenario IDs may be up to 128 characters. CLI --suite=prospective
+pins the matrix and rejects policy overrides; --scenario selects
+a named individual run. Comparisons use explicit matched pairs,
+not the order of returned runs.
+
+Actual-source execution at c0c8a023ac257a96c67f70d21b03417b86ff1c72:
+all fourteen scenarios ran to tick 18 at checkpoints 4/8/12/18,
+including the opening sample (70 reconciled samples total).
+All conserved 12 notes. The matrix structure regression passed.
+Results, fulfilled/72, extraction, manufacturing, settled, gross
+notes transferred:
+
+| Scenario | Fulfilled | Extracted | Manufactured | Settled | Notes moved |
+|---|---:|---:|---:|---:|---:|
+| standing-rotated-prior | 26 | 18 | 2 | 6 | 0 |
+| motivated-rotated-prior | 26 | 4 | 2 | 8 | 2 |
+| standing-rotated-observed | 26 | 18 | 2 | 6 | 0 |
+| motivated-rotated-observed | 26 | 4 | 2 | 8 | 2 |
+| motivated-legacy | 22 | 2 | 0 | 6 | 2 |
+| motivated-physical | 22 | 2 | 0 | 6 | 2 |
+| motivated-observed | 26 | 4 | 2 | 7 | 0 |
+| motivated-prior | 26 | 4 | 2 | 7 | 0 |
+| motivated-long | 26 | 4 | 2 | 7 | 0 |
+| motivated-chain | 26 | 4 | 2 | 7 | 0 |
+| motivated-remembered | 26 | 4 | 2 | 7 | 0 |
+| motivated-directed | 26 | 4 | 2 | 7 | 0 |
+| motivated-contextual | 26 | 4 | 2 | 7 | 0 |
+| motivated-contextual-outage | 26 | 4 | 2 | 7 | 0 |
+
+The matched motivated extraction control avoids 14 extraction cycles
+without changing fulfilled requirements/manufacturing and settles
+two additional trades. The ordinary observed forecast comparison
+adds four fulfilled requirements and two manufacturing cycles;
+physical receipt alone does not. The later additions do not improve
+final throughput in this bounded fixture. The speech outage between
+settled ticks six and twelve gives identical final aggregates; this
+does not establish resilience or post-disruption recovery. Do not
+force positive deltas through gain/probability/price tuning. The
+standing control remains positive for real manufacturing; its exact
+current totals should not be equated with older user-supplied reports
+from different commit/configuration boundaries.
+
+Native commands:
+```powershell
+git pull --ff-only
+node --test historical-simulator/contextual-risk.test.mjs historical-simulator/subjective-valuation.test.mjs historical-simulator/production-valuation.test.mjs historical-simulator/market-directed-contact.test.mjs historical-simulator/market-experiment.test.mjs
+node historical-simulator/run-market-experiments.mjs --suite=prospective --horizon=18 --diagnostics=decisions > market-b6.json
+```
+The CLI uses quarter checkpoints (4/9/13/18) and the same 6/12
+disruption for horizon 18, unlike the explicit library sample
+boundaries above. Native full-suite and CLI verification remain
+pending; no remote CI invoked. B6 has a runnable candidate matrix,
+not acceptance sign-off. Next finish the explicit future market
+arrangement boundary and extend context beyond downside risk where
+required; run long-horizon and nontrivial disruption controls,
+full native regression and geographic/HTTP/browser/scale H6 gates.
