@@ -34,6 +34,22 @@ class ActivationHeap {
   keys(){return this.#positions.keys()}
 }
 
+// Synchronous, deterministic planner continuation. Yielded values are
+// deliberately ignored; only the final returned delta can affect the heap.
+function plannerIterator(factory,input){
+  const iterator=factory(input);
+  if(!iterator||typeof iterator.next!=="function"||typeof iterator.then==="function")throw Error("Invalid planner continuation");
+  return iterator;
+}
+function plannerNext(iterator){
+  const step=iterator.next();
+  if(!step||typeof step.done!=="boolean"||typeof step.then==="function")throw Error("Planner continuation must be synchronous");
+  return step;
+}
+function drainPlanner(factory,input){
+  const iterator=plannerIterator(factory,{...input,batch:32});
+  for(;;){const n=plannerNext(iterator);if(n.done)return n.value}
+}
 class ActivationScheduler {
   #world; #rules=new Map(); #explicit=new Map(); #queue=new ActivationHeap(); #queueStats={refreshes:0,upserts:0,removals:0,legacyTasks:0,deltaTasks:0,deltaRemovals:0,deltaCalls:0}; #blocked=new Map(); #revisit=new Map(); #cacheRevision=null; #effectRevision=null; #dirty=true; #running=false; #lastSettled=null; #refreshPhase=null; #plannerToken={}; #plannerReading=false; #cooperativeTarget=null; #optionalReading=false;
   constructor({world}){if(!world||typeof world.nextLifecycleDeadline!=="function")throw new Error("Macro world required");this.#world=world}
@@ -66,11 +82,13 @@ class ActivationScheduler {
   ruleState(rule){this.#assertSchedulerBoundary(true);const r=this.#rules.get(rule);return r?.saveState?simCopy(r.saveState()):null}
   pendingExplicit(rule){this.#assertSchedulerBoundary(true);if(!this.#rules.has(rule))return [];return [...this.#explicit.values()].filter(t=>t.rule===rule).map(simCopy)}
 
-  register({id,plan,planDelta,execute,saveState,loadState}){this.#assertSchedulerBoundary();
+  register({id,plan,planDelta,planDeltaSteps,execute,saveState,loadState}){this.#assertSchedulerBoundary();
     if(this.#running)throw new Error("Cannot register during advance");
-    simId(id);if(this.#rules.has(id)||typeof execute!=="function"||(plan!==undefined&&typeof plan!=="function")||(planDelta!==undefined&&typeof planDelta!=="function")||(plan&&planDelta))throw new Error("Invalid activation rule");
+    simId(id);if(this.#rules.has(id)||typeof execute!=="function"||(plan!==undefined&&typeof plan!=="function")||(planDelta!==undefined&&typeof planDelta!=="function")||(planDeltaSteps!==undefined&&typeof planDeltaSteps!=="function")||
+      [plan,planDelta,planDeltaSteps].filter(x=>x!==undefined).length>1)throw new Error("Invalid activation rule");
     if((saveState===undefined)!==(loadState===undefined)||saveState!==undefined&&(typeof saveState!=="function"||typeof loadState!=="function"))throw Error("Invalid checkpoint hooks");
-    this.#rules.set(id,{id,plan,planDelta,execute,saveState,loadState,planned:new Map()});this.#dirty=true;
+    if(planDeltaSteps)planDelta=input=>drainPlanner(planDeltaSteps,input);
+    this.#rules.set(id,{id,plan,planDelta,planDeltaSteps,execute,saveState,loadState,planned:new Map()});this.#dirty=true;
   }
   // Capture at a settled synchronous boundary. Providers are rebound by the
   // caller; executable closures are never serialized or evaluated from disk.
@@ -145,20 +163,29 @@ class ActivationScheduler {
   cancel(rule,key){this.#assertSchedulerBoundary();const k=JSON.stringify([rule,key]),removed=this.#explicit.delete(k);if(removed){this.#drop(k);this.#dirty=true}return removed}
   wake(rule,key){this.#assertSchedulerBoundary();if(!this.#rules.has(rule))throw new Error("Unknown activation rule");const k=JSON.stringify([rule,key]),t=this.#blocked.get(k);if(t){this.#blocked.delete(k);this.#mark(t)}this.#dirty=true;return !!t}
   #refreshNeeded(){return this.#refreshPhase!==null||this.#world.lifecyclePending===true||this.#dirty||this.#cacheRevision!==this.#world.revision}
-  #readPlan(rule){
-    let rawTasks,remove,revisit=this.#revisit.get(rule.id)??new Map();
-    if(rule.planDelta){
-      const delta=rule.planDelta({world:this.#world,time:this.time,revisit:[...revisit.values()].map(simCopy)})??{};
-      rawTasks=delta.upsert??[];remove=delta.remove??[];
-      if(!Array.isArray(rawTasks)||!Array.isArray(remove))throw Error("Invalid activation delta");
-      this.#queueStats.deltaCalls++;this.#queueStats.deltaTasks+=rawTasks.length;this.#queueStats.deltaRemovals+=remove.length;
-    }else{
-      rawTasks=rule.plan({world:this.#world,time:this.time})??[];
-      if(!Array.isArray(rawTasks))throw Error("Planner must return activation array");
-      this.#queueStats.legacyTasks+=rawTasks.length;
-      remove=null;
-    }
+  #deltaResult(delta,revisit){
+    delta??={};
+    const rawTasks=delta.upsert??[],remove=delta.remove??[];
+    if(!Array.isArray(rawTasks)||!Array.isArray(remove))throw Error("Invalid activation delta");
+    this.#queueStats.deltaCalls++;this.#queueStats.deltaTasks+=rawTasks.length;this.#queueStats.deltaRemovals+=remove.length;
     return {rawTasks,remove,revisit};
+  }
+  #readPlan(rule){
+    const revisit=this.#revisit.get(rule.id)??new Map();
+    if(rule.planDelta)return this.#deltaResult(rule.planDelta({world:this.#world,time:this.time,revisit:[...revisit.values()].map(simCopy)}),revisit);
+    const rawTasks=rule.plan({world:this.#world,time:this.time})??[];
+    if(!Array.isArray(rawTasks))throw Error("Planner must return activation array");
+    this.#queueStats.legacyTasks+=rawTasks.length;
+    return {rawTasks,remove:null,revisit};
+  }
+  #readPlannerStep(c,batch){
+    if(!c.iterator){
+      c.revisit=this.#revisit.get(c.rule.id)??new Map();
+      c.iterator=plannerIterator(c.rule.planDeltaSteps,{world:this.#world,time:this.time,revisit:[...c.revisit.values()].map(simCopy),batch});
+    }
+    const n=plannerNext(c.iterator);
+    if(n.done)Object.assign(c,this.#deltaResult(n.value,c.revisit));
+    return n.done;
   }
   #validatePlanned(rule,tasks,raw){
     const t=this.#task(rule.id,raw,"planned"),k=this.#key(t);
@@ -208,8 +235,8 @@ class ActivationScheduler {
   #supportsPlannerPhases(){
     return typeof this.#world.beginPlannerReconciliation==="function"&&typeof this.#world.readPlannerReconciliation==="function"&&typeof this.#world.endPlannerReconciliation==="function";
   }
-  #refreshSlice(batch,admission){
-    if(!this.#supportsPlannerPhases()){this.#refresh();return {items:null,callbacks:null}}
+  #refreshSlice(batch,admission,planBatch){
+    if(!this.#supportsPlannerPhases()){this.#refresh();return {items:null,callbacks:null,providerSteps:null}}
     if(this.#refreshPhase===null){
       const rev=this.#world.revision,effectRev=this.#world.effectRevision;
       this.#world.beginPlannerReconciliation(this.#plannerToken);
@@ -218,7 +245,7 @@ class ActivationScheduler {
     }
     const p=this.#refreshPhase;
     if(p.failed)throw Error("Failed planner reconciliation; restore a settled checkpoint");
-    let items=0,callbacks=0;
+    let items=0,callbacks=0,providerSteps=0;
     try{
       while(items<batch){
         if(p.stage==="wake"){
@@ -239,11 +266,19 @@ class ActivationScheduler {
           }
           const c=p.current;
           if(c.stage==="callback"){
-            if(callbacks)break; // One indivisible provider invocation per admission.
+            if(providerSteps)break; // One invocation or continuation step per admission.
+            const resumable=!!c.rule.planDeltaSteps,first=!c.iterator;
+            let done=true;
             this.#plannerReading=true;
-            try{Object.assign(c,this.#world.readPlannerReconciliation(this.#plannerToken,()=>admission.measure("planner:"+c.rule.id,()=>this.#readPlan(c.rule))))}
-            finally{this.#plannerReading=false}
-            c.tasks=new Map();c.removals=new Set();c.taskIndex=0;c.stage="tasks";items++;callbacks++;continue;
+            try{
+              this.#world.readPlannerReconciliation(this.#plannerToken,()=>admission.measure((resumable?"planner-step:":"planner:")+c.rule.id,()=>{
+                if(resumable)done=this.#readPlannerStep(c,planBatch);
+                else Object.assign(c,this.#readPlan(c.rule));
+              }));
+            }finally{this.#plannerReading=false}
+            items++;providerSteps++;if(first)callbacks++;
+            if(!done)break;
+            c.iterator=null;c.tasks=new Map();c.removals=new Set();c.taskIndex=0;c.stage="tasks";continue;
           }
           if(c.stage==="tasks"){
             if(c.taskIndex<c.rawTasks.length){this.#validatePlanned(c.rule,c.tasks,c.rawTasks[c.taskIndex++]);items++;continue}
@@ -281,7 +316,7 @@ class ActivationScheduler {
         this.#revisit.delete(a.rule.id);p.applying=null;
       }
     }catch(e){p.failed=true;throw e}
-    return {items,callbacks};
+    return {items,callbacks,providerSteps};
   }
   #peekNext(){
     const activation=this.#queue.peek(),deadline=this.#world.nextLifecycleDeadline();
@@ -344,10 +379,11 @@ class ActivationScheduler {
     if(this.#running)throw Error("Reentrant advance");
     this.#running=true;
     try{
-      const batch=options.reconcileBatch??64;
+      const batch=options.reconcileBatch??64,planBatch=options.planBatch??32;
       if(!Number.isSafeInteger(batch)||batch<1)throw Error("Invalid reconciliation batch");
+      if(!Number.isSafeInteger(planBatch)||planBatch<1)throw Error("Invalid planner batch");
       if(sharedAdmission!==null&&!(sharedAdmission instanceof WorkAdmission))throw Error("Invalid shared admission");
-      const admission=sharedAdmission??new WorkAdmission(options),work={units:0,activations:0,clockJumps:0,exhaustions:0,commits:0,lifecycleLeaves:0,reconciliationItems:0,plannerCallbacks:0,complete:false};
+      const admission=sharedAdmission??new WorkAdmission(options),work={units:0,activations:0,clockJumps:0,exhaustions:0,commits:0,lifecycleLeaves:0,reconciliationItems:0,plannerCallbacks:0,plannerSteps:0,complete:false};
       this.#cooperativeTarget=target;
       let next=null,ready=false;
       while(true){
@@ -358,9 +394,10 @@ class ActivationScheduler {
         }
         if(this.#refreshNeeded()){
           if(!admission.run("reconcile",()=>{
-            const r=this.#refreshSlice(batch,admission);
+            const r=this.#refreshSlice(batch,admission,planBatch);
             work.reconciliationItems=r.items===null?null:work.reconciliationItems+r.items;
             work.plannerCallbacks=r.callbacks===null?null:work.plannerCallbacks+r.callbacks;
+            work.plannerSteps=r.providerSteps===null?null:work.plannerSteps+r.providerSteps;
           }))break;
           if(this.#refreshPhase!==null)continue;
         }

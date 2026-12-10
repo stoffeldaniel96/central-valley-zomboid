@@ -113,29 +113,41 @@ class InteractionEngine {
     const world=this.#world,defs=this.#registry.definitions().map(d=>({...d,first:d.first??world.time+d.period}));
     if(!resume&&defs.some(d=>d.first<world.time))throw Error("Interaction starts in past");
     const byId=new Map(defs.map(d=>[d.id,d])),attempted=new Map();
-    const remote=new Map();let leaves=new Set(),cursor=null;
+    const remote=new Map(),engine=this;let leaves=new Set(),cursor=null;
     for(const d of defs)for(const req of d.requirements)if(req.region!==null){
       if(!remote.has(req.region))remote.set(req.region,new Set());remote.get(req.region).add(d.id);
     }
-    scheduler.register({id,saveState:()=>({cursor,leaves:[...leaves],attempted:[...attempted],first:defs.map(d=>[d.id,d.first])}),loadState:s=>{cursor=s.cursor;leaves=new Set(s.leaves);attempted.clear();for(const [k,v] of s.attempted)attempted.set(k,v);for(const [id,first] of s.first){const d=byId.get(id);if(!d)throw Error("Unknown restored interaction");d.first=first}},planDelta:({time,revisit})=>{
+    scheduler.register({id,saveState:()=>({cursor,leaves:[...leaves],attempted:[...attempted],first:defs.map(d=>[d.id,d.first])}),loadState:s=>{cursor=s.cursor;leaves=new Set(s.leaves);attempted.clear();for(const [k,v] of s.attempted)attempted.set(k,v);for(const [id,first] of s.first){const d=byId.get(id);if(!d)throw Error("Unknown restored interaction");d.first=first}},planDeltaSteps:function*({time,revisit,batch}){
+      let items=0;
+      const boundary=()=>{if(++items<batch)return false;items=0;return true};
       const changes=world.changesSince(cursor??0),initial=cursor===null,dirty=new Map(),remove=new Set(),upsert=[];
       const mark=(leaf,d)=>{const key=JSON.stringify([d.id,leaf]);dirty.set(key,{leaf,d})};
       if(initial||changes.topology){
-        const nextLeaves=new Set(world.leafIds(region));
-        for(const leaf of leaves)if(!nextLeaves.has(leaf))for(const d of defs)remove.add(JSON.stringify([d.id,leaf]));
-        for(const leaf of nextLeaves)if(!leaves.has(leaf))for(const d of defs)mark(leaf,d);
+        const nextLeaves=new Set();
+        for(const leaf of world.leafIds(region)){nextLeaves.add(leaf);if(boundary())yield}
+        for(const leaf of leaves){
+          if(!nextLeaves.has(leaf))for(const d of defs){remove.add(JSON.stringify([d.id,leaf]));if(boundary())yield}
+          if(boundary())yield;
+        }
+        for(const leaf of nextLeaves){
+          if(!leaves.has(leaf))for(const d of defs){mark(leaf,d);if(boundary())yield}
+          if(boundary())yield;
+        }
         leaves=nextLeaves;
       }
       if(!initial){
-        if(changes.global)for(const leaf of leaves)for(const d of defs)mark(leaf,d);
-        else for(const changed of changes.regions){
-          if(leaves.has(changed))for(const d of defs)mark(changed,d);
-          for(const id of remote.get(changed)??[])for(const leaf of leaves)mark(leaf,byId.get(id));
+        if(changes.global){
+          for(const leaf of leaves){for(const d of defs){mark(leaf,d);if(boundary())yield}if(boundary())yield}
+        }else for(const changed of changes.regions){
+          if(leaves.has(changed))for(const d of defs){mark(changed,d);if(boundary())yield}
+          for(const id of remote.get(changed)??[])for(const leaf of leaves){mark(leaf,byId.get(id));if(boundary())yield}
+          if(boundary())yield;
         }
       }
-      for(const t of revisit){remove.add(t.key);if(leaves.has(t.payload.region))mark(t.payload.region,byId.get(t.payload.id))}
+      for(const t of revisit){remove.add(t.key);if(leaves.has(t.payload.region))mark(t.payload.region,byId.get(t.payload.id));if(boundary())yield}
       for(const [key,{leaf,d}] of dirty){
-        if(!this.preview(d.id,leaf).eligible){remove.add(key);continue}
+        if(boundary())yield;
+        if(!engine.preview(d.id,leaf).eligible){remove.add(key);continue}
         const last=attempted.get(key);
         let due=time<=d.first?d.first:d.first+((time-d.first+d.period-1n)/d.period)*d.period;
         if(last!==undefined&&due<=last)due=last+d.period;

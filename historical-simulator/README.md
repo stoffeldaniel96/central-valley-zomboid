@@ -3768,3 +3768,13 @@ supports async methods with the same content-addressed format.
 Required reads remain synchronous; encoding, hashing and decode
 are still atomic. Failed or stale publication cannot evict the
 original page. Native filesystem validation pending.
+
+### H8B — Resumable interaction planner
+
+The interaction planner now uses the same deterministic delta
+iterator in legacy and cooperative execution. Cooperative
+admission resumes at most one provider step per unit; planBatch
+(default 32) guides candidate scan subdivision. Unfinished
+planner phases remain protected/noncheckpointable. Profile
+planner-step:interactions reports resume costs. Individual
+preview and world scan helpers remain atomic.

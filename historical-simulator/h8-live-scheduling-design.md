@@ -684,3 +684,37 @@ Existing sync interfaces and checkpoint formats are unchanged.
 Five host-neutral focused tests and one native filesystem test
 cover capture/install admission, continuation, failure/retry,
 stale publication, prefetch and corruption. Native pending.
+
+## H8B — Resumable interaction planning
+
+All five host-neutral async page-transfer bodies passed adapted
+V8 at f78a9713; native filesystem body pending. The native
+interaction planner outlier motivates a deterministic provider
+continuation, not a time-dependent alternative causal model.
+
+ActivationScheduler.register accepts optional planDeltaSteps,
+a synchronous iterator factory returning a final ordinary delta.
+Legacy advance drains the identical iterator at a default batch
+of 32. Cooperative advance resumes at most one provider step
+per admitted reconciliation unit under the existing protected
+read-only capability. Intermediate yielded values are ignored;
+only final validated delta participates in heap application.
+No provider state/checkpoint schema changes: rule mode remains
+delta, provider cursors are committed as before; unfinished
+iterators are noncheckpointable. Exceptions poison the phase.
+planBatch (default 32) is a trusted provider subdivision hint,
+not a hard item limit on arbitrary operators. It is pinned at
+iterator creation. Reconciliation items count a provider step
+as one item; plannerCallbacks counts logical starts and
+plannerSteps counts starts plus resumptions. Profile label
+planner-step:<rule> reports each atomic resume.
+
+InteractionEngine uses the continuation for topology comparison,
+dirty region/definition marking, revisit and eligibility preview.
+It retains exact insertion order and original due-time formulas.
+world.leafIds and changesSince, each individual preview, payload
+copies and final removal array creation remain atomic. Other
+providers retain existing interfaces. Four new focused bodies
+cover bounded candidate previews, registration/delta parity,
+failure and invalid continuation validation. The mandatory
+diagnostic accepts --plan-batch=N and reports plannerSteps.
