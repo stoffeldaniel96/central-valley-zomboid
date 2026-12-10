@@ -2977,3 +2977,36 @@ trades. Neither staged market selects an advance under the unchanged
 adapted V8; the native suite still needs rerunning. See
 [prospective-agency-design.md](prospective-agency-design.md) for
 mechanisms, matched results, limitations and native commands.
+
+
+### B5b/B5c and repeated physical financing
+
+The opt-in contextual importance policy independently changes
+effective per-force pressure weights using dated actor-specific
+persistent observations. It does not change the objective deficit,
+hard constraints, outcome probabilities or minimum gain. The
+commitment-readiness policy adds a soft preparatory concern for an
+actual funded, open one-lot promise; it affects production,
+negotiation and discretionary consumption without restricting title
+or guaranteeing repayment. In the original-capacity market, importance
+alone produces two advances and two defaults at tick 18. Adding
+readiness produces four advances, four actual repayments, four
+manufacturing cycles and 28/72 fulfilled requirements. At tick 36
+eight advances have all returned, with eight manufacturing cycles
+and 38/144 fulfilled requirements. An actual post-funding speech
+outage from tick 8 to 12 produces two defaults and stagnation
+through tick 36; recovery is not yet established. Combining downside
+sensitivity and importance remains a negative financing result.
+The parameters are illustrative and the original gain threshold
+and return prior remain unchanged.
+
+`--suite=prospective-context` adds independent importance cases;
+`--suite=prospective-commitment` adds readiness and the funded-return
+outage (25 cases, 28 matched contrasts at horizon 18). The original
+suites remain unchanged. Thirty-four focused/new and existing
+actual-source adapted V8 regression bodies passed at af65ff0.
+Native full-suite and expanded matrix verification remain pending.
+See [prospective-agency-design.md](prospective-agency-design.md)
+for exact scope, results, limitations and commands. The next
+behavioral gap is extraction appraisal of future staged financing
+opportunities after default; H6 integration gates remain open.
