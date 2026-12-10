@@ -66,3 +66,32 @@ test("instrumental production gain is replayable from residual service, without 
  const {terminalService,...timeline}=c.timeline;
  assert.equal(assessProduction({...args,context:{...c,timeline}}).gain,0);
 });
+
+test("a bounded continuation honors force-specific downside sensitivity before its outcome",()=>{
+ const d={...definition,motivation:{...definition.motivation,forces:[...definition.motivation.forces,{id:"water",metric:"water",unit:"lot",channel:"need",lower:1,scale:1,weight:0.5}]}};
+ const c=context({options:[option("risky","raw",6000),{id:"certain",costs:[lot("note")],receive:[lot("water")],probabilityBps:10000,evidence:[1]}]});
+ c.holdings.push(lot("water",0n));c.measurements.water={unit:"lot",value:1};
+ c.timeline.terminalService.requirements.push({metric:"water",holding:"water",quantity:1n,baseline:0,deltaPerLot:1,evidence:[1]});
+ const input={...c,plans:[],offer:{give:[],receive:[]}};
+ const neutral=compileSubjectiveValuation(d).evaluate(input);
+ const risk=compileSubjectiveValuation({...d,risk:{version:1,tailBps:2000,forceWeightsBps:{food:10000,water:0}}}).evaluate(input);
+ assert.equal(action(neutral.current.selected.outcomes[0],"terminal-choice").selected,"risky");
+ assert.equal(action(risk.current.selected.outcomes[0],"terminal-choice").selected,"certain");
+});
+test("satisfied subsequent demand does not imply a motive to buy or accumulate excess stock",()=>{
+ const c=context({food:1n});
+ const p=evaluate(c).current.selected;
+ assert.equal(p.score,0);assert.equal(action(p.outcomes[0],"terminal-choice").selected,"retain");
+ assert.equal(balance(p.outcomes[0],"raw"),1n);assert.equal(balance(p.outcomes[0],"note"),1n);
+ assert.equal(evaluate(context({food:2n})).current.selected.score,p.score);
+});
+test("selected continuation diagnostics are optional and leave the authoritative production proof unchanged",()=>{
+ const c=context({raw:0n,note:0n});
+ const args={definition,context:c,costs:[],receive:[lot("raw")],duration:1n,probabilityBps:10000,evidence:[1],exclusive:true};
+ let diagnostic;
+ const proof=assessProduction({...args,observeAlternatives:d=>{diagnostic=d}});
+ assert.deepEqual(proof,assessProduction(args));
+ assert.deepEqual(diagnostic.terminalService.retain.routes,[{id:"retain",selectionProbability:1,receiptProbability:0}]);
+ assert.deepEqual(diagnostic.terminalService.work.routes,[{id:"raw",selectionProbability:1,receiptProbability:0.5}]);
+ assert.deepEqual(diagnostic.terminalService.work.expectedService,[{metric:"food",quantity:0.5}]);
+});
