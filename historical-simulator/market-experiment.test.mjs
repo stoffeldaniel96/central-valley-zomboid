@@ -180,3 +180,22 @@ test("long extraction chain policy adds conditional opportunities without mutati
  assert.ok(!long.diagnostics.traces.some(t=>t.kind==="extraction"&&t.stage==="chain"));
  assert.throws(()=>runMarketExperiment({...spec,market:{...market,extendedExtractionHorizon:false}}),/Invalid extraction chain policy/);
 });
+
+test("remembered production policy uses earlier communicated capability and restores subjective memory",()=>{
+ const market={productive:true,productionChoice:true,temporal:true,upstream:true,sourcing:true,renewable:true,prospectiveService:true,rotatedEncounters:true,extractionChoice:true,extendedExtractionHorizon:true,contingentExtraction:true,productionKnowledge:true,rememberedProduction:true};
+ const spec={id:"remembered-production",market,checkpoints:[2n,4n,6n]};
+ const a=runMarketExperiment(spec,{diagnostics:true}),b=runMarketExperiment(spec,{diagnostics:true,budget:1,restoreAt:2n});
+ assert.deepEqual(a.final,b.final);assert.deepEqual(a.samples,b.samples);assert.deepEqual(a.diagnostics,b.diagnostics);
+ assert.ok(a.samples.every(s=>s.measurement.reconciled));
+ const traces=a.diagnostics.traces.filter(t=>t.kind==="extraction"&&t.stage==="chain");
+ assert.ok(traces.some(t=>t.forecast.status==="unknown"&&t.forecast.reason==="no fresh communicated capability"));
+ const remembered=traces.filter(t=>t.remembered);
+ assert.ok(remembered.length);
+ for(const t of remembered){
+  assert.equal(t.remembered.capability.observer,t.actor);
+  assert.ok(t.remembered.capability.observedAt<t.at);
+  assert.equal(t.remembered.estimate.asOf,t.at);
+  assert.ok(t.remembered.evidence.every(e=>t.forecast.evidence.includes(e)));
+ }
+ assert.throws(()=>runMarketExperiment({...spec,market:{...market,productionKnowledge:false}}),/Invalid remembered production policy/);
+});
