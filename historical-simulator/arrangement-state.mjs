@@ -11,6 +11,7 @@ const links=xs=>[...new Set(xs)].sort(cmp);
 const copy=x=>structuredClone(x);
 const canonical=x=>typeof x==="bigint"?["bigint",String(x)]:Array.isArray(x)?x.map(canonical):x&&typeof x==="object"?Object.fromEntries(Object.keys(x).sort(cmp).map(k=>[k,canonical(x[k])])):x;
 const same=(a,b)=>JSON.stringify(canonical(a))===JSON.stringify(canonical(b));
+const fields={propose:["other","terms","intentionId","intentionEvent","perception"],accept:["other","appraisalEvent","perception"],decline:["other","appraisalEvent","perception"],cancel:["other","reason","perception"],expire:[],miss:[],complete:["occurrence"]};
 const active=s=>s==="proposed"||s==="agreed";
 const range=actor=>[{start:actor,end:actor+1n}];
 const exact=(r,actor)=>r?.count===1n&&r.ranges?.length===1&&r.ranges[0].start===actor&&r.ranges[0].end===actor+1n;
@@ -45,7 +46,7 @@ function validateIntention(w,p,at,before){
  if(f.expiresAt<=at||f.goal.counterpart!==p.other||f.goal.kind!==p.terms.kind||f.goal.target!==p.terms.target||f.goal.region!==undefined&&f.goal.region!==p.terms.region)throw Error("Arrangement does not match intention");
 }
 function transition(w,prior,p,at,id,region){
- if(p?.version!==1||!token(p.id)||!nat(p.actor)||!token(p.action)||!Array.isArray(p.evidence)||p.evidence.length>64||p.evidence.some(n=>!event(n)||n>=id))throw Error("Invalid arrangement transition");
+ if(p?.version!==1||!Object.hasOwn(fields,p.action)||Object.keys(p).some(k=>!["version","id","actor","action","previous","evidence",...fields[p.action]].includes(k))||!token(p.id)||!nat(p.actor)||!token(p.action)||!Array.isArray(p.evidence)||p.evidence.length>64||p.evidence.some(n=>!event(n)||n>=id))throw Error("Invalid arrangement transition");
  if(p.action==="propose"){
   if(prior||p.previous!==undefined||!nat(p.other)||p.other===p.actor||!token(p.intentionId)||!event(p.intentionEvent)||!p.evidence.includes(p.intentionEvent))throw Error("Invalid arrangement proposal");
   const terms=validateTerms(p.terms,at);
@@ -95,6 +96,7 @@ class ArrangementState{
  #apply(e){
   const p=e.evidence?.arrangementTransition,prior=this.#rows.get(p?.id),isMessage=e.interactionId===message;
   if(!p||isMessage!==["propose","accept","decline","cancel"].includes(p.action)||isMessage&&(!e.observation||e.participants?.length!==2||!exact(e.participants.find(r=>r.id==="sender"),p.actor)||!exact(e.participants.find(r=>r.id==="recipient"),p.other))||!isMessage&&(!e.assessment||!exact(e,p.actor))||p.evidence?.some(n=>!e.causes.includes(n))||prior&&!e.causes.includes(prior.lastEvent)||isMessage&&(!e.causes.includes(p.perception?.eventId)||p.perception?.causes.some(n=>!e.causes.includes(n))))throw Error("Invalid historical arrangement attribution");
+  if(p.action==="propose"&&this.#intentions.lastEventBefore(p.actor,p.intentionId,e.id)!==p.intentionEvent)throw Error("Stale historical arrangement intention");
   const row=transition(this.#world,prior,p,e.at,e.id,e.region);
   if(!prior){
    for(const actor of [row.proposer,row.recipient])if(this.#ids(actor).size>=this.#limit)throw Error("Arrangement budget exceeded");
@@ -119,6 +121,7 @@ class ArrangementState{
    if([actor,p.other].some(a=>this.#ids(a).size>=this.#limit))throw Error("Arrangement budget exceeded");
   }
   const person=w.locate(actor),isMessage=["propose","accept","decline","cancel"].includes(action);
+  if(isMessage&&p.perception?.revision!==expectedRevision)throw Error("Stale arrangement perception");
   transition(w,prior,p,w.time,w.eventCount+1,person.region);
   const causes=links([...p.evidence,...(prior?[prior.lastEvent]:[]),...(isMessage?[p.perception.eventId,...p.perception.causes]:[])]);
   let e;
