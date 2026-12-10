@@ -679,3 +679,65 @@ supply/reacquisition opportunity value into upstream activity choices
 without requiring already-held output. B4d4: actor-directed coordination
 and future contact arrangements. Do not tune economic parameters merely
 to force circulation.
+
+
+## B4d2a physical receipt parity (separate ablation)
+
+The optional physicalPurchaseForecast flag (CLI --purchase=physical)
+requires upstream, temporal and prospectiveService. Negotiation menus
+continue to use the same ordinary topic estimator, amount, authored
+arrival assumption and delay as the legacy control. Successful ordinary
+purchases instead credit one projected lot of the relevant good and
+have no direct motivational effect. Unsuccessful outcomes receive and
+spend nothing. The existing cashflow evaluator checks tender exposure,
+posts successful receipts after the use phase, and requires later
+consumption to debit inventory before providing service. No new ledger
+events or authoritative settlement rights are introduced. Ordinary
+purchases and contingent purchases can therefore be compared at the
+same receipt/consumption resolution; the same-good portfolio
+substitution continues to prevent independent double claims on that
+opportunity. This changes only upstream negotiation appraisal, not
+extraction, manufacturing, recovery or actual consumption schedules.
+Provider configuration pins the policy for checkpoint compatibility;
+experiment configuration retains it for restoration. Legacy defaults
+are unchanged.
+
+Focused actual-source adapted V8 verification at
+90bf76571aac02cbb4dd52906f1726d54dce3c04: 6/6 supply-opportunity test
+bodies passed, including two new regressions. The real economic
+experience module, exchange search, contact estimator, contingent
+projection and subjective valuation were executed; ESM imports,
+Node test/assert and structuredClone were adapted, and two unused
+encounter helpers were stubbed to throw if invoked. The physical
+receipt fixture checks a same-tick meal cannot spend a pending receipt,
+later consumption spends exactly one lot, failure retains tender,
+unfunded purchase cannot relieve pressure, and snapshot replay.
+A controlled equal-timing/equal-probability ordinary versus contingent
+receipt comparison yields equal expected pressure 0.5 and zero
+incremental gain from the alternative. The new coupled experiment
+regression checks actual menus, legacy control, conservation and
+restoration but remains unexecuted. Node 22 is present in the sandbox
+but repository cloning fails DNS resolution; source access is via the
+GitHub connector. No remote CI invoked.
+
+This is accounting parity, NOT evidence parity. The ordinary
+topic-level success estimate and authored arrival/delay remain the
+legacy abstraction and are deliberately preserved in this ablation.
+Do not interpret the estimate as a separately established probability
+of physical availability, contact, assent or settlement. B4d2b must
+build actor-attributed comparable forecasts from known counterpart
+opportunities and dated evidence, preserving unknown availability
+and avoiding omniscient inventory reads. No probability, price, need,
+production cadence or money supply tuning.
+
+Native verification:
+```powershell
+git pull --ff-only
+node --test historical-simulator/supply-opportunity.test.mjs historical-simulator/market-experiment.test.mjs
+```
+
+For each standing/motivated scenario and each control/observed/prior
+policy, repeat the prior six-tick command with --purchase=physical.
+Compare to the matching six-tick run without that flag. Optionally
+repeat the four-tick contrast separately. Do not claim restored
+circulation from focused valuation tests.
