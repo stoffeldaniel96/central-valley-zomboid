@@ -3079,3 +3079,40 @@ excluding portfolios where the use is only listed and never attempted.
 These diagnostic views do not alter or enter the replayable proof.
 See [prospective-agency-design.md](prospective-agency-design.md) for
 verification and native commands. Full new coupled execution is pending.
+
+
+### B6 contact-timed native result and bounded service continuation
+
+The supplied native contact-timed matrix has 35 cases and 40 contrasts;
+all 175 samples reconcile, as do the five samples of the 36-tick outage
+run. Importance-only and outage variants each extract four rather
+than two lots by tick 18; importance+readiness extracts six rather than
+four and fulfills 30 rather than 28 requirements. Downside+readiness
+and sufficient-capacity variants retain their final totals.
+
+The long outage variant recovers after extended stagnation, with
+34/144 fulfilled versus 26/144 previously, eight extraction completions
+versus two, six manufacturing completions versus two, and six funded
+arrangements with four returns and the two original defaults.
+The extractors fund again at tick 26 from retained raw stock, then
+extract again at ticks 29 and 35. Currency remains conserved and
+untransferred. The result is neither full recovery nor evidence
+that financing was selected in the extraction portfolio itself.
+
+The next opt-in terminalServiceExtraction policy appends one bounded
+subsequent service episode to the reference extraction appraisal.
+Residual stock can enable a later option instead of receiving a
+fixed intrinsic material bonus. The episode selects one known
+exchange or retention after each observable prefix outcome, before
+sampling its own outcome, then consumes actual remaining projected
+lots against explicit service requirements. The same force registry,
+importance, downside and constraint policies score that episode.
+No event or authoritative asset is created by the forecast.
+
+--suite=prospective-terminal preserves all 35 prior controls and 40
+contrasts, adding five single-flag variants and the matched outage
+comparison (40 cases, 46 contrasts). Recovery traces include the
+terminal policy and chosen work/retention route distributions and
+expected physical service. See prospective-agency-design.md for
+scope, invariants, verification and commands. Full native coupled
+execution of the new continuation remains pending.
