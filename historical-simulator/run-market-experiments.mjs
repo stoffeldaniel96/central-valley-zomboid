@@ -2,7 +2,7 @@
 import {runMarketExperiment,referenceExperimentSuite,compareExperiments} from "./market-experiment.mjs";
 const args=process.argv.slice(2);
 if(args.includes("--help")){
- console.log("node historical-simulator/run-market-experiments.mjs [--horizon=36] [--scenario=renewable-valued-rest] [--budget=100] [--restore=12] [--service=prospective] [--diagnostics=decisions] [--pairing=rotated] [--knowledge=production] [--contingent=observed|prior] [--planning=6] [--purchase=physical]");
+ console.log("node historical-simulator/run-market-experiments.mjs [--horizon=36] [--scenario=renewable-valued-rest] [--budget=100] [--restore=12] [--service=prospective] [--diagnostics=decisions] [--pairing=rotated] [--knowledge=production] [--contingent=observed|prior] [--planning=6] [--purchase=physical|observed|prior]");
  process.exit(0);
 }
 const options=new Map();
@@ -41,8 +41,8 @@ const planning=options.get("planning");
 if(planning!==undefined&&planning!=="6")throw Error("Unknown negotiation planning horizon");
 if(planning)for(const spec of specs){spec.market.extendedNegotiationHorizon=true;spec.id+="-h6"}
 const purchase=options.get("purchase");
-if(purchase!==undefined&&purchase!=="physical")throw Error("Unknown purchase forecast policy");
-if(purchase)for(const spec of specs){spec.market.physicalPurchaseForecast=true;spec.id+="-physical"}
+if(purchase!==undefined&&!["physical","observed","prior"].includes(purchase))throw Error("Unknown purchase forecast policy");
+if(purchase)for(const spec of specs){spec.market.physicalPurchaseForecast=true;if(purchase!=="physical"){spec.market.observedPurchaseForecast=true;spec.market.purchaseContactPrior=purchase==="prior"}spec.id+=purchase==="physical"?"-physical":purchase==="prior"?"-pp":"-po"}
 const runs=[];
 for(const spec of specs){
  console.error("Running "+spec.id+" through tick "+horizon);
