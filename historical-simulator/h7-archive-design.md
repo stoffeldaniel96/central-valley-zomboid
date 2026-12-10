@@ -449,3 +449,31 @@ fork continuation, pinned selective reads and failed publication.
 --streamed selects the bounded journal writer in history.bench;
 --external can be combined with --streamed (same object directory).
 Full reference measurements and native verification pending.
+
+### H7D/E source-level verification and native gate
+
+At 1a672d959e75cb0da8b7c07d21f499afc5c82d27, five existing
+journal test bodies plus two new source-level assertions passed
+in an adapted V8 harness using 14 actual repository source files.
+The new assertions verified a pinned world prefix across later
+appends, compaction and externalization to an in-memory test
+store, exact restored state, and retention of a resident page
+when host publication/read-back fails. This is not native Node
+filesystem verification or the two scheduler integration bodies.
+Native tests now also explicitly exercise a missing external
+authoritative chunk after cache eviction, verifying that the
+world still reports the correct event count but refuses queries
+or checkpoint capture until the required content is restored.
+
+The focused native suite now contains 32 test bodies (15 existing
+segmented, seven runtime journal, five host page store, five
+streamed capture). Full native regression must be rerun after
+these kernel/checkpoint changes. Run external and external+streamed
+reference diagnostics. Existing full-history replay in the
+benchmark intentionally remains a correctness oracle; its peak
+RSS does not isolate streamed writer memory. Before H7 acceptance,
+replace full-array restoration with a validated bounded reader
+path, measure sustained longer histories and ensure derived
+indexes do not defeat the intended working-set bounds. Direct
+reuse of aligned archived page descriptors without re-encoding
+is a subsequent optimization, not part of the current result.

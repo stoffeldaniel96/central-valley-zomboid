@@ -77,3 +77,24 @@ test("runtime and generation storage share exact immutable chunks",()=>fixture(a
   const newer=MacroWorld.fromCheckpoint(cp,{historyPageRows:2});const again=new NodeHistoryPageStore(root,{chunkBytes:128});
   archiveAll(newer,again);assert.equal(again.stats().newChunks,0);same(newer.checkpoint(),cp);
 }));
+
+test("a missing authoritative external page fails after decoded cache eviction",()=>fixture((root,dir)=>{
+  const world=new MacroWorld({id:"missing-live",count:4,historyPageRows:1,historyCachePages:1});
+  world.partition("world",[{id:"a",count:2},{id:"b",count:2}]);
+  world.transfer({from:"a",to:"b",count:1n,state:"living",reason:"move"});
+  const store=new NodeHistoryPageStore(root,{chunkBytes:128});
+  // Obtain the exact page reference independently, from the same immutable
+  // content. The journal itself never exposes its internal descriptors.
+  const first=world.events(0,1),reference=store.put(encodeCheckpoint(first));
+  archiveAll(world,store);
+  same(world.events(0,1),first);
+  const path=join(dir,reference.chunks[0].sha256),bytes=readFileSync(path);
+  unlinkSync(path);
+  same(world.events(0,1),first); // Already decoded immutable cache.
+  world.clearHistoryCache();
+  assert.throws(()=>world.events(0,1),/ENOENT/);
+  assert.throws(()=>world.checkpoint(),/ENOENT/);
+  assert.equal(world.eventCount,1);
+  writeFileSync(path,bytes);
+  same(world.events(0,1),first);
+}));

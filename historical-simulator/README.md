@@ -3489,3 +3489,9 @@ node --test historical-simulator/checkpoint-stream.node.test.mjs historical-simu
 node --expose-gc historical-simulator/history.bench.mjs --ticks=120 --external
 node --expose-gc historical-simulator/history.bench.mjs --ticks=120 --external --streamed
 ```
+
+Seven source-level checks passed in adapted V8, including pinned
+prefix and failed-publication preservation against a test store.
+The expanded 32-body focused native suite, external/streamed
+benchmark diagnostics and periodic full native regression remain
+pending at this increment. See H7 design for exact scope.
