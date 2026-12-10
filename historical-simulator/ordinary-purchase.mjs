@@ -4,9 +4,10 @@ import {observedExchangeProbability} from "./contingent-experience.mjs";
 const cmp=(a,b)=>a<b?-1:a>b?1:0;
 const lot=(unit,quantity)=>({unit,quantity});
 const links=xs=>[...new Set(xs)].sort(cmp);
-function projectOrdinaryPurchase({actor,at,horizon,region,unit,mealDelays,contact,experience,maxAge=12n,prior=null}){
+function projectOrdinaryPurchase({actor,at,horizon,region,unit,mealDelays,contact,experience,maxAge=12n,prior=null,knownRoutes=[]}){
  const observations=experience.negotiationObservations(actor).filter(o=>o.region===region&&o.sourceAt<=at&&at-o.sourceAt<=maxAge);
  const outcomes=experience.negotiatedOutcomes(actor).filter(o=>o.region===region&&o.sourceAt<=at&&at-o.sourceAt<=maxAge);
+ if(!Array.isArray(knownRoutes)||knownRoutes.length>64||knownRoutes.some(r=>r.observer!==actor||typeof r.counterpart!=="bigint"||r.counterpart===actor||r.region!==region||typeof r.unit!=="string"||typeof r.observedAt!=="bigint"||r.observedAt>at||!Number.isSafeInteger(r.event)||r.event<1))throw Error("Invalid remembered purchase route scope");
  const peers=new Map();
  const remember=(counterpart,sourceAt,event,kind)=>{
   if(counterpart===actor)return;
@@ -18,12 +19,13 @@ function projectOrdinaryPurchase({actor,at,horizon,region,unit,mealDelays,contac
  // an explicit reference advertisement, not inferred from private stock.
  for(const o of observations)if(o.direction==="received"&&["propose","counter"].includes(o.action)&&o.receive.some(x=>x.unit===unit))remember(o.counterpart,o.sourceAt,o.sourceEvent,"received-offer");
  for(const o of outcomes)if(o.outcome==="settled"&&o.receive.some(x=>x.unit===unit))remember(o.counterpart,o.sourceAt,o.sourceEvent,"past-receipt");
+ for(const r of knownRoutes)if(r.unit===unit&&at-r.observedAt<=maxAge)remember(r.counterpart,r.observedAt,r.event,"remembered-capability");
  if(contact?.unit===unit&&contact.received)remember(contact.counterpart,at,contact.event,"public-specialty");
  const lastMeal=mealDelays.reduce((a,b)=>a>b?a:b,0n),candidates=[];
  for(const peer of [...peers.values()].sort((a,b)=>cmp(a.counterpart,b.counterpart))){
   const current=contact?.counterpart===peer.counterpart&&contact.received;
   const history=observations.filter(o=>o.counterpart===peer.counterpart&&(!current||o.sourceAt<at));
-  const latest=[...history].sort((a,b)=>cmp(b.sourceAt,a.sourceAt)||cmp(b.sourceEvent,a.sourceEvent))[0];
+  const latest=[...history,...peer.known.filter(k=>k.kind==="remembered-capability").map(k=>({sourceAt:k.sourceAt,sourceEvent:k.event}))].sort((a,b)=>cmp(b.sourceAt,a.sourceAt)||cmp(b.sourceEvent,a.sourceEvent))[0];
   const anchor=current?{sourceAt:at,sourceEvent:contact.event}:latest;
   if(!anchor)continue;
   const exchange=observedExchangeProbability(experience,{actor,counterpart:peer.counterpart,region,at,give:[lot("note",1n)],receive:[lot(unit,1n)]});
