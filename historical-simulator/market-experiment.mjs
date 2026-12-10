@@ -84,4 +84,52 @@ function referenceExperimentSuite({checkpoints=[4n,12n,24n,36n],disruption={from
   ...(disruption===null?[]:[{id:"renewable-valued-rest-outage",market:{...base,renewable:true,extractionChoice:true,productionLearning:true,learning:true,effort:true,effortChoice:true},checkpoints,outages:[{condition:"speech",...disruption}]}])
  ];
 }
-export {normalizeExperiment,runMarketExperiment,compareExperiments,referenceExperimentSuite};
+// B6 candidate matrix: independent policy changes and explicit positive
+// controls. The suite does not prescribe any economic output target.
+function prospectiveExperimentSuite({checkpoints=[4n,8n,12n,18n],disruption={from:6n,until:12n}}={}){
+ const base={productive:true,productionChoice:true,temporal:true,upstream:true,sourcing:true,renewable:true,prospectiveService:true,rotatedEncounters:true,productionKnowledge:true};
+ const standing={...base,contingentSupply:true,contingentPrior:true,extendedNegotiationHorizon:true};
+ const motivated={...base,extractionChoice:true};
+ const specs=[],comparisons=[];
+ function add(id,market,outages=[]){specs.push(normalizeExperiment({id,market,checkpoints,outages}));return market}
+ function pair(control,variant,policy){comparisons.push({control,variant,policy})}
+ add("standing-rotated-prior",standing);
+ add("motivated-rotated-prior",{...standing,extractionChoice:true});
+ pair("standing-rotated-prior","motivated-rotated-prior","motivated-extraction");
+ add("standing-rotated-observed",{...standing,contingentPrior:false});
+ add("motivated-rotated-observed",{...standing,contingentPrior:false,extractionChoice:true});
+ pair("standing-rotated-observed","standing-rotated-prior","contingent-contact-prior");
+ pair("motivated-rotated-observed","motivated-rotated-prior","contingent-contact-prior");
+ pair("standing-rotated-observed","motivated-rotated-observed","motivated-extraction");
+ add("motivated-legacy",motivated);
+ const physical=add("motivated-physical",{...motivated,physicalPurchaseForecast:true});
+ pair("motivated-legacy","motivated-physical","physical-receipt");
+ const observed=add("motivated-observed",{...physical,observedPurchaseForecast:true});
+ pair("motivated-physical","motivated-observed","observed-contact-and-exchange");
+ const prior=add("motivated-prior",{...observed,purchaseContactPrior:true});
+ pair("motivated-observed","motivated-prior","ordinary-contact-prior");
+ const long=add("motivated-long",{...prior,extendedExtractionHorizon:true});
+ pair("motivated-prior","motivated-long","extraction-horizon");
+ const chain=add("motivated-chain",{...long,contingentExtraction:true});
+ pair("motivated-long","motivated-chain","contingent-extraction");
+ const remembered=add("motivated-remembered",{...chain,rememberedProduction:true});
+ pair("motivated-chain","motivated-remembered","remembered-capability");
+ const directed=add("motivated-directed",{...remembered,activeContactSearch:true});
+ pair("motivated-remembered","motivated-directed","directed-acquisition");
+ const contextual=add("motivated-contextual",{...directed,contextualPreferences:true});
+ pair("motivated-directed","motivated-contextual","contextual-downside");
+ if(disruption!==null){
+  add("motivated-contextual-outage",contextual,[{condition:"speech",...disruption}]);
+  pair("motivated-contextual","motivated-contextual-outage","speech-disruption");
+ }
+ // Return the public raw experiment schema, not the normalized version
+ // field, because runMarketExperiment normalizes at its own boundary.
+ return {specs:specs.map(({version,...spec})=>spec),comparisons};
+}
+function compareProspectiveExperiments(matrix,runs){
+ if(!Array.isArray(matrix?.comparisons)||!Array.isArray(runs))throw Error("Invalid prospective comparison matrix");
+ const byId=new Map(runs.map(r=>[r.spec.id,r]));
+ if(byId.size!==runs.length)throw Error("Duplicate prospective experiment result");
+ return matrix.comparisons.filter(p=>byId.has(p.control)&&byId.has(p.variant)).map(p=>({...compareExperiments(byId.get(p.control),byId.get(p.variant)),policy:p.policy}));
+}
+export {normalizeExperiment,runMarketExperiment,compareExperiments,referenceExperimentSuite,prospectiveExperimentSuite,compareProspectiveExperiments};
