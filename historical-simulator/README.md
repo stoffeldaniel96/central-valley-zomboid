@@ -3882,3 +3882,15 @@ existing archive, citizen explanation, checkpoint and cooperative
 optional-work primitives; preserve pinned basis/provenance, explicit
 unknowns and authority classification. See H9 design extension for
 invariants, delivery scope and acceptance. Proposed, not implemented.
+
+### H9A — First executable temporal inquiry provider
+
+HostService.inquiryBasis and inquiry expose budgeted pinned historical
+interval scans, exact recorded causal traces and constrained occurrence
+elaboration without building the derived residue index. Continuations
+are caller-owned, no authoritative effects. As-of reconstruction and
+forecasting are not yet supported. See H9 design for exact scope.
+
+```powershell
+node --test historical-simulator/host-temporal-inquiry.test.mjs
+```

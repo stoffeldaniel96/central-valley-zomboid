@@ -300,3 +300,36 @@ automatic promotion of conditional details to facts. A fake-host
 fixture should exercise past, present and future requests without
 requiring a physical game adapter. No implementation or test result
 claimed by this design addition.
+
+### H9A temporal inquiry — first executable historical provider
+
+HostService.inquiryBasis() pins world, branch, scenario/provider version
+and committed event frontier (not an as-of snapshot certificate).
+HostService.inquiry({version:1,id,basis,mode,...selectors},
+{workBudget,timeBudgetMs,clock,maxResults}) supports:
+- committed-history: inclusive from/to BigInt ticks, after event cursor,
+  scope.region (exact historical anchor), ordinal (explicit role range),
+  role, kind and mechanism (exact mechanism ID). One event projection per
+  admitted unit; output limit 1..1000. Repeat the same request with next.
+- explain: eventId, explicit committed causal graph only; bounded node
+  output and unresolved frontier. Expand frontier roots with separate
+  requests; the graph is not a complete explanation of all mechanisms.
+- elaborate: eventId and role/ordinal/count, or eventId/index for an
+  existing declared interaction batch plan. Reuses existing exact focus
+  and consistent elaboration rules, never commits an additional event.
+
+No eager residue index is needed: HistoricalArchive.queryCommitted
+projects an exact pinned row and reuses the same elaboration code.
+New reads wait for full host settlement; accepted mandatory demand takes
+precedence even before the scheduler starts it. Zero work performs no
+event read. Node JSON lines expose inquiryBasis/inquiry in either wire
+version; use v2 for typed BigInt results. Queries have no retained
+server job state; caller-owned continuations can be dropped, retried,
+or replayed after restore against the same retained branch and prefix.
+No inferred coverage of unrecorded facts, as-of state or future interval;
+identity filters cover explicit participant roles, not every possible
+domain-specific evidence relationship. Single event projection and
+cause fan-out remain atomic; result-count cap is not a byte or time cap.
+Unsupported modes (reconstruct, forecast, simulate-branch and
+advance-authority) report unsupported rather than inventing results.
+Broader temporal providers and isolated forecast sessions follow.

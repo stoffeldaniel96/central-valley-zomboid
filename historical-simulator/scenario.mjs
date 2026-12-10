@@ -100,6 +100,7 @@ class HistoricalRun{
     this.#optional=new OptionalWorkQueue({scheduler:this.#scheduler,capacity});return this.#optional.status();
   }
   queryHistoryReady(method,input,options){return this.#history.queryReady(method,input,options)}
+  queryHistoryCommitted(method,input,options){return this.#history.queryCommitted(method,input,options)}
   #syncHistory(admission,historyBudget){
     const start=this.#history.readiness();
     const mandatory=this.#scheduler.readiness();

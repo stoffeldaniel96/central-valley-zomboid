@@ -1,5 +1,6 @@
 import { HistoricalRun } from "./scenario.mjs";
 import { LiveSimulationDriver, WorkAdmission } from "./live-scheduling.mjs";
+import { HostTemporalInquiry } from "./host-temporal-inquiry.mjs";
 import { encodeCheckpoint, decodeCheckpoint } from "./checkpoint.mjs";
 
 function hostText(v,k){if(typeof v!=="string"||!v.trim())throw Error("Invalid "+k);return v}
@@ -19,7 +20,7 @@ function upperBound(ids,id){let lo=0,hi=ids.length;while(lo<hi){const mid=lo+Mat
 
 
 class HostService{
-  #run;#world;#scheduler;#driver;#leases=new Map();#byHost=new Map();#hosts=new Map();#counter=0n;#projectionRevision=0n;#cap;#hostCap;#targetCap;
+  #run;#world;#scheduler;#driver;#inquiry;#leases=new Map();#byHost=new Map();#hosts=new Map();#counter=0n;#projectionRevision=0n;#cap;#hostCap;#targetCap;
   constructor({run,maxLeases=10000,maxHosts=4096,maxPendingTargets=4096}){
     if(!run.status().playable||!run.status().complete)throw Error("Host service requires completed playable historical run");
     this.#cap=hostCap(maxLeases,"lease cap");this.#hostCap=hostCap(maxHosts,"host cap");this.#targetCap=hostCap(maxPendingTargets,"target cap");
@@ -27,6 +28,7 @@ class HostService{
     const ready=this.#scheduler.readiness();
     if(ready.acceptedTarget!==null)throw Error("Host service cannot adopt an unfinished accepted target");
     this.#driver=new LiveSimulationDriver({scheduler:this.#scheduler,maxPendingTargets});
+    this.#inquiry=new HostTemporalInquiry({run,status:()=>this.status()});
   }
   // Only fully drained, reconciled boundaries authorize host reads and ingress.
   // processingTime is diagnostic, never a revision or event cursor.
@@ -40,6 +42,8 @@ class HostService{
       leased:this.#leases.size,maxLeases:this.#cap,projectionRevision:this.#projectionRevision,hosts:this.#hosts.size,maxHosts:this.#hostCap};
   }
   #settled(){const s=this.status();if(!s.settled)throw Error("Simulation boundary is not settled");return s}
+  inquiryBasis(){return this.#inquiry.basis()}
+  inquiry(request,options={}){return this.#inquiry.query(request,options)}
   demand(){return this.#driver.demand()}
   requestThrough(target){
     const at=hostInt(target,"target"),r=this.#scheduler.readiness(),d=this.#driver.demand();

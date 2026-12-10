@@ -257,6 +257,22 @@ class HistoricalArchive{
     const {index,...meta}=r;
     return {...meta,fact:p.fact};
   }
+  // Exact pinned ledger reads do not require building the residue index.
+  // Keep the same projection and elaboration rules as the eager archive.
+  queryCommitted(method,input,{throughEvent}={}){
+    const state=this.readiness();
+    if(!state.ready||!this.#optionalReady?.())throw Error("Committed query requires settled boundary without mandatory debt");
+    if(!Number.isSafeInteger(throughEvent)||throughEvent<0||throughEvent>state.target)throw Error("Invalid committed query prefix");
+    const id=method==="occurrence"?input:input?.eventId;
+    if(!Number.isSafeInteger(id)||id<1||id>throughEvent)throw Error("Occurrence exceeds committed prefix");
+    if(!["occurrence","elaborate","elaborateBatch"].includes(method))throw Error("Invalid committed query method");
+    const event=this.#world.events(id-1,1)[0];
+    if(!event||event.id!==id)throw Error("Missing committed occurrence");
+    const o=this.#project(event);
+    if(method==="occurrence")return this.#scope(o);
+    if(method==="elaborateBatch")return this.#scope(realizeBatch(o,input.index));
+    return this.#scope(this.#focusRequest(o,input));
+  }
   occurrence(eventId){this.sync();return this.#scope(this.#get(eventId))}
   occurrences({after=0,limit=1000}={}){
     page(after,limit);this.sync();if(after>this.cursor)throw Error("Invalid occurrence cursor");
@@ -281,12 +297,15 @@ class HistoricalArchive{
   // Refine a known occurrence only inside one actual historical range. This
   // does not create an event, imply a pairwise encounter, allocate an identity,
   // divide aggregate stock consumption, or consult present location.
-  elaborate({eventId,role,ordinal,count=1n}){
-    this.sync();const o=this.#get(eventId),start=integer(ordinal,"ordinal"),n=integer(count,"count");
+  #focusRequest(o,{role,ordinal,count=1n}){
+    const start=integer(ordinal,"ordinal"),n=integer(count,"count");
     if(!n)throw Error("Empty historical elaboration");
     const p=o.roles.find(r=>r.key===role),r=p?.ranges.find(r=>r.start<=start&&start+n<=r.end);
     if(!r)throw Error("Elaboration exceeds historical role range");
-    return this.#scope(this.#focus(o,p,r,start,start+n));
+    return this.#focus(o,p,r,start,start+n);
+  }
+  elaborate(input){
+    this.sync();return this.#scope(this.#focusRequest(this.#get(input.eventId),input));
   }
   // Lazily partition even enormous cohorts into bounded, disjoint focuses.
   // The continuation cursor is the exclusive end of the last emitted range.

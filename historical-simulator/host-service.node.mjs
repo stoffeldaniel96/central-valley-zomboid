@@ -40,6 +40,8 @@ for await (const line of lines) {
       case "slice": result=service.slice({...q,clock:()=>performance.now()}); break;
       case "advance": result = service.advance({...q,clock:()=>performance.now()}); break;
       case "receipt": result=service.receipt(q); break;
+      case "inquiryBasis": result=service.inquiryBasis(); break;
+      case "inquiry": result=service.inquiry(q.request,{...q.options,clock:()=>performance.now()}); break;
       case "events": result = service.events(q); break;
       case "poll": result = service.poll(q); break;
       case "command": result = service.command(q.command); break;
