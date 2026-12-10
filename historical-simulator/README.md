@@ -3530,3 +3530,19 @@ node historical-simulator/run-h7-acceptance.mjs
 
 Optional `--expanded-control` adds a 480-tick expanded comparison.
 No engine changes; does not rerun the completed native regression.
+
+### H7 — Accepted (2026-12-10)
+
+796/796 native regression tests reported passed. Clean tracked
+HEAD 587e8d88e814b885bbdd53f3c5c66738dab177ba passed both
+paged reference workloads and the 480-tick expanded control.
+At 48,573 events and 96,458 residue records, external storage
+reduced retained live heap by 69.1% (124.3 to 38.4 MiB) and
+measured peak RSS by 66.4%; historical queries and validation
+cost more. All 378 complete pages were external and directly
+referenced, only two partial tails encoded, unchanged generation
+published 91,751 manifest bytes. Exact bounded row/state parity
+and archive replay passed. See h7-archive-design.md for measurements,
+limitations and verification provenance. H8 is now the next
+milestone; see h8-live-scheduling-design.md. No engine changes in
+the acceptance/handoff commit.

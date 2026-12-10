@@ -607,3 +607,67 @@ expanded comparison; this can require more memory. No arbitrary
 performance thresholds or automatic H7 acceptance. Native driver
 execution pending. No engine behavior changed; no repeat of the
 796-test regression is requested for this diagnostic-only increment.
+
+## H7 reference acceptance — 2026-12-10
+
+Accepted within the documented reference scope. Native regression
+reported 796/796 passed after fa04de5b4576d1e7426ef7ade40234bc30dbfaa3
+(local start header not supplied); no engine changes between that
+revision and the diagnostic driver. Sustained acceptance ran on
+clean tracked HEAD 587e8d88e814b885bbdd53f3c5c66738dab177ba,
+Windows x64 Node v26.4.0, with --expanded-control. All three
+workloads passed. Browser and geographic scale gates were not
+rerun; prior H6 reference acceptance remains separate.
+
+Both paged workloads used 1,000 regions, four pairs, scale 1,000,
+seed 42, budget 32, represented population 139,516,000. These
+are compressed reference populations, not a calibrated society.
+
+| Metric | 120 paged | 480 paged | 480 expanded |
+| --- | ---: | ---: | ---: |
+| Events | 5,071 | 48,573 | 48,573 |
+| Changes | 5,096 | 48,598 | 48,598 |
+| Residue | 9,814 | 96,458 | 96,458 |
+| Live heap bytes after mutation | 14,539,528 | 40,231,672 | 130,361,080 |
+| Peak RSS KiB | 253,212 | 403,920 | 1,202,428 |
+| Query ms | 332.68 | 2,658.07 | 1,348.19 |
+| Restore ms | 201.43 | 1,729.02 | 1,173.44 |
+| Entire process ms | 2,051 | 16,691 | 10,481 |
+
+At 480 ticks, 69.14% less retained heap and 66.41% less peak RSS
+versus expanded control; query cost 1.97x and restoration 1.47x.
+Process modes perform different persistence/verification work;
+single-run timings are diagnostic rather than statistical or
+isolated per-operation comparisons. Between 120 and 480 ticks,
+event count grew 9.58x, external pages 9.95x, retained heap 2.77x.
+Periodic pre-mutation retained heaps (tick: bytes):
+12: 10,714,000; 120: 14,504,448; 240: 20,865,552;
+360: 29,148,696; 480: 41,214,616. Index/residue growth remains
+real; journal residency is bounded, not total engine memory.
+
+All full pages externalized: 38 / 378 pages across both journals;
+zero resident encoded code units, one partial tail per journal,
+zero decoded cached pages immediately after restore. Every
+aligned full page directly reused on publication, with full
+chunk and aggregate digest verification. Only two partial
+journal pages encoded in each save. At 480 ticks incremental
+logical size 72,491,394 bytes, published 1,223,707 bytes
+including manifest; unchanged published only 91,751 manifest
+bytes (99.873% less than logical size). Capture 2.42 / 2.75 ms,
+incremental / unchanged publication 158.76 / 149.82 ms.
+Retained three-generation storage 73,835,154 bytes.
+At 120 ticks unchanged publication 25.35 ms vs earlier
+145.94 ms with full journal re-encoding (5.76x single-run
+improvement). The state snapshot and manifests remain resident
+and fully serialized; immutable object verification is still I/O
+proportional to referenced content. No pruning or GC introduced.
+
+Exact state and every journal row compared in bounded ranges,
+archive replay and query parity checked, branch and continuation
+semantics covered by native tests. H7 reference acceptance does
+not certify production real-time deadlines, unrestricted scale,
+arbitrary-size page decoding, empirical history, or universal
+power-loss durability. Existing legacy APIs and formats remain.
+H8 owns cooperative execution, mandatory deadline phases,
+optional work prioritization, external I/O admission and host
+resource policy. See h8-live-scheduling-design.md for handoff.

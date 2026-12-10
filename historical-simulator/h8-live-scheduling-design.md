@@ -1,0 +1,138 @@
+# H8 — Live execution and host-safe scheduling
+
+Status: handoff / proposed implementation order, 2026-12-10.
+H7 reference acceptance recorded in h7-archive-design.md.
+Verified workload baseline: 587e8d88e814b885bbdd53f3c5c66738dab177ba.
+Native regression: 796/796 reported after test correction
+fa04de5b4576d1e7426ef7ade40234bc30dbfaa3; exact local start
+header not supplied. No engine changes in closure commit.
+H8 is not host integration (H9/H10); retain generic engine.
+
+## Objective and non-negotiable invariants
+
+Use one authoritative world and deterministic transition semantics
+in accelerated generation and live execution. Separate simulation
+time from host elapsed time. Host CPU/I/O capacity determines when
+work runs, not which causal outcomes happen at a given logical
+boundary. An overdue mandatory activation is debt, not a dropped
+event. Optional computation can be suspended, invalidated or
+discarded without changing authoritative outcomes. If a seemingly
+optional elaboration changes a consequential fact, it is mandatory
+before the dependent decision. Never expose unsettled partial
+states as a completed authoritative tick or invent history to fill
+a missed budget. Existing event identity/order, exact BigInt,
+ownership, branch and checkpoint semantics remain authoritative.
+
+Host-facing schedules must be explicit about target tick, committed
+or settled tick, backlog, admitted work, blocking reason, atomic
+overrun and readiness. Do not label a quota on completed operations
+a hard wall-clock or memory guarantee. No reliance on real-time
+clock values, host load or arbitrary scheduling noise in the
+authoritative model. Adaptive fidelity is a configured model
+decision with deterministic inputs, not arbitrary CPU-dependent
+outcome selection. Avoid adding a second simulation clock/ledger.
+
+## Current audit (concrete starting points)
+
+- activation.mjs ActivationScheduler.advance(target,{budget})
+  counts clock jumps and rule activations. It calls next() (and
+  therefore #refresh()) before checking remaining budget. Refresh
+  can run multiple expensive planner callbacks; even budget zero
+  can do planner work. One execute callback is an atomic unit and
+  may do arbitrary computation. next() gives lifecycle deadlines
+  precedence over activations at the same time. Preserve that order.
+- macro-world.mjs advanceLifecycle advances time and resolves all
+  due leaves at that tick in hierarchy order. A single clock jump
+  can resolve many leaves and run transitions; returns copied
+  events since the starting cursor. A resumable mandatory phase
+  requires careful treatment of intermediate clock/revision
+  state, read visibility, checkpoint validity and exact order.
+- scenario.mjs HistoricalRun.advance calls scheduler.advance,
+  then synchronously catches history up via #history.sync before
+  marking a stage complete/playable. HistoricalRun.history getter
+  also synchronizes. These are unbounded derived work entry
+  points despite the scheduler budget.
+- history.mjs HistoricalArchive.syncPage already accepts a row
+  quota but requires a settled boundary and one event can fan out
+  into many records. Existing public queries synchronize eagerly.
+- history-journal.mjs and history-page-store.node.mjs have
+  explicitly bounded page-count maintenance and synchronous
+  decoded-cache misses. Eviction/write/read-back are not hard
+  time bounded; checkpoint capture and validator remain
+  potentially expensive, and generation publication verifies
+  immutable data across the full manifest. Derived historical
+  indexes still scale with records and source descriptors.
+
+## Proposed staged implementation
+
+H8A: Host-neutral cooperative work admission and observability.
+Inventory all mandatory and derived work surfaces. Start with an
+opt-in runtime driver around existing scheduler contracts; separate
+logical target/debt from per-call admission. Inject a monotonic
+clock only at host policy boundary; deterministic work quotas
+remain usable without a clock. Report mandatory progress and
+atomic overrun, avoid reentrant calls, do not claim deadline
+preemption inside an existing indivisible callback. Preserve
+legacy interfaces and native parity. Add fake-clock tests and
+budget-zero behavior checks.
+
+H8B: Resumable mandatory phases and planner admission. Make same-
+tick lifecycle processing and planner reconciliation cooperative
+at stable, explicit boundaries without changing chronological
+or hierarchy order. Preserve commit semantics and continuation.
+Explicitly decide how partial state is protected from queries,
+forks, checkpoint capture and host realization; either forbid
+these at unsafe boundaries or implement an exact validated phase
+snapshot. Avoid partial mutation masquerading as settled time.
+Profile and split expensive domain operators incrementally,
+not via wholesale provider rewrite.
+
+H8C: Bounded derived/optional work. Separate authoritative tick
+completion from archive/index catch-up and optional elaboration
+readiness. Pin revisions and targets, make optional work
+preemptible/resumable, invalidate stale projections, bound queue
+growth and expose incomplete reads explicitly. Use syncPage and
+history cursors rather than rebuilding or scanning per frame.
+Relevance is configurable (causal obligations, active areas,
+interactions, user requests, age), not only proximity.
+Required dependencies cannot be starved by optional work.
+
+H8D: Host resource and I/O policy. Explicit per-service CPU/work
+and memory/IO admission, backpressure, decoded page prefetch,
+bounded queues, checkpoint publication outside the critical
+simulation loop, failure propagation, and optional index/cache
+eviction. Keep Node facilities behind adapters. Prioritize
+correctness and observable debt when mandatory work exceeds
+the available budget; do not promise real-time when overloaded.
+Measure scheduling, queue refresh, lifecycle and archive work
+independently. No async work may commit out of causal order.
+
+H8E: Native acceptance. Compare unrestricted acceleration,
+small work slices, zero budget, interrupted/resumed execution
+and jittered host clocks using exact checkpoint/event/query
+parity. Include simultaneous mandatory deadlines, competing
+rules, overdue work, optional saturation, cache misses,
+publication failures, paused/restarted providers and long
+history. Demonstrate progress under sustainable mandatory load,
+explicit debt under overload, and no optional work interference.
+Report worst atomic work, slice distribution, backlog, retained
+memory and I/O. Use actual local Node/browser/host-relevant
+diagnostics as appropriate; no remote CI as primary verification.
+Host-specific entity realization/return remains H9, event/tableau
+integration H10. No empirical calibration claim.
+
+## First increment guidance
+
+Implement H8A first, not an all-encompassing task framework.
+An initial wrapper can make the actual current limits measurable
+while preserving exact existing outcomes. Before changing
+ActivationScheduler or MacroWorld internal behavior, enumerate
+existing tests for same-tick deadlines, blocked/planned tasks,
+checkpoint continuation, and settled-read contracts. Keep
+zero-budget probes distinct from potentially expensive refresh,
+and report rather than hide work that exceeds requested host
+time. Do not repeatedly run the 796-test suite for documentation
+only; run selected native tests per meaningful implementation,
+full regression at integration gates. The H7 reference benchmark
+is a useful reusable pressure workload, not a production frame
+budget target.
