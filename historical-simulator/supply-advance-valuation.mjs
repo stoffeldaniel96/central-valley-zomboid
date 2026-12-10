@@ -1,0 +1,47 @@
+// A future physical return is evaluated as a conditional receipt, not
+// present inventory. The recipient's appraisal includes the actual recipe
+// and the promised return as a mandatory cost on successful manufacture.
+import {compileSubjectiveValuation} from "./subjective-valuation.mjs";
+import {productionUse} from "./production-valuation.mjs";
+const cmp=(a,b)=>a<b?-1:a>b?1:0;
+const validLot=x=>x&&typeof x.unit==="string"&&x.unit.length&&typeof x.quantity==="bigint"&&x.quantity>0n;
+const bps=x=>Number.isSafeInteger(x)&&x>=0&&x<=10000;
+const copy=x=>structuredClone(x),anchors=xs=>[...new Set(xs)].sort(cmp);
+const use=(id,delay,costs,outcomes,evidence,extra={})=>({id,delay,costs,outcomes,evidence,...extra});
+function assessSupplyAdvance({definition,context,terms,role,returnDelay,returnBps,recipe=null,evidence=[]}){
+ const x=terms?.exchange;
+ if(x?.version!==1||!validLot(x.advance)||!validLot(x.return)||x.advance.unit===x.return.unit||!["advancer","producer"].includes(role)||typeof returnDelay!=="bigint"||returnDelay<=0n||returnDelay>=context?.horizon||!bps(returnBps)||!Array.isArray(evidence)||evidence.length>64||evidence.some(n=>!Number.isSafeInteger(n)||n<1)||!Array.isArray(context.uses)||context.uses.length>5||context.offer!==undefined||!Array.isArray(context.plans)||context.timeline?.externalActivities?.length)throw Error("Invalid supply advance appraisal");
+ const model=compileSubjectiveValuation(definition);
+ if(model.definition.temporal?.version!==2)throw Error("Supply advance needs temporal physical valuation");
+ const source=anchors(evidence),proofEvidence=anchors([...(context.evidence??[]),...source]);
+ const base={...copy(context),offer:{give:[],receive:[]}},retention=model.evaluate(base);
+ let mandatory;
+ if(role==="advancer"){
+  mandatory=[use("supply-advance",0n,[x.advance],[{probabilityBps:10000,effects:{}}],source),
+   use("supply-return",returnDelay,[],[...(returnBps?[{probabilityBps:returnBps,effects:{},receive:[x.return]}]:[]),...(returnBps<10000?[{probabilityBps:10000-returnBps,effects:{}}]:[])],source,{requires:[[{use:"supply-advance",outcomes:[0]}]]})];
+ }else{
+  if(!recipe||recipe.actor!==context.actor||!validLot(recipe.input)||!validLot(recipe.output)||recipe.input.unit!==x.advance.unit||recipe.input.quantity!==x.advance.quantity||recipe.output.unit!==x.return.unit||recipe.output.quantity<x.return.quantity||typeof recipe.delay!=="bigint"||recipe.delay<=0n||typeof recipe.duration!=="bigint"||recipe.duration<=0n||recipe.delay+recipe.duration>returnDelay||!bps(recipe.probabilityBps)||recipe.probabilityBps!==returnBps)throw Error("Invalid supply production forecast");
+  const work=productionUse({id:"supply-work",delay:recipe.delay,duration:recipe.duration,costs:[recipe.input],receive:[recipe.output],probabilityBps:recipe.probabilityBps,evidence:source,exclusive:true});
+  work.requires=[[{use:"supply-funding",outcomes:[0]}]];
+  mandatory=[use("supply-funding",0n,[],[{probabilityBps:10000,effects:{},receive:[x.advance]}],source),work,use("supply-payment",returnDelay,[x.return],[{probabilityBps:10000,effects:{}}],source,{requires:[[{use:work.id,outcomes:[0]}]]})];
+ }
+ const ids=mandatory.map(u=>u.id);
+ if(context.uses.some(u=>ids.includes(u.id)))throw Error("Supply advance use collision");
+ // Producer's same recipe cannot also be counted as independent production.
+ const uses=copy(context.uses).filter(u=>role!=="producer"||u.id!=="future-work:"+recipe.id);
+ const available=new Set(uses.map(u=>u.id));
+ const portfolios=[{id:"supply-only",uses:ids},...context.plans.filter(p=>p.uses.every(id=>available.has(id))).map((p,i)=>({id:"supply-plan."+i,uses:[...p.uses,...ids]}))];
+ const snapshot={...base,evidence:proofEvidence,uses:[...uses,...mandatory],plans:portfolios},projection=model.evaluate(snapshot);
+ const attempted=(o,id)=>o.actions.some(a=>a.id===id&&a.kind==="use"&&a.status==="attempted");
+ const honest=p=>p.outcomes.every(o=>{
+  if(role==="advancer")return attempted(o,"supply-advance")&&attempted(o,"supply-return");
+  if(!attempted(o,"supply-funding")||!attempted(o,"supply-work"))return false;
+  const completed=o.actions.some(a=>a.id==="supply-work"&&a.kind==="completion"&&a.outcome===0);
+  return !completed||returnBps===0||attempted(o,"supply-payment");
+ });
+ const best=rows=>rows.filter(p=>p.status==="estimated"&&!p.constraintFailures.length).sort((a,b)=>a.score-b.score||cmp(a.id,b.id))[0]??null;
+ const retain=best(retention.current.plans),pursue=best(projection.current.plans.filter(honest)),gain=retain&&pursue?retain.score-pursue.score:null;
+ const complete=retention.current.complete&&projection.current.complete;
+ return {version:1,role,returnDelay,returnBps,recipe:copy(recipe),terms:copy(terms),baseline:retention.snapshot,snapshot:projection.snapshot,retain:retain?{id:retain.id,score:retain.score}:null,pursue:pursue?{id:pursue.id,score:pursue.score}:null,gain,eligible:complete&&!!pursue&&(!retain||gain>model.definition.minimumGain+1e-12)};
+}
+export {assessSupplyAdvance};
