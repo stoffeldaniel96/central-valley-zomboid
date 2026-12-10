@@ -3422,3 +3422,14 @@ history paging or compaction claim.
 node --test historical-simulator/checkpoint-segments.node.test.mjs
 node --expose-gc historical-simulator/history.bench.mjs --segmented
 ```
+
+Native isolated verification at 80953e7922a01cced2516fb917f5f847a88a0516:
+13/13 selected storage test bodies passed under Linux Node v22.16.0,
+including abrupt child exit and independent-process contention.
+Exact adapter/test/codec blobs verified; unused engine imports
+stubbed. The two real engine integration bodies and native
+reference benchmark remain unverified. See H7 design for an
+isolated incremental byte-count smoke measurement and limitations.
+H7A/B/C implementation is present but reference acceptance is
+pending; do not begin modifying runtime history representation
+until native continuation/fork parity is established.

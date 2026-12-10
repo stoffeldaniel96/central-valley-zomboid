@@ -215,3 +215,49 @@ reads those bytes and the writer still encodes every page. Peak RSS
 includes the entire benchmark, including both legacy and segmented
 restoration, not an isolated storage-mode comparison. Native reference
 benchmark measurements are still pending.
+
+### Native isolated storage verification at 80953e7
+
+The exact committed adapter and test file (Git blobs
+7c0b6288092f7dae9e6542784b7967e0f7dad70e and
+937269c6931e9d2be898059ad5a8053f0c6eba8c), plus unchanged
+codec and legacy adapter, ran in an isolated native Linux Node
+v22.16.0 harness. All 13 selected storage test bodies passed,
+including legacy conversion, malformed/missing/corrupt objects,
+immutable generation conflicts, terminal-loss detection, abrupt
+child exit before/after the actual link, and independent process
+contention. Engine-only imports were stubbed and the two real
+simulation integration bodies were deliberately not selected.
+This is not the full repository regression or Windows verification.
+
+A separate isolated adapter smoke measurement used 16,384 synthetic
+event/change pairs, appended 256 pairs, then saved the same state.
+Default page/chunk sizes; no compression algorithm. File lengths
+and logical publication bytes (not physical device writes):
+
+| Save | Events | New objects | Reused objects | Published bytes | Retained bytes |
+|---|---:|---:|---:|---:|---:|
+| Initial | 16,384 | 66 | 0 | 3,395,105 | 3,395,105 |
+| Append | 16,640 | 2 | 65 | 85,129 | 3,480,234 |
+| Identical | 16,640 | 0 | 67 | 31,615 | 3,511,849 |
+
+Save times were 251, 155 and 106 ms; full latest restore 171 ms,
+with exact codec equality. These are one isolated synthetic
+storage observation, not a reference engine workload, throughput
+guarantee, or proof of reduced working-set memory. Repeated change
+pages happened to deduplicate strongly in this fixture. Reference
+history.bench --segmented output remains required.
+
+The current recovery API reads an older valid generation without
+rewriting the corrupt one. Continuing from recovery should use a
+new stream unless the original is explicitly repaired by an
+operator; automatic repair/pruning is not implemented.
+
+Next gate: run the complete native segmented test file, the
+reference history benchmark with and without --segmented, then
+periodic full regression. Only after the real checkpoint/fork
+parity gate should H7D change authoritative in-memory history access.
+The first runtime abstraction must retain dense event IDs and
+independent effect-revision cursor semantics, preserve synchronous
+world API behavior, and distinguish a nonresident page from missing
+or corrupt authoritative data. Do not add Node I/O to MacroWorld.
