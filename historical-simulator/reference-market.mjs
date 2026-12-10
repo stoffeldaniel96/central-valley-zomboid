@@ -1,3 +1,6 @@
+import {ArrangementState} from "./arrangement-state.mjs";
+import {installSupplyAdvanceAgency} from "./supply-advance-agency.mjs";
+import {assessSupplyAdvance,assessSupplyReturn} from "./supply-advance-valuation.mjs";
 import {PersistentModelState} from "./persistent-model-state.mjs";
 import {readPersistentRiskContext} from "./persistent-risk-context.mjs";
 import {createProductionMemory} from "./production-memory.mjs";
@@ -43,7 +46,7 @@ function openingConfig(temporal=false,productive=false,productionChoice=false,pr
 }
 const settings={version:1,actors:ids,topics:goods.map(unit=>({id:"buy-"+unit,region:"market",kind:"reciprocal",give:"note",receive:unit,quantity:1n})),samples:8,maxAgeTicks:12n,priorSuccess:1,priorFailure:1,reports:{weightBps:5000,maxHops:2}};
 const demandActivity="reference.market-demand.v1",consumeActivity="economy.physical-consumption.v1";
-function createReferenceMarket({world=null,config=null,seed=true,learning=false,generalization=null,variedQuantities=false,discoverQuotes=false,temporal=false,productive=false,productionChoice=false,productionLearning=false,upstream=false,sourcing=false,extractionChoice=false,renewable=false,renewalBudget=null,effort=false,effortChoice=false,prospectiveService=false,rotatedEncounters=false,productionKnowledge=false,contingentSupply=false,contingentPrior=false,extendedNegotiationHorizon=false,physicalPurchaseForecast=false,observedPurchaseForecast=false,purchaseContactPrior=false,extendedExtractionHorizon=false,contingentExtraction=false,rememberedProduction=false,activeContactSearch=false,contextualPreferences=false,trace=null}={}){
+function createReferenceMarket({world=null,config=null,seed=true,learning=false,generalization=null,variedQuantities=false,discoverQuotes=false,temporal=false,productive=false,productionChoice=false,productionLearning=false,upstream=false,sourcing=false,extractionChoice=false,renewable=false,renewalBudget=null,effort=false,effortChoice=false,prospectiveService=false,rotatedEncounters=false,productionKnowledge=false,contingentSupply=false,contingentPrior=false,extendedNegotiationHorizon=false,physicalPurchaseForecast=false,observedPurchaseForecast=false,purchaseContactPrior=false,extendedExtractionHorizon=false,contingentExtraction=false,rememberedProduction=false,activeContactSearch=false,contextualPreferences=false,stagedSupply=false,trace=null}={}){
  if(typeof extendedNegotiationHorizon!=="boolean"||extendedNegotiationHorizon&&(!upstream||!temporal||!prospectiveService))throw Error("Invalid extended negotiation horizon policy");
  if(typeof physicalPurchaseForecast!=="boolean"||physicalPurchaseForecast&&(!upstream||!temporal||!prospectiveService))throw Error("Invalid physical purchase forecast policy");
  if(typeof observedPurchaseForecast!=="boolean"||typeof purchaseContactPrior!=="boolean"||observedPurchaseForecast&&!physicalPurchaseForecast||purchaseContactPrior&&!observedPurchaseForecast)throw Error("Invalid observed purchase forecast policy");
@@ -51,6 +54,7 @@ function createReferenceMarket({world=null,config=null,seed=true,learning=false,
  if(typeof rememberedProduction!=="boolean"||rememberedProduction&&(!contingentExtraction||!productionKnowledge))throw Error("Invalid remembered production policy");
  if(typeof activeContactSearch!=="boolean"||activeContactSearch&&(!rememberedProduction||!observedPurchaseForecast||!purchaseContactPrior||effort))throw Error("Invalid active market contact policy");
  if(typeof contextualPreferences!=="boolean"||contextualPreferences&&(!upstream||!prospectiveService||effort))throw Error("Invalid contextual market preference policy");
+ if(typeof stagedSupply!=="boolean"||stagedSupply&&(!rememberedProduction||!observedPurchaseForecast||!purchaseContactPrior||effort))throw Error("Invalid staged supply policy");
  const extractionHorizon=extendedExtractionHorizon?8n:4n;
  const negotiationHorizon=extendedNegotiationHorizon?6n:4n;
  if(typeof contingentSupply!=="boolean"||typeof contingentPrior!=="boolean"||contingentPrior&&!contingentSupply||contingentSupply&&(!productionKnowledge||!upstream))throw Error("Invalid reference contingent supply policy");
@@ -89,11 +93,13 @@ function createReferenceMarket({world=null,config=null,seed=true,learning=false,
  const preferenceValuation=v=>contextualRisk?{...v,risk,contextualRisk}:v;
  if(!config){
   config=openingConfig(temporal,productive,productionChoice,productionLearning,upstream,sourcing,extractionChoice,effort,effortChoice);
+  if(stagedSupply)config.settlement.arrangedExchange=true;
   if(contextualRisk){
    config.settlement.acceptance=config.settlement.acceptance.map(p=>({...p,valuation:preferenceValuation(p.valuation)}));
    config.production=config.production.map(p=>p.valuation?{...p,valuation:preferenceValuation(p.valuation)}:p);
   }
  }
+ if(!!config.settlement.arrangedExchange!==stagedSupply)throw Error("Incompatible staged supply policy");
  for(const p of [...config.settlement.acceptance,...(config.production??[]).filter(p=>p.valuation)])if(!!p.valuation?.contextualRisk!==contextualPreferences||contextualPreferences&&(JSON.stringify(p.valuation.contextualRisk)!==JSON.stringify(contextualRisk)||JSON.stringify(p.valuation.risk)!==JSON.stringify(risk)))throw Error("Incompatible reference contextual preference policy");
  if(!!config.effort!==effort||config.effort?.some(p=>!!p.valuation!==effortChoice))throw Error("Incompatible reference market effort policy");
  if(!!config.production!==productive||config.production?.some(r=>!!r.valuation!==(r.sources?extractionChoice:productionChoice)||!!r.exclusive!==(!!r.sources&&extractionChoice)||!!r.experience!==productionLearning)||!!config.production?.some(r=>r.sources)!==sourcing)throw Error("Incompatible reference market production policy");
@@ -187,7 +193,7 @@ function createReferenceMarket({world=null,config=null,seed=true,learning=false,
  // Input trades may enable a later work cycle. Only the actor's own
  // declared recipe, locally available conditions and own history are used.
  // No inspection of the counterparty's stock or private willingness.
- function upstreamContext(base,last,contact,region,purchaseDiagnostics,knownRoutes=[]){
+ function upstreamContext(base,last,contact,region,purchaseDiagnostics,knownRoutes=[],maxUses=extendedNegotiationHorizon?8:6){
   const actor=base.actor,at=base.at,next=2n-at%2n;
   const mealDelays=[];for(let delay=next;delay<=base.horizon;delay+=2n)mealDelays.push(delay);
   const uses=goods.flatMap(unit=>mealDelays.map((delay,i)=>({id:"consume-"+unit+"-"+i,costs:[{unit,quantity:1n}],delay,outcomes:[{probabilityBps:10000,effects:{[unit]:{unit:"lot",delta:1}}}],evidence:[]})));
@@ -207,7 +213,7 @@ function createReferenceMarket({world=null,config=null,seed=true,learning=false,
    const projected=projectOrdinaryPurchase({actor,at,horizon:base.horizon,region,unit,mealDelays,contact,experience,maxAge:12n,prior:purchaseContactPrior?{success:1,failure:1}:null,knownRoutes});
    uses.push(projected.use);purchaseDiagnostics.push(projected.diagnostic);
   }
-  return bindEffort(buildTemporalProspectiveContext({experience,base,cashflow:true,directUses:uses,maxUses:extendedNegotiationHorizon?8:6,
+  return bindEffort(buildTemporalProspectiveContext({experience,base,cashflow:true,directUses:uses,maxUses,
    requirements:goods.map(unit=>({id:"need-"+unit,metric:unit,unit:"lot",nextAt:at+next,every:2n,delta:-1,evidence:last?[last.event]:[]})),
    opportunities:(observedPurchaseForecast?[]:prospectiveGoods).map(unit=>({id:"exchange-"+unit,topic:"buy-"+unit,amount:1n,firstDelay:next===1n?2n:1n,every:2n,count:1,arrivalBps:10000,...(physicalPurchaseForecast?{effects:{},receive:[{unit,quantity:1n}]}:{effects:{[unit]:{unit:"lot",delta:1}}}),evidence:[]}))
   }).context,actor);
@@ -347,10 +353,83 @@ function createReferenceMarket({world=null,config=null,seed=true,learning=false,
   return {context:extension?.context??context,routes:quantityMenu(actor,actor===customer?routes:routes.map(r=>({...r,side:r.side==="give"?"receive":"give"}))),purpose:"market-exchange",...(observedPurchaseForecast?{purchaseForecasts:purchaseDiagnostics}:{}),...(upstream?{maxCandidates:128}:{}),...(knowledge===undefined?{}:{knowledge}),...(extension?{opportunityForecast:extension.forecast}:{})};
  }};
  const agency=installNegotiation(scheduler,{ledger,encounterContext:perception,provider,actors:ids.map(actor=>({actor,initiate:actor<3n})),maxRounds:4,roundCost:0.01,discoverQuotes,deduplicatePairs:activeContactSearch,trace,...(learning?{experience}:{})});
- const marketIntentions=activeContactSearch?new IntentionState(w,{maxActivePerActor:1}):null;
- if(marketIntentions){
+ const marketIntentions=activeContactSearch||stagedSupply?new IntentionState(w,{maxActivePerActor:1}):null;
+ const marketArrangements=stagedSupply?new ArrangementState(w,{intentions:marketIntentions,maxActivePerActor:1}):null;
+ let supplyAgency=null;
+ if(stagedSupply){
+  const prior={success:1,failure:1},commitmentWeight=1,lot=(unit,quantity=1n)=>({unit,quantity});
+  const unique=xs=>[...new Set(xs.filter(Number.isSafeInteger))].sort(cmp);
+  const definition=actor=>config.settlement.acceptance.find(q=>q.actor===actor).valuation;
+  function returnEstimate(actor,counterpart,unit,at){
+   // Only this actor's funded arrangements and personally known
+   // resolution events. A joint prior covers production, attendance
+   // and delivery, rather than inventing independent stage probabilities.
+   const rows=marketArrangements.recentProposals(actor,counterpart).filter(r=>r.terms.region==="market"&&r.terms.target===unit&&r.advanceEvent&&["completed","cancelled","missed"].includes(r.status)&&at-r.updatedAt<=12n).slice(-8);
+   const success=rows.filter(r=>r.status==="completed").length;
+   return {probabilityBps:Math.floor(10000*(success+prior.success)/(rows.length+prior.success+prior.failure)),evidence:unique(rows.flatMap(r=>[r.advanceEvent,r.lastEvent])),samples:rows.length};
+  }
+  function supplyContext(actor,contact,horizon){
+   syncDemand();const p=w.locate(actor),last=demand.get(actor),stock=[...units,"bean-input","water-input"].map(unit=>({unit,...held(actor,unit)}));
+   const base={actor,subject:{template:p.template,state:p.state,tags:w.templates().find(t=>t.id===p.template).tags??[]},at:w.time,horizon,holdings:stock.map(({unit,quantity})=>({unit,quantity})),measurements:Object.fromEntries(goods.map(unit=>[unit,{unit:"lot",value:2}])),evidence:unique([...stock.map(x=>x.event),last?.event])};
+   bindRisk(base);
+   const knownRoutes=actor<2n?[2n,3n].flatMap(counterpart=>{const product=specialty(counterpart),known=productionMemory.recall({observer:actor,counterpart,region:"market",mechanism:product,at:w.time});return known?[{observer:actor,counterpart,region:"market",unit:product,observedAt:known.capability.observedAt,event:known.capability.event}]:[]}):[];
+   const other=actor===contact.actor?contact.other:contact.actor;
+   const perceived=perception.observe({actor,eventId:contact.eventId,expectedRevision:w.revision});
+   const current={counterpart:other,event:contact.eventId,received:perceived.result.inbound.received,unit:other>=2n?specialty(other):null};
+   return upstreamContext(base,last,current,"market",[],knownRoutes,8);
+  }
+  function appraise(actor,terms,counterpart,contact,at){
+   const context=supplyContext(actor,contact,6n),role=actor<2n?"advancer":"producer",unit=terms.target;
+   let recipe=null,forecast;
+   if(role==="advancer"){
+    const known=productionMemory.recall({observer:actor,counterpart,region:"market",mechanism:unit,at});
+    if(!known)return {accept:false,reason:"capability-unknown",evidence:[]};
+    const delivery=returnEstimate(actor,counterpart,unit,at);
+    forecast={probabilityBps:delivery.probabilityBps,evidence:unique([...known.evidence,...delivery.evidence])};
+   }else{
+    const r=config.production.find(r=>r.actor===actor&&r.id===unit&&!r.sources);
+    if(!r||r.inputs.length!==1||r.outputs.length!==1)return {accept:false,reason:"recipe-unavailable",evidence:[]};
+    const cycle=nextAdvertisedCycle({first:1n,every:2n,duration:r.duration},at),membership=r.group?w.groupMembershipBefore(r.group,actor,w.eventCount+1):null,conditions=r.requires.map(q=>({required:q.value,actual:w.condition(q.region,q.id)}));
+    if(membership&&!membership.member||conditions.some(c=>c.actual?.value!==c.required)||cycle.due>terms.from)return {accept:false,reason:"production-unavailable",evidence:unique([membership?.lastEvent,...conditions.map(c=>c.actual?.lastEvent)])};
+    const estimated=productionLearning?ledger.productionEstimate(actor,r.id):null;
+    forecast={probabilityBps:estimated?.probabilityBps??10000,evidence:unique([...(estimated?.causes??[]),membership?.lastEvent,...conditions.map(c=>c.actual?.lastEvent)])};
+    recipe={id:r.id,actor,input:lot(config.accounts.find(a=>a.id===r.inputs[0].account).unit,r.inputs[0].quantity),output:lot(config.accounts.find(a=>a.id===r.outputs[0].account).unit,r.outputs[0].quantity),delay:cycle.start-at,duration:r.duration,probabilityBps:forecast.probabilityBps};
+   }
+   const evidence=unique([...context.evidence,...context.uses.flatMap(u=>u.evidence??[]),...forecast.evidence]);
+   if(evidence.length>58)return {accept:false,reason:"appraisal-evidence-budget",evidence:[]};
+   const basis=assessSupplyAdvance({definition:definition(actor),context,terms,role,returnDelay:terms.from-at,returnBps:forecast.probabilityBps,recipe,evidence:forecast.evidence});
+   return {accept:basis.eligible,reason:basis.eligible?"future-supply-valued":"future-supply-not-preferred",evidence,basis};
+  }
+  const supplyProvider={
+   configuration:()=>({version:1,policy:"reference-physical-advance",horizon:6n,returnWindow:3n,prior,commitmentWeight}),
+   account:({actor,unit})=>account(unit,actor),
+   propose({actor,contact,at}){
+    const counterpart=contact.other,product=specialty(counterpart),known=productionMemory.recall({observer:actor,counterpart,region:"market",mechanism:product,at});
+    if(!known||known.advertisement.input.length!==1||known.advertisement.output.length!==1)return null;
+    const input=known.advertisement.input[0],output=known.advertisement.output[0];
+    if(output.quantity<2n||held(actor,input.unit).quantity<input.quantity)return null;
+    const cycle=nextAdvertisedCycle(known.advertisement,at);
+    const terms={kind:"acquisition",target:product,mechanism:"economy.arranged-transfer.v1",region:"market",from:cycle.due,until:cycle.due+3n,exchange:{version:1,advance:input,return:lot(product)}};
+    return {terms,decision:appraise(actor,terms,counterpart,contact,at)};
+   },
+   appraise({actor,arrangement,contact,at}){return appraise(actor,arrangement.terms,actor===arrangement.proposer?arrangement.recipient:arrangement.proposer,contact,at)},
+   returnDecision({actor,arrangement,contact,at}){
+    if(actor===arrangement.proposer)return {accept:true,reason:"receive-agreed-compensation",evidence:[arrangement.advanceEvent,arrangement.agreementEvent]};
+    const lot=arrangement.terms.exchange.return;
+    if(held(actor,lot.unit).quantity<lot.quantity)return {accept:false,reason:"return-stock-unavailable",evidence:unique([held(actor,lot.unit).event])};
+    const context=supplyContext(actor,contact,4n),evidence=unique([...context.evidence,...context.uses.flatMap(u=>u.evidence??[]),arrangement.advanceEvent,arrangement.agreementEvent]);
+    if(evidence.length>58)return {accept:false,reason:"appraisal-evidence-budget",evidence:[]};
+    context.evidence=evidence;
+    const basis=assessSupplyReturn({definition:definition(actor),context,terms:arrangement.terms,commitmentWeight});
+    return {accept:basis.eligible,reason:basis.eligible?"honor-agreement-valued":"competing-use-preferred",evidence,basis};
+   }
+  };
+  supplyAgency=installSupplyAdvanceAgency(scheduler,{ledger,intentions:marketIntentions,arrangements:marketArrangements,encounterContext:perception,commitments,customers:[0n,1n],provider:supplyProvider,seed,trace});
+ }
+ const combinedAgency=stagedSupply?{configuration:()=>({version:1,negotiation:agency.configuration(),supply:supplyAgency.configuration()}),dispatch(x){supplyAgency.dispatch(x);agency.dispatch(x)}}:agency;
+ if(activeContactSearch){
   const searchExperience=createMarketSearchExperience(w),duration=1n;
-  const search=installDirectedContactSearch(scheduler,{intentions:marketIntentions,commitments,sites:[{region:"market",duration,coverageBps:10000}],agency,priority:-3});
+  const search=installDirectedContactSearch(scheduler,{intentions:marketIntentions,commitments,sites:[{region:"market",duration,coverageBps:10000}],agency:combinedAgency,priority:-3});
   const contactDefinition=preferenceValuation({...model,temporal:{version:2}});
   const contactProvider={configuration:()=>({version:1,policy:"directed-acquisition-versus-passive-receipt",definition:contactDefinition,horizon:4n,duration,routeKnowledge:"remembered communicated production"}),opportunities({actor,at}){
    if(w.locate(actor).region!=="market")return [];
@@ -390,7 +469,7 @@ function createReferenceMarket({world=null,config=null,seed=true,learning=false,
   }};
   installMarketContactAgency(scheduler,{intentions:marketIntentions,commitments,search,searchExperience,experience,provider:contactProvider,actors:[0n,1n],seed,trace});
  }
- installSpatialEncounters(scheduler,{sites:[{id:"market",region:"market",every:1n,ratePerTick:U,maxPairs:2n,...(rotatedEncounters?{pairing:"triangular-role-rank-v1"}:{}),roles:[{id:"customer",template:"human",state:"susceptible",group:"customers",activity:"shopping",mode:"walking"},{id:"supplier",template:"human",state:"susceptible",group:"suppliers",activity:"service",mode:"stationary"}],areaSquareMeters:1n,saturationDensity:U},{id:"supplier-market",region:"market",every:1n,ratePerTick:U,maxPairs:1n,roles:[{id:"water-supplier",template:"human",state:"susceptible",group:"water-suppliers",activity:"supply",mode:"stationary"},{id:"bean-supplier",template:"human",state:"susceptible",group:"bean-suppliers",activity:"supply",mode:"stationary"}],areaSquareMeters:1n,saturationDensity:U}],agency,seed});
+ installSpatialEncounters(scheduler,{sites:[{id:"market",region:"market",every:1n,ratePerTick:U,maxPairs:2n,...(rotatedEncounters?{pairing:"triangular-role-rank-v1"}:{}),roles:[{id:"customer",template:"human",state:"susceptible",group:"customers",activity:"shopping",mode:"walking"},{id:"supplier",template:"human",state:"susceptible",group:"suppliers",activity:"service",mode:"stationary"}],areaSquareMeters:1n,saturationDensity:U},{id:"supplier-market",region:"market",every:1n,ratePerTick:U,maxPairs:1n,roles:[{id:"water-supplier",template:"human",state:"susceptible",group:"water-suppliers",activity:"supply",mode:"stationary"},{id:"bean-supplier",template:"human",state:"susceptible",group:"bean-suppliers",activity:"supply",mode:"stationary"}],areaSquareMeters:1n,saturationDensity:U}],agency:combinedAgency,seed});
  function summary(){
   const events=w.events(),trades=events.filter(e=>e.interactionId==="economy.settlement.v1"&&e.evidence.outcome==="settled"),consumed=events.filter(e=>e.activityId===consumeActivity),needs=events.filter(e=>e.activityId===demandActivity);
   const holdings=ids.map(actor=>({actor,assets:Object.fromEntries(units.map(unit=>[unit,ledger.account(account(unit,actor)).balance]))}));
@@ -413,6 +492,6 @@ function createReferenceMarket({world=null,config=null,seed=true,learning=false,
   const learned=choices.filter(e=>e.evidence.negotiation.learning?.version===2);
   return {enabled:learning,choices:choices.length,learned:learned.length,experienceDriven:learned.filter(e=>e.evidence.negotiation.learning.causes.length>0).length,changedRanking:learned.filter(e=>{const p=e.evidence.negotiation.learning,independent=[...p.alternatives].sort((a,b)=>b.gain-a.gain||a.legCount-b.legCount||cmp(a.id,b.id))[0];return independent.id!==p.alternatives[0].id}).length,audit:experience.verifyNegotiationLearning(),...(discoverQuotes?{discoveredAlternatives:learned.reduce((n,e)=>n+(e.evidence.negotiation.learning.discovery?.length??0),0),discoveredSelections:learned.filter(e=>{const p=e.evidence.negotiation;return p.learning.discovery?.some(d=>d.id===p.proposal.id)}).length}:{})};
  }
- return {world:w,config,learning,variedQuantities,discoverQuotes,temporal,productive,productionChoice,productionLearning,upstream,sourcing,extractionChoice,renewable,renewalBudget,effort,effortChoice,prospectiveService,...(productionKnowledge?{productionKnowledge:true}:{}),...(contingentSupply?{contingentSupply:true,contingentPrior}:{}),...(extendedNegotiationHorizon?{extendedNegotiationHorizon:true}:{}),...(physicalPurchaseForecast?{physicalPurchaseForecast:true}:{}),...(observedPurchaseForecast?{observedPurchaseForecast:true,purchaseContactPrior}:{}),...(extendedExtractionHorizon?{extendedExtractionHorizon:true,contingentExtraction}:{}),...(rememberedProduction?{rememberedProduction:true}:{}),...(activeContactSearch?{activeContactSearch:true,marketIntentions}:{}),...(contextualPreferences?{contextualPreferences:true,preferenceState}:{}),generalization:experience.configuration().generalization??null,ledger,experience,scheduler,summary,learningSummary};
+ return {world:w,config,learning,variedQuantities,discoverQuotes,temporal,productive,productionChoice,productionLearning,upstream,sourcing,extractionChoice,renewable,renewalBudget,effort,effortChoice,prospectiveService,...(productionKnowledge?{productionKnowledge:true}:{}),...(contingentSupply?{contingentSupply:true,contingentPrior}:{}),...(extendedNegotiationHorizon?{extendedNegotiationHorizon:true}:{}),...(physicalPurchaseForecast?{physicalPurchaseForecast:true}:{}),...(observedPurchaseForecast?{observedPurchaseForecast:true,purchaseContactPrior}:{}),...(extendedExtractionHorizon?{extendedExtractionHorizon:true,contingentExtraction}:{}),...(rememberedProduction?{rememberedProduction:true}:{}),...(activeContactSearch?{activeContactSearch:true,marketIntentions}:{}),...(contextualPreferences?{contextualPreferences:true,preferenceState}:{}),...(stagedSupply?{stagedSupply:true,marketArrangements}:{}),generalization:experience.configuration().generalization??null,ledger,experience,scheduler,summary,learningSummary};
 }
 export {createReferenceMarket};
