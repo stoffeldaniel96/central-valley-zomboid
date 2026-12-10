@@ -547,3 +547,69 @@ Use an explicit prior-only comparison if no qualifying cycle evidence
 exists; do not conceal that assumption as observed experience.
 Run the knowledge diagnostic first, then compare the integrated
 forecast ablations against rotated standing and motivated controls.
+
+
+## B4c2 dated contact and opt-in contingent market appraisal
+
+contact-forecast.mjs estimates a recorded negotiating contact at an explicit
+future delay using only the actor's retained negotiation observations and
+current received contact. It deduplicates contact ticks and selects
+most-recent disjoint closed historical windows, excluding other
+counterparts, regions and stale observations. Absence of a recorded contact
+at the endpoint of a closed retained-message window is a negative sample
+for this reference recorded-contact estimator, not proof of physical
+absence or impossibility. Retention, negotiation selection, activity
+commitments and perception can censor the sample; this is not a calibrated
+arrival model. No private schedule, pairing formula or future realization
+is consulted. No closed windows yields unknown unless an explicit prior
+is supplied.
+
+The supply-chain adapter now carries separate production completion,
+dated contact, assent and settlement estimates. Contact probability
+multiplies the conditional exchange estimate (basis-point arithmetic);
+it is pinned in the purchase forecast with its causal evidence.
+This reference approximation uses historical contact frequency as a
+proxy for contact conditional on production, rather than learning that
+conditional distribution directly. The actor's own funds still determine
+purchase feasibility and finite predicted external stock is debited only
+on a successful purchase.
+
+supply-opportunity.mjs adds an optional, exact raw-for-one-note enabling
+offer scoped to the communicated supplier. It requires the actor's own
+input to be available, the advertised input/output, an existing
+same-good purchase alternative, and a dated contact strictly after
+predicted completion and strictly before a scheduled consumption.
+Same-tick receipt cannot serve a meal in the same use phase.
+Every original portfolio remains in the menu; additional portfolios
+substitute the contingent purchase for the same-good ordinary exchange
+rather than assuming two independent claims on that opportunity.
+The ordinary opportunity remains an independently evaluated alternative,
+not an assertion of actual stock availability. A bounded extended menu
+of at most 128 supplied plans is accepted only with external activities;
+legacy cap is 64. Existing horizon, quantities, prices, needs, weights,
+and production/extraction policies are unchanged.
+
+Reference experiment flags: productionKnowledge and contingentSupply,
+with optional contingentPrior (explicit 1:1 pseudocount prior on
+production and contact estimates, updated with observations). CLI
+--contingent=observed or --contingent=prior enables knowledge and supply
+valuation together; the former has no production/contact prior, the
+latter exposes the startup assumption. Both use the existing negotiation
+experience policy and keep extraction decision menus unchanged.
+Menu traces include opportunityForecast, including outside-horizon,
+unknown and unavailable outcomes, plus estimates and added plan count.
+The four-tick horizon excludes many real opportunities, especially
+when production completes near the next requirement. Do not interpret
+an excluded chain as intrinsic lack of value or tune gains to force
+trade. Compare the separate horizon ablation later.
+
+All 40 focused test bodies passed across adapted V8 runs after correcting
+one fixture's expected newest disjoint-window selection. The first
+combined run hit the tool-call limit before the structural suite; the
+subsequent run passed the three new supply tests and five structural
+tests. Native coupled experiment regression is added but unexecuted.
+No remote CI was used. Next run native tests and the four ablations
+(standing/motivated, observed/prior) against existing rotated controls;
+diagnose whether limited contact evidence, horizon, or competing
+ordinary opportunities prevent circulation. Do not claim restored
+market circulation from controlled valuation tests alone.
