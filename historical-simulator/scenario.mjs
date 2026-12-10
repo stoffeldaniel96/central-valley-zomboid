@@ -106,6 +106,7 @@ class HistoricalRun{
     let processed=0,reason=null;
     if(!start.ready)reason="unsettled";
     else if(mandatory.acceptedTarget!==null)reason="mandatory-debt";
+    else if(this.#history.residency().capacityBlocked&&start.remaining>0)reason="index-capacity";
     else{
       const target=start.target;
       while(processed<historyBudget&&this.#history.cursor<target){

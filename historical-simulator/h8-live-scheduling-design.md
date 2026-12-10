@@ -1,6 +1,6 @@
 # H8 — Live execution and host-safe scheduling
 
-Status: H8A/B native reference gate passed; H8C initial archive admission, 2026-12-10.
+Status: H8A-C native reference gates passed; H8D refinements and H8E integration gate pending, 2026-12-10.
 H7 reference acceptance recorded in h7-archive-design.md.
 Verified workload baseline: 587e8d88e814b885bbdd53f3c5c66738dab177ba.
 Native regression: 796/796 reported after test correction
@@ -780,3 +780,50 @@ even when an explicitly configured derived cap prevents sync,
 returning a history block only in that opt-in case. Four new
 focused bodies cover LRU cost, mandatory reads, in-flight
 policy changes and legacy stage progress.
+
+## H8D/E — Refined native reference gate
+
+At 4dead6fa, nine cache-policy and async-transfer host-neutral
+bodies passed adapted V8. The native Node async store body and
+filesystem integration remain outstanding. A capacity-blocked
+immutable next index event now remains blocked until residency
+policy changes, avoiding repeated projection on later slices.
+
+The coupled live-history diagnostic supports --async-pages,
+--bounded-index, --cache-code-units=N and --plan-batch=N.
+Async mode publishes via actual Node promise file operations and
+separately reports admitted preparation/installation versus
+transfer wall time. Bounded index mode checks cap refusal,
+explicit release and exact bounded scan results against the
+full control index. A cache retention proxy applies across
+mandatory/optional reads. The diagnostic retains the previous
+exact checkpoint and historical-query comparisons. Transfer
+wall time is not frame latency; encode/decode remain atomic.
+Choose a cache cap large enough for the explicit prefetch-hit
+assertion (the reference command uses 1000000 code units).
+
+New native integration test restores a complete HistoricalRun
+with actual paged generation storage, rebinds the supply fixture
+providers, injects publication failure and retries the original
+capture after live continuation, exercises cache-disabled
+required external reads, and proves exact restored continuation
+and bounded availability/discovery parity under varying budgets.
+A separate 256-leaf simultaneous deadline saturation test
+exercises zero budgets, ordered targets, explicit backpressure,
+settlement guard and exact checkpoint parity.
+
+Next native gate (860 expected tests from 839 + 21 new):
+```powershell
+node historical-simulator/run-h6-verification.mjs
+node --expose-gc historical-simulator/live-scheduling.bench.mjs --ticks=120 --profile-operators --plan-batch=16
+node --expose-gc historical-simulator/live-history.bench.mjs --ticks=120 --async-pages --bounded-index --cache-code-units=1000000 --plan-batch=16
+```
+No remote CI reliance. Native diagnostic clean HEAD and complete
+JSON required. Remaining H8 limitations: synchronous fallback
+required reads, atomic capture/encode/individual operator and
+hook fan-out, cache size proxy rather than measured heap,
+linear capped-index scan rather than disk-backed arbitrary
+index, and generation verification proportional to referenced
+content. Production frame safety is not established by the
+reference gate; resource-policy/host-specific refinements must
+not change causal facts.

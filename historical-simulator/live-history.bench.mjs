@@ -11,27 +11,31 @@ import { HistoricalArchive } from "./history.mjs";
 import { WorkAdmission, LiveSimulationDriver } from "./live-scheduling.mjs";
 import { OptionalWorkQueue } from "./optional-work.mjs";
 import { HistoryPageService } from "./history-page-service.mjs";
+import { AsyncHistoryPageService } from "./async-history-page-service.mjs";
 import { CheckpointPublicationService } from "./checkpoint-publication-service.mjs";
 import { captureCheckpointParts } from "./checkpoint.mjs";
 import { NodeHistoryPageStore } from "./history-page-store.node.mjs";
 import { writeCheckpointGenerationFromParts, restoreCheckpointGenerationPaged } from "./checkpoint-segments.node.mjs";
 
-const config={ticks:120},policy={workBudget:32,reconcileBatch:64,timeBudgetMs:4,stageTicks:12,historyBudget:32,archivePages:4,continuationTicks:12};
-const keys={"work-budget":"workBudget","reconcile-batch":"reconcileBatch","time-budget-ms":"timeBudgetMs","stage-ticks":"stageTicks","history-budget":"historyBudget","archive-pages":"archivePages","continuation-ticks":"continuationTicks"};
+const config={ticks:120},policy={workBudget:32,reconcileBatch:64,planBatch:32,timeBudgetMs:4,stageTicks:12,historyBudget:32,archivePages:4,continuationTicks:12,
+  asyncPages:false,boundedIndex:false,cacheCodeUnits:null};
+const keys={"work-budget":"workBudget","reconcile-batch":"reconcileBatch","plan-batch":"planBatch","cache-code-units":"cacheCodeUnits","time-budget-ms":"timeBudgetMs","stage-ticks":"stageTicks","history-budget":"historyBudget","archive-pages":"archivePages","continuation-ticks":"continuationTicks"};
 for(const arg of process.argv.slice(2)){
+  if(arg==="--async-pages"){policy.asyncPages=true;continue}
+  if(arg==="--bounded-index"){policy.boundedIndex=true;continue}
   if(arg==="--no-time-budget"){policy.timeBudgetMs=Infinity;continue}
-  const m=/^--(regions|pairs|scale|seed|ticks|budget|work-budget|reconcile-batch|time-budget-ms|stage-ticks|history-budget|archive-pages|continuation-ticks)=(\d+(?:\.\d+)?)$/.exec(arg);
+  const m=/^--(regions|pairs|scale|seed|ticks|budget|work-budget|reconcile-batch|plan-batch|cache-code-units|time-budget-ms|stage-ticks|history-budget|archive-pages|continuation-ticks)=(\d+(?:\.\d+)?)$/.exec(arg);
   if(!m)throw Error("Invalid argument: "+arg);
   const n=Number(m[2]),key=keys[m[1]];
   if(!Number.isFinite(n)||m[1]!=="time-budget-ms"&&!Number.isSafeInteger(n)||n<0)throw Error("Invalid numeric argument: "+arg);
   if(key)policy[key]=n;else config[m[1]]=n;
 }
-for(const k of ["workBudget","reconcileBatch","stageTicks","historyBudget","archivePages","continuationTicks"])if(!Number.isSafeInteger(policy[k])||policy[k]<1)throw Error("Invalid policy "+k);
+for(const k of ["workBudget","reconcileBatch","planBatch","stageTicks","historyBudget","archivePages","continuationTicks"])if(!Number.isSafeInteger(policy[k])||policy[k]<1)throw Error("Invalid policy "+k);
 if(policy.timeBudgetMs<=0)throw Error("Positive time budget required");
 const now=()=>performance.now(),memory=()=>{global.gc?.();const {rss,heapUsed,heapTotal}=process.memoryUsage();return {rss,heapUsed,heapTotal}};
 const git=args=>spawnSync("git",args,{encoding:"utf8"});
 const head=git(["rev-parse","HEAD"]),dirty=git(["status","--porcelain","--untracked-files=no"]);
-const sliceOptions={workBudget:policy.workBudget,timeBudgetMs:policy.timeBudgetMs,clock:now,reconcileBatch:policy.reconcileBatch};
+const sliceOptions={workBudget:policy.workBudget,timeBudgetMs:policy.timeBudgetMs,clock:now,reconcileBatch:policy.reconcileBatch,planBatch:policy.planBatch};
 const phases={};
 function record(name,start,admission){
   const p=phases[name]??={durations:[],admitted:0,overruns:0,maxOverrunMs:0,atomic:{}};
@@ -109,24 +113,52 @@ try{
   equalParts(checkpointAtTarget,captureCheckpointParts({world:b.world,scheduler:b.scheduler,scenario:"live-history-reference"}));
   mem.mandatory=memory();
 
-  let archived=0;
+  let archived=0,transferWallMs=0,transferCalls=0;
+  const asyncPages=policy.asyncPages?new AsyncHistoryPageService({scheduler:b.scheduler,store}):null;
+  async function transferPage(kind,journal,index,service=asyncPages){
+    let x;
+    do{t=now();x=service.prepare({kind,journal,index,...sliceOptions});record(kind+"-prepare",t,x.admission)}
+    while(!x.preparedThisSlice&&x.blockedReason==="time-budget");
+    assert.equal(x.preparedThisSlice,true,JSON.stringify(x.blockedReason));
+    t=now();const transferred=await service.transfer();transferWallMs+=now()-t;transferCalls++;
+    assert.equal(transferred.status,"verified",transferred.error);
+    do{t=now();x=service.finish(sliceOptions);record(kind+"-install",t,x.admission)}
+    while(x.result===null&&x.blockedReason==="time-budget");
+    assert.ok(x.result,x.blockedReason);return x;
+  }
   while(true){
     const stats=b.world.historyStorageStats();
     if(!stats.events.archivablePages&&!stats.changes.archivablePages)break;
-    t=now();const x=pages.service({...sliceOptions,archivePages:policy.archivePages});record("archive",t,x.admission);
-    assert.notEqual(x.blockedReason,"archive-failed");archived+=x.archivedThisSlice;
+    if(asyncPages){
+      const journal=stats.events.archivablePages&&(!stats.changes.archivablePages||archived%2===0)?"events":"changes";
+      const x=await transferPage("archive",journal);
+      assert.equal(x.result.status,"archived");archived++;
+    }else{
+      t=now();const x=pages.service({...sliceOptions,archivePages:policy.archivePages});record("archive",t,x.admission);
+      assert.notEqual(x.blockedReason,"archive-failed");archived+=x.archivedThisSlice;
+    }
   }
+  if(policy.cacheCodeUnits!==null)for(const journal of ["events","changes"])b.world.configureHistoryCache(journal,{cacheCodeUnits:policy.cacheCodeUnits});
   b.world.clearHistoryCache();const external=b.world.historyStorageStats(),beforePrefetch=store.stats();
   let prefetchBlocked=null,prefetch=null,prefetchHit=null;
   if(external.events.externalPages){
-    assert.equal(pages.requestPrefetch("events",0),true);
     const info=b.world.historyPageInfo("events",0);
-    t=now();prefetchBlocked=pages.service({...sliceOptions,prefetchPages:1,maxReadBytes:0});
-    record("prefetch",t,prefetchBlocked.admission);
-    assert.equal(prefetchBlocked.blockedReason,"read-byte-budget");assert.equal(store.stats().gets,beforePrefetch.gets);
-    t=now();prefetch=pages.service({...sliceOptions,prefetchPages:1,maxReadBytes:info.externalBytes,maxDecodedPages:1});
-    record("prefetch",t,prefetch.admission);
-    assert.equal(prefetch.pending,0);assert.equal(prefetch.results[0].status,"loaded");
+    if(asyncPages){
+      const limited=new AsyncHistoryPageService({scheduler:b.scheduler,maxReadBytes:0});
+      do{t=now();prefetchBlocked=limited.prepare({kind:"prefetch",index:0,...sliceOptions});record("prefetch-blocked",t,prefetchBlocked.admission)}
+      while(prefetchBlocked.blockedReason==="time-budget");
+      assert.equal(prefetchBlocked.blockedReason,"read-byte-budget");assert.equal(store.stats().gets,beforePrefetch.gets);
+      prefetch=await transferPage("prefetch","events",0);
+      assert.equal(prefetch.result.status,"loaded");
+    }else{
+      assert.equal(pages.requestPrefetch("events",0),true);
+      t=now();prefetchBlocked=pages.service({...sliceOptions,prefetchPages:1,maxReadBytes:0});
+      record("prefetch",t,prefetchBlocked.admission);
+      assert.equal(prefetchBlocked.blockedReason,"read-byte-budget");assert.equal(store.stats().gets,beforePrefetch.gets);
+      t=now();prefetch=pages.service({...sliceOptions,prefetchPages:1,maxReadBytes:info.externalBytes,maxDecodedPages:1});
+      record("prefetch",t,prefetch.admission);
+      assert.equal(prefetch.pending,0);assert.equal(prefetch.results[0].status,"loaded");
+    }
     const gets=store.stats().gets;assert.equal(b.world.events(0,1)[0].id,1);
     prefetchHit=store.stats().gets===gets;assert.equal(prefetchHit,true);
   }
@@ -160,6 +192,41 @@ try{
     querySnapshot.push({input,discover,available});
   }
   const indexedStats=control.stats(),indexedStoreStats=store.stats();mem.indexed=memory();
+  let boundedIndex=null;
+  if(policy.boundedIndex){
+    derived.configureResidency({maxResidue:64,release:true});
+    let blocked=false;
+    while(!derived.readiness().indexComplete&&!blocked){
+      t=now();const admission=new WorkAdmission(sliceOptions);
+      while(!derived.readiness().indexComplete&&!blocked){
+        if(!admission.run("history-index",()=>{
+          const x=derived.syncReadyPage({budget:1});
+          blocked=x.blockedReason==="index-capacity";
+          assert.ok(blocked||x.processed===1);
+        }))break;
+      }
+      record("index-cap",t,admission.report());
+    }
+    const capped=derived.residency();
+    assert.ok(capped.residue<=64);
+    if(indexedStats.residue>64)assert.equal(blocked,true);
+    derived.configureResidency({maxResidue:0,release:true});
+    mem.indexReleased=memory();
+    let scans=0,matched=0;
+    for(const snapshot of querySnapshot)for(const mode of ["discover","available"]){
+      const expected=snapshot[mode],scan=derived.beginScan({mode,site:snapshot.input.site}),rows=[];
+      let x;
+      do{
+        t=now();x=scan.step({...sliceOptions,maxResults:Math.min(16,Math.max(1,snapshot.input.limit-rows.length))});
+        record("bounded-scan",t,x.admission);
+        assert.ok(!["scan-failed","invalidated","unsettled","mandatory-debt"].includes(x.blockedReason),x.error);
+        rows.push(...x.residue);
+      }while(!x.complete&&(expected.complete||rows.length<expected.residue.length));
+      assert.deepEqual(rows,expected.residue);matched+=rows.length;scans++;
+    }
+    boundedIndex={capped,released:derived.residency(),scans,matched};
+    assert.equal(boundedIndex.released.residue,0);
+  }
 
   const saves=new CheckpointPublicationService({scheduler:b.scheduler,capacity:1,
     captureParts:()=>captureCheckpointParts({world:b.world,scheduler:b.scheduler,scenario:"live-history-reference"}),
@@ -200,7 +267,9 @@ try{
     represented:String(b.world.total),events:targetEvents,changes:checkpointAtTarget.counts.changes,legacyMs,legacyIndexMs,
     mandatory:{targets:targets.length,finalTickDebt:String(r.tickDebt),peakArchiveDebt,optionalDeferredSlices},
     derived:{stats:indexedStats,optional:optional.status(),firstBoundary,prefixCursor,prefixCalls,staleCalls,results:optionalResults},
-    storage:{archived,external,prefetch:pages.status(),prefetchBlocked:prefetchBlocked?.blockedReason??null,prefetchHit,indexedStoreStats,finalStoreStats:store.stats()},
+    storage:{archived,external,prefetch:asyncPages?asyncPages.status():pages.status(),prefetchBlocked:prefetchBlocked?.blockedReason??null,prefetchHit,indexedStoreStats,finalStoreStats:store.stats(),
+      cacheResidency:b.world.historyCacheResidency(),...(asyncPages?{asyncTransfers:{calls:transferCalls,wallMs:transferWallMs}}:{})},
+    ...(boundedIndex?{boundedIndex}:{}),
     persistence:{capture:captured.active,publishStartedMs:publishStarted,publishWallMs,restoreMs,liveEvents,restoredEvents:restored.world.eventCount,result:saved.result},
     phases:phaseReport(),memory:mem,
     limitations:["Combined memory includes control, live and restored worlds.","Publication wall time includes concurrent logical continuation, not isolated I/O latency.","Mandatory and page reads remain synchronous; event hook fan-out and capture are atomic.","Restored scheduler snapshot is compared exactly, not rebound by this diagnostic."]},

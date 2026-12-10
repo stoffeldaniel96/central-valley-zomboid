@@ -3800,3 +3800,21 @@ reads. `world.historyCacheResidency()` reports the cost.
 Oversized required pages are still read exactly without
 retaining them. Reapply host policies after restoration.
 This is not a hard JavaScript heap or transient allocation bound.
+
+### H8D/E — Refined native integration gate
+
+Async page transfer, resumable interaction planning, capped
+derived index with exact scan fallback, and cache retention
+policy are implemented. Native integration includes actual
+paged run restore and provider continuation under differing
+budgets; 256 simultaneous lifecycle leaves exercise overload.
+
+```powershell
+node historical-simulator/run-h6-verification.mjs
+node --expose-gc historical-simulator/live-scheduling.bench.mjs --ticks=120 --profile-operators --plan-batch=16
+node --expose-gc historical-simulator/live-history.bench.mjs --ticks=120 --async-pages --bounded-index --cache-code-units=1000000 --plan-batch=16
+```
+
+Expected 860 native tests. Reference acceptance and actual
+measurements pending; synchronous required-read fallback and
+atomic work limitations remain explicit in the H8 design.

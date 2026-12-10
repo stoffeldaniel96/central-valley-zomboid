@@ -112,6 +112,8 @@ class HistoricalArchive{
     const start=this.cursor;
     if(count<start)throw Error("Historical ledger rewound");
     const target=start+Math.min(budget,count-start);
+    if(target>start&&this.#capacityBlocked)return {world:this.#world.id,branch:this.#branch,cursor:start,processed:0,
+      target:count,complete:false,residue:this.#residue.length,sites:this.#sites.size,blockedReason:"index-capacity"};
     while(this.cursor<target){
       const size=Math.min(1024,target-this.cursor),events=this.#world.events(this.cursor,size);
       if(events.length!==size)throw Error("Incomplete authoritative historical page");
