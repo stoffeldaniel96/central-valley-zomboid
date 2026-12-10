@@ -90,7 +90,21 @@ function evaluateActivitySnapshot(model,snapshot,useId,label,observeAlternatives
    const accept=p=>p.uses.includes(u.id)&&p.outcomes.some(o=>o.probability>0&&attempted(o,u.id));
    return {use:u.id,retain:view(best(false,accept),u.id),work:view(best(true,accept),u.id)};
   });
-  observeAlternatives({version:1,minimumGain:model.definition.minimumGain,complete,alternatives});
+  function terminalView(p){
+   if(!p)return null;
+   const routes=new Map(),services=new Map();
+   for(const o of p.outcomes){
+    const choice=o.actions.find(a=>a.kind==="terminal-choice"),exchange=o.actions.find(a=>a.kind==="terminal-exchange"),consumption=o.actions.find(a=>a.kind==="terminal-consumption");
+    if(!choice||!exchange||!consumption)throw Error("Missing terminal service diagnostic outcome");
+    const route=routes.get(choice.selected)??{id:choice.selected,selectionProbability:0,receiptProbability:0};
+    route.selectionProbability+=o.probability;
+    if(exchange.status==="received")route.receiptProbability+=o.probability;
+    routes.set(route.id,route);
+    for(const s of consumption.service)services.set(s.metric,(services.get(s.metric)??0)+o.probability*Number(s.quantity));
+   }
+   return {id:p.id,score:p.score,routes:[...routes.values()].sort((a,b)=>cmp(a.id,b.id)),expectedService:[...services].sort(([a],[b])=>cmp(a,b)).map(([metric,quantity])=>({metric,quantity}))};
+  }
+  observeAlternatives({version:1,minimumGain:model.definition.minimumGain,complete,alternatives,...(snapshot.timeline?.terminalService?{terminalService:{retain:terminalView(retain),work:terminalView(work)}}:{})});
  }
  return {version:1,snapshot:v.snapshot,retain:retain?{id:retain.id,score:retain.score}:null,[label]:work?{id:work.id,score:work.score}:null,gain,eligible};
 }
