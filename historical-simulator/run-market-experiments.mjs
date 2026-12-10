@@ -2,7 +2,7 @@
 import {runMarketExperiment,referenceExperimentSuite,compareExperiments,prospectiveExperimentSuite,compareProspectiveExperiments} from "./market-experiment.mjs";
 const args=process.argv.slice(2);
 if(args.includes("--help")){
- console.log("node historical-simulator/run-market-experiments.mjs [--suite=prospective|prospective-supply|prospective-context|prospective-commitment|prospective-recovery] [--horizon=36] [--scenario=renewable-valued-rest] [--budget=100] [--restore=12] [--service=prospective] [--diagnostics=decisions] [--pairing=rotated] [--knowledge=production] [--contingent=observed|prior] [--planning=6] [--purchase=physical|observed|prior] [--extraction=long|chain|remembered] [--contact=directed] [--preferences=contextual] [--importance=contextual] [--commitment=readiness] [--supply=staged] [--capacity=sufficient]");
+ console.log("node historical-simulator/run-market-experiments.mjs [--suite=prospective|prospective-supply|prospective-context|prospective-commitment|prospective-recovery] [--horizon=36] [--scenario=renewable-valued-rest] [--budget=100] [--restore=12] [--service=prospective] [--diagnostics=decisions|recovery] [--pairing=rotated] [--knowledge=production] [--contingent=observed|prior] [--planning=6] [--purchase=physical|observed|prior] [--extraction=long|chain|remembered] [--contact=directed] [--preferences=contextual] [--importance=contextual] [--commitment=readiness] [--supply=staged] [--capacity=sufficient]");
  process.exit(0);
 }
 const options=new Map();
@@ -31,7 +31,7 @@ const service=options.get("service");
 if(service!==undefined&&service!=="prospective")throw Error("Unknown service accounting policy");
 if(service)for(const spec of specs){spec.market.prospectiveService=true;spec.id+="-prospective-service"}
 const diagnostics=options.get("diagnostics");
-if(diagnostics!==undefined&&diagnostics!=="decisions")throw Error("Unknown diagnostics policy");
+if(diagnostics!==undefined&&!["decisions","recovery"].includes(diagnostics))throw Error("Unknown diagnostics policy");
 const pairing=options.get("pairing");
 if(pairing!==undefined&&pairing!=="rotated")throw Error("Unknown encounter pairing policy");
 if(pairing)for(const spec of specs){spec.market.rotatedEncounters=true;spec.id+="-rotated"}
@@ -71,7 +71,7 @@ if(commitment)for(const spec of specs){spec.market.commitmentReadiness=true;spec
 const runs=[];
 for(const spec of specs){
  console.error("Running "+spec.id+" through tick "+horizon);
- const result=runMarketExperiment(spec,{budget,restoreAt:restore,diagnostics:diagnostics==="decisions"});
+ const result=runMarketExperiment(spec,{budget,restoreAt:restore,diagnostics:diagnostics==="recovery"?"recovery":diagnostics==="decisions"});
  // Full checkpoint is available through the library API, but excluded
  // from this compact diagnostic report (can be much larger than samples).
  const {final,...report}=result;runs.push(report);
