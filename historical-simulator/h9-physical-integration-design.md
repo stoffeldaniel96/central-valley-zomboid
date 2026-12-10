@@ -1,0 +1,138 @@
+# H9 — Physical entity integration (handoff and proposed design)
+
+Status: next milestone; design guidance only, no H9 implementation
+or gameplay verification in H8 closure. H8 accepted implementation
+fa519935ab0c7c38f3e8dfb830cc991a9dba8408. See the final H8
+acceptance section for verified scope and residual resource risks.
+
+## Objective
+
+Integrate an independent macro-first Historical Engine with a
+physical host through a versioned adapter. Project Zomboid is a
+consumer; engine rules and authoritative identities are host-neutral.
+Preserve the same committed civilization through historical generation,
+live simulation, realization, return and reload. Do not rely on
+unreleased Indie Stone NPC/Metaworld systems. H10 is distinct:
+historically grounded meta-events, tableaux and broad gameplay
+integration. H9 is the authority and physical representation boundary.
+
+## Existing contract audit
+
+- host-service.mjs is the H3K reference single-writer service over a
+  completed playable HistoricalRun. It owns bounded per-ordinal
+  representation leases, increasing tokens, per-host sequences,
+  latest identical request receipts, exact tick/revision guards,
+  transition/transfer commands, polling and host-service v1 checkpoints.
+- Current status() calls scheduler.next(), which can refresh planners.
+  Its advance() uses the legacy scheduler. This predates H8's cheap
+  readiness and ordered cooperative target contracts. An adapter
+  must not use these paths as frame-budgeted observation.
+- Current leases prevent multiple active host representations, NOT
+  macro simulation of that entity. Leased ordinals remain in world
+  counts and can experience macro transitions or transfers. This is
+  a useful default for representation-only entities; explicit physical
+  executive delegation needs a separate domain-specific contract.
+- Current acquire scans world ranges for unleased ordinals and poll
+  builds/sorts the host's lease list. Both are potentially costly
+  at scale. A global revision guard is coarse; latest receipt alone
+  cannot resolve arbitrary lost-response or process-crash windows.
+- host-service.node.mjs is a trusted local JSON-lines reference
+  process using the supply fixture, with decimal BigInt strings.
+  It is not actual game integration or an authenticated network
+  transport. Save uses a full host checkpoint; audit composability
+  with H7 paged generation storage before modifying formats.
+- Existing HostService checkpoint/restore, host process, world
+  ownership, region, movement, identity and lifecycle tests are
+  compatibility baselines. Review actual game bridge and save
+  facilities on the branch before selecting a transport or patch.
+
+## Invariants
+
+1. One authoritative world and one stable identity per individual.
+   A physical entity is a projection of an identity, never an
+   independent population count. No double creation, disappearance,
+   conversion or death caused by streaming, retries or crashes.
+2. One active physical representation lease per eligible identity
+   across hosts. Lease, native handle and behavioral authority are
+   distinct. Realization itself is not a biological birth; unloading
+   is not a death. Existing committed historical facts survive.
+3. Explicit domain authority for physically resolved behavior.
+   Begin with representation-only mirroring and exact external
+   actions through existing world operators. Any later delegation
+   must arbitrate conflicting macro/physical proposals deterministically,
+   retain unavoidable lifecycle/environment effects, and never
+   suspend biological causality merely because an entity is rendered.
+   Neither side may silently commit the same consequence twice.
+4. Host logical input sequence and boundary determine outcomes;
+   CPU, wall time, client frame rate, polling and retries do not.
+   No backdating; unsettled state cannot authorize host actions.
+   Slow hosts see explicit lag/debt or wait at a known boundary.
+5. Preserve exact BigInt identities, coordinates/region ownership,
+   resources/assets, provenance and event ordering across adapter
+   serialization. No conversion through lossy JS or Lua numbers.
+   Host observation is not an authoritative event until validated
+   and committed. An external event is not proof of a mechanism
+   beyond supplied evidence.
+6. Host resource exhaustion, disconnected clients, missing native
+   handles and failed saves must be explicit. Reconcile through
+   bounded, idempotent operations with a documented recovery policy.
+   No automatic wall-clock lease expiration that changes causal facts.
+7. Zomboid zombie creation must poll and realize eligible HE
+   identities, not synthesize an independent zombie census. Native
+   map placement is constrained by actual geography/navigation and
+   eligibility; failed placement does not destroy or relocate a
+   citizen. Maintain mod-compatible native behavior where possible.
+
+## Proposed delivery order
+
+H9A — Cooperative service boundary: adapt existing HostService
+incrementally; non-refreshing readiness, explicit ordered demand,
+settled observations and ingress, bounded read pages, versioned
+wire semantics, exact retry compatibility and debt reporting.
+Review how pending demand survives recovery; do not serialize
+unfinished planner/deadline phases. Preserve legacy compatibility
+where practical. Add fake-host tests before touching the game.
+
+H9B — Realization lifecycle and identity reconciliation: scoped
+eligible selection, bounded acquisition and polling, explicit
+request/grant/ack/return protocol, duplicate suppression, stale
+handle and reconnect recovery. Distinguish reservation from
+successful physical spawn and native teardown. Authoritative
+population summaries include realized and unrealized identities
+exactly once. Define spatial anchor fidelity without inventing
+uncommitted exact positions.
+
+H9C — Causal ingress and authority: validated physical observations,
+exact identity transitions, movement, damage/lifecycle effects
+through appropriate authoritative operators, stale-observation
+and conflict rules. Design delegation only for domains with
+defined causal handoff, not universal physical authority. Test
+same-tick macro conflicts, duplicate/out-of-order/retried input,
+capacity pressure, identity and ownership conservation.
+
+H9D — Durable host recovery: couple host mapping/receipts and
+settled engine checkpoint generations through an explicit recovery
+contract. Audit native save/load capabilities, distinguish confirmed
+publication from ambiguous completion, retain ordered input when
+needed, and reconcile host handles against authoritative grants.
+Prove no duplicate/dropped identity across restart and branch
+mismatch. No premature assumption of distributed atomic commit.
+
+H9E — Actual Zomboid adapter and reference acceptance: inspect
+existing Java/Lua/mod hooks, choose minimally invasive integration
+and a supported process boundary. Run fake-host and native
+Zomboid cases for initial population, streaming, spawn failure,
+unload/return, external death, migration, disconnect/restart and
+sustained overload. Measure host frame/slice behavior separately
+from simulator throughput; use local native execution, not CI
+alone. The engine can run independently of the game frame loop;
+do not assume a fixed tick/frame relation. H8's synchronous
+required-read fallback, atomic encoding, memory proxies and
+maintenance starvation need host-specific measurement and policies.
+
+Do not automatically proceed into H10 narrative realization or
+replace existing native meta-events as a side effect of H9.
+The above sequence is a proposed implementation order, subject to
+actual game-source audit; no decision on final transport, process
+ownership, persistent handle schema, physical authority arbitration,
+or native hook selection has yet been made.

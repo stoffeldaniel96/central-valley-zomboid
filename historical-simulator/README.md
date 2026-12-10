@@ -1032,9 +1032,9 @@ The inspector exposes food stocks, shopping intentions, checkout attempts, fulfi
 | H4 | Implemented baseline: typed causal occurrences, resource effects, explicit constrained batch elaboration, historical hooks, independent residue discovery and authoritative residue lifecycle; native archive benchmarks |
 | H5 | Reference-engine acceptance complete (H5A–I verified): ordinary/Knox forks, persistent identities, causal lifecycle, mobility, resources, institutions, residue, versioned geographic/demographic ingestion, sourced statewide population controls and measured multi-area workloads; finer geography, empirical policy calibration and wider stress profiling remain follow-on work |
 | H6 | Reference milestone accepted (2026-12-10): native regression, B6 report integrity, deterministic restoration, HTTP/browser integration and all five reference scale gates passed |
-| H7 | Active: durable versioned checkpoints, deterministic continuation, event log compaction and integrity tests |
-| H8 | Live scheduling with mandatory deadlines, preemptible optional work and host-safe resource budgets |
-| H9 | Zomboid adapter, exclusive entity realization/return, native event ingress and population reconciliation |
+| H7 | Accepted within reference scope: immutable content-addressed history, durable generations, bounded payload residency, exact reconstruction and continuation |
+| H8 | Reference milestone accepted (2026-12-10): 860 native tests, exact cooperative and restored parity, bounded optional work and explicit resource admission |
+| H9 | Next: Zomboid adapter, exclusive entity realization/return, native event ingress and population reconciliation; see h9-physical-integration-design.md |
 | H10 | Replace ungrounded native meta-events and realize historical tableaux; gameplay tests for save/load, migration and duplicate prevention |
 
 Do not merge to main until the interfaces, acceptance criteria and integration strategy are reviewed. Do not assume old native NPC/Metaworld plans will deliver a usable dependency.
@@ -3826,3 +3826,27 @@ new cooperative execution proved exact encoded checkpoint and
 queue-stat parity (13,777,000 represented, 563 events, 588
 changes). Native filesystem/restore bodies and performance
 diagnostics remain pending.
+
+### H8 — Final reference acceptance (2026-12-10)
+
+Accepted implementation fa519935ab0c7c38f3e8dfb830cc991a9dba8408:
+860/860 native tests and both refined native diagnostics passed.
+139,516,000 represented individuals, 1000 regions, 120 ticks,
+4971 events / 4996 changes, exact parity and zero final debt.
+Profiled maximum interaction planner atom fell from 13.8213
+to 0.4705 ms and maximum mandatory slice from 17.6557 to
+4.1358 ms. Coupled maximum mandatory slice was 6.7317 ms.
+38 pages archived; 39 verified async transfers, derived cap
+64 then zero, four bounded scans matching 256 records.
+Checkpoint manifest digest identical to previous native
+diagnostic; native restored-run continuation tests passed.
+See h8-live-scheduling-design.md final acceptance for provenance,
+complete measurements and residual constraints.
+
+H1-H8 accepted in their respective reference scopes. Hard frame
+latency/memory bounds, synchronous mandatory-read fallback,
+atomic encoding/verification and host-specific load/recovery
+remain explicit limitations. No H9/H10 production game acceptance.
+Next: h9-physical-integration-design.md. Closure is documentation
+only; prior in-progress status in chronological sections is
+historical, not current.

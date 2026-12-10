@@ -1,6 +1,6 @@
 # H8 — Live execution and host-safe scheduling
 
-Status: H8A-C native reference gates passed; H8D refinements and H8E integration gate pending, 2026-12-10.
+Status: H8 accepted within the native reference scope, 2026-12-10. Production host integration and hard resource guarantees are not accepted.
 H7 reference acceptance recorded in h7-archive-design.md.
 Verified workload baseline: 587e8d88e814b885bbdd53f3c5c66738dab177ba.
 Native regression: 796/796 reported after test correction
@@ -855,3 +855,127 @@ The total native suite is expected to grow from 839 to 860.
 Current readiness remains the host contract; direct legacy
 world reads outside protected lifecycle/reconciliation phases
 are not independently proof of settled same-tick authority.
+
+## H8E — Final native reference acceptance (2026-12-10)
+
+Accepted implementation HEAD fa519935ab0c7c38f3e8dfb830cc991a9dba8408.
+User-supplied native regression: 860/860, zero fail/cancel/skip/todo,
+157996.8636 ms test duration, 159025 ms driver elapsed. Native start
+header was not included. Browser and five scale gates were not
+rerun for this H8 gate; their prior acceptance is not replaced.
+Both independently supplied diagnostic headers identify the clean
+tracked implementation HEAD above, Node v26.4.0, win32 x64,
+explicit GC. No remote CI was used as primary verification.
+
+Reference workload: 1000 regions, four pairs, scale 1000, seed 42,
+120 ticks, 139,516,000 represented individuals, 4971 events, 4996
+changes; ten ordered logical targets spaced 12 ticks apart.
+Both native diagnostics returned exact-parity. Policy: work 32,
+reconciliation batch 64, planner batch 16, soft time budget 4 ms.
+
+Mandatory profiled diagnostic: unrestricted 552.4357 ms,
+cooperative 534.4771 ms; 645 slices, 20480 admissions, 15144
+logical planner calls, 15395 planner steps, 187478 reconciliation
+items, eight lifecycle leaves, 4971 commits, zero final tick debt.
+Slice p50/p95/p99/max 0.7878/1.1284/1.5903/4.1358 ms; two
+overruns, largest 0.108 ms beyond the admitted budget.
+Max reconciliation atom 2.7524 ms, activation 0.465 ms,
+lifecycle 0.1091 ms. Interaction planner max step 0.4705 ms
+(previous unpartitioned native max 13.8213 ms); total interaction
+planner time 112.4273 ms versus previous 112.5929 ms.
+Maintenance planner max 2.7203 ms. Previous profiled max slice
+17.6557 ms. These are single-run observations, not upper bounds
+or evidence that GC has been eliminated. Combined two-world peak
+RSS 144060 KiB.
+
+Coupled diagnostic: mandatory 646 slices, p50/p95/p99/max
+0.7877/1.1265/1.4391/6.7317 ms; three overruns, worst 2.7196 ms,
+max activation atom 5.9032 ms. Full 4971-event derived backlog
+recovered; 9814 residue records, 608 optional-deferred slices,
+stale job invalidated without invocation, 216-event prefix
+completed, overflow rejected. Derived 156 slices, p99/max
+3.5784/3.6944 ms, zero overruns. All 38 full pages archived,
+39 async transfers including prefetch, zero transfer failures,
+97.3544 ms combined transfer wall time. Archive prepare max
+atom 6.0865 ms, nine overruns in 38 preparations; install max
+atom 0.0702 ms, zero overruns. Prior synchronous archive had
+19 overruns in 38 publications and max atom 11.1576 ms.
+Comparison is of old combined synchronous work versus new
+synchronous preparation, not total publication wall latency.
+Zero-byte prefetch refused, subsequent async prefetch cache hit.
+Event/change caches retained 721785/38190 encoded code units
+respectively under per-journal 1000000 cap and two-page cap.
+
+Derived index cap 64 records reached at event 32 and explicitly
+released to zero. Four bounded scans matched 256 returned rows
+against full-index controls, 1188 admissions, 44 slices,
+max 0.8366 ms, zero overruns. These were bounded sample queries,
+not exhaustive full-index scans of all 9814 records. Combined
+heap after index build 32894536 bytes, after release 29692544
+bytes. Combined three-world peak RSS 207968 KiB; not isolated
+production memory.
+
+Checkpoint capture max atom 2.3332 ms; publication start
+4.0523 ms, wall 273.0808 ms including live continuation;
+paged restore 188.104 ms. 38 reused segments, two encoded
+journal tails, 1152287 bytes written, 7129528 reused segment
+bytes. Restored 4971 events while live progressed to 6014;
+continuation 132 slices, max 1.7976 ms, zero overruns.
+Manifest digest
+3d78a3b7be17f638dc22fbdf12d485c368f1cb1e1ff4667a8d6fcda04093b3ce
+matches the preceding native diagnostic exactly. The benchmark
+compares restored scheduler state but does not rebind it; the
+separate passing native h8-restored-live.test.mjs covers
+provider rebinding and exact continuation under changed budgets,
+cache-disabled reads, publication failure and exact-capture retry.
+The native suite also includes 256 simultaneous deadline leaves,
+zero and variable budgets, fake-clock jitter, ordered target
+backpressure, optional invalidation/starvation, page corruption
+and cache policy tests.
+
+### Acceptance disposition
+
+H8A: accepted — logical time independent of host clock, explicit
+soft admission, zero-budget checks, observed debt/overrun.
+H8B: accepted — resumable due leaves, reconciliation and selected
+interaction provider, deterministic chronological/same-tick
+ordering, protected intermediate phases.
+H8C: accepted — optional/derived work independent of authority,
+bounded queues, invalidation, readiness and mandatory precedence.
+H8D: accepted within reference scope — explicit page and cache
+policies, async optional transfer with verified settled install,
+bounded derived residency, separately admitted checkpoint capture
+and host publication, explicit backpressure and failure handling.
+H8E: accepted within reference scope — native regression,
+reference diagnostics and restored continuation parity. H8 is
+closed for this scope; it is not acceptance of a particular
+production game host, empirical calibration or all workloads.
+
+Residual constraints (carry into H9, not hidden by acceptance):
+- Required historical cache misses still synchronously read and
+  decode; do not treat prefetch as a correctness dependency.
+- Some mandatory operations and GC are atomic. Archive capture
+  still exceeded 4 ms in nine preparations. Checkpoint capture,
+  hashing, hook fan-out, world helper scans and generation
+  verification can grow with workload. No hard CPU deadline.
+- Optional services wait for settled boundaries without accepted
+  mandatory target debt; sustained overload can defer archival
+  maintenance, increase resident authoritative history and delay
+  saves. The host must apply backpressure, not drop events.
+- Cache code units and residue counts are retention proxies;
+  transient allocations, authoritative mutation maps, page
+  descriptors and other indexes are not globally byte-bounded.
+  Bounded historical scans are a linear fallback.
+- Only settled state is checkpointable; interrupted unsettled
+  phases recover from a prior valid checkpoint and ordered inputs.
+  No claim of arbitrary instruction-level crash resume.
+- Node async I/O is not worker-isolated encoding, mandatory
+  async reads or hard frame-time isolation.
+- These are reference workloads and tests, not empirical human
+  history calibration, production Zomboid multiplayer acceptance,
+  or indefinite full-speed live execution proof.
+
+No engine changes are needed in this acceptance/documentation
+commit; do not rerun the native suite merely for this closure.
+Proceed to h9-physical-integration-design.md for interface audit
+and implementation. Preserve H1-H8 reference behavior.
