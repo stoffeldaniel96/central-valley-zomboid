@@ -910,3 +910,69 @@ for use away from contact, improve bounded multi-stage scheduling
 and service opportunity coverage, then introduce intentional contact
 and independent coordination (B4d4). Integrate with effort/rest
 choice separately rather than bypassing competing recovery.
+
+
+## B4d3b retained production knowledge
+
+Optional rememberedProduction requires contingentExtraction and
+productionKnowledge. CLI --extraction=remembered enables all necessary
+extraction and communication flags. The existing --extraction=chain
+policy remains an authored public-route control.
+
+The bounded production-memory operator stores delivered advertisements
+and reports keyed by observer, counterpart, region and mechanism.
+Reference policy retains at most 64 routes and eight reported cycles
+per route, with a 12-tick validity window. Reading does not refresh
+knowledge. Advertisement age and report age are evaluated separately;
+reports are dated by cycle completion, not latest repeated disclosure.
+Reports are deduplicated by advertised due tick, including when the
+representative input-delivery event changes. Censored reports do not
+erase a previously known outcome; changed advertised terms invalidate
+prior reports. Oldest routes are deterministically evicted. Reads and
+checkpoints are defensive copies.
+
+The reference provider remembers only the rows returned by its existing
+inbound-gated production advertisement/report adapter. Extraction
+recalls earlier knowledge, recomputes the next advertised cycle after
+the prospective sale, and estimates completion from retained reports
+plus the explicit existing 1:1 prior. A fresh known capability without
+observed outcomes uses that prior; absent or expired capability does
+not yield a chain. No private supplier holdings or current production
+decisions are consulted on recall. Sale/purchase probability and the
+bounded reference contact assumptions remain unchanged.
+
+The memory is checkpointed in an explicit scheduler rule with no
+scheduled activations. Restore checks policy, structural attribution,
+observation times and causal event boundaries. This is a subjective
+checkpoint state, not yet independently reconstructible from a
+dedicated communication journal. The current synthetic truthful
+communication adapter, fixed reference route selection, and incomplete
+authentication of retained report contents remain limitations. The
+selected appraisal captures evidence and compiled prospective stages;
+the entire memory state is not asserted as historical objective truth.
+The next coordination increment should distinguish remembered
+capability, current contact intention, communicated proposal and actual
+commitment rather than treating recalled knowledge as guaranteed access.
+
+Focused actual-source adapted V8 verification at
+25af6cff5b7de1f8b15fb5cba9a9a1fe06988c3b: 3/3 new test bodies passed
+using production-memory, production-knowledge and contingent-experience
+source with adapted imports, test/assert and structuredClone. The
+unused encounter replay dependency was stubbed to throw. Tests cover
+scope, freshness, aging without refresh, defensive reads, checkpoint
+round-trip and temporal/event boundaries, cycle deduplication despite
+changed delivery identity, censorship, changed terms and deterministic
+eviction. The coupled regression at 3cb4c4b470bce61dfe4de074eacd614db5304015
+is committed but unexecuted here. No remote CI invoked.
+
+Native:
+```powershell
+git pull --ff-only
+node --test historical-simulator/production-memory.test.mjs historical-simulator/production-knowledge.test.mjs historical-simulator/extraction-chain.test.mjs historical-simulator/market-experiment.test.mjs
+```
+
+Compare --extraction=chain and --extraction=remembered with
+--knowledge=production enabled in both controls and all other options
+fixed. This isolates the remembered-capability requirement and learned
+completion estimate from merely observing advertisements. Do not claim
+market recovery before native coupled experiments.
