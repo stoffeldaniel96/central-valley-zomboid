@@ -1,5 +1,6 @@
 // Bounded co-occupancy encounter reference. No all-pairs enumeration,
 // per-citizen allocation, or inference from intended route segments.
+import {directedContactPeer} from "./directed-contact.mjs";
 import {intersectMembers} from "./membership-locality.mjs";
 import {stratifiedRanges} from "./selection.mjs";
 const U=1000000n,cmp=(a,b)=>a<b?-1:a>b?1:0,nat=x=>typeof x==="bigint"&&x>=0n,pos=x=>nat(x)&&x>0n;
@@ -181,6 +182,7 @@ class ContextualSpatialEncounterSampler{
 function encounterPeer(world,{eventId,actor}){
  if(!Number.isSafeInteger(eventId)||eventId<1||eventId>world.eventCount||!nat(actor)||actor>=world.total)throw Error("Invalid encounter inspection");
  const e=world.events(eventId-1,1)[0],p=e?.evidence?.spatialEncounter;
+ if(e?.interactionId==="agency.directed-contact.v1")return directedContactPeer(world,{eventId,actor});
  if(e?.kind!=="interaction"||![1,2].includes(p?.version)||e.interactionId!=="reference.spatial-encounter.v"+p.version||e.observation!==true||!(p.pairing==="parallel-role-rank"&&p.rankOffset===undefined||p.version===2&&p.pairing==="triangular-role-rank-v1"&&pos(e.batches)&&p.rankOffset===rankRotation(e.at,e.batches))||e.participants?.length!==2||e.participants[0].id!=="first"||e.participants[1].id!=="second"||e.participants.some(r=>r.count!==e.batches||size(r.ranges)!==e.batches))throw Error("Invalid spatial encounter event");
  if(p.version===2&&(!Array.isArray(p.context?.roles)||p.context.roles.length!==2||p.context.roles.some((r,i)=>!r||r.template!==e.participants[i].template||r.state!==e.participants[i].state||!token(r.id)||!token(r.activity)||!token(r.mode))||p.context.roles[0].id===p.context.roles[1].id))throw Error("Invalid contextual encounter roles");
  for(let i=0;i<2;i++){
