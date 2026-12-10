@@ -3546,3 +3546,32 @@ and archive replay passed. See h7-archive-design.md for measurements,
 limitations and verification provenance. H8 is now the next
 milestone; see h8-live-scheduling-design.md. No engine changes in
 the acceptance/handoff commit.
+
+### H8A — Cooperative work admission
+
+The opt-in scheduler path charges planner reconciliation separately
+from lifecycle jumps and activations, checks admission before expensive
+work, and reports logical debt, readiness and atomic overrun telemetry.
+The legacy advance contract and checkpoint format are unchanged.
+Host logical demand is explicit; no elapsed-time-dependent causal rules.
+
+```js
+import { LiveSimulationDriver } from "./historical-simulator/live-scheduling.mjs";
+const driver = new LiveSimulationDriver({ scheduler });
+driver.requestThrough(120n);
+const slice = driver.slice({ workBudget: 32, timeBudgetMs: 4, clock: () => performance.now() });
+// Only slice.ready proves the current boundary settled; slice.complete
+// additionally requires the requested target to have been reached.
+```
+
+Use the scheduler directly or the driver for live slices, not
+HistoricalRun.advance/history (which still synchronously catch up).
+These are soft admission limits, not preemption or an I/O guarantee.
+H8B will split large mandatory operations; H8C will manage archive
+readiness. See h8-live-scheduling-design.md for full semantics.
+
+```powershell
+node --test historical-simulator/live-scheduling.test.mjs historical-simulator/activation.test.mjs historical-simulator/scenario.test.mjs
+```
+
+Native integration and full regression pending.

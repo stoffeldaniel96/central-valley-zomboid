@@ -1,6 +1,6 @@
 # H8 — Live execution and host-safe scheduling
 
-Status: handoff / proposed implementation order, 2026-12-10.
+Status: H8A initial implementation, 2026-12-10.
 H7 reference acceptance recorded in h7-archive-design.md.
 Verified workload baseline: 587e8d88e814b885bbdd53f3c5c66738dab177ba.
 Native regression: 796/796 reported after test correction
@@ -136,3 +136,55 @@ only; run selected native tests per meaningful implementation,
 full regression at integration gates. The H7 reference benchmark
 is a useful reusable pressure workload, not a production frame
 budget target.
+
+## H8A — Cooperative scheduler admission (initial implementation)
+
+Opt-in `ActivationScheduler.advanceCooperative(target, options)` uses
+the same internal lifecycle/activation step as legacy `advance`.
+`workBudget` defaults to 64 admitted units; one reconciliation pass
+or one existing lifecycle/activation step is a unit. The legacy
+`budget` still counts only clock jumps and activations and retains
+its eager refresh behavior. Zero cooperative budget cannot invoke a
+planner, lifecycle jump or execute callback. A clean heap/deadline
+peek can establish completion without admission; a dirty queue reports
+unknown readiness rather than pretending its cached tasks are current.
+
+`timeBudgetMs` is optional; finite values require an injected monotonic
+`clock` returning milliseconds. Time is checked before every atomic
+admission; the end is sampled to report per-kind counts, total/max
+atomic duration, slice elapsed time and overruns. Clock values never
+reach providers or checkpoints. Invalid clocks fail explicitly;
+an exception after an admitted operation does not roll back its effects.
+These are soft budgets: planner reconciliation, lifecycle deadlines,
+provider execution and synchronous archive reads remain indivisible.
+Elapsed telemetry is measured through the last sample, not an outer
+host frame duration. No implicit retry or automatic clock-to-tick mapping.
+
+`LiveSimulationDriver` retains a monotonic requested logical target and
+calls the cooperative scheduler without HistoricalRun's eager history
+synchronization. It is single-writer, rejects reentrant slices and target
+reversal, and does not own or persist causal state. On restore the host
+resubmits its logical target. Reports distinguish world time, tick debt,
+current-boundary readiness, reconciled queue count, known next due tick,
+settled time/debt (null when unknown), and blocking reason. Previously
+proven earlier boundaries can be reported; a same-tick invalidation
+revokes current readiness. A zero tick debt is not proof of readiness.
+Queue count includes future work and is stale when unreconciled; it is
+not a count of all mandatory work remaining. No authoritative query
+should treat a non-ready slice as a settled current boundary.
+
+Existing world and scheduler checkpoint formats remain unchanged.
+H8A does not introduce partial lifecycle or reconciliation phases.
+The old direct world and HistoricalRun APIs still exist and can do
+unbounded work; hosts must not use them as frame-budgeted interfaces.
+HistoricalRun stages and optional derived catch-up remain H8C work.
+H8B must split planner reconciliation and lifecycle deadlines, establish
+enforced partial-boundary access protections, and then audit expensive
+domain operators. No host latency or production frame guarantee yet.
+
+Focused native tests: zero admission, fake-clock overrun and per-kind
+telemetry, same-tick invalidation, varying quota/jitter, driver debt,
+reentrancy/clock validation, and exact checkpoint continuation.
+Run `node --test historical-simulator/live-scheduling.test.mjs
+historical-simulator/activation.test.mjs historical-simulator/scenario.test.mjs`
+(on one command line). Native integration and full regression pending.

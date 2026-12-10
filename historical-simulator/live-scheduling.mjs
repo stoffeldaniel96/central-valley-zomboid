@@ -1,0 +1,75 @@
+// Host policy only: no clock value enters a provider or world checkpoint.
+function schedulingTick(value){
+  if(typeof value==="number"&&!Number.isSafeInteger(value))throw Error("Unsafe scheduling tick");
+  if(typeof value!=="bigint"&&typeof value!=="number"&&!(typeof value==="string"&&/^\d+$/.test(value)))throw Error("Invalid scheduling tick");
+  const n=BigInt(value);if(n<0n)throw Error("Negative scheduling tick");return n;
+}
+
+class WorkAdmission {
+  #clock; #start=null; #last=null; #limit; #quota; #used=0; #kind={};
+  #maxAtomicMs=null; #overruns=0; #maxOverrunMs=0;
+  constructor({workBudget=64,timeBudgetMs=Infinity,clock}={}){
+    if(!Number.isSafeInteger(workBudget)||workBudget<0)throw Error("Invalid cooperative work budget");
+    if(typeof timeBudgetMs!=="number"||Number.isNaN(timeBudgetMs)||timeBudgetMs<0)throw Error("Invalid host time budget");
+    if(clock!==undefined&&typeof clock!=="function"||Number.isFinite(timeBudgetMs)&&clock===undefined)throw Error("Monotonic host clock required");
+    this.#quota=workBudget;this.#limit=timeBudgetMs;this.#clock=clock;
+    if(clock!==undefined)this.#start=this.#sample();
+  }
+  #sample(){
+    const n=this.#clock();
+    if(typeof n!=="number"||!Number.isFinite(n)||this.#last!==null&&n<this.#last)throw Error("Invalid monotonic host clock");
+    this.#last=n;return n;
+  }
+  get reason(){
+    if(this.#used>=this.#quota)return "work-budget";
+    if(this.#limit===0||this.#start!==null&&this.#last-this.#start>=this.#limit)return "time-budget";
+    return null;
+  }
+  run(kind,work){
+    if(this.reason)return false;
+    const before=this.#clock===undefined?null:this.#sample();
+    if(this.reason)return false;
+    this.#used++;
+    work();
+    const after=this.#clock===undefined?null:this.#sample(),ms=before===null?null:after-before;
+    const row=this.#kind[kind]??={count:0,elapsedMs:ms===null?null:0,maxAtomicMs:ms===null?null:0};
+    row.count++;
+    if(ms!==null){
+      row.elapsedMs+=ms;row.maxAtomicMs=Math.max(row.maxAtomicMs,ms);
+      this.#maxAtomicMs=Math.max(this.#maxAtomicMs??0,ms);
+      const over=after-this.#start-this.#limit;
+      if(over>0){this.#overruns++;this.#maxOverrunMs=Math.max(this.#maxOverrunMs,over)}
+    }
+    return true;
+  }
+  report(){
+    return {workBudget:this.#quota,admitted:this.#used,timeBudgetMs:Number.isFinite(this.#limit)?this.#limit:null,
+      elapsedMs:this.#start===null?null:this.#last-this.#start,atomicOverruns:this.#overruns,maxAtomicMs:this.#maxAtomicMs,
+      maxOverrunMs:this.#maxOverrunMs,byKind:Object.fromEntries(Object.entries(this.#kind).map(([k,v])=>[k,{...v}]))};
+  }
+}
+
+// One single-writer scheduler per driver; the host supplies logical demand.
+// This is deliberately independent of HistoricalRun's eager archive API.
+class LiveSimulationDriver {
+  #scheduler; #target; #running=false;
+  constructor({scheduler}){
+    if(!scheduler||typeof scheduler.advanceCooperative!=="function")throw Error("Cooperative scheduler required");
+    this.#scheduler=scheduler;this.#target=schedulingTick(scheduler.time);
+  }
+  get target(){return this.#target}
+  requestThrough(target){
+    if(this.#running)throw Error("Cannot change target during live slice");
+    target=schedulingTick(target);
+    if(target<this.#target||target<this.#scheduler.time)throw Error("Cannot reverse requested time");
+    this.#target=target;return target;
+  }
+  slice(options={}){
+    if(this.#running)throw Error("Reentrant live slice");
+    this.#running=true;
+    try{return this.#scheduler.advanceCooperative(this.#target,options)}
+    finally{this.#running=false}
+  }
+}
+
+export { WorkAdmission, LiveSimulationDriver };
