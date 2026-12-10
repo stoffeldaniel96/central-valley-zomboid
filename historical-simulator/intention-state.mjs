@@ -45,7 +45,7 @@ function transition(prior,p,at,id){
  return row;
 }
 class IntentionState{
- #world;#cursor=0;#rows=new Map();#active=new Map();#activeIds=new Map();#max;
+ #world;#cursor=0;#rows=new Map();#active=new Map();#activeIds=new Map();#history=new Map();#max;
  constructor(world,{maxActivePerActor=16}={}){if(!Number.isSafeInteger(maxActivePerActor)||maxActivePerActor<1||maxActivePerActor>128)throw Error("Invalid intention budget");this.#world=world;this.#max=maxActivePerActor}
  #key(actor,id){return actor+":"+id}
  #apply(e){
@@ -53,12 +53,19 @@ class IntentionState{
   if(p?.version!==1||e.assessment!==true||e.count!==1n||e.ranges?.length!==1||e.ranges[0].start!==p.actor||e.ranges[0].end!==p.actor+1n||p.evidence?.some(n=>!e.causes.includes(n))||prior&&!e.causes.includes(prior.lastEvent))throw Error("Invalid historical intention attribution");
   const next=transition(prior,p,e.at,e.id);if(p.goal?.counterpart!==undefined)this.#world.locate(p.goal.counterpart);validateActionEvidence(this.#world,p,prior,e.at);const n=this.#active.get(p.actor)??0;
   if(!prior&&n>=this.#max)throw Error("Intention budget exceeded");
+  const history=this.#history.get(k)??[];history.push(e.id);this.#history.set(k,history);
   this.#rows.set(k,next);if(!prior){this.#active.set(p.actor,n+1);const ids=this.#activeIds.get(p.actor)??new Set();ids.add(p.id);this.#activeIds.set(p.actor,ids)}else if(terminal.has(next.status)){this.#active.set(p.actor,n-1);this.#activeIds.get(p.actor).delete(p.id)}
  }
  sync(){const page=this.#world.mechanismEvents(this.#cursor,[mechanism]);for(const e of page.events){this.#apply(e);this.#cursor=e.id}this.#cursor=page.next}
  get(actor,id){this.sync();return copy(this.#rows.get(this.#key(actor,id))??null)}
  active(actor){this.sync();return [...(this.#activeIds.get(actor)??[])].sort(cmp).map(id=>copy(this.#rows.get(this.#key(actor,id))))}
  due(actor,at=this.#world.time){if(!nat(at)||at!==this.#world.time)throw Error("Invalid intention review time");return this.active(actor).filter(r=>at>=r.reviewAt||at>=r.expiresAt)}
+ lastEventBefore(actor,id,before){
+  this.sync();if(!event(before)||before>this.#world.eventCount+1)throw Error("Invalid intention historical boundary");
+  const rows=this.#history.get(this.#key(actor,id))??[];let lo=0,hi=rows.length;
+  while(lo<hi){const mid=(lo+hi)>>1;if(rows[mid]<before)lo=mid+1;else hi=mid}
+  return lo?rows[lo-1]:null;
+ }
  configuration(){return {version:1,maxActivePerActor:this.#max}}
  change(request,{expectedRevision=this.#world.revision}={}){
   const w=this.#world;this.sync();if(expectedRevision!==w.revision)throw Error("Stale intention decision");
