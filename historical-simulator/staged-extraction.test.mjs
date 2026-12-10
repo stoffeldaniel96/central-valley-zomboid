@@ -57,3 +57,14 @@ test("staged extraction competes with existing routes under one bounded replayab
  assert.deepEqual(verify(proof),[1]);
  const altered=structuredClone(proof);altered.snapshot.plans.pop();assert.throws(()=>verify(altered),/replay mismatch/);
 });
+
+test("staged route remains available when ordinary external production forecast is absent",()=>{
+ const f=forecast({formationBps:10000,returnBps:10000});
+ const extra=[consume("meal-one",2n),consume("meal-two",4n),consume("meal-three",6n),consume("meal-four",8n),{id:"immediate",delay:0n,exclusive:true,costs:[lot("note")],outcomes:[{probabilityBps:10000,effects:{},receive:[lot("food")]}]},{id:"direct-raw",delay:1n,exclusive:true,costs:[lot("raw")],outcomes:[{probabilityBps:10000,effects:{},costs:[]}]}];
+ const ctx=context([...extra,...f.uses]);
+ const p=assessProduction({definition,context:ctx,costs:[],receive:[lot("raw")],duration:1n,probabilityBps:10000,evidence:[1],exclusive:true});
+ assert.equal(p.eligible,true);
+ assert.ok(p.snapshot.plans.find(x=>x.id===p.work.id).uses.includes("staged-delivery"));
+ assert.ok(p.snapshot.plans.length<=512);
+ assert.equal(p.snapshot.timeline.externalActivities,undefined);
+});
