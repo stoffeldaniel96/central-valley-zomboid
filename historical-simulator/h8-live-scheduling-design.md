@@ -827,3 +827,31 @@ index, and generation verification proportional to referenced
 content. Production frame safety is not established by the
 reference gate; resource-policy/host-specific refinements must
 not change causal facts.
+
+### Refined source verification (before native gate)
+
+At 5ac68393eee4c738afdb3c15d8eb4c056d74d7ba, 25 focused
+scheduling/planner/deadline-saturation bodies passed in adapted
+V8 against 18 repository modules. The 256-leaf saturation test
+passed. The refined mandatory diagnostic returned exact parity
+on 100 regions / 24 ticks / seed 42 / four pairs / scale 1000:
+13,777,000 individuals, 563 events, 588 changes, 96 slices,
+3056 admissions, 1728 planner starts, 2471 provider steps,
+16100 reconciliation items, eight deadline leaves, zero final
+debt, work budget 32, plan batch 3, no finite host time budget.
+A separate actual-source comparison substituted the previous
+d053bc8 scheduler and interaction modules as control: previous
+unrestricted, new unrestricted and new cooperative (work quota
+cycling 0..8, reconciliation batch 7, plan batch 3) produced
+byte-identical encoded world/scheduler checkpoints and queue
+statistics on the same ordered 12/24 targets. This is a
+reduced workload, not native performance or filesystem proof.
+
+Across this increment 19 new host-neutral bodies passed in
+adapted V8 at their respective revisions. Two new native-only
+bodies (async content-addressed store and full paged provider
+restore/continuation) and both native diagnostics are pending.
+The total native suite is expected to grow from 839 to 860.
+Current readiness remains the host contract; direct legacy
+world reads outside protected lifecycle/reconciliation phases
+are not independently proof of settled same-tick authority.

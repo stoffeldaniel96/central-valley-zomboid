@@ -3818,3 +3818,11 @@ node --expose-gc historical-simulator/live-history.bench.mjs --ticks=120 --async
 Expected 860 native tests. Reference acceptance and actual
 measurements pending; synchronous required-read fallback and
 atomic work limitations remain explicit in the H8 design.
+
+Refined source checks: 19 new host-neutral bodies passed at
+their respective increments. A 100-region, 24-tick comparison
+of previous scheduler/interaction source, new unrestricted and
+new cooperative execution proved exact encoded checkpoint and
+queue-stat parity (13,777,000 represented, 563 events, 588
+changes). Native filesystem/restore bodies and performance
+diagnostics remain pending.
