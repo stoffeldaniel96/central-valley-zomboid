@@ -6,7 +6,7 @@ const req={observed:0,fulfilled:0,unmet:0,fulfillmentRate:null};
 const act={started:0,completed:0,pending:0,missed:0,committedTicks:"0"};
 const supply={advanced:0,returned:0,unreturned:0,defaulted:0};
 function fixture(){
- const spec={version:1,id:"test-terminal",market:{stagedSupply:true,terminalServiceExtraction:true},checkpoints:["1"],outages:[]};
+ const spec={version:1,id:"test-terminal",market:{sourcing:true,productive:true,stagedSupply:true,terminalServiceExtraction:true},checkpoints:["1"],outages:[]};
  const holdings=["0","1","2","3"].map(actor=>({actor,assets:{beans:"0",water:"0",note:actor==="0"?"12":"0"}}));
  const upstream={holdings:holdings.map(({actor})=>({actor,assets:{"bean-input":"0","water-input":"0"}})),consumed:{"bean-input":"0","water-input":"0"}};
  const conservation=units.map(unit=>({unit,held:unit==="note"?"12":"0",boundary:unit==="note"?"-12":"0"}));
@@ -18,9 +18,9 @@ function fixture(){
  const p={id:"plan-a",score:1,routes:[route],expectedService:goods.map(metric=>({metric,quantity:0}))};
  const t={actor:"0",at:"1",recipe:"extract-bean-input"};
  return {version:1,spec,openingSources:{"bean-input":"12","water-input":"12"},interventions:[],samples,diagnostics:{mode:"recovery",traces:[
- {...t,kind:"extraction",stage:"terminal-service",forecast:{version:1,weight:1,contactDelay:"8",serviceDelay:"9",requirements:goods.map(metric=>({metric,holding:metric,quantity:"1"})),options:[{id:route.id,probabilityBps:2500,evidence:[1]}]}},
- {...t,kind:"extraction",stage:"alternatives",diagnostic:{terminalService:{retain:structuredClone(p),work:structuredClone(p)}}},
- {...t,kind:"production",stage:"choice",choice:{retain:{id:p.id,score:1},work:{id:p.id,score:1}}}
+ {...t,kind:"extraction",stage:"terminal-service",forecast:{version:1,weight:1,contactDelay:"8",serviceDelay:"9",requirements:goods.map(metric=>({metric,holding:metric,quantity:"1"})),options:[{id:route.id,costs:[{unit:"bean-input",quantity:"1"}],receive:[{unit:"beans",quantity:"1"}],probabilityBps:2500,evidence:[1]}]}},
+ {...t,kind:"extraction",stage:"alternatives",diagnostic:{complete:true,terminalService:{retain:structuredClone(p),work:structuredClone(p)}}},
+ {...t,kind:"production",stage:"choice",choice:{eligible:false,assent:false,gain:0,retain:{id:p.id,score:1},work:{id:p.id,score:1}}}
  ]}};
 }
 test("audit accepts exact reconciliation without requiring consumption or trade",()=>{
@@ -47,6 +47,8 @@ test("audit rejects malformed, unmatched or impossible continuation diagnostics"
   r=>r.diagnostics.traces[1].diagnostic.terminalService.work.routes[0].receiptProbability=.5,
   r=>r.diagnostics.traces[1].diagnostic.terminalService.work.routes[0].selectionProbability=.5,
   r=>r.diagnostics.traces[0].forecast.options[0].evidence=[2],
+  r=>r.diagnostics.traces[0].forecast.options[0].receive[0].quantity="2",
+  r=>r.diagnostics.traces[2].choice.gain=.1,
   r=>r.diagnostics.traces[1].diagnostic.terminalService.work.expectedService[0].quantity=2,
   r=>r.diagnostics.traces[2].choice.retain.id="wrong"
  ]){
