@@ -33,20 +33,43 @@ function assessProduction({definition,context,costs,receive,duration,probability
 function assessRest({definition,context,duration,recovery,probabilityBps=10000,evidence=[]}){
  return assessActivity(definition,context,recoveryUse({duration,recovery,probabilityBps,evidence}),"rest");
 }
-function assessActivity(definition,context,use,label){
- const model=compileSubjectiveValuation(definition);
- if(model.definition.temporal?.version!==2||context.offer!==undefined||!Array.isArray(context.uses)||context.uses.length>(context.timeline?.externalActivities?.length?8:6)||context.uses.some(u=>u.id===use.id)||context.plans!==undefined)throw Error("Invalid productive valuation context");
- const uses=[...structuredClone(context.uses),use].sort((a,b)=>cmp(a.id,b.id));
- const plans=[];
+// A wider conditional menu represents mutually exclusive route intentions,
+// not an adaptive same-tick fallback policy. Prune only when the ordinary
+// exhaustive budget is exceeded. All alternatives remain individually
+// available and prerequisites must be included in the chosen portfolio.
+function activityMenuLimit(context){
+ const ordinary=context.timeline?.externalActivities?.length?8:6;
+ return context.uses?.some(u=>u.requires?.length)?10:ordinary;
+}
+function activityPlans(uses,timeline,wide){
+ const stages=new Map((timeline?.externalActivities??[]).map(s=>[s.id,s])),plans=[];
  for(let mask=1;mask<2**uses.length;mask++){
   const selected=uses.filter((_,i)=>mask&(1<<i));
-  if(selected.length<=8)plans.push({id:"production-plan."+String(mask).padStart(2,"0"),uses:selected.map(u=>u.id)});
+  if(selected.length>8)continue;
+  if(wide){
+   const ids=new Set(selected.map(u=>u.id)),starts=new Set();
+   if(selected.some(u=>{if(!u.exclusive)return false;const k=String(u.delay);if(starts.has(k))return true;starts.add(k);return false}))continue;
+   const possible=(id,seen=new Set())=>{
+    const s=stages.get(id);if(!s||seen.has(id))return false;
+    return (s.requires??[]).every(group=>group.some(a=>a.kind==="activity"?ids.has(a.id):possible(a.id,new Set([...seen,id]))));
+   };
+   if(selected.some(u=>(u.requires??[]).some(group=>!group.some(a=>ids.has(a.use)))||(u.requiresExternal??[]).some(group=>!group.some(a=>possible(a.id)))))continue;
+  }
+  plans.push({id:"production-plan."+String(mask).padStart(2,"0"),uses:selected.map(u=>u.id)});
  }
+ if(plans.length>512)throw Error("Productive conditional portfolio budget exceeded");
+ return plans;
+}
+function assessActivity(definition,context,use,label){
+ const model=compileSubjectiveValuation(definition);
+ if(model.definition.temporal?.version!==2||context.offer!==undefined||!Array.isArray(context.uses)||context.uses.length>activityMenuLimit(context)||context.uses.some(u=>u.id===use.id)||context.plans!==undefined)throw Error("Invalid productive valuation context");
+ const uses=[...structuredClone(context.uses),use].sort((a,b)=>cmp(a.id,b.id));
+ const plans=activityPlans(uses,context.timeline,context.uses.length>(context.timeline?.externalActivities?.length?8:6));
  const snapshot={...structuredClone(context),uses,plans,offer:{give:[],receive:[]}};
  return evaluateActivitySnapshot(model,snapshot,use.id,label);
 }
 function evaluateActivitySnapshot(model,snapshot,useId,label){
- if(model.definition.temporal?.version!==2||snapshot.offer?.give?.length!==0||snapshot.offer?.receive?.length!==0||snapshot.uses.length>(snapshot.timeline?.externalActivities?.length?9:7))throw Error("Invalid productive valuation snapshot");
+ if(model.definition.temporal?.version!==2||snapshot.offer?.give?.length!==0||snapshot.offer?.receive?.length!==0||snapshot.uses.length>activityMenuLimit(snapshot)+1)throw Error("Invalid productive valuation snapshot");
  const use=snapshot.uses.find(u=>u.id===useId);if(!use)throw Error("Missing productive use");
  const v=model.evaluate(snapshot),rows=v.current.plans;
  const best=want=>rows.filter(p=>p.uses.includes(useId)===want&&p.status==="estimated"&&!p.constraintFailures.length&&(!want||p.outcomes.every(o=>o.actions.some(a=>a.id===useId&&a.kind==="use"&&a.status==="attempted")))).sort((a,b)=>a.score-b.score||cmp(a.id,b.id))[0]??null;
