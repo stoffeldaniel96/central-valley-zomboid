@@ -3010,3 +3010,38 @@ See [prospective-agency-design.md](prospective-agency-design.md)
 for exact scope, results, limitations and commands. The next
 behavioral gap is extraction appraisal of future staged financing
 opportunities after default; H6 integration gates remain open.
+
+
+### B6 staged extraction and post-default recovery candidate (2026-12-09)
+
+Native confirmation: the user reported all tests passing and supplied
+market-b6-commitment.json. The 25 scenarios and all 125 sampled
+states reconcile at the CLI's 0/4/9/13/18 boundaries. The reported
+importance-only, readiness, and funded-return outage cases match
+the previous adapted execution: respectively 2/0/2, 4/4/0, and
+2/0/2 advances/returns/defaults, with 26, 28, and 26 fulfilled
+requirements of 72. The report is an experiment report, not a
+separate enumerated native test log.
+
+The optional stagedExtraction policy adds an actor-known future
+physical advance as an extraction opportunity, alongside direct
+barter and ordinary sale/manufacture/purchase. Failed contact or
+formation spends no raw material; actual projected funding
+spends it even if return fails. A later receipt is conditional on
+successful funding and scoped joint return experience. It is not
+a reservation, new asset, enforced promise, or guarantee of
+post-default recovery. Wide conditional work portfolios retain
+distinct route choices under the existing 512-plan cap. The
+original commitment matrix and threshold/prior remain unchanged.
+
+--suite=prospective-recovery adds five matched forecast variants
+(30 scenarios, 34 contrasts at the default disrupted horizon).
+--diagnostics=recovery retains compact extraction forecasts,
+work selections, staged transfers and preparedness decisions
+without full negotiation menus or combinatorial proof snapshots.
+See [prospective-agency-design.md](prospective-agency-design.md)
+for assumptions, verification and native commands. Four new
+actual-source focused tests and the isolated matrix structure
+test passed, along with eleven existing subjective valuation
+tests; native coupled execution and full regression remain
+outstanding. No remote CI used.
