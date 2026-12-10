@@ -11,8 +11,9 @@ const eligible=new Set(["susceptible","resistant","incubating"]);
 const legs=p=>p.legs.map(({id,side,unit,...l})=>l);
 const terms=p=>({buyer:p.buyer,seller:p.seller,purpose:p.purpose,legs:legs(p).sort((a,b)=>cmp(a.from,b.from)||cmp(a.to,b.to))});
 const publicProposal=p=>structuredClone(p);
-function installNegotiation(scheduler,{ledger,encounterContext,provider,actors,id="reference.negotiation",priority=3,maxRounds=6,roundCost=0,experience=null,discoverQuotes=false,trace=null}){
+function installNegotiation(scheduler,{ledger,encounterContext,provider,actors,id="reference.negotiation",priority=3,maxRounds=6,roundCost=0,experience=null,discoverQuotes=false,deduplicatePairs=false,trace=null}){
  const w=scheduler.world;
+ if(typeof deduplicatePairs!=="boolean")throw Error("Invalid negotiation dispatch policy");
  if(trace!==null&&typeof trace!=="function")throw Error("Invalid negotiation trace");
  if(!ledger?.boundTo(w)||!encounterContext?.boundTo(w)||!token(id)||!Number.isSafeInteger(priority)||!Number.isSafeInteger(maxRounds)||maxRounds<2||maxRounds>8||typeof roundCost!=="number"||!Number.isFinite(roundCost)||roundCost<0||!Array.isArray(actors)||actors.length>4096||typeof provider?.configuration!=="function"||typeof provider?.observe!=="function")throw Error("Invalid negotiation configuration");
  if(experience!==null&&(!experience.boundTo?.(w)||typeof experience.estimateNegotiation!=="function"||typeof experience.configuration!=="function"||typeof experience.negotiationLearningWindow!=="function"))throw Error("Invalid negotiation learning experience");
@@ -24,7 +25,8 @@ function installNegotiation(scheduler,{ledger,encounterContext,provider,actors,i
   if(experience!==null&&!learningActors.has(a.actor))throw Error("Missing negotiation learning actor");
   people.set(a.actor,{actor:a.actor,initiate:a.initiate,model:compileSubjectiveValuation(policies.get(a.actor).valuation)});
  }
- const config={version:1,id,priority,maxRounds,roundCost,actors:[...people.values()].map(({actor,initiate,model})=>({actor,initiate,model:model.definition})).sort((a,b)=>cmp(a.actor,b.actor)),perception:encounterContext.configuration(),provider:structuredClone(provider.configuration()),...(experience!==null?{learning:{version:1,policy:"expected-immediate-exchange-gain",experience:learningConfig}}:{}),...(discoverQuotes?{quoteDiscovery:{version:1}}:{})};
+ const config={version:1,id,priority,maxRounds,roundCost,actors:[...people.values()].map(({actor,initiate,model})=>({actor,initiate,model:model.definition})).sort((a,b)=>cmp(a.actor,b.actor)),perception:encounterContext.configuration(),provider:structuredClone(provider.configuration()),...(experience!==null?{learning:{version:1,policy:"expected-immediate-exchange-gain",experience:learningConfig}}:{}),...(discoverQuotes?{quoteDiscovery:{version:1}}:{}),...(deduplicatePairs?{pairDispatch:"one-per-pair-tick"}:{})};
+ let dispatchAt=null;const dispatched=new Set();
  const configuration=()=>structuredClone(config);
  const task=(encounter,actor,buyer,previous,at)=>({key:[encounter,String(buyer),previous??0].join(":"),at,priority,payload:{encounter,actor,buyer,previous}});
  function read(id){const e=w.events(id-1,1)[0],p=e?.evidence?.negotiation;if(e?.activityId!==negotiationActivity||!p)throw Error("Invalid negotiation predecessor");return {e,p}}
@@ -33,7 +35,13 @@ function installNegotiation(scheduler,{ledger,encounterContext,provider,actors,i
   const p=w.locate(actor),causes=[...new Set([contact.eventId,previous,...perception.causes,...(learning?.causes??[]),...(snapshot?.evidence??[]),...(snapshot?.uses.flatMap(u=>u.evidence??[])??[])].filter(Number.isSafeInteger))].sort(cmp);
   return w.recordParticipation({expectedRevision:w.revision,region:contact.region,activityId:negotiationActivity,template:"human",state:p.state,ranges:[{start:actor,end:actor+1n}],reason:"Individual negotiation "+action,causes,evidence:{negotiation:{version:1,encounter:contact.eventId,buyer,seller,actor,other:contact.other,previous,round,action,proposal,snapshot,perception,reason,...(learning?{learning}:{})}}});
  }
- scheduler.register({id,saveState:()=>({configuration:configuration()}),loadState:s=>{if(!same(s?.configuration,config))throw Error("Incompatible negotiation checkpoint")},execute({time,activation,schedule}){
+ scheduler.register({id,saveState:()=>({configuration:configuration(),...(deduplicatePairs?{dispatchAt,dispatched:[...dispatched].sort(cmp)}:{})}),loadState:s=>{
+  if(!same(s?.configuration,config))throw Error("Incompatible negotiation checkpoint");
+  if(deduplicatePairs){
+   if(s.dispatchAt!==null&&(typeof s.dispatchAt!=="bigint"||s.dispatchAt<0n||s.dispatchAt>w.time)||!Array.isArray(s.dispatched)||s.dispatched.length>65536||new Set(s.dispatched).size!==s.dispatched.length||s.dispatchAt===null&&s.dispatched.length||s.dispatched.some(k=>typeof k!=="string"||!/^\d+:\d+$/.test(k)||!k.split(":").every(v=>people.has(BigInt(v)))||BigInt(k.split(":")[0])>=BigInt(k.split(":")[1])))throw Error("Invalid negotiation dispatch checkpoint");
+   dispatchAt=s.dispatchAt;dispatched.clear();for(const k of s.dispatched)dispatched.add(k);
+  }
+ },execute({time,activation,schedule}){
   const {encounter,actor,buyer,previous}=activation.payload,contact=encounterPeer(w,{eventId:encounter,actor}),a=people.get(actor);
   if(!contact||!a||contact.at!==time||!local(contact))return; // a contact is not a persistent session
   const seller=actor===buyer?contact.other:actor;
@@ -88,10 +96,17 @@ function installNegotiation(scheduler,{ledger,encounterContext,provider,actors,i
   schedule(id,task(encounter,contact.other,buyer,e.id,time));
  }});
  return {configuration,dispatch({world,time,eventId,schedule}){
-  if(world!==w)throw Error("Foreign negotiation dispatch");
+  if(world!==w||time!==w.time)throw Error("Foreign negotiation dispatch");
+  if(deduplicatePairs&&dispatchAt!==time){dispatchAt=time;dispatched.clear()}
   for(const a of [...people.values()].sort((a,b)=>cmp(a.actor,b.actor))){
    if(!a.initiate)continue;const p=encounterPeer(w,{eventId,actor:a.actor});
    if(!p||!people.has(p.other)||people.get(p.other).initiate&&p.other<a.actor)continue;
+   if(deduplicatePairs){
+    const key=[a.actor,p.other].sort(cmp).join(":");
+    if(dispatched.has(key))continue;
+    if(dispatched.size>=65536)throw Error("Negotiation pair dispatch budget exceeded");
+    dispatched.add(key);
+   }
    schedule(id,task(eventId,a.actor,a.actor,null,time));
   }
  }};
