@@ -1365,3 +1365,166 @@ node --test historical-simulator/*.test.mjs
 node historical-simulator/run-market-experiments.mjs --suite=prospective-supply --horizon=18 --diagnostics=decisions > market-b6-supply.json
 node historical-simulator/run-market-experiments.mjs --suite=prospective-supply --scenario=motivated-capacity-staged --horizon=36 --diagnostics=decisions > market-capacity-staged-36.json
 ```
+
+
+## B5b — Contextual importance independent of downside sensitivity
+
+Contextual importance is a separately switchable versioned operator
+using the same actor-attributed dated observation contract as contextual
+risk. Its signed, fixed-point input contributions adjust the effective
+weight of a force, not the pressure measurement, physical consequences,
+outcome probability, hard constraint, or minimum gain. The multiplier
+starts at 10000 bps and is bounded to 1000..40000 bps; unbound forces
+retain their original weights. Both plan ranking and offer comparison
+use the same effective force weight. The original force registry and
+hard worst-pressure checks remain unmodified. The historical snapshot
+pins the input observations and effective policy; replay does not read
+present-day state. Importance alone does not model a separate temporal
+urgency curve or the physiological consequences of delayed relief.
+
+The reference contextualImportance flag is independent of
+contextualPreferences (downside sensitivity). It adds separate
+priority.<good> persistent fields to the shortfall profile. Each
+missed requirement supplies the existing 250000 micro-ratio impulse;
+the priority field relaxes with a four-tick half-life, compared with
+the downside field's eight-tick half-life. A served requirement
+supplies no new impulse. Each priority field contributes up to 10000
+bps additional weight to its corresponding force. These are authored,
+illustrative reference coefficients, not calibrated psychology, not
+a changed minimum gain and not parameters fitted to induce financing.
+Independent fields share the same experienced-shortfall event in this
+fixture; future configurations can bind different observations and
+signed coefficients. Dated validity, scope, version and causal
+evidence checks apply equally to both preference bindings.
+
+At ab9b91c the three added actual-source 18-tick runs selected:
+importance alone 2 advances, both defaulted; importance plus downside
+0 advances; capacity plus both 0 advances. The importance-only
+maximum gain was 0.10416666666666652, versus 0.078125 with downside.
+No gain threshold or delivery prior changed. Both advances occurred
+at tick six, manufacturing occurred at tick eight, and both attempted
+returns at tick ten failed because the finished stock was unavailable.
+This is the first coupled-market physical funding, not merely a
+controlled positive fixture.
+
+## B5c — Funded commitment readiness as a competing concern
+
+The optional commitmentReadiness flag requires stagedSupply. It
+extends the reference valuation model with a separate soft
+promise-readiness force and preparedness channel, weight one.
+A funded, agreed, unexpired arrangement contributes an actor-local
+reserve measurement for the recipient's one promised return lot.
+The reserve measures preparedness, not performance. It does not
+change physical title, create a legal restriction, generate an asset,
+or count a promise as fulfilled. No funded promise means no readiness
+pressure; expired/resolved arrangements cease to contribute it.
+This reference is deliberately bounded to one return lot and the
+existing one-active-arrangement-per-actor policy. The appraisal
+includes agreement, actual advance and arrangement frontier evidence.
+
+Production and negotiation menus now account for readiness alongside
+ordinary service requirements and other uses. Actual periodic
+consumption of the promised unit is independently appraised against
+retention while the funded arrangement remains open. A surplus lot
+may be consumed; a last lot may be retained; sufficiently important
+personal consumption can override preparedness. Equal appraisals
+favor immediate nourishment. Routine consumption does not use the
+negotiation minimum-gain threshold. The actual demand event retains
+its appraisal snapshot and causal evidence. Physical consumption
+still requires real ledger stock; unserved requirements remain
+recorded, not silently satisfied. At actual return appraisal the
+readiness measurement is discharged and the already-existing
+promise-fulfillment force governs the comparison, avoiding counting
+delivery itself as a failure to prepare. This is a soft anticipatory
+concern, not a universal theory of commitments or a complete
+persistent memory/obligation system. The return provider is still
+discretionary and its subjective inputs are not universally
+authenticated against objective history.
+
+The new B5/B6 cases at af65ff0 (18 ticks, 4/8/12/18 checkpoints):
+
+| Scenario | Fulfilled/72 | Extraction | Manufacturing | Immediate settlements | Advances | Returns | Defaulted |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| motivated-staged-importance | 26 | 2 | 2 | 6 | 2 | 0 | 2 |
+| motivated-contextual-staged-importance | 26 | 4 | 2 | 7 | 0 | 0 | 0 |
+| motivated-capacity-staged-importance | 44 | 8 | 6 | 15 | 0 | 0 | 0 |
+| motivated-staged-importance-readiness | 28 | 4 | 4 | 5 | 4 | 4 | 0 |
+| motivated-contextual-staged-importance-readiness | 26 | 4 | 2 | 7 | 0 | 0 | 0 |
+| motivated-capacity-staged-importance-readiness | 44 | 8 | 6 | 15 | 0 | 0 | 0 |
+
+All samples reconciled and all conserved twelve notes. Exact final
+checkpoint, sample and diagnostic parity held for the positive
+readiness case under budget one and restoration at tick eight.
+With readiness, four physical advances returned four actual lots;
+maximum advance gain 0.1709829. Producers retained their last
+promised lots at tick 18 when consume-versus-retain gain was
+-0.39065; earlier positive-gain consumption remained permitted.
+The combined downside control does not select funding. Do not
+describe this as a universal improvement from enabling all features.
+
+## B6 repeated financing and funded-return disruption
+
+The named prospective-context suite extends the existing 18-case
+supply matrix to 21 cases and 24 matched contrasts. The
+prospective-commitment suite extends this to 25 cases and 28
+matched contrasts at the default horizon. For horizons that include
+tick twelve, with disruption enabled, its additional funded-return
+outage closes speech from settled tick eight to tick twelve. This
+intervention intentionally falls after the reference first funding
+and spans its return window, unlike the earlier aggregate speech
+outage. With no disruption requested or shorter horizons, that
+stress case is omitted. Existing suite identities and controls
+remain unchanged.
+
+Actual-source execution, 36 ticks (checkpoints 4/8/12/18/24/30/36):
+
+| Scenario | Fulfilled at 18/24/30/36 | Manufacturing | Extraction | Immediate settlements | Advanced / returned / defaulted |
+|---|---|---:|---:|---:|---|
+| motivated-staged-importance-readiness | 28/32/34/38 | 8 | 10 | 5 | 8 / 8 / 0 |
+| funded-return speech outage (8..12) | 26/26/26/26 | 2 | 2 | 5 | 2 / 0 / 2 |
+
+Both runs conserve all twelve notes and reconcile all checkpoints.
+The undisrupted case funds at ticks 6,14,22,30 and delivers at
+10,18,26,34, two bilateral arrangements per cycle. The disrupted
+case funds at tick six, actually manufactures, then misses the
+repayment window. Its advance remains visible; no new funding or
+manufacturing occurs through tick 36. This is a meaningful disruption
+effect, but not recovery. The original-capacity reference remains
+structurally scarce, and neither run circulates notes. The positive
+financing case fulfills 38/144 requirements, not a sustainable
+complete economy. The earlier capacity-sufficient control provides
+a separate throughput ablation.
+
+Verification at af65ff0cd1cb56afbb011eefc907d067131b89ac:
+9/9 focused contextual-risk and commitment-readiness test bodies
+passed (six newly added), followed by 25/25 existing subjective
+valuation, production valuation, supply advance and staged-market
+test bodies. All ran against actual source via adapted V8 imports,
+test/assert and structuredClone, with previously pinned unchanged
+dependency bundles; no production stubs or remote CI. The native
+18-case supply report supplied before this increment established
+the previous reference boundary; the expanded native matrix and
+full Node regression remain to be run. The entire 25-case matrix
+has not been executed in a single final-HEAD run here.
+
+Remaining B6 behavioral issue: the post-default actor's extraction
+appraisal still enumerates immediate exchange and the ordinary
+sale/manufacture/purchase chain, not the future possibility of
+funding a staged return agreement using newly extracted material.
+That is a specific missing opportunity family, distinct from
+lowering gain thresholds, changing reliability priors or compelling
+recovery. Adding it must preserve comparable competing portfolios,
+actor-local remembered capability and scoped formation/return
+experience, bounded search and actual physical funding. The
+importance binding is not yet a distinct temporal urgency model.
+H6 remains open for native regression, regional/HTTP/browser and
+scale acceptance; no behavioral calibration claim is made.
+
+Native verification:
+```powershell
+git pull --ff-only
+node --test historical-simulator/*.test.mjs
+node historical-simulator/run-market-experiments.mjs --suite=prospective-commitment --horizon=18 --diagnostics=decisions > market-b6-commitment.json
+node historical-simulator/run-market-experiments.mjs --suite=prospective-commitment --scenario=motivated-staged-importance-readiness --horizon=36 --diagnostics=decisions > market-commitment-36.json
+node historical-simulator/run-market-experiments.mjs --suite=prospective-commitment --scenario=motivated-staged-importance-readiness-outage --horizon=36 --diagnostics=decisions > market-commitment-outage-36.json
+```
