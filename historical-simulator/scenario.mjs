@@ -1,5 +1,5 @@
 import { HistoricalArchive, historicalContract } from "./history.mjs";
-import { captureCheckpoint, captureCheckpointParts, restoreWorld, encodeCheckpoint, decodeCheckpoint } from "./checkpoint.mjs";
+import { captureCheckpoint, captureCheckpointParts, restoreWorld, restoreWorldParts, encodeCheckpoint, decodeCheckpoint } from "./checkpoint.mjs";
 
 function scText(v,k){if(typeof v!=="string"||!v.trim())throw Error("Invalid "+k);return v}
 
@@ -41,13 +41,19 @@ class HistoricalRun{
     return new HistoricalRun({registry,definition:d,configuration:config,world,scheduler,stages:plan,branch});
   }
   static restore({registry,checkpoint}){
-    const s=scClone(checkpoint);
+    return HistoricalRun.#restore(registry,scClone(checkpoint),null);
+  }
+  static restoreParts({registry,parts,historyOptions}){
+    const s=scClone(parts?.state);
+    return HistoricalRun.#restore(registry,s,(simulation,id)=>restoreWorldParts({...parts,state:simulation},id,historyOptions));
+  }
+  static #restore(registry,s,restore){
     if(!s||s.format!=="historical-run"||s.version!==1||!s.simulation||!Number.isSafeInteger(s.cursor)||s.cursor<0||typeof s.playable!=="boolean")throw Error("Invalid historical run");
     const d=registry.get(s.simulation.scenario);
     if(d.version!==s.providerVersion)throw Error("Scenario provider version mismatch");
     const expected=d.historyContract;
     if(s.historyContract===undefined?(expected.hooks.length||expected.sites.length||expected.elaborations.length):encodeCheckpoint(historicalContract(s.historyContract))!==encodeCheckpoint(expected))throw Error("Historical provider contract mismatch");
-    const world=restoreWorld(s.simulation,d.id),stages=scStages(s.stages,0n);
+    const world=restore?restore(s.simulation,d.id):restoreWorld(s.simulation,d.id),stages=scStages(s.stages,0n);
     if(s.cursor>stages.length||stages.slice(0,s.cursor).some(x=>x.at>world.time)||stages.slice(s.cursor).some(x=>x.at<world.time)||s.playable!==stages.slice(0,s.cursor).some(x=>x.playable))throw Error("Invalid historical progress");
     world.bindHistoryContract(d.historyContract);
     const configuration=s.simulation.configuration,scheduler=d.bind({world,configuration:scClone(configuration),resume:true});

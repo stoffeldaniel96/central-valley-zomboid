@@ -126,7 +126,13 @@ class MacroWorld {
       if(rows.length!==count)throw Error("Incomplete captured journal range");
       return rows;
     };
-    return {state,counts,readJournal};
+    const referenceJournal=(name,start,count)=>{
+      if(!Object.hasOwn(counts,name)||!Number.isSafeInteger(start)||start<0||
+         !Number.isSafeInteger(count)||count<0||start>counts[name]||count>counts[name]-start)
+        throw RangeError("Invalid captured journal range");
+      return (name==="events"?this.#events:this.#changes).externalReference(start,count);
+    };
+    return {state,counts,readJournal,referenceJournal};
   }
   checkpoint(){
     const {state,counts,readJournal}=this.checkpointParts();
@@ -135,13 +141,29 @@ class MacroWorld {
     return state;
   }
   static fromCheckpoint(snapshot,{historyPageRows=256,historyCachePages=2}={}){
-    const s=structuredCopy(snapshot);
+    const s=structuredCopy(snapshot),options={pageRows:historyPageRows,cachePages:historyCachePages};
     if(!s||s.format!=="macro-world"||s.version!==1)throw Error("Unsupported macro checkpoint");
-    for(const k of ["templates","nodes","events","changes","resources","conditions","groups","profiles","details"])if(!Array.isArray(s[k]))throw Error("Invalid checkpoint "+k);
+    for(const k of ["events","changes"])if(!Array.isArray(s[k]))throw Error("Invalid checkpoint "+k);
+    return MacroWorld.#restore(s,HistoryJournal.from(s.events,options),HistoryJournal.from(s.changes,options),options);
+  }
+  // The source is a trusted immutable snapshot adapter; every row is
+  // still checked by the shared authoritative validator before return.
+  static fromCheckpointParts(parts,{historyPageRows=256,historyCachePages=2}={}){
+    const s=structuredCopy(parts?.state),options={pageRows:historyPageRows,cachePages:historyCachePages};
+    if(!s||s.format!=="macro-world"||s.version!==1||!Array.isArray(s.events)||s.events.length||
+       !Array.isArray(s.changes)||s.changes.length||typeof parts.readJournal!=="function")
+      throw Error("Invalid macro checkpoint parts");
+    const make=name=>HistoryJournal.fromSource({count:parts.counts?.[name],
+      read:(start,n)=>structuredCopy(parts.readJournal(name,start,n)),
+      reference:typeof parts.referenceJournal==="function"?(start,n)=>parts.referenceJournal(name,start,n):null},options);
+    return MacroWorld.#restore(s,make("events"),make("changes"),options);
+  }
+  static #restore(s,events,changes,{pageRows:historyPageRows,cachePages:historyCachePages}){
+    for(const k of ["templates","nodes","resources","conditions","groups","profiles","details"])if(!Array.isArray(s[k]))throw Error("Invalid checkpoint "+k);
     const integer=(v,label)=>{if(!Number.isSafeInteger(v)||v<0)throw Error("Invalid "+label);return v};
     const bigint=(v,label)=>{if(typeof v!=="bigint"||v<0n)throw Error("Invalid "+label);return v};
     const total=bigint(s.total,"total"),time=bigint(s.time,"time"),revision=integer(s.revision,"revision"),effect=integer(s.effectRevision,"effect revision");
-    if(effect!==s.changes.length||revision<effect||effect<s.events.length)throw Error("Invalid checkpoint revisions");
+    if(effect!==changes.length||revision<effect||effect<events.length)throw Error("Invalid checkpoint revisions");
     const templates=s.templates.map(t=>({...t,states:t.states??undefined,lifecycle:t.lifecycle?{...t.lifecycle,requirements:t.lifecycle.requirements.map(q=>({...q,resource:q.resource??undefined}))}:undefined}));
     const w=new MacroWorld({id:s.id,root:s.root,templates,populations:[],historyPageRows,historyCachePages});
     w.#nodes.clear();w.#owners=new OwnershipIndex();w.#deadlines=new DeadlineIndex();w.#total=total;w.#time=time;
@@ -186,24 +208,24 @@ class MacroWorld {
     if(end!==total)throw Error("Checkpoint population mismatch");
     if(s.historyContract!==undefined)w.bindHistoryContract(s.historyContract);
     let last=0n;
-    for(let i=0;i<s.events.length;i++){
-      const e=s.events[i];if(e.id!==i+1||bigint(e.at,"event time")<last||e.at>time)throw Error("Invalid checkpoint ledger order");
+    for(let i=0;i<events.length;i++){
+      const e=events.get(i);if(e.id!==i+1||bigint(e.at,"event time")<last||e.at>time)throw Error("Invalid checkpoint ledger order");
       name(e.kind,"event kind");name(e.reason,"reason");last=e.at;
       for(const refs of [e.causes,e.opportunity?.causes])if(refs!==undefined&&(!Array.isArray(refs)||refs.some(id=>!Number.isSafeInteger(id)||id<1||id>=e.id)))throw Error("Invalid checkpoint causal reference");
     }
     // Replay only changed residue states from their authoritative events.
     // Validate provenance, legal lifecycle, before/after values and causes.
-    for(const e of s.events)if(e.kind==="residue-change"){
+    for(const e of events)if(e.kind==="residue-change"){
       const source=recordEventId(e.recordId);
       if(source>=e.id)throw Error("Invalid residue source order");
-      const before=w.#residueStates.get(e.recordId)??initialResidueState({id:e.recordId,contract:w.#historyContract,event:s.events[source-1]});
+      const before=w.#residueStates.get(e.recordId)??initialResidueState({id:e.recordId,contract:w.#historyContract,event:events.get(source-1)});
       const expected=prepareResidueChange({contract:w.#historyContract,id:e.recordId,before,action:e.action,toSite:e.toSite,amount:e.amount,eventId:e.id});
       const actual=Object.fromEntries(Object.entries(e).filter(([k])=>!["id","at","kind","reason","causes"].includes(k)));
       if(!detailEqual(expected,actual)||!e.causes?.includes(source)||!e.causes?.includes(before.lastEvent))throw Error("Residue ledger mismatch");
       w.#residueStates.set(e.recordId,expected.after);
     }
-    const checkEvent=id=>{if(id!==null&&(!Number.isSafeInteger(id)||id<1||id>s.events.length))throw Error("Invalid checkpoint event reference")};
-    for(const e of s.changes){if(!Array.isArray(e.regions)||typeof e.topology!=="boolean"||typeof e.global!=="boolean"||e.regions.some(id=>!w.#nodes.has(id)))throw Error("Invalid change journal")}
+    const checkEvent=id=>{if(id!==null&&(!Number.isSafeInteger(id)||id<1||id>events.length))throw Error("Invalid checkpoint event reference")};
+    for(const e of changes){if(!Array.isArray(e.regions)||typeof e.topology!=="boolean"||typeof e.global!=="boolean"||e.regions.some(id=>!w.#nodes.has(id)))throw Error("Invalid change journal")}
     for(const r of s.resources){
       if(w.#node(r.region).children.length)throw Error("Invalid checkpoint stock owner");
       name(r.id,"stock id");name(r.unit,"unit");bigint(r.amount,"stock");checkEvent(r.lastEvent);
@@ -226,7 +248,7 @@ class MacroWorld {
       if(!Array.isArray(initial)||!detailEqual(groupUnion(initial),initial)||initial.some(r=>r.end>total))throw Error("Invalid initial group membership");
       return [id,{id,kind:g.kind,ranges:structuredCopy(initial),lastEvent:null}];
     }));
-    for(const e of s.events)if(e.kind==="group-change"){
+    for(const e of events)if(e.kind==="group-change"){
       w.#node(e.region);
       if(!Array.isArray(e.ranges)||!e.ranges.length||e.ranges.some(r=>typeof r.start!=="bigint"||typeof r.end!=="bigint"||r.start<0n||r.end<=r.start||r.end>total||r.template!==e.template)||groupSize(e.ranges)!==e.count)throw Error("Invalid group ledger ranges");
       if(e.foundedGroup!==undefined){
@@ -253,13 +275,13 @@ class MacroWorld {
       const entity=w.locate(id),map=new Map();
       for(const [key,d] of profiles){
         if(w.#detailProfiles.get(entity.template)!==key||d.profile!==key||!integer(d.version,"detail version")||d.lastEvent===null)throw Error("Invalid detail profile");
-        checkEvent(d.lastEvent);const e=s.events[d.lastEvent-1];
+        checkEvent(d.lastEvent);const e=events.get(d.lastEvent-1);
         if(e.kind!=="detail"||e.profile!==key||e.ranges[0].start!==id||!detailEqual(e.after,d.fields))throw Error("Detail ledger mismatch");
         detailData(d.fields);map.set(key,d);
       }
       w.#details.set(id,map);
     }
-    w.#events=HistoryJournal.from(s.events,w.#historyOptions);w.#changes=HistoryJournal.from(s.changes,w.#historyOptions);w.#revision=revision;w.#effectRevision=effect;
+    w.#events=events;w.#changes=changes;w.#revision=revision;w.#effectRevision=effect;
     w.#lifecycleStats={leafReindexes:0,leafMaterializations:0,deadlineLeaves:0};
     return w;
   }

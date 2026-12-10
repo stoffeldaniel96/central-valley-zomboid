@@ -42,7 +42,7 @@ function publish(dir,c,bytes){
   }finally{if(created)unlinkSync(temp)}
 }
 class NodeHistoryPageStore {
-  #root;#dir;#chunkBytes;#maxPageBytes;
+  #root;#dir;#chunkBytes;#maxPageBytes;#verified=new WeakSet();
   #stats={puts:0,gets:0,newChunks:0,reusedChunks:0,newBytes:0,reusedBytes:0,readBytes:0};
   constructor(root,{chunkBytes=1024*1024,maxPageBytes=256*1024*1024}={}){
     if(!positive(chunkBytes)||chunkBytes>8*1024*1024||!positive(maxPageBytes)||maxPageBytes>2**31-1)fail("invalid byte limits");
@@ -67,8 +67,9 @@ class NodeHistoryPageStore {
       else{this.#stats.reusedChunks++;this.#stats.reusedBytes+=part.length}
     }
     syncDir(this.#dir);syncDir(this.#root);this.#stats.puts++;
-    return Object.freeze({format:"historical-simulator-runtime-page",version:1,
+    const reference=Object.freeze({format:"historical-simulator-runtime-page",version:1,
       bytes:bytes.length,sha256:digest(bytes),chunks:Object.freeze(chunks)});
+    this.#verified.add(reference);return reference;
   }
   get(ref){
     if(!ref||ref.format!=="historical-simulator-runtime-page"||ref.version!==1||
@@ -86,7 +87,21 @@ class NodeHistoryPageStore {
     }
     if(digest(bytes)!==ref.sha256)fail("corrupted or reordered page");
     const encoded=new TextDecoder("utf-8",{fatal:true,ignoreBOM:true}).decode(bytes);
-    this.#stats.gets++;return encoded;
+    this.#stats.gets++;
+    // Only deeply immutable descriptors can be reused after verification.
+    if(Object.isFrozen(ref)&&Object.isFrozen(ref.chunks)&&ref.chunks.every(Object.isFrozen))this.#verified.add(ref);
+    return encoded;
+  }
+  // Return only previously verified descriptors in the same object
+  // namespace and with exactly the requested chunk layout.
+  reusableReference(ref,directory,chunkBytes){
+    if(resolve(directory)!==this.#dir||!this.#verified.has(ref))return null;
+    let remaining=ref.bytes;
+    for(const c of ref.chunks){
+      if(c.bytes!==Math.min(remaining,chunkBytes))return null;
+      remaining-=c.bytes;
+    }
+    return remaining===0?ref:null;
   }
   stats(){return {...this.#stats}}
 }

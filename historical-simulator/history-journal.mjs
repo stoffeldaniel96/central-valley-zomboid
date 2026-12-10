@@ -24,6 +24,36 @@ class HistoryJournal {
     for(const row of rows)journal.append(row);
     return journal;
   }
+  // Only trusted capture/host adapters supply immutable references.
+  // Full external pages are subsequently decoded and semantically
+  // checked by the same MacroWorld validator as legacy arrays.
+  static fromSource({count,read,reference},options){
+    if(!Number.isSafeInteger(count)||count<0||typeof read!=="function")throw Error("Invalid history journal source");
+    const journal=new HistoryJournal(options);
+    for(let start=0;start<count;){
+      const n=Math.min(journal.#rows,count-start);
+      const external=n===journal.#rows&&reference?reference(start,n):null;
+      if(external){
+        if(!external.store||typeof external.store.get!=="function")throw Error("Invalid external history reference");
+        // External references must form a prefix; otherwise append
+        // and maintenance cannot maintain their contiguous cursors.
+        if(journal.#external!==journal.#pages.length)throw Error("Noncontiguous external history prefix");
+        journal.#pages.push({store:external.store,reference:external.reference});
+        journal.#external++;journal.#sealed++;journal.#length+=n;
+      }else{
+        const rows=read(start,n);
+        if(!Array.isArray(rows)||rows.length!==n)throw Error("Incomplete history journal source");
+        for(const row of rows)journal.append(row);
+      }
+      start+=n;
+    }
+    return journal;
+  }
+  externalReference(start,count){
+    if(count!==this.#rows||start%this.#rows!==0||start<0||start+count>this.#external*this.#rows)return null;
+    const page=this.#pages[start/this.#rows];
+    return {store:page.store,reference:page.reference};
+  }
   #page(index){
     const page=this.#pages[index];
     if(Array.isArray(page))return page;

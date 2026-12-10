@@ -3,6 +3,10 @@ import { open, mkdir, link, rename, unlink, opendir } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { encodeCheckpoint, decodeCheckpoint } from "./checkpoint.mjs";
 import { readCheckpoint, writeCheckpoint } from "./checkpoint.node.mjs";
+import { NodeHistoryPageStore } from "./history-page-store.node.mjs";
+import { MacroWorld } from "./macro-world.mjs";
+import { HistoricalRun } from "./scenario.mjs";
+import { restoreWorldParts } from "./checkpoint.mjs";
 
 const format="historical-simulator-segmented", version=1;
 const segmentDirectory="historical-checkpoint-segments-v1";
@@ -336,6 +340,7 @@ async function writeCheckpointGenerationFromParts(directory,parts,settings={}){
   if(world.events.length||world.changes.length||!nat(counts.events)||!nat(counts.changes)||
      world.effectRevision!==counts.changes||counts.events>counts.changes||typeof parts.readJournal!=="function")fail("invalid captured journal source");
   const read=parts.readJournal.bind(parts);
+  const reference=typeof parts.referenceJournal==="function"?parts.referenceJournal.bind(parts):null;
   let stateBytes=Buffer.from(encodeCheckpoint(parts.state),"utf8");
   if(stateBytes.length>o.maxPageBytes||stateBytes.length>o.maxCheckpointBytes)fail("checkpoint byte budget exceeded");
   await checkGenerationSlot(stream,expected,o,maxGenerationEntries);
@@ -362,14 +367,46 @@ async function writeCheckpointGenerationFromParts(directory,parts,settings={}){
     }
     return {bytes:bytes.length,sha256:digest(bytes),chunks};
   }
+  let referencedPages=0,encodedJournalPages=0;
+  // Reuse a verified live immutable page without decoding or encoding
+  // its rows. Re-audit destination chunks and aggregate digest before
+  // publication, including chunks that have already appeared in this
+  // generation. Never silently replace a corrupt referenced object.
+  async function referenced(name,start,n){
+    const source=reference?.(name,start,n);
+    const ref=source?.store instanceof NodeHistoryPageStore?
+      source.store.reusableReference(source.reference,dir,o.chunkBytes):null;
+    if(!ref)return null;
+    if(ref.bytes>o.maxPageBytes||ref.bytes>o.maxCheckpointBytes-logicalBytes)fail("checkpoint byte budget exceeded");
+    logicalBytes+=ref.bytes;
+    const whole=createHash("sha256"),chunks=[];
+    for(const c of ref.chunks){
+      descriptorBytes+=Buffer.byteLength(JSON.stringify(c));
+      if(descriptorBytes>o.maxManifestBytes)fail("manifest byte budget exceeded");
+      const bytes=await checkedChunk(dir,c);whole.update(bytes);
+      chunks.push({sha256:c.sha256,bytes:c.bytes});
+      if(seen.has(c.sha256)){
+        if(seen.get(c.sha256)!==c.bytes)fail("inconsistent chunk size");
+      }else{
+        seen.set(c.sha256,c.bytes);stats.reusedSegments++;stats.reusedSegmentBytes+=c.bytes;
+      }
+    }
+    if(whole.digest("hex")!==ref.sha256)fail("corrupted or reordered referenced page");
+    referencedPages++;
+    return {bytes:ref.bytes,sha256:ref.sha256,chunks};
+  }
   const state=await page(stateBytes);stateBytes=null;
   async function journal(name){
     const count=counts[name],pages=[];
     for(let start=0;start<count;start+=o.pageRows){
-      const n=Math.min(o.pageRows,count-start),rows=read(name,start,n);
-      if(!Array.isArray(rows)||rows.length!==n)fail("incomplete captured journal page");
-      if(name==="events")checkEvents(rows,start);
-      const p=await page(Buffer.from(encodeCheckpoint(rows),"utf8"));
+      const n=Math.min(o.pageRows,count-start);
+      let p=await referenced(name,start,n);
+      if(!p){
+        const rows=read(name,start,n);
+        if(!Array.isArray(rows)||rows.length!==n)fail("incomplete captured journal page");
+        if(name==="events")checkEvents(rows,start);
+        p=await page(Buffer.from(encodeCheckpoint(rows),"utf8"));encodedJournalPages++;
+      }
       descriptorBytes+=Buffer.byteLength(JSON.stringify({start,count:n,bytes:p.bytes,sha256:p.sha256}));
       if(descriptorBytes>o.maxManifestBytes)fail("manifest byte budget exceeded");
       pages.push({start,count:n,...p});
@@ -383,7 +420,7 @@ async function writeCheckpointGenerationFromParts(directory,parts,settings={}){
   await syncDirectory(dir);await syncDirectory(dirname(dir));
   await publishGeneration(stream,generation,envelope.bytes);
   return {directory:stream,generation,sha256:envelope.hash,logicalBytes,
-    manifestBytes:envelope.bytes.length,...stats,bytesWritten:stats.newSegmentBytes+envelope.bytes.length};
+    manifestBytes:envelope.bytes.length,...stats,referencedPages,encodedJournalPages,bytesWritten:stats.newSegmentBytes+envelope.bytes.length};
 }
 async function loadGeneration(stream,dir,generation,o){
   const record=await readGenerationRecord(stream,generation,o);
@@ -414,6 +451,42 @@ async function openCheckpointGeneration(directory,settings={}){
     readState:()=>readState(m,dir),
     readJournalPage:(name,index)=>readJournalPage(m,dir,name,index)});
 }
+// Restore from a pinned generation without constructing full journal
+// arrays. The host store owns the same immutable chunk namespace. The
+// shared world validator scans every row before the world is returned;
+// only full pages are referenced, with the partial tails materialized.
+async function restoreCheckpointGenerationPaged(directory,settings={}){
+  const {stream,dir,generation,o,ignoredTemporaryFiles}=await selectGeneration(directory,settings);
+  const {manifest:m,sha256}=await readGenerationRecord(stream,generation,o);
+  const state=await readState(m,dir),store=new NodeHistoryPageStore(dirname(dir),{chunkBytes:m.chunkBytes,maxPageBytes:o.maxPageBytes});
+  const counts={events:m.events.count,changes:m.changes.count};
+  const refs={};
+  for(const name of ["events","changes"])refs[name]=m[name].pages.map(p=>Object.freeze({
+    format:"historical-simulator-runtime-page",version:1,bytes:p.bytes,sha256:p.sha256,
+    chunks:Object.freeze(p.chunks.map(c=>Object.freeze({...c})))}));
+  const parts={state,counts,
+    referenceJournal(name,start,n){
+      if(n!==m.pageRows||start%m.pageRows!==0)return null;
+      return {store,reference:refs[name][start/m.pageRows]};
+    },
+    readJournal(name,start,n){
+      if(start%m.pageRows!==0)fail("unaligned restore page");
+      const rows=decodeCheckpoint(store.get(refs[name][start/m.pageRows]));
+      if(!Array.isArray(rows)||rows.length!==n)fail("decoded journal range mismatch");
+      return rows;
+    }};
+  const historyOptions={historyPageRows:m.pageRows,historyCachePages:settings.historyCachePages??2};
+  let restored;
+  if(state.format==="macro-world")restored=MacroWorld.fromCheckpointParts(parts,historyOptions);
+  else if(state.format==="simulation")restored=restoreWorldParts(parts,state.scenario,historyOptions);
+  else{
+    if(!settings.registry)fail("historical-run restore requires a scenario registry");
+    restored=HistoricalRun.restoreParts({registry:settings.registry,parts,historyOptions});
+  }
+  const world=state.format==="historical-run"?restored.world:restored;
+  world.clearHistoryCache();
+  return {generation,sha256,ignoredTemporaryFiles,restored,world,store,state};
+}
 // Recovery is an explicit operation, not an implicit fallback on normal
 // restore. Return all failed candidates and catalog gaps to the caller.
 async function recoverCheckpointGeneration(directory,settings={}){
@@ -435,4 +508,4 @@ async function recoverCheckpointGeneration(directory,settings={}){
 }
 
 export { writeSegmentedCheckpoint, readSegmentedCheckpoint, importLegacyCheckpoint, exportLegacyCheckpoint,
-  writeCheckpointGeneration, writeCheckpointGenerationFromParts, readCheckpointGeneration, openCheckpointGeneration, recoverCheckpointGeneration };
+  writeCheckpointGeneration, writeCheckpointGenerationFromParts, readCheckpointGeneration, openCheckpointGeneration, restoreCheckpointGenerationPaged, recoverCheckpointGeneration };

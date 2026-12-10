@@ -24,4 +24,10 @@ function restoreWorld(checkpoint,scenario){
   return MacroWorld.fromCheckpoint(checkpoint.world);
 }
 
-export { encodeCheckpoint, decodeCheckpoint, captureCheckpoint, captureCheckpointParts, restoreWorld };
+function restoreWorldParts(parts,scenario,options){
+  const checkpoint=parts?.state;
+  if(!checkpoint||checkpoint.format!=="simulation"||checkpoint.version!==1||typeof scenario!=="string"||scenario!==checkpoint.scenario)throw Error("Incompatible checkpoint scenario");
+  return MacroWorld.fromCheckpointParts({...parts,state:checkpoint.world},options);
+}
+
+export { encodeCheckpoint, decodeCheckpoint, captureCheckpoint, captureCheckpointParts, restoreWorld, restoreWorldParts };
