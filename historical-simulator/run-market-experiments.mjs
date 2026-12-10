@@ -2,12 +2,12 @@
 import {runMarketExperiment,referenceExperimentSuite,compareExperiments} from "./market-experiment.mjs";
 const args=process.argv.slice(2);
 if(args.includes("--help")){
- console.log("node historical-simulator/run-market-experiments.mjs [--horizon=36] [--scenario=renewable-valued-rest] [--budget=100] [--restore=12] [--service=prospective] [--diagnostics=decisions] [--pairing=rotated] [--knowledge=production] [--contingent=observed|prior] [--planning=6]");
+ console.log("node historical-simulator/run-market-experiments.mjs [--horizon=36] [--scenario=renewable-valued-rest] [--budget=100] [--restore=12] [--service=prospective] [--diagnostics=decisions] [--pairing=rotated] [--knowledge=production] [--contingent=observed|prior] [--planning=6] [--purchase=physical]");
  process.exit(0);
 }
 const options=new Map();
 for(const arg of args){
- const match=/^--(horizon|scenario|budget|restore|service|diagnostics|pairing|knowledge|contingent|planning)=(.+)$/.exec(arg);
+ const match=/^--(horizon|scenario|budget|restore|service|diagnostics|pairing|knowledge|contingent|planning|purchase)=(.+)$/.exec(arg);
  if(!match||options.has(match[1]))throw Error("Invalid experiment CLI argument: "+arg);
  options.set(match[1],match[2]);
 }
@@ -40,6 +40,9 @@ if(contingent)for(const spec of specs){spec.market.productionKnowledge=true;spec
 const planning=options.get("planning");
 if(planning!==undefined&&planning!=="6")throw Error("Unknown negotiation planning horizon");
 if(planning)for(const spec of specs){spec.market.extendedNegotiationHorizon=true;spec.id+="-h6"}
+const purchase=options.get("purchase");
+if(purchase!==undefined&&purchase!=="physical")throw Error("Unknown purchase forecast policy");
+if(purchase)for(const spec of specs){spec.market.physicalPurchaseForecast=true;spec.id+="-physical"}
 const runs=[];
 for(const spec of specs){
  console.error("Running "+spec.id+" through tick "+horizon);
