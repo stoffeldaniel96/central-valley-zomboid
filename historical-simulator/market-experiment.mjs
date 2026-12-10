@@ -5,7 +5,7 @@ const cmp=(a,b)=>a<b?-1:a>b?1:0;
 const tick=x=>typeof x==="bigint"&&x>=0n;
 const token=x=>typeof x==="string"&&/^[a-z][a-z0-9-]{0,127}$/.test(x);
 const plain=(x,keys)=>{if(!x||typeof x!=="object"||Array.isArray(x)||Object.keys(x).some(k=>!keys.includes(k)))throw Error("Invalid experiment specification")};
-const flags=["learning","variedQuantities","discoverQuotes","temporal","productive","productionChoice","productionLearning","upstream","sourcing","extractionChoice","renewable","effort","effortChoice","prospectiveService","rotatedEncounters","productionKnowledge","contingentSupply","contingentPrior","extendedNegotiationHorizon","physicalPurchaseForecast","observedPurchaseForecast","purchaseContactPrior","extendedExtractionHorizon","contingentExtraction","rememberedProduction","activeContactSearch","contextualPreferences","stagedSupply","capacitySufficient","contextualImportance","commitmentReadiness","stagedExtraction","contactTimedExtraction"];
+const flags=["learning","variedQuantities","discoverQuotes","temporal","productive","productionChoice","productionLearning","upstream","sourcing","extractionChoice","renewable","effort","effortChoice","prospectiveService","rotatedEncounters","productionKnowledge","contingentSupply","contingentPrior","extendedNegotiationHorizon","physicalPurchaseForecast","observedPurchaseForecast","purchaseContactPrior","extendedExtractionHorizon","contingentExtraction","rememberedProduction","activeContactSearch","contextualPreferences","stagedSupply","capacitySufficient","contextualImportance","commitmentReadiness","stagedExtraction","contactTimedExtraction","terminalServiceExtraction"];
 function normalizeExperiment(raw){
  plain(raw,["id","market","checkpoints","outages"]);
  if(!token(raw.id)||!Array.isArray(raw.checkpoints)||!raw.checkpoints.length||raw.checkpoints.length>64||raw.checkpoints.some((t,i)=>!tick(t)||t===0n||t>1000n||i&&t<=raw.checkpoints[i-1]))throw Error("Invalid experiment checkpoints");
@@ -96,7 +96,8 @@ function referenceExperimentSuite({checkpoints=[4n,12n,24n,36n],disruption={from
 }
 // B6 candidate matrix: independent policy changes and explicit positive
 // controls. The suite does not prescribe any economic output target.
-function prospectiveExperimentSuite({checkpoints=[4n,8n,12n,18n],disruption={from:6n,until:12n},supply=false,importance=false,readiness=false,stagedExtraction=false,contactTimedExtraction=false}={}){
+function prospectiveExperimentSuite({checkpoints=[4n,8n,12n,18n],disruption={from:6n,until:12n},supply=false,importance=false,readiness=false,stagedExtraction=false,contactTimedExtraction=false,terminalServiceExtraction=false}={}){
+ if(typeof terminalServiceExtraction!=="boolean"||terminalServiceExtraction&&!contactTimedExtraction)throw Error("Invalid terminal service matrix option");
  if(typeof contactTimedExtraction!=="boolean"||contactTimedExtraction&&!stagedExtraction)throw Error("Invalid contact-timed extraction matrix option");
  if(typeof stagedExtraction!=="boolean"||stagedExtraction&&!readiness)throw Error("Invalid staged extraction matrix option");
  if(typeof readiness!=="boolean"||readiness&&!importance||typeof importance!=="boolean"||importance&&!supply||typeof supply!=="boolean")throw Error("Invalid supply matrix option");
@@ -185,6 +186,11 @@ function prospectiveExperimentSuite({checkpoints=[4n,8n,12n,18n],disruption={fro
   const controls=specs.filter(s=>s.market.stagedExtraction);
   for(const spec of controls){const id=spec.id+"-contact-timed";add(id,{...spec.market,contactTimedExtraction:true},spec.outages);pair(spec.id,id,"contact-timed-extraction");}
   if(specs.some(s=>s.id==="motivated-staged-importance-readiness-outage-recovery-contact-timed"))pair("motivated-staged-importance-readiness-recovery-contact-timed","motivated-staged-importance-readiness-outage-recovery-contact-timed","funded-return-disruption");
+ }
+ if(terminalServiceExtraction){
+  const controls=specs.filter(s=>s.market.contactTimedExtraction);
+  for(const spec of controls){const id=spec.id+"-terminal";add(id,{...spec.market,terminalServiceExtraction:true},spec.outages);pair(spec.id,id,"terminal-service-extraction");}
+  if(specs.some(s=>s.id==="motivated-staged-importance-readiness-outage-recovery-contact-timed-terminal"))pair("motivated-staged-importance-readiness-recovery-contact-timed-terminal","motivated-staged-importance-readiness-outage-recovery-contact-timed-terminal","funded-return-disruption");
  }
  // Return the public raw experiment schema, not the normalized version
  // field, because runMarketExperiment normalizes at its own boundary.
