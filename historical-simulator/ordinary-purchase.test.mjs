@@ -50,3 +50,16 @@ test("retained route uses its own historical contact anchor rather than another 
  const expired=projectOrdinaryPurchase({...q,maxAge:2n,contact:null});
  assert.equal(expired.diagnostic.status,"unknown");
 });
+
+test("a remembered capability is a scoped contact anchor, not evidence of stock or assured arrival",()=>{
+ const {q,rows}=fixture();rows.length=0;
+ const knownRoutes=[{observer:0n,counterpart:1n,region:"market",unit:"food",observedAt:6n,event:7}];
+ const r=projectOrdinaryPurchase({...q,contact:null,knownRoutes,prior:{success:1,failure:1}});
+ assert.equal(r.diagnostic.selected.anchorAt,6n);
+ assert.equal(r.diagnostic.selected.arrival.probabilityBps,5000);
+ assert.equal(r.diagnostic.selected.probabilityBps,2000);
+ assert.equal(r.diagnostic.selected.availability.status,"unknown");
+ assert.ok(r.use.evidence.includes(7));
+ assert.equal(projectOrdinaryPurchase({...q,contact:null,knownRoutes,maxAge:1n}).diagnostic.status,"unknown");
+ assert.throws(()=>projectOrdinaryPurchase({...q,knownRoutes:[{...knownRoutes[0],observer:2n}]}),/scope/);
+});
