@@ -155,3 +155,28 @@ test("observed ordinary purchase forecasts retain unknown availability and repla
  assert.ok(estimated);
  assert.throws(()=>runMarketExperiment({...spec,market:{...spec.market,physicalPurchaseForecast:false}}),/Invalid observed purchase forecast policy/);
 });
+
+test("long extraction chain policy adds conditional opportunities without mutating resources or breaking replay",()=>{
+ const market={productive:true,productionChoice:true,temporal:true,upstream:true,sourcing:true,renewable:true,prospectiveService:true,rotatedEncounters:true,extractionChoice:true,extendedExtractionHorizon:true,contingentExtraction:true};
+ const spec={id:"extraction-chain",market,checkpoints:[2n,4n]};
+ const a=runMarketExperiment(spec,{diagnostics:true}),b=runMarketExperiment(spec,{diagnostics:true,budget:1,restoreAt:2n});
+ assert.deepEqual(a.final,b.final);assert.deepEqual(a.samples,b.samples);assert.deepEqual(a.diagnostics,b.diagnostics);
+ assert.ok(a.samples.every(s=>s.measurement.reconciled));
+ assert.equal(a.samples.at(-1).measurement.monetary.held,12n);
+ const traces=a.diagnostics.traces.filter(t=>t.kind==="extraction"&&t.stage==="chain");
+ assert.ok(traces.length);
+ for(const t of traces){
+  const f=t.forecast;
+  assert.equal(f.status,"estimated");
+  assert.equal(f.uses.length,2);
+  assert.equal(f.externalActivities.length,1);
+  const stage=f.externalActivities[0];
+  assert.notEqual(stage.actor,t.actor);
+  assert.deepEqual(stage.requires,[[{kind:"activity",id:"upstream-sale",outcomes:[0]}]]);
+  assert.deepEqual(f.uses[1].requiresExternal,[[{kind:"external",id:stage.id,outcomes:[0]}]]);
+ }
+ const long=runMarketExperiment({...spec,market:{...market,contingentExtraction:false}},{diagnostics:true});
+ assert.ok(long.samples.every(s=>s.measurement.reconciled));
+ assert.ok(!long.diagnostics.traces.some(t=>t.kind==="extraction"&&t.stage==="chain"));
+ assert.throws(()=>runMarketExperiment({...spec,market:{...market,extendedExtractionHorizon:false}}),/Invalid extraction chain policy/);
+});
