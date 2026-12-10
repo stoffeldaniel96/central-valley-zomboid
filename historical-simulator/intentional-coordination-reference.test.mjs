@@ -75,3 +75,27 @@ test("actual performance is not automatically fulfillment of the motivating inte
  assert.equal(events(r.world,"reference.arranged-conversation").length,1);
  r.scheduler.advance(12n);assert.equal(r.intentions.get(0n,"seek-contact").status,"abandoned");
 });
+
+test("directed search creates both contacts without passive encounters; arrangement does not guarantee attendance",()=>{
+ for(const [mode,status] of [["cooperate","completed"],["decline","declined"],["cancel","cancelled"],["miss","missed"],["retry","completed"]]){
+  const r=createCoordinationReference({mode,contactMode:"directed"});r.scheduler.advance(12n);
+  const id=mode==="retry"?"meeting.1":"meeting.0";
+  assert.equal(r.arrangements.get(id).status,status);
+  assert.equal(events(r.world,"reference.spatial-encounter.v1").length,0);
+  assert.ok(events(r.world,"agency.contact-search-start.v1").length>=1);
+  assert.ok(events(r.world,"agency.directed-contact.v1").length>=1);
+  assert.equal(events(r.world,"reference.arranged-conversation").length,status==="completed"?1:0);
+  if(mode==="miss")assert.ok(events(r.world,"agency.contact-search-result.v1").some(e=>e.evidence.contactSearchResult.outcome==="not-found"));
+  assert.equal(r.commitments.owner(0n),null);
+ }
+});
+test("directed coordination restores in flight before initial contact and agreed execution contact",()=>{
+ for(const boundary of [2n,4n]){
+  const options={contactMode:"directed"},a=createCoordinationReference(options),b=createCoordinationReference(options);
+  a.scheduler.advance(boundary);a.scheduler.advance(12n);b.scheduler.advance(boundary);
+  assert.ok(b.commitments.owner(0n));const c=createCoordinationReference({...options,checkpoint:b.checkpoint()});
+  while(!c.scheduler.advance(12n,{budget:1}).complete){}
+  assert.deepEqual(c.checkpoint(),a.checkpoint());
+  assert.equal(c.arrangements.get("meeting.0").status,"completed");
+ }
+});
