@@ -1,0 +1,59 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {createCoordinationReference} from "./intentional-coordination-reference.mjs";
+import {rankIndividualChoices} from "./individual-decision.mjs";
+const events=(w,id)=>w.events().filter(e=>(e.activityId??e.interactionId??e.movementId)===id);
+test("motivated visit leads to actual encounter, independently assented arrangement and later execution",()=>{
+ const r=createCoordinationReference();r.scheduler.advance(3n);
+ assert.equal(r.world.locate(0n).region,"venue");
+ const visit=events(r.world,"reference.intentional-visit")[0];
+ assert.equal(visit.at,2n);
+ assert.equal(r.arrangements.get("meeting.0").status,"agreed");
+ assert.equal(r.intentions.get(0n,"seek-contact").status,"formed");
+ assert.equal(events(r.world,"reference.arranged-conversation").length,0);
+ assert.equal(r.commitments.owner(0n),null);assert.equal(r.commitments.owner(1n),null);
+ const proposal=events(r.world,"agency.arrangement-message.v1")[0];
+ assert.ok(proposal.causes.includes(proposal.evidence.arrangementTransition.perception.eventId));
+ const appraise=events(r.world,"agency.arrangement-appraisal.v1")[0].evidence.arrangementAppraisal;
+ assert.equal(appraise.actor,1n);assert.deepEqual(rankIndividualChoices(appraise.basis.input),appraise.basis.result);
+ r.scheduler.advance(12n);
+ assert.equal(r.arrangements.get("meeting.0").status,"completed");
+ assert.equal(r.intentions.get(0n,"seek-contact").status,"fulfilled");
+ const actual=events(r.world,"reference.arranged-conversation");
+ assert.equal(actual.length,1);assert.equal(actual[0].at,5n);
+ assert.ok(actual[0].causes.includes(r.arrangements.get("meeting.0").agreementEvent));
+ for(const c of actual[0].evidence.choices)assert.deepEqual(rankIndividualChoices(c.basis.input),c.basis.result);
+ assert.equal(r.world.total,2n);
+ assert.equal(r.commitments.owner(0n),null);
+});
+test("refusal, changed preference and absent counterpart block actual performance independently",()=>{
+ for(const [mode,status] of [["decline","declined"],["cancel","cancelled"],["miss","missed"]]){
+  const r=createCoordinationReference({mode});r.scheduler.advance(12n);
+  assert.equal(r.arrangements.get("meeting.0").status,status);
+  assert.equal(r.intentions.get(0n,"seek-contact").status,"abandoned");
+  assert.equal(events(r.world,"reference.arranged-conversation").length,0);
+  if(mode==="cancel")assert.equal(r.arrangements.get("meeting.0").cancelledBy,1n);
+ }
+});
+test("failed communication retains intention; retry uses restored channel and a new encounter",()=>{
+ const r=createCoordinationReference({mode:"retry"});r.scheduler.advance(3n);
+ assert.equal(r.intentions.get(0n,"seek-contact").attempts,1);
+ assert.equal(r.intentions.get(0n,"seek-contact").lastAttempt.outcome,"failed");
+ assert.equal(r.arrangements.active(0n).length,0);
+ r.scheduler.advance(12n);
+ assert.equal(r.arrangements.get("meeting.1").status,"completed");
+ assert.equal(r.intentions.get(0n,"seek-contact").attempts,2);
+ assert.equal(r.intentions.get(0n,"seek-contact").status,"fulfilled");
+ assert.equal(events(r.world,"reference.arranged-conversation").length,1);
+});
+test("budgeted scheduler restoration preserves the whole coordination history across every mode",()=>{
+ for(const mode of ["cooperate","decline","cancel","miss","retry"]){
+  const a=createCoordinationReference({mode}),b=createCoordinationReference({mode});
+  a.scheduler.advance(12n);b.scheduler.advance(3n);
+  const cp=b.checkpoint(),c=createCoordinationReference({mode,checkpoint:cp});
+  let done=false;for(let j=0;j<1000&&!done;j++)done=c.scheduler.advance(12n,{budget:1}).complete;
+  assert.ok(done);assert.deepEqual(c.checkpoint(),a.checkpoint());
+  assert.deepEqual(c.intentions.get(0n,"seek-contact"),a.intentions.get(0n,"seek-contact"));
+  assert.deepEqual(c.arrangements.get(mode==="retry"?"meeting.1":"meeting.0"),a.arrangements.get(mode==="retry"?"meeting.1":"meeting.0"));
+ }
+});
