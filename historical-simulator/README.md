@@ -3372,3 +3372,23 @@ a frame-time guarantee. H7 must preserve exact authoritative
 occurrences, identities and causal relations, even if their
 storage representation changes. H8 and H9/H10 remain separate.
 No merge to main or terrain changes.
+
+### H7A — Opt-in segmented checkpoint storage (2026-12-10)
+
+Added checkpoint-segments.node.mjs without changing the authoritative
+world, scheduler, codec, history projections or existing v1 file API.
+The new adapter stores a versioned hashed manifest and immutable,
+content-addressed byte chunks in a shared sibling directory. Event and
+change ranges are independent; completed pages remain stable across
+append-only saves. It verifies all required data before returning the
+ordinary checkpoint, and supports explicit legacy import/export.
+
+The initial publication protocol uses file sync, no-clobber hard links
+and manifest rename (POSIX directory sync; Windows directory durability
+not guaranteed). No recovery catalog, GC, runtime paging or incremental
+encoding CPU claim yet. See h7-archive-design.md for limits, concurrency
+semantics and byte metrics. Native H7A verification is pending:
+
+```powershell
+node --test historical-simulator/checkpoint-segments.node.test.mjs
+```

@@ -98,3 +98,52 @@ queries and bounded archive work, plus measured sustained workloads
 and the existing native H6 regression. No remote CI as primary
 verification. Actual browser/host tests where interfaces change.
 Do not alter main or terrain branches.
+
+## H7A — Segmented checkpoint adapter (implementation)
+
+The opt-in Node adapter checkpoint-segments.node.mjs supports the existing
+macro-world, simulation and historical-run v1 checkpoint wrappers.
+Legacy checkpoint.node.mjs and the host-neutral codec are unchanged.
+The manifest is a versioned SHA-256 envelope containing separate state,
+event and effect-change journals. Each journal uses fixed zero-based
+start/count ranges (event IDs remain one-based); full pages are stable
+across append-only saves. Pages are encoded by the existing codec, then
+split into byte-bounded SHA-256-addressed objects; a second page digest
+covers ordered concatenation, including UTF-8 characters crossing chunk
+boundaries. Oversized pages fail explicitly under configurable budgets.
+
+Manifest paths in the same directory share the sibling
+historical-checkpoint-segments-v1 object directory. All referenced files
+are verified before reuse. New objects are file-synced then published by
+no-clobber hard link; the manifest is file-synced and replaced by rename
+only after all object publications. POSIX directories are synchronized;
+Windows directory sync is not claimed. A filesystem without hard links
+is unsupported. One logical writer per manifest is recommended: racing
+manifest replacements have last-rename-wins semantics, not CAS.
+An error after rename may mean publication occurred. Failed saves may
+leave unreferenced objects; no automatic deletion or generation recovery
+is implemented. A corrupted existing object is an error, never silently
+repaired or overwritten. Hashes are integrity checks, not authentication.
+
+The writer prepares encoded pages synchronously before asynchronous I/O
+to pin the input value. Restore checks bounded file lengths, manifest
+and chunk digests, ranges, event IDs and change count, then reconstructs
+the existing checkpoint for its usual engine validators. This is still
+full-memory capture and restore. Bounds limit encoded page and manifest
+sizes, not the heap expansion of decoded objects; source encoding may
+allocate before detecting a limit. No runtime history paging or
+compaction codec is introduced. Legacy import/export are explicit.
+
+Write metrics count newly published unique object payload bytes and
+manifest bytes, not physical disk writes or filesystem allocation.
+Existing object verification still incurs read I/O; all pages are
+re-encoded on save. Sibling branch manifests can share identical full
+pages and chunks, but no ancestry-specific garbage collection or
+generation catalog exists.
+
+Native verification: node --test historical-simulator/checkpoint-segments.node.test.mjs
+covers exact codec round trips, empty/multi-chunk pages, malformed
+manifests, corruption/missing data, failed publication, reuse, legacy
+conversion, budget-one continuation and actual HistoricalRun fork/query
+parity. Native execution of these tests is pending at this increment.
+H7A acceptance and H7B crash/recovery acceptance remain open.
