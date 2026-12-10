@@ -543,3 +543,34 @@ bounded exact state/row comparisons as the correctness oracle.
 The benchmark still retains the source and restored worlds and
 their archive indexes, so peak RSS is not isolated per-world memory.
 Native validation and long-history measurements pending.
+
+### H7E — Paged fork and zero-cache sequential traversal
+
+An opt-in HistoricalRun.fork({...,paged:true}) preserves the
+parent's runtime page/cache layout, uses the same parts validator,
+shares immutable external references and copies mutable state and
+resident rows. Legacy fork remains the default (including its
+codec-normalization behavior). No full historical array is needed
+for an externally backed parent. Children have independent
+journal descriptors/caches, scheduler state and mutable tails.
+Store objects remain caller-owned and cannot be pruned while
+any parent or child refers to them. The first validator ledger
+scan now iterates pages instead of decoding per row when cache
+size is zero; the two replay scans already iterate.
+
+Eight source-level checks passed against 14 actual source files
+at efbe744f2e8266fe361e6dd526cb8d3e30bc67c5 in adapted V8:
+five selected existing journal tests plus external-reference
+restore and append parity, legacy/parts invalid causal parity,
+and missing external page rejection during restore. External
+store in this harness was an in-memory test implementation, not
+the native filesystem adapter. The new paged fork and zero-cache
+native tests are not yet executed here.
+
+The focused suite now has 39 bodies. Persistence-only benchmark
+reports periodic retained-heap samples alongside event/residue
+counts and external page residency to expose derived-index growth.
+Native full regression and sustained measurement remain required
+for H7 acceptance. Bounded journal payload residency is not
+constant total memory: history descriptors, mutable world state,
+archive indexes and current validation/replay structures grow.

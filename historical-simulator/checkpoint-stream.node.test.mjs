@@ -175,3 +175,31 @@ test("paged restore preserves simulation activation and historical-run divergent
   same(result.restored.checkpoint(),fork.checkpoint());
   assert.notEqual(encodeCheckpoint(result.world.events()),encodeCheckpoint(parent.world.events()));
 }));
+
+test("paged fork shares external prefix and isolates new appends and scheduler signals",()=>fixture(async root=>{
+  const registry=makeScenarioRegistry(),parent=HistoricalRun.start({registry,scenario:"supply",branch:"base",
+    stages:[{id:"a",at:4},{id:"b",at:12,playable:true}]});
+  parent.advance();const stream=join(root,"parent");
+  await writeCheckpointGeneration(stream,parent.checkpoint(),settings);
+  const {restored:live}=await restoreCheckpointGenerationPaged(stream,{registry,historyCachePages:0});
+  const old=live.checkpoint(),opts={branch:"outage",stages:[{id:"b",at:12,playable:true}],
+    signals:[{rule:"grid-signal",key:"outage",at:5,priority:-2000,payload:false}]};
+  const child=live.fork({...opts,paged:true}),legacy=live.fork(opts);
+  const p=live.world.historyStorageStats(),q=child.world.historyStorageStats();
+  assert.ok(p.events.externalPages>0);assert.equal(q.events.externalPages,p.events.externalPages);
+  assert.equal(q.events.cachePages,0);
+  same(child.checkpoint(),legacy.checkpoint());same(live.checkpoint(),old);
+  live.advance();child.advance();legacy.advance();
+  same(child.checkpoint(),legacy.checkpoint());assert.notEqual(encodeCheckpoint(child.world.events()),encodeCheckpoint(live.world.events()));
+  same(child.history.occurrences(),legacy.history.occurrences());
+}));
+test("zero-cache paged restoration performs bounded sequential page decodes",()=>fixture(async root=>{
+  const {w,move}=worldFixture();for(let i=0;i<25;i++)move();
+  const stream=join(root,"zero-cache");await writeCheckpointGeneration(stream,w.checkpoint(),{...settings,pageRows:5});
+  const loaded=await restoreCheckpointGenerationPaged(stream,{historyCachePages:0});
+  const h=loaded.world.historyStorageStats().events;
+  assert.equal(h.cachePages,0);
+  // Three sequential ledger passes, not one decode per event on the first pass.
+  assert.equal(h.externalReads,3*h.externalPages);
+  same(loaded.world.checkpoint(),w.checkpoint());
+}));

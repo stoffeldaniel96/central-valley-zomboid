@@ -61,6 +61,7 @@ const archive=new HistoricalArchive({world,...world.historyContract(),isSettled:
 const contractMs=now()-contractStart,memoryBuilt=memory();
 let advanceMs=0,archiveMs=0,maxStageMs=0,stages=0,calls=0;
 let compactMs=0,compactedPages=0;
+const stageSamples=[];
 function compactWorld(){
   if(!compact&&!external)return;
   const t=now();let result;
@@ -73,6 +74,13 @@ for(let target=Math.min(c.ticks,12);;target=Math.min(c.ticks,target+12)){
   advanceMs+=now()-t;t=now();archive.sync();
   const elapsed=now()-t;archiveMs+=elapsed;maxStageMs=Math.max(maxStageMs,elapsed);stages++;
   compactWorld();
+  // Sample retained heap periodically, not on each simulation tick.
+  if(persistenceOnly&&(stages===1||stages%10===0||target===c.ticks)){
+    const h=world.historyStorageStats(),stats=archive.stats();
+    stageSamples.push({tick:target,events:stats.events,residue:stats.residue,
+      externalPages:h.events.externalPages+h.changes.externalPages,
+      residentEncodedCodeUnits:h.events.encodedCodeUnits+h.changes.encodedCodeUnits,memory:memory()});
+  }
   if(target===c.ticks)break;
 }
 const generation=archive.stats(),memoryIndexed=memory();
@@ -156,6 +164,7 @@ console.log(JSON.stringify({
   measurements:{buildMs,contractMs,advanceMs,archiveMs,maxStageMs,queryMs,queryCount,mutationMs,mutationSyncMs,mutations:first.length,checkpointBytes:checkpoint===undefined?undefined:Buffer.byteLength(checkpoint),checkpointMs,restoreWorldMs,replayMs},
   memory:{start:startMemory,built:memoryBuilt,indexed:memoryIndexed,mutated:memoryMutated,replayed:memory()},
   runtimeHistory:{compact,external,compactMs,compactedPages,afterMutation:runtimeHistory,afterQueries:world.historyStorageStats(),...(external?{externalAtMutation,externalFinal:pageStore.stats(),objects:await sumFiles(join(storageRoot,"historical-checkpoint-segments-v1"))}:{})},
+  ...(persistenceOnly?{stageSamples}:{}),
   ...(segmented?{segmentedStorage}:{})
 },null,2));
 }finally{if(storageRoot)await rm(storageRoot,{recursive:true,force:true})}

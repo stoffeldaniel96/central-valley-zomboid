@@ -89,13 +89,23 @@ class HistoricalRun{
     const parts=captureCheckpointParts({world:this.#world,scheduler:this.#scheduler,scenario:this.#def.id,configuration:this.#configuration});
     return {...parts,state:this.#checkpointWrapper(parts.state)};
   }
-  fork({branch,stages,signals=[]}){
+  fork({branch,stages,signals=[],paged=false}){
     scText(branch,"branch");if(branch===this.#branch)throw Error("Branch must differ");
     const next=this.#scheduler.next();
     if(next&&next.at<=this.#world.time)throw Error("Fork requires a settled simulation boundary");
     const plan=scStages(stages,this.#world.time);
     if(!Array.isArray(signals))throw Error("Invalid branch signals");
-    const cp=this.checkpoint(),child=HistoricalRun.restore({registry:this.#registry,checkpoint:cp});
+    if(typeof paged!=="boolean")throw Error("Invalid fork storage mode");
+    // Opt-in bounded fork shares immutable external references while
+    // copying resident rows and mutable state. Keep legacy fork as
+    // the compatibility default, including its codec normalization.
+    let child;
+    if(paged){
+      const storage=this.#world.historyStorageStats().events;
+      child=HistoricalRun.restoreParts({registry:this.#registry,parts:this.checkpointParts(),
+        historyOptions:{historyPageRows:storage.pageRows,historyCachePages:storage.cacheLimit}});
+      child.world.clearHistoryCache();
+    }else child=HistoricalRun.restore({registry:this.#registry,checkpoint:this.checkpoint()});
     child.#parent={branch:this.#branch,time:this.#world.time,eventCount:this.#world.eventCount,revision:this.#world.revision};
     child.#branch=branch;child.#history=child.#makeHistory();child.#stages=plan;child.#cursor=0;child.#playable=false;
     for(const signal of signals)child.#scheduler.schedule(scText(signal.rule,"branch signal rule"),signal);

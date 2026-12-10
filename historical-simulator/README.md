@@ -3511,3 +3511,9 @@ node --test historical-simulator/checkpoint-stream.node.test.mjs historical-simu
 node --expose-gc historical-simulator/history.bench.mjs --ticks=120 --external --streamed --paged-restore --persistence-only
 node --expose-gc historical-simulator/history.bench.mjs --ticks=480 --external --streamed --paged-restore --persistence-only
 ```
+
+Added opt-in paged HistoricalRun fork, zero-cache sequential
+validation, and periodic stage samples for persistence-only
+diagnostics. Eight selected adapted-V8 source checks passed.
+39 focused native bodies and full regression pending at this
+increment. See H7 design for limits and verification scope.

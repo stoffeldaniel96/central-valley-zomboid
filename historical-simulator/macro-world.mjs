@@ -207,9 +207,11 @@ class MacroWorld {
     let end=0n;for(const r of ownership){if(r.start!==end)throw Error("Checkpoint ownership gap or overlap");w.#owners.assign(r.start,r.end,r.region);end=r.end}
     if(end!==total)throw Error("Checkpoint population mismatch");
     if(s.historyContract!==undefined)w.bindHistoryContract(s.historyContract);
-    let last=0n;
-    for(let i=0;i<events.length;i++){
-      const e=events.get(i);if(e.id!==i+1||bigint(e.at,"event time")<last||e.at>time)throw Error("Invalid checkpoint ledger order");
+    let last=0n,i=0;
+    // Iterate contiguous pages rather than random-get per row; a
+    // zero-sized decoded cache must not cause a decode for every row.
+    for(const e of events){
+      if(e.id!==++i||bigint(e.at,"event time")<last||e.at>time)throw Error("Invalid checkpoint ledger order");
       name(e.kind,"event kind");name(e.reason,"reason");last=e.at;
       for(const refs of [e.causes,e.opportunity?.causes])if(refs!==undefined&&(!Array.isArray(refs)||refs.some(id=>!Number.isSafeInteger(id)||id<1||id>=e.id)))throw Error("Invalid checkpoint causal reference");
     }
