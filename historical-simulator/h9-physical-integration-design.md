@@ -509,3 +509,69 @@ managed realization bodies using 20 repository modules (Node test/
 assert and structuredClone compatibility; unrelated inquiry/preview
 constructors replaced with no-op shims due connector retrieval cap).
 Two additional restart/eligibility bodies are included in the gate.
+
+## H9C — Scenario-admitted physical ingress (initial executable increment)
+
+ScenarioRegistry.register accepts physicalIngress contracts (default
+none). These are declarative, normalized and pinned to the provider
+checkpoint; restore rejects a changed contract even at the same
+provider version. Each contract has id/version, trusted host IDs,
+template, optional reportActions (movement/lifecycle), exact movement
+edges {state,from,to} (leaf anchors), exact lifecycle edges
+{region,from,to}. No arbitrary callbacks or host-defined policy.
+Current scope is deliberately small: trusted reference scenarios may
+admit exact external effects, not grant universal movement/biological
+control. A location edge is a declared scenario admission constraint,
+NOT proof of travel, route, duration, custody or collision feasibility.
+
+Managed physicalIngress commands require active lease, exact native
+session/handle, current settled world/tick/revision/projection revision,
+matching current anchor and explicit observed anchor, monotonically
+increasing per-lease observationSequence (starts at 1), contract
+id/version, action, disposition, target and reason. Optional bounded
+causal links and opaque evidenceRef are retained. Unsupported fields,
+stale anchors, disallowed contracts/edges and invalid causal inputs
+reject without consuming sequence or creating an event. Host's latest
+exact command receipt can be retrieved even while settlement is
+pending; an observation repeated with a new host sequence is rejected
+by the per-lease stream. This is not durable arbitrary-request dedupe.
+
+- reported / attempted: recordAssessment with structured physical-ingress
+  evidence. Records the report or claimed attempt, not the target
+  action or asserted state as truth. No physical effect is committed.
+- effect / movement: exact single ordinal transferRanges, preserving
+  identity/reserves and recording existing operator evidence; the
+  lease anchor advances only with accepted authoritative movement.
+- effect / lifecycle: exact single ordinal transitionRanges using
+  existing external lifecycle edge validation; active representation
+  enters returning, with no implicit native teardown. No second
+  death or disappearance on native teardown.
+
+Evidence explicitly records provider contract/version, host, branch,
+lease token, session/handle, host and observation sequence, observed
+tick/revisions/anchor, claimed action/target and evidence reference.
+Classification is accepted-external-effect, host-reported-observation
+or host-reported-attempt; source is a trusted report, not independently
+verified physical proof. Future causal edges fail closed. The existing
+archive projection preserves this evidence without adding a new
+journal format or mutating the core lifecycle/movement operators.
+
+Macro execution continues in every domain. Settlement orders competing
+effects; stale submissions do not override prior macro consequences.
+Physical movement here is scoped leaf transfer, not delegated route
+execution; lifecycle effects are declared external edges, not a damage
+model. Actual exclusive domain delegation must first bind a specific
+macro provider's arbitration, commitments, interruption and return
+semantics; no blanket suspension or transfer of physiology. Unknown
+or unsupported damage, continuous coordinates, interactions, costs,
+resources and shared semantic action mappings are not fabricated.
+Existing legacy acquire/transition/transfer remains compatibility
+only and should not be used by a new native adapter.
+
+Host checkpoint v4 retains last accepted observation sequence for each
+managed active/returning lease. v1-v3 readable, v3 readers must not
+load v4. Scenario checkpoint format unchanged, additive optional
+physicalIngress contract pin (old empty providers compatible).
+The generic command wire envelope is unchanged. Native process
+fixture has no ingress policy by default. H9D durable generation/
+cross-process synchronization and H9E physical validation remain.

@@ -3932,3 +3932,16 @@ node --test historical-simulator/host-realization.test.mjs historical-simulator/
 
 Native H9B integration coverage includes a returning lease across a
 JSON-lines process save/restart. Native test execution remains pending.
+
+### H9C — Initial scenario-admitted physical ingress
+
+Managed active native representations may submit reported observations,
+attempts or exact movement/lifecycle effects only under versioned
+scenario-owned admission contracts. Exact anchor, handle, lease token,
+revision, logical tick and per-lease observation sequence are checked.
+Existing exact range operators commit effects with structured provenance;
+observations/attempts are assessments, not physical truth. Movement
+updates projection anchor; state transition requires native teardown.
+Macro execution remains active; provider-specific exclusive delegation,
+damage/continuous navigation and durable synchronization remain open.
+Host checkpoints v4 read v1-v3. See H9 design for scope and limitations.

@@ -3,6 +3,7 @@ import { LiveSimulationDriver, WorkAdmission } from "./live-scheduling.mjs";
 import { HostTemporalInquiry } from "./host-temporal-inquiry.mjs";
 import { HostTimelinePreview } from "./host-timeline-preview.mjs";
 import { RealizationSelection } from "./realization-selection.mjs";
+import { physicalAdmission, physicalIngressContracts } from "./physical-ingress.mjs";
 import { encodeCheckpoint, decodeCheckpoint } from "./checkpoint.mjs";
 
 function hostText(v,k){if(typeof v!=="string"||!v.trim())throw Error("Invalid "+k);return v}
@@ -32,11 +33,11 @@ function upperBound(ids,id){let lo=0,hi=ids.length;while(lo<hi){const mid=lo+Mat
 
 
 class HostService{
-  #run;#world;#scheduler; #driver;#inquiry;#timeline;#selection;#native=new Map();#phases={legacy:0,reserved:0,creating:0,active:0,returning:0};#leases=new Map();#byHost=new Map();#hosts=new Map();#counter=0n;#projectionRevision=0n;#cap;#hostCap;#targetCap;
+  #run;#world;#scheduler; #driver;#inquiry;#timeline; #selection;#ingress;#native=new Map();#phases={legacy:0,reserved:0,creating:0,active:0,returning:0};#leases=new Map();#byHost=new Map();#hosts=new Map();#counter=0n;#projectionRevision=0n;#cap;#hostCap;#targetCap;
   constructor({run,maxLeases=10000,maxHosts=4096,maxPendingTargets=4096,maxPreviewSessions=2,maxSelectionSessions=16}){
     if(!run.status().playable||!run.status().complete)throw Error("Host service requires completed playable historical run");
     this.#cap=hostCap(maxLeases,"lease cap");this.#hostCap=hostCap(maxHosts,"host cap");this.#targetCap=hostCap(maxPendingTargets,"target cap");
-    this.#run=run;this.#world=run.world;this.#scheduler=run.scheduler;
+    this.#run=run;this.#world=run.world;this.#scheduler=run.scheduler;this.#ingress=physicalIngressContracts(run.physicalIngress??[]);
     const ready=this.#scheduler.readiness();
     if(ready.acceptedTarget!==null)throw Error("Host service cannot adopt an unfinished accepted target");
     this.#driver=new LiveSimulationDriver({scheduler:this.#scheduler,maxPendingTargets});
@@ -99,7 +100,7 @@ class HostService{
     const entity=this.#world.locate(l.ordinal),v={host:l.host,token:l.token,entity};
     if(l.phase!==undefined)Object.assign(v,{realization:{phase:l.phase,anchor:{...l.anchor},anchorFidelity:"region-only",
       anchorCurrent:anchorMatches(l.anchor,entity),nativeSession:l.nativeSession??null,nativeHandle:l.nativeHandle??null,
-      authority:"representation-only"}});
+      authority:"representation-only",observationSequence:l.observationSequence??0n}});
     return v;
   }
   #insertLease(l){
@@ -216,6 +217,50 @@ class HostService{
       default:throw Error("Unknown realization command");
     }
   }
+  // One-shot physical submission. The provider owns the admitted edge;
+  // macro execution remains active and settlement orders competing effects.
+  physicalContracts(){return hostClone(this.#ingress)}
+  #physical(host,q,s,seq){
+    nativeText(host,"host");
+    if(q.expectedProjectionRevision===undefined)throw Error("Physical ingress requires projection revision");
+    const allowed=["host","sequence","world","branch","at","expectedRevision","expectedProjectionRevision","kind",
+      "ordinal","token","nativeSession","nativeHandle","observationSequence","observed","contract","contractVersion",
+      "action","disposition","to","reason","causes","evidenceRef"];
+    if(Object.keys(q).some(k=>!allowed.includes(k)))throw Error("Invalid physical observation field");
+    const l=this.#managed(host,q,["active"]);this.#nativeHandle(l,q);
+    const obs=hostInt(q.observationSequence,"observation sequence");
+    if(obs!==(l.observationSequence??0n)+1n)throw Error("Out-of-order physical observation");
+    const entity=this.#world.locate(l.ordinal),observed=validateAnchor(q.observed);
+    if(!anchorMatches(l.anchor,entity)||!anchorMatches(observed,entity))throw Error("Stale physical anchor");
+    const contract=nativeText(q.contract,"physical contract"),contractVersion=nativeText(q.contractVersion,"physical contract version"),
+      action=nativeText(q.action,"physical action"),disposition=nativeText(q.disposition,"physical disposition"),
+      to=nativeText(q.to,"physical target"),reason=nativeText(q.reason,"physical reason");
+    const c=physicalAdmission(this.#ingress,{host,contract,contractVersion,entity,action,disposition,to});
+    const causes=q.causes??[];
+    if(!Array.isArray(causes)||causes.length>64||causes.some(x=>!Number.isSafeInteger(x)||x<1||x>s.eventCount)||new Set(causes).size!==causes.length)throw Error("Invalid physical causal links");
+    const evidenceRef=q.evidenceRef===undefined?null:nativeText(q.evidenceRef,"physical evidence reference");
+    const evidence={kind:"physical-ingress",version:1,classification:disposition==="effect"?"accepted-external-effect":
+      disposition==="reported"?"host-reported-observation":"host-reported-attempt",
+      contract:c.id,contractVersion:c.version,host,world:s.world,branch:s.branch,hostSequence:seq,
+      ordinal:l.ordinal,leaseToken:l.token,nativeSession:l.nativeSession,nativeHandle:l.nativeHandle,
+      observationSequence:obs,observedAt:s.time,observedRevision:s.revision,observedProjectionRevision:s.projectionRevision,
+      observed,action,target:to,evidenceRef,source:"trusted-host-report",validation:"scenario-admission-not-independent-physical-proof"};
+    const ranges=[{start:l.ordinal,end:l.ordinal+1n}],args={expectedRevision:s.revision,template:entity.template,ranges,reason,causes,evidence};
+    let event;
+    if(disposition!=="effect"){
+      event=this.#world.recordAssessment({...args,region:entity.region,state:entity.state,activityId:"host.physical-report.v1"});
+    }else if(action==="movement"){
+      event=this.#world.transferRanges({...args,from:entity.region,to,state:entity.state,movementId:"host.physical-movement.v1"});
+      l.anchor={...l.anchor,region:to};
+    }else{
+      event=this.#world.transitionRanges({...args,from:entity.state,to});
+    }
+    l.observationSequence=obs;
+    if(disposition==="effect"&&action==="lifecycle")this.#setPhase(l,"returning");
+    else this.#projectionRevision++;
+    return {classification:evidence.classification,event,observationSequence:obs,
+      phase:l.phase,teardownRequired:l.phase==="returning",anchor:{...l.anchor},projectionRevision:this.#projectionRevision};
+  }
   // Native inventory is a trusted observation, not proof of absence. Report
   // dispositions without changing projection or macro state. A host must
   // quarantine orphan/duplicate handles before acknowledging teardown.
@@ -263,7 +308,8 @@ class HostService{
       nativeText(host,"host");
       if(q.expectedProjectionRevision===undefined)throw Error("Managed realization requires projection revision");
       result=this.#realization(host,q);
-    }else switch(q.kind){
+    }else if(q.kind==="physicalIngress")result=this.#physical(host,q,s,seq);
+    else switch(q.kind){
       case "acquire":result=this.#acquire(host,q);break;
       case "release":{
         const l=this.#lease(host,q.ordinal,q.token);if(l.phase)throw Error("Managed realization requires teardown protocol");this.#removeLease(l);this.#projectionRevision++;result={released:l.ordinal};break;
@@ -283,11 +329,11 @@ class HostService{
   }
   checkpoint(){
     this.#settled();
-    return {format:"host-service",version:3,run:this.#run.checkpoint(),maxLeases:this.#cap,maxHosts:this.#hostCap,maxPendingTargets:this.#targetCap,
+    return {format:"host-service",version:4,run:this.#run.checkpoint(),maxLeases:this.#cap,maxHosts:this.#hostCap,maxPendingTargets:this.#targetCap,
       counter:this.#counter,projectionRevision:this.#projectionRevision,leases:hostClone([...this.#leases.values()]),hosts:hostClone([...this.#hosts])};
   }
   static restore({registry,checkpoint,maxPreviewSessions=2,maxSelectionSessions=16}){
-    const c=hostClone(checkpoint);if(!c||c.format!=="host-service"||![1,2,3].includes(c.version)||!Array.isArray(c.leases)||!Array.isArray(c.hosts))throw Error("Invalid host checkpoint");
+    const c=hostClone(checkpoint);if(!c||c.format!=="host-service"||![1,2,3,4].includes(c.version)||!Array.isArray(c.leases)||!Array.isArray(c.hosts))throw Error("Invalid host checkpoint");
     const run=HistoricalRun.restore({registry,checkpoint:c.run}),service=new HostService({run,maxLeases:c.maxLeases,
       maxHosts:c.version===1?Math.max(4096,c.hosts.length):hostCap(c.maxHosts,"saved host cap"),
       maxPendingTargets:c.version===1?4096:hostCap(c.maxPendingTargets,"saved target cap"),maxPreviewSessions,maxSelectionSessions});
@@ -301,16 +347,20 @@ class HostService{
       service.#world.locate(id);tokens.add(l.token);
       const lease={host:l.host,ordinal:id,token:l.token};
       if(l.phase!==undefined){
-        if(c.version!==3||!MANAGED_PHASES.includes(l.phase))throw Error("Invalid saved realization phase");
+        if(c.version<3||!MANAGED_PHASES.includes(l.phase))throw Error("Invalid saved realization phase");
         nativeText(l.host,"saved host");
         lease.phase=l.phase;lease.anchor=validateAnchor(l.anchor);
+        if(l.observationSequence!==undefined){
+          if(c.version!==4||!["active","returning"].includes(l.phase)||typeof l.observationSequence!=="bigint"||l.observationSequence<1n)throw Error("Invalid saved physical observation sequence");
+          lease.observationSequence=l.observationSequence;
+        }
         if(l.phase!=="reserved")lease.nativeSession=nativeText(l.nativeSession,"saved native session");
         else if(l.nativeSession!==undefined)throw Error("Unexpected saved native session");
         if(l.phase==="active"||l.phase==="returning"){
           lease.nativeHandle=nativeText(l.nativeHandle,"saved native handle");
           if(service.#native.has(nativeKey(l.host,lease.nativeSession,lease.nativeHandle)))throw Error("Duplicate saved native handle");
         }else if(l.nativeHandle!==undefined)throw Error("Unexpected saved native handle");
-      }else if(l.anchor!==undefined||l.nativeSession!==undefined||l.nativeHandle!==undefined)throw Error("Invalid legacy realization data");
+      }else if(l.anchor!==undefined||l.nativeSession!==undefined||l.nativeHandle!==undefined||l.observationSequence!==undefined)throw Error("Invalid legacy realization data");
       service.#insertLease(lease);
     }
     for(const [host,h] of c.hosts){

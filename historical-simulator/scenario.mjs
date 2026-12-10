@@ -1,6 +1,7 @@
 import { HistoricalArchive, historicalContract } from "./history.mjs";
 import { WorkAdmission } from "./live-scheduling.mjs";
 import { OptionalWorkQueue } from "./optional-work.mjs";
+import { physicalIngressContracts } from "./physical-ingress.mjs";
 import { captureCheckpoint, captureCheckpointParts, restoreWorld, restoreWorldParts, encodeCheckpoint, decodeCheckpoint } from "./checkpoint.mjs";
 
 function scText(v,k){if(typeof v!=="string"||!v.trim())throw Error("Invalid "+k);return v}
@@ -17,13 +18,13 @@ function scStages(values,minimum){
 
 class ScenarioRegistry{
   #defs=new Map();
-  register({id,version,initialize,bind,historicalHooks=[],historicalSites=[],historicalElaborations=[]}){
+  register({id,version,initialize,bind,historicalHooks=[],historicalSites=[],historicalElaborations=[],physicalIngress=[]}){
     scText(id,"scenario");scText(version,"scenario version");
     if(this.#defs.has(id)||typeof initialize!=="function"||typeof bind!=="function")throw Error("Invalid scenario definition");
     const contract=historicalContract({hooks:historicalHooks,sites:historicalSites,elaborations:historicalElaborations});
-    this.#defs.set(id,{id,version,initialize,bind,historyContract:contract});
+    this.#defs.set(id,{id,version,initialize,bind,historyContract:contract,physicalIngress:physicalIngressContracts(physicalIngress)});
   }
-  get(id){const d=this.#defs.get(id);if(!d)throw Error("Unknown scenario: "+id);return {...d,historyContract:scClone(d.historyContract)}}
+  get(id){const d=this.#defs.get(id);if(!d)throw Error("Unknown scenario: "+id);return {...d,historyContract:scClone(d.historyContract),physicalIngress:scClone(d.physicalIngress)}}
 }
 
 class HistoricalRun{
@@ -55,6 +56,7 @@ class HistoricalRun{
     if(d.version!==s.providerVersion)throw Error("Scenario provider version mismatch");
     const expected=d.historyContract;
     if(s.historyContract===undefined?(expected.hooks.length||expected.sites.length||expected.elaborations.length):encodeCheckpoint(historicalContract(s.historyContract))!==encodeCheckpoint(expected))throw Error("Historical provider contract mismatch");
+    if(encodeCheckpoint(physicalIngressContracts(s.physicalIngress??[]))!==encodeCheckpoint(d.physicalIngress))throw Error("Physical ingress provider contract mismatch");
     const world=restore?restore(s.simulation,d.id):restoreWorld(s.simulation,d.id),stages=scStages(s.stages,0n);
     if(s.cursor>stages.length||stages.slice(0,s.cursor).some(x=>x.at>world.time)||stages.slice(s.cursor).some(x=>x.at<world.time)||s.playable!==stages.slice(0,s.cursor).some(x=>x.playable))throw Error("Invalid historical progress");
     world.bindHistoryContract(d.historyContract);
@@ -65,6 +67,7 @@ class HistoricalRun{
   get world(){return this.#world}
   get scheduler(){return this.#scheduler}
   get branch(){return this.#branch}
+  get physicalIngress(){return scClone(this.#def.physicalIngress??[])}
   status(){return {scenario:this.#def.id,providerVersion:this.#def.version,branch:this.#branch,parent:scClone(this.#parent),time:this.#world.time,completed:this.#cursor,totalStages:this.#stages.length,next:scClone(this.#stages[this.#cursor]??null),playable:this.#playable,complete:this.#cursor===this.#stages.length}}
   advance({budget=Number.MAX_SAFE_INTEGER}={}){
     if(!Number.isSafeInteger(budget)||budget<0)throw Error("Invalid historical budget");
@@ -154,7 +157,7 @@ class HistoricalRun{
     return this.status();
   }
   #checkpointWrapper(simulation){
-    return {format:"historical-run",version:1,providerVersion:this.#def.version,...(this.#def.historyContract.hooks.length||this.#def.historyContract.sites.length||this.#def.historyContract.elaborations.length?{historyContract:scClone(this.#def.historyContract)}:{}),branch:this.#branch,parent:scClone(this.#parent),stages:scClone(this.#stages),cursor:this.#cursor,playable:this.#playable,simulation};
+    return {format:"historical-run",version:1,providerVersion:this.#def.version,...(this.#def.historyContract.hooks.length||this.#def.historyContract.sites.length||this.#def.historyContract.elaborations.length?{historyContract:scClone(this.#def.historyContract)}:{}),...(this.#def.physicalIngress?.length?{physicalIngress:scClone(this.#def.physicalIngress)}:{}),branch:this.#branch,parent:scClone(this.#parent),stages:scClone(this.#stages),cursor:this.#cursor,playable:this.#playable,simulation};
   }
   checkpoint(){
     return this.#checkpointWrapper(captureCheckpoint({world:this.#world,scheduler:this.#scheduler,scenario:this.#def.id,configuration:this.#configuration}));

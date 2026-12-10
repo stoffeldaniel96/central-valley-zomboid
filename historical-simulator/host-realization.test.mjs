@@ -8,7 +8,11 @@ import { encodeCheckpoint, decodeCheckpoint } from "./checkpoint-codec.mjs";
 
 const big=9007199254740993n,total=big+2n;
 const registry=new ScenarioRegistry();
-registry.register({id:"realization",version:"1",initialize:()=>{
+registry.register({id:"realization",version:"1",physicalIngress:[{
+  id:"fixture-physical",version:"1",hosts:["a"],template:"human",reportActions:["movement","lifecycle"],
+  movement:[{state:"living",from:"farm",to:"town"},{state:"living",from:"town",to:"farm"}],
+  lifecycle:[{region:"farm",from:"living",to:"dead"},{region:"town",from:"living",to:"dead"}]
+}],initialize:()=>{
   const w=new MacroWorld({id:"realization-world",templates:[{id:"human",states:["living","dead"]}],populations:[{template:"human",state:"living",count:total}]});
   w.partition("world",[{id:"town",count:big},{id:"farm",count:2n}]);return w;
 },bind:({world,resume})=>{
@@ -121,7 +125,7 @@ test("managed phases and handle uniqueness survive checkpoints; old checkpoint v
   const {service:s}=fixture(),l=reserve(s),p=leaseBody(l);
   const begin=q(s,"a",2,{kind:"beginSpawn",...p,nativeSession:native.nativeSession});s.command(begin);
   let cp=decodeCheckpoint(encodeCheckpoint(s.checkpoint())),restored=HostService.restore({registry,checkpoint:cp});
-  assert.equal(cp.version,3);assert.deepEqual(restored.command(begin),s.receipt({host:"a"}).receipt);
+  assert.equal(cp.version,4);assert.deepEqual(restored.command(begin),s.receipt({host:"a"}).receipt);
   assert.equal(view(restored).realization.phase,"creating");
   cmd(restored,"a",3,{kind:"spawnAck",...p,...native});
   cp=restored.checkpoint();const active=HostService.restore({registry,checkpoint:cp});
@@ -171,4 +175,89 @@ test("stale reserved anchor cannot begin native creation; fresh selection exclud
   cmd(s,"a",2,{kind:"cancelReservation",...p});
   s.selectionStart({id:"fresh-dead",host:"b",region:"farm",template:"human",state:"dead"});
   assert.deepEqual(scan(s,"fresh-dead"),[candidate(big,"farm","dead")]);
+});
+
+function activate(s,ordinal=big,host="a"){
+  const l=reserve(s,host,1,[candidate(ordinal)]),p=leaseBody(l);
+  cmd(s,host,2,{kind:"beginSpawn",...p,nativeSession:native.nativeSession});
+  cmd(s,host,3,{kind:"spawnAck",...p,...native});return p;
+}
+function physical(s,p,over={}){
+  const e=s.poll({host:"a"}).leases.find(l=>l.entity.ordinal===p.ordinal).entity;
+  return {kind:"physicalIngress",...p,...native,observationSequence:1n,
+    observed:{region:e.region,template:e.template,state:e.state},contract:"fixture-physical",contractVersion:"1",
+    action:"movement",disposition:"effect",to:"town",reason:"physical movement",evidenceRef:"native-log:1",...over};
+}
+function settle(s){for(let i=0;i<1000;i++)if(s.slice({workBudget:5}).complete)return;throw Error("Settlement did not converge")}
+test("physical movement is an exact committed effect with structured provenance and no identity duplication",()=>{
+  const {run,service:s}=fixture(),p=activate(s),base=s.status();
+  const req=q(s,"a",4,physical(s,p));
+  const result=s.command(req).result;
+  assert.equal(result.classification,"accepted-external-effect");assert.equal(result.event.count,1n);
+  assert.equal(result.event.ranges[0].start,big);assert.equal(result.event.evidence.hostSequence,4n);
+  assert.equal(result.event.evidence.observedRevision,base.revision);assert.equal(result.event.evidence.observationSequence,1n);
+  assert.equal(result.event.evidence.evidenceRef,"native-log:1");assert.equal(result.event.evidence.source,"trusted-host-report");
+  assert.equal(run.world.locate(big).region,"town");assert.equal(run.world.total,total);
+  assert.equal(s.status().settled,false);assert.deepEqual(s.command(req).result,result);
+  assert.throws(()=>s.poll({host:"a"}),/not settled/);settle(s);
+  assert.equal(view(s).realization.anchorCurrent,true);assert.equal(view(s).realization.anchor.region,"town");
+  assert.equal(reconcile(s,[{...p,...native}]).dispositions[0].action,"retain");
+  const cp=s.checkpoint(),restored=HostService.restore({registry,checkpoint:cp});
+  assert.deepEqual(restored.command(req).result,result);assert.equal(view(restored).realization.observationSequence,1n);
+  assert.throws(()=>cmd(restored,"a",5,physical(restored,p,{to:"farm"})),/Out-of-order physical observation/);
+  const next=cmd(restored,"a",5,physical(restored,p,{to:"farm",observationSequence:2n,causes:[result.event.id]}));
+  assert.deepEqual(next.event.causes,[result.event.id]);settle(restored);
+  assert.equal(view(restored).entity.region,"farm");assert.equal(restored.status().leased,1);
+});
+test("reported observations and attempted actions are assessments only, not accepted effects",()=>{
+  const {run,service:s}=fixture(),p=activate(s),base=s.status();
+  const report=cmd(s,"a",4,physical(s,p,{disposition:"reported",to:"unknown-place"}));
+  assert.equal(report.classification,"host-reported-observation");assert.equal(report.event.assessment,true);
+  assert.equal(run.world.locate(big).region,"farm");settle(s);
+  const attempt=cmd(s,"a",5,physical(s,p,{disposition:"attempted",action:"lifecycle",to:"dead",observationSequence:2n,causes:[report.event.id]}));
+  assert.equal(attempt.classification,"host-reported-attempt");assert.equal(attempt.event.assessment,true);
+  assert.equal(run.world.locate(big).state,"living");settle(s);
+  assert.equal(s.status().eventCount,base.eventCount+2);
+  const inquiry=s.inquiry({version:1,id:"explain-physical",basis:s.inquiryBasis(),mode:"explain",eventId:attempt.event.id});
+  assert.equal(inquiry.nodes[0].evidence.classification,"host-reported-attempt");
+  assert.equal(inquiry.nodes[1].evidence.classification,"host-reported-observation");
+});
+test("lifecycle effect uses existing external transition and requires native teardown without extra death",()=>{
+  const {run,service:s}=fixture(),p=activate(s,big+1n),before=s.status().eventCount;
+  const death=cmd(s,"a",4,physical(s,p,{action:"lifecycle",to:"dead",reason:"host death"}));
+  assert.equal(death.event.kind,"transition");assert.equal(death.event.via,"external");
+  assert.equal(death.event.count,1n);assert.equal(death.teardownRequired,true);
+  assert.equal(run.world.locate(big+1n).state,"dead");settle(s);
+  assert.equal(view(s).realization.phase,"returning");
+  assert.throws(()=>reserve(s,"b",1,[candidate(big+1n,"farm","dead")]),/already reserved/);
+  assert.throws(()=>cmd(s,"a",5,physical(s,p,{observationSequence:2n})),/phase/);
+  cmd(s,"a",5,{kind:"teardownAck",...p,...native,confirmedAbsent:true});
+  assert.equal(s.status().eventCount,before+1);assert.equal(run.world.total,total);
+  s.advance({target:6n});assert.equal(run.world.locate(big).state,"dead");assert.equal(run.world.locate(big+1n).state,"dead");
+});
+test("physical admission fails closed for unknown contract, forbidden edge, stale identity, wrong handle and future evidence",()=>{
+  const {run,service:s}=fixture(),p=activate(s),base=encodeCheckpoint(s.checkpoint()),body=physical(s,p);
+  for(const [over,error] of [
+    [{contract:"missing"},/not authorized/],[{contractVersion:"2"},/not authorized/],
+    [{to:"unknown"},/edge not authorized/],[{observed:{region:"town",template:"human",state:"living"}},/Stale physical anchor/],
+    [{nativeHandle:"wrong"},/Stale native handle/],[{causes:[s.status().eventCount+1]},/Invalid physical causal links/],
+    [{observationSequence:2n},/Out-of-order/],[{damage:10},/Invalid physical observation field/]
+  ])assert.throws(()=>cmd(s,"a",4,{...body,...over}),error);
+  assert.equal(encodeCheckpoint(s.checkpoint()),base);
+  const stale=q(s,"a",4,body);s.advance({target:6n});
+  assert.throws(()=>s.command(stale),/Stale host observation/);
+  assert.throws(()=>cmd(s,"a",4,physical(s,p,{observed:{region:"farm",template:"human",state:"dead"}})),/Stale physical anchor/);
+  assert.equal(run.world.locate(big).state,"dead");assert.equal(s.receipt({host:"a"}).latestSequence,3n);
+});
+test("physical contract is pinned to scenario and not granted by representation or mutable request",()=>{
+  const {service:s}=fixture(),p=activate(s,big,"b"),e=view(s,"b").entity;
+  const req={kind:"physicalIngress",...p,...native,observationSequence:1n,
+    observed:{region:e.region,template:e.template,state:e.state},contract:"fixture-physical",contractVersion:"1",
+    action:"movement",disposition:"effect",to:"town",reason:"not authorized"};
+  assert.throws(()=>cmd(s,"b",4,req),/not authorized/);
+  const cp=s.checkpoint(),bad=decodeCheckpoint(encodeCheckpoint(cp));bad.run.physicalIngress[0].hosts.push("b");
+  assert.throws(()=>HostService.restore({registry,checkpoint:bad}),/Physical ingress provider contract mismatch/);
+  const contracts=s.physicalContracts();contracts[0].hosts.push("b");
+  assert.throws(()=>cmd(s,"b",4,req),/not authorized/);
+  assert.equal(view(s,"b").realization.observationSequence,0n);
 });
