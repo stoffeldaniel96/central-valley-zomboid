@@ -2910,3 +2910,46 @@ Native full-suite execution remains pending for B4d4; no remote CI
 used. Next extend deliberate arrangements to future supply exchanges
 and dynamic motivational/psychological feedback, rather than force
 search through threshold changes.
+
+
+### B5a and first B6 candidate acceptance matrix (2026-12-09)
+
+The optional `--preferences=contextual` policy binds actor-local
+persistent shortfall-salience observations to effective downside
+weights in negotiation, production, extraction and directed acquisition.
+Dated source/version/anchor snapshots support deterministic historical
+replay. Per-force mappings are authored illustrative operators;
+elapsed-time relaxation and actor-specific experience change preference
+without changing objective holdings or forecast probabilities. The
+derived-product cache uses declared context identity and expiry, not
+global world revision. This is a first contextual preference binding,
+not the full dynamic belief/memory model.
+
+The named `--suite=prospective` experiment matrix provides fourteen
+scenarios and thirteen explicitly matched contrasts, including the
+rotated standing positive controls. All fourteen actual-source
+18-tick scenarios completed in adapted V8, all seventy sampled states
+reconciled, all conserved twelve notes. Matched motivated extraction
+reduced standing extraction from 18 to 4 cycles with the same 26/72
+fulfilled requirements and two completed manufacturing cycles.
+Observed ordinary purchase forecasts improved 22/72 to 26/72 and
+zero manufacturing to two; later stages did not improve final
+throughput. The speech outage did not alter final totals, so recovery
+is not established. Contextual preferences produced nonzero actor
+state in 61 of 92 negotiation menus and changed appraisals; exact
+checkpoint, sample and diagnostic parity held after restoration.
+Twenty-eight focused regression bodies plus the B6 matrix structure
+test passed in adapted V8. No remote CI used.
+
+```powershell
+node historical-simulator/run-market-experiments.mjs --suite=prospective --horizon=18 --diagnostics=decisions > market-b6.json
+```
+
+The matrix pins policy switches; use `--scenario=motivated-contextual`
+to run one named case. See [prospective-agency-design.md](prospective-agency-design.md)
+for all results, scope, and local regression commands. B6 is now
+executable but not accepted: explicit future supply arrangements,
+broader dynamic context, informative disruption and long-horizon
+checks, native full regression, geographic/browser and scale
+acceptance remain outstanding. Do not treat isolated adapted runtime
+passes as full H6 completion.
