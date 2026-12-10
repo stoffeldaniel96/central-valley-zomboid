@@ -24,14 +24,16 @@ test("readiness is a soft preparatory concern, not title reservation or performa
 test("B5 context and preparedness matrices preserve prior single-policy controls",()=>{
  const old=prospectiveExperimentSuite({supply:true}),priority=prospectiveExperimentSuite({supply:true,importance:true}),full=prospectiveExperimentSuite({supply:true,importance:true,readiness:true});
  assert.equal(priority.specs.length,21);assert.equal(priority.comparisons.length,24);
- assert.equal(full.specs.length,24);assert.equal(full.comparisons.length,27);
+ assert.equal(full.specs.length,25);assert.equal(full.comparisons.length,28);
  assert.deepEqual(priority.specs.slice(0,18),old.specs);assert.deepEqual(full.specs.slice(0,21),priority.specs);
  assert.deepEqual(full.comparisons.slice(0,24),priority.comparisons);
  const byId=new Map(full.specs.map(s=>[s.id,s]));
  const flags={"contextual-importance":"contextualImportance","contextual-downside":"contextualPreferences","capacity-control":"capacitySufficient","commitment-readiness":"commitmentReadiness"};
  for(const p of full.comparisons.slice(19)){
   const a=byId.get(p.control),b=byId.get(p.variant);
-  assert.deepEqual(a.checkpoints,b.checkpoints);assert.deepEqual(a.outages,b.outages);
+  assert.deepEqual(a.checkpoints,b.checkpoints);
+  if(p.policy==="funded-return-disruption"){assert.deepEqual(a.market,b.market);assert.deepEqual(b.outages,[{condition:"speech",from:8n,until:12n}]);continue}
+  assert.deepEqual(a.outages,b.outages);
   assert.deepEqual([...new Set([...Object.keys(a.market),...Object.keys(b.market)])].filter(k=>!!a.market[k]!==!!b.market[k]),[flags[p.policy]]);
  }
 });
@@ -49,4 +51,17 @@ test("importance induces actual advances and readiness enables actual return wit
  const appraisal=a.diagnostics.traces.filter(t=>t.kind==="supply-advance"&&t.stage==="proposal-appraisal");
  assert.ok(appraisal.some(t=>t.eligible&&t.gain>0.1));
  assert.deepEqual(a.final,b.final);assert.deepEqual(a.samples,b.samples);assert.deepEqual(a.diagnostics,b.diagnostics);
+});
+
+test("funded-return disruption produces genuine default rather than retroactive removal of funding",()=>{
+ const matrix=prospectiveExperimentSuite({supply:true,importance:true,readiness:true,checkpoints:[4n,8n,12n,18n,24n,30n,36n]}),byId=new Map(matrix.specs.map(s=>[s.id,s]));
+ const control=runMarketExperiment(byId.get("motivated-staged-importance-readiness"),{diagnostics:true});
+ const disrupted=runMarketExperiment(byId.get("motivated-staged-importance-readiness-outage"),{diagnostics:true});
+ const q=control.samples.at(-1).measurement,r=disrupted.samples.at(-1).measurement;
+ assert.deepEqual(q.arrangedSupply,{advanced:8,returned:8,unreturned:0,defaulted:0});
+ assert.deepEqual(r.arrangedSupply,{advanced:2,returned:0,unreturned:2,defaulted:2});
+ assert.equal(q.requirements.fulfilled,38);assert.equal(r.requirements.fulfilled,26);
+ assert.ok(control.samples.find(s=>s.at===8n).measurement.arrangedSupply.advanced>0);
+ assert.deepEqual(control.samples.find(s=>s.at===8n).measurement.arrangedSupply,disrupted.samples.find(s=>s.at===8n).measurement.arrangedSupply);
+ assert.ok([control,disrupted].every(run=>run.samples.every(s=>s.measurement.reconciled&&s.measurement.monetary.held===12n)));
 });
