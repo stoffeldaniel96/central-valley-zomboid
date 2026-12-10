@@ -8,7 +8,7 @@ const plain=(x,keys)=>{if(!x||typeof x!=="object"||Array.isArray(x)||Object.keys
 const pos=x=>typeof x==="bigint"&&x>0n;
 const sorted=xs=>[...xs].sort((a,b)=>cmp(a.id,b.id));
 function buildProspectiveContext({experience,base,directUses=[],exchangeUses=[],maxUses=6}){
- if(!Number.isSafeInteger(maxUses)||maxUses<1||maxUses>6||!Array.isArray(directUses)||!Array.isArray(exchangeUses)||directUses.length+exchangeUses.length>maxUses)throw Error("Prospective search budget exceeded");
+ if(!Number.isSafeInteger(maxUses)||maxUses<1||maxUses>8||!Array.isArray(directUses)||!Array.isArray(exchangeUses)||directUses.length+exchangeUses.length>maxUses)throw Error("Prospective search budget exceeded");
  plain(base,["actor","subject","at","horizon","holdings","measurements","evidence"]);
  const estimates=exchangeUses.map(x=>{
   plain(x,["id","topic","amount","delay","effects"]);
@@ -54,7 +54,7 @@ function buildRecurringTimeline({at,horizon,requirements=[],reserves=[]}){
 // the existing exchange estimate is conditional on attempting the exchange.
 // Costs are conservatively reserved even in a failed outcome, as in v1.
 function buildTemporalProspectiveContext({experience,base,requirements=[],reserves=[],directUses=[],opportunities=[],maxUses=6,cashflow=false,inflows=[]}){
- if(typeof cashflow!=="boolean"||!Array.isArray(inflows)||inflows.length>8||!cashflow&&inflows.length||!Number.isSafeInteger(maxUses)||maxUses<1||maxUses>6||!Array.isArray(directUses)||!Array.isArray(opportunities)||opportunities.length>6)throw Error("Temporal prospective search budget exceeded");
+ if(typeof cashflow!=="boolean"||!Array.isArray(inflows)||inflows.length>8||!cashflow&&inflows.length||!Number.isSafeInteger(maxUses)||maxUses<1||maxUses>(cashflow?8:6)||!Array.isArray(directUses)||!Array.isArray(opportunities)||opportunities.length>6)throw Error("Temporal prospective search budget exceeded");
  const {timeline,evidence}=buildRecurringTimeline({at:base.at,horizon:base.horizon,requirements,reserves});
  const uses=structuredClone(directUses),estimates=[],ids=new Set();
  for(const o of sorted(opportunities)){
