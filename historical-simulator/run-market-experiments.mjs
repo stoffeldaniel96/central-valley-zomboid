@@ -2,12 +2,12 @@
 import {runMarketExperiment,referenceExperimentSuite,compareExperiments} from "./market-experiment.mjs";
 const args=process.argv.slice(2);
 if(args.includes("--help")){
- console.log("node historical-simulator/run-market-experiments.mjs [--horizon=36] [--scenario=renewable-valued-rest] [--budget=100] [--restore=12] [--service=prospective] [--diagnostics=decisions] [--pairing=rotated] [--knowledge=production] [--contingent=observed|prior] [--planning=6] [--purchase=physical|observed|prior] [--extraction=long|chain|remembered] [--contact=directed]");
+ console.log("node historical-simulator/run-market-experiments.mjs [--horizon=36] [--scenario=renewable-valued-rest] [--budget=100] [--restore=12] [--service=prospective] [--diagnostics=decisions] [--pairing=rotated] [--knowledge=production] [--contingent=observed|prior] [--planning=6] [--purchase=physical|observed|prior] [--extraction=long|chain|remembered] [--contact=directed] [--preferences=contextual]");
  process.exit(0);
 }
 const options=new Map();
 for(const arg of args){
- const match=/^--(horizon|scenario|budget|restore|service|diagnostics|pairing|knowledge|contingent|planning|purchase|extraction|contact)=(.+)$/.exec(arg);
+ const match=/^--(horizon|scenario|budget|restore|service|diagnostics|pairing|knowledge|contingent|planning|purchase|extraction|contact|preferences)=(.+)$/.exec(arg);
  if(!match||options.has(match[1]))throw Error("Invalid experiment CLI argument: "+arg);
  options.set(match[1],match[2]);
 }
@@ -49,6 +49,9 @@ if(extraction)for(const spec of specs){spec.market.extendedExtractionHorizon=tru
 const contact=options.get("contact");
 if(contact!==undefined&&contact!=="directed")throw Error("Unknown market contact policy");
 if(contact)for(const spec of specs){spec.market.activeContactSearch=true;spec.id+="-directed"}
+const preferences=options.get("preferences");
+if(preferences!==undefined&&preferences!=="contextual")throw Error("Unknown market preference policy");
+if(preferences)for(const spec of specs){spec.market.contextualPreferences=true;spec.id+="-ctx"}
 const runs=[];
 for(const spec of specs){
  console.error("Running "+spec.id+" through tick "+horizon);
