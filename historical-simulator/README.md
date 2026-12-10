@@ -3212,3 +3212,81 @@ No remote CI was used. Full B6 acceptance requires successful native
 report audit and coupled regression/replay; broader H6 acceptance
 requires reviewing all native integration, browser and scale evidence
 and explicitly tracking remaining architecture limitations.
+
+
+### Native H6 regression and scale evidence (2026-12-10)
+
+The supplied Windows Node v26.4.0 verification output reports
+757/757 native tests passed (117164.9898 ms), zero failed, skipped,
+cancelled or todo. This closes the latest coupled regression and
+extended restoration test gate, subject to the tested checkout:
+the supplied excerpt does not include the driver's opening Git HEAD
+and worktree metadata. It is consistent with the preceding B6
+acceptance candidate, not an execution of subsequent changes.
+
+All five scale workloads exited successfully. The native results
+below are measurements on the user's machine, not throughput
+guarantees or population-level detailed simulation.
+
+| Workload | Population | Ticks | Events | Advance ms | RSS MiB |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Ring (128 areas) | 40,000,000 | 18 | 8,150 | 2320.56 | 333.09 |
+| California (4 areas) | 39,538,223 | 24 | 437 | 166.33 | 69.84 |
+| Counties (60 areas) | 39,538,223 | 24 | 3,187 | 949.03 | 177.55 |
+| Stress (32 areas) | 32,000 | 48 | 11,918 | 6175.25 | 344.92 |
+
+Ordinary and outbreak branches satisfy the workload invariants;
+the stress outbreak reaches 11 areas. The compressed statewide
+runs do not represent distinct fully simulated individual lives.
+
+| Town worker households | Days | Citizens | Events | Advance + summary ms | Cold history ms | Indexed | RSS MiB |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 8 | 7 | 15 | 1,034 | 245 | 19 | 1,034 | 89 |
+| 32 | 7 | 47 | 3,151 | 846 | 40 | 3,151 | 141 |
+| 128 | 4 | 175 | 6,569 | 3711 | 84 | 6,569 | 170 |
+| 128 | 28 | 175 | 41,003 | 29066 | 147 | 10,000 | 326 |
+
+All town workloads reconcile; each cold citizen query examines
+30 candidates. The largest cold query reaches the 10,000 index
+budget, not proof that the whole 41,003-event history is indexed.
+These are bounded reference workload baselines, not calibrated
+performance thresholds. Event-level execution remains the larger
+cost in the detailed town.
+
+Both browser processes exited before launching Chromium because
+INSPECTOR_PLAYWRIGHT was unset. This is a setup blocker, not a
+passed browser test or observed simulator defect. The report
+auditor CLI result was not included in the supplied excerpt; retain
+that separate B6 acceptance check. Native regression and scale
+evidence are now available; H6 browser acceptance remains open.
+
+The browser harness now shares inspector-playwright.mjs, which
+honors an explicit INSPECTOR_PLAYWRIGHT entry path, otherwise
+resolves a locally installed playwright package via Node module
+resolution. It never installs packages or downloads browsers
+automatically. Seven standalone native Node v22.16.0 resolver
+assertions passed against a source file matching Git blob
+31838c80987b5253b57eb5ec00b4a8943b992b27, including explicit
+override, package resolution, missing dependency, error propagation,
+CJS/ESM fixture imports and invalid export rejection. These are
+resolver checks, not actual browser execution.
+
+The driver accepts --browser-only to rerun just the two browser
+gates; other gates are reported not-run for that invocation.
+No engine source or benchmark policy changed in this increment.
+If Playwright is not already installed in a local workspace, use
+an isolated temporary installation rather than adding a production
+simulator dependency:
+
+```powershell
+git pull --ff-only
+$pw = Join-Path $env:TEMP "he-playwright"
+npm install --prefix $pw --no-save playwright
+$env:INSPECTOR_PLAYWRIGHT = Join-Path $pw "node_modules\playwright\index.js"
+node (Join-Path $pw "node_modules\playwright\cli.js") install chromium
+node historical-simulator/run-h6-verification.mjs --browser-only 2>&1 | Tee-Object -FilePath historical-engine-h6-browser.txt
+node historical-simulator/verify-market-acceptance.mjs market-b6-terminal.json market-b6-terminal-outage-36.json
+```
+
+If an existing Playwright install is available, reuse it instead
+and ensure its Chromium binary is installed. No remote CI was used.
