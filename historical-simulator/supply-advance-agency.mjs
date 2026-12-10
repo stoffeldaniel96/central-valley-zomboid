@@ -24,14 +24,14 @@ function installSupplyAdvanceAgency(scheduler,{id="agency.supply-advance",ledger
  function transfer(row,stage,contact,decisions){
   const actors=[row.proposer,row.recipient];
   const appraisals=actors.map((actor,i)=>arrangements.appraiseTransfer({id:row.id,actor,stage,assent:decisions[i].accept,reason:decisions[i].reason,perception:observe(actor,contact.eventId),evidence:decisions[i].evidence,basis:decisions[i].basis??null}).id);
-  if(decisions.some(d=>!d.accept))return null;
+  if(decisions.some(d=>!d.accept))return {result:null,appraisals};
   const unit=row.terms.exchange[stage].unit,sender=stage==="advance"?row.proposer:row.recipient,recipient=stage==="advance"?row.recipient:row.proposer;
   const from=preview(provider.account,{actor:sender,unit}),to=preview(provider.account,{actor:recipient,unit});
   const result=ledger.performArrangedTransfer({arrangement:row.id,stage,appraisals,from,to},{expectedRevision:w.revision});
   arrangements.change({id:row.id,actor:row.proposer,action:stage==="advance"?"advance":"complete",occurrence:result.eventId,evidence:[result.eventId]});
   if(stage==="return")endIntent(row,"fulfill","actual-agreed-return-received",[result.eventId]);
   if(trace)trace(copy({kind:"supply-advance",stage,actor:row.proposer,other:row.recipient,at:w.time,id:row.id,event:result.eventId}));
-  return result;
+  return {result,appraisals};
  }
  function resolve(row,contact){
   if(!row.advanceEvent||w.time<row.terms.from||w.time>=row.terms.until)return;
@@ -72,9 +72,10 @@ function installSupplyAdvanceAgency(scheduler,{id="agency.supply-advance",ledger
   if(!second.accept){endIntent(row,"abandon","supply-proposal-declined",[row.lastEvent]);return}
   // Reappraise both exact terms under the latest actor-local context.
   const ds=[actor,contact.other].map(actor=>checked(preview(provider.appraise,{actor,arrangement:row,contact,at:time})));
-  if(!transfer(row,"advance",contact,ds)){
+  const funding=transfer(row,"advance",contact,ds);
+  if(!funding.result){
    const d=ds.findIndex(x=>!x.accept),sender=d===0?row.proposer:row.recipient;
-   const cancelled=arrangements.change({id:name,actor:sender,other:d===0?row.recipient:row.proposer,action:"cancel",reason:ds[d].reason,perception:observe(sender,eventId),evidence:ds[d].evidence}).arrangement;
+   const cancelled=arrangements.change({id:name,actor:sender,other:d===0?row.recipient:row.proposer,action:"cancel",reason:ds[d].reason,perception:observe(sender,eventId),evidence:links([...ds[d].evidence,...funding.appraisals])}).arrangement;
    endIntent(cancelled,"abandon","advance-not-performed",[cancelled.lastEvent]);return;
   }
   schedule(id,expiry(row));
