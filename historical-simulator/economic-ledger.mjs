@@ -1,3 +1,4 @@
+import {verifySupplyAdvance} from "./supply-advance-valuation.mjs";
 import {ArrangementState,verifyTransferAppraisals} from "./arrangement-state.mjs";
 import {IntentionState} from "./intention-state.mjs";
 import {normalizeEffort,ActivityEffort,restActivity} from "./activity-effort.mjs";
@@ -1065,6 +1066,17 @@ class EconomicLedger{
   const a=this.#lookup(request.from),b=this.#lookup(request.to),unit=this.#config.settlement.units.find(u=>u.unit===lot.unit);
   if(unit?.form!=="physical"||a.owner.kind!=="individual"||a.owner.id!==String(sender)||b.owner.kind!=="individual"||b.owner.id!==String(recipient)||a.unit!==lot.unit||b.unit!==lot.unit)throw Error("Arranged transfer exact parties or unit mismatch");
   const actors=[sender,recipient].sort(cmp),leg={from:a.id,to:b.id,amount:lot.quantity};
+  if(advance){
+   const x=row.terms.exchange,recipe=this.#config.production?.find(r=>r.actor===recipient&&r.region===region&&r.inputs.length===1&&r.outputs.length===1&&this.#lookup(r.inputs[0].account).unit===x.advance.unit&&r.inputs[0].quantity===x.advance.quantity&&this.#lookup(r.outputs[0].account).unit===x.return.unit&&r.outputs[0].quantity>=x.return.quantity);
+   if(!recipe)throw Error("Missing funded production recipe");
+   for(const id of request.appraisals){
+    const e=this.#world.events(id-1,1)[0],p=e.evidence.arrangedTransferAppraisal,actor=p.actor,role=actor===sender?"advancer":"producer",definition=this.#config.settlement.acceptance.find(q=>q.actor===actor)?.valuation;
+    const proofRecipe=role==="producer"?{id:recipe.id,input:x.advance,output:{unit:x.return.unit,quantity:recipe.outputs[0].quantity},duration:recipe.duration}:null;
+    const proofCauses=verifySupplyAdvance({definition,proof:p.basis,actor,subject:this.#subject(e.template,e.state),at,before:id,terms:row.terms,role,recipe:proofRecipe});
+    if(proofCauses.some(c=>!e.causes.includes(c)))throw Error("Missing supply advance appraisal evidence");
+    causes.push(...proofCauses);
+   }
+  }
   const custody=this.#custody.check({unit,from:a.id,to:b.id,sender,recipient,amount:lot.quantity},id=>this.#lookup(id));
   if(a.balance<lot.quantity||!custody.available)throw Error("Arranged transfer physical tender unavailable");
   const postings=this.#plan([{account:a.id,delta:-lot.quantity,signer:sender},{account:b.id,delta:lot.quantity,signer:recipient}],actors);
