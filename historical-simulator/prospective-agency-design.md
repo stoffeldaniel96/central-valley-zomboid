@@ -1635,3 +1635,112 @@ if selected but funding fails, inspect subsequent bilateral
 appraisal. Do not manufacture positive recovery by changing the
 gain threshold or replacing failed experience. H6 still requires
 full native, geographic/HTTP/browser and scale acceptance.
+
+
+## B6 native staged extraction result and matched contact timing
+
+The user supplied the completed native market-b6-recovery.json and
+market-b6-recovery-outage-36.json reports. The former has 30 cases,
+34 matched comparisons and 150 reconciled samples. The latter has
+five reconciled samples. The new staged-extraction forecast did not
+change any of the five matched variants' final requirement fulfillment,
+extraction, manufacturing, ordinary settlement or arranged-supply
+totals. At tick 18 the importance-only variant fulfilled 26/72 with
+2 advances and 0 returns; readiness fulfilled 28/72 with 4/4;
+downside+readiness fulfilled 26/72 with 0/0; capacity+readiness
+fulfilled 44/72 with 0/0; outage+readiness fulfilled 26/72 with
+2/0. None of 90 extraction choices across the five new variants
+included staged funding in its best work or best retain portfolio.
+The native reports are experiment outputs, not an enumerated new
+full-test log.
+
+The 36-tick outage variant ends with 26/144 fulfilled, two extraction
+and two manufacturing completions, five immediate settlements, two
+funded defaults, zero monetary turnover and all twelve notes conserved.
+Actor zero's staged forecast at tick 13 has 3333 bps funding and
+3333 bps conditional delivery, with work gain -0.01329619. At tick
+15 funding falls to 2221 bps and gain is zero. Subsequent work gains
+remain zero, including tick 25 when the bounded default sample has
+aged out and the conditional return prior is again 5000 bps. Thus
+the route is known and estimated, not absent; neither retaining
+default evidence nor restoring its prior alone explains stagnation.
+The existing compact reports do not establish the route-constrained
+best scores, or prove that any one remaining mechanism causes the
+entire deadlock.
+
+A concrete opportunity-construction inconsistency is that the old
+extraction menu offers an immediate delay-zero note exchange using
+conditional assent/settlement alone, despite appraisal occurring
+before a verified negotiating encounter. Barter waits until
+extraction completion, and staged funding also waits for contact.
+The opt-in contactTimedExtraction flag requires stagedExtraction
+and pins the new reference policy in the extraction checkpoint.
+It removes both old direct exchange projections. Given recent
+communicated capability and locally available speech, the new
+contact-timed-exchange.mjs operator uses an explicit positive delay
+and actor/counterpart/region/time-scoped retained contact estimate
+for both the one-note and one-raw-lot tender at the completion tick.
+The conditional exchange estimates remain separately derived from
+exact actor-attributed experience. The receipt probability is the
+product of contact and conditional exchange probability; a failed
+attempt spends no tender. No current stock or peer decisions are
+read. Both tenders retain the same exclusive activity semantics
+and receipt cannot feed that tick's preceding consumption.
+
+The contact estimate is anchored by the latest of own retained
+negotiation messages and remembered communicated capability,
+using the existing bounded recorded-contact operator and unchanged
+1:1 prior. The same anchor applies to the chain and staged route.
+This is a bounded first future encounter hypothesis, not a
+guaranteed arrival, a complete multi-contact adaptive strategy,
+or a claim that the peer can deliver the good. No gain threshold,
+yield, prior, or underlying economic authority changes. The old
+behavior remains available as an explicit control.
+
+Production appraisal now optionally emits a compact route diagnostic.
+For each competing use, select the best estimated constraint-valid
+portfolio with and without the proposed work in which that use
+actually attempts in at least one positive-weight branch. The work
+portfolio must still attempt the proposed work in every branch.
+Report its score, use IDs, attempted/received branch probabilities
+and gain against the best overall retention. Listing an unfunded
+or never-attempted use does not count. These are scores of bounded
+static enumerated plans, not causal marginal values of each route
+or an independently complete planning search. The observer is
+outside the authoritative proof; replay does not invoke it and
+the proof remains identical. Both staged extraction controls and
+contact-timed variants expose the new diagnostic when tracing.
+Existing recovery trace mode retains these compact rows.
+
+The prospective-contact-timed suite preserves all 30 previous
+specifications and 34 contrasts, then adds five single-flag
+variants and a matched outage comparison, for 35 cases and 40
+comparisons with the default disruption. Five new native test
+bodies cover scoped contact timing, failed exposure, diagnostic
+proof parity, matrix preservation, and coupled restoration.
+
+Verification: at 36aa8ce, 18/18 selected actual-source test bodies
+passed in adapted V8 (3 new contact-timed tests, 4 staged extraction,
+11 subjective valuation). At d8950f6, both recovery and contact-timed
+matrix structure bodies passed in isolation, and changed reference
+and CLI syntax checked. Full native coupled timing/replay and
+regression execution remain outstanding. No remote CI was used.
+The expected empirical effect is deliberately not asserted.
+
+Native commands:
+
+```powershell
+git pull --ff-only
+node --test historical-simulator/contact-timed-exchange.test.mjs historical-simulator/staged-extraction.test.mjs historical-simulator/staged-extraction-market.test.mjs
+node historical-simulator/run-market-experiments.mjs --suite=prospective-contact-timed --horizon=18 --diagnostics=recovery > market-b6-contact-timed.json
+node historical-simulator/run-market-experiments.mjs --suite=prospective-contact-timed --scenario=motivated-staged-importance-readiness-outage-recovery-contact-timed --horizon=36 --diagnostics=recovery > market-b6-contact-timed-outage-36.json
+```
+
+Next compare the feasible per-route scores, before and after the
+outage, across the matched controls. If the contact-timing
+correction does not change execution, separate lack of expected
+physical availability, the late receipt/need-pressure horizon,
+limited adaptive retry/option value, and competition between uses.
+Do not force an improvement; preserve genuine pathological
+outcomes when the mechanisms explain them. H6 integration gates
+remain outstanding.
