@@ -3970,3 +3970,7 @@ hold provenance and pending scheduler task consistency.
 ```powershell
 node --test historical-simulator/host-traversal-handoff.test.mjs historical-simulator/scheduled-traversal.test.mjs
 ```
+
+Provider-handoff adapted checks: 9/9 new and 6/6 ordinary scheduled
+traversal regression bodies passed. Added a fork-isolation test;
+native regression remains pending.

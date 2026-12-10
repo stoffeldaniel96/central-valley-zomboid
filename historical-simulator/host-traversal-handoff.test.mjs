@@ -155,3 +155,15 @@ test("macro lifecycle remains authoritative and cannot be reconciled by changing
  cmd(s,5,{...p,kind:"traversalRelease",grantEvent:g.grantEvent});settle(s);
  assert.throws(()=>cmd(s,6,{...p,kind:"reanchor",observed:observed(s),confirmedPlacement:true}),/unchanged type and state/);
 });
+
+test("forked timeline retains unresolved physical commitments without access to live lease or future host input",()=>{
+ const {run,s}=fixture(),p=active(s),g=grant(s,p);settle(s);
+ const before=encodeCheckpoint(s.checkpoint()),child=run.fork({branch:"alternative",stages:[{id:"preview",at:8n,playable:true}],paged:true});
+ child.advance();
+ assert.equal(child.world.locate(0n).region,"lane.ab");assert.equal(child.world.time,8n);
+ const holds=child.world.events().filter(e=>e.evidence?.traversalHandoff?.operation==="hold");
+ assert.equal(holds.length,1);assert.equal(holds[0].evidence.traversalHandoff.grantEvent,g.grantEvent);
+ assert.throws(()=>new HostService({run:child}),/no matching active native lease/);
+ assert.equal(encodeCheckpoint(s.checkpoint()),before);
+ assert.equal(run.world.time,1n);
+});

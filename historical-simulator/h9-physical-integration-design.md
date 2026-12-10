@@ -662,3 +662,14 @@ template/state or a stale outstanding grant. This supports repeated
 edge handoffs without mandatory native respawn after each ordinary
 provider step. The adapter must actually reconcile its native object;
 HE does not infer exact coordinates or prove placement.
+
+Adapted source checks: 9/9 new host-traversal handoff tests passed
+against 20 actual modules, with empty history contract/archive and
+unrelated optional-work, selection, timeline and inquiry shims due
+connector module limits. 6/6 existing scheduled traversal regression
+tests passed in a separate 18-module run with actual history model
+and no domain substitutes (Node test/assert/structuredClone shims
+only). A fork-isolation case is added for the native gate. Normal
+(non-opted-in) job restore does not inspect historical handoff
+evidence. Native regression, actual host game integration and hard
+resource/latency bounds remain unverified.

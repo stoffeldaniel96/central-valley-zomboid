@@ -233,7 +233,7 @@ function installScheduledTraversal(scheduler,{id="scheduled.traversal",nodes,edg
         p?.version!==1||p.operation!=="hold"||p.provider!==id||p.job!==key||p.edge!==g.edge||
         p.at!==hold.at||p.due!==g.due||p.grantEvent!==g.grantEvent||!hold.causes.includes(g.grantEvent))throw Error("Saved traversal hold evidence mismatch");
     }else if(s.last[0]!==g.grantEvent)throw Error("Saved traversal grant frontier mismatch");
-   }else if(s.phase==="edge"&&s.last.length===1){
+   }else if(j.physicalHandoff&&s.phase==="edge"&&s.last.length===1){
     const p=w.events(s.last[0]-1,1)[0]?.evidence?.traversalHandoff;
     if(p?.provider===id&&p.job===key&&["grant","hold"].includes(p.operation))throw Error("Missing saved traversal handoff");
    }
