@@ -8,6 +8,7 @@ import {installSpatialEncounters} from "./spatial-encounter.mjs";
 import {rankIndividualChoices} from "./individual-decision.mjs";
 import {PersistentModelState} from "./persistent-model-state.mjs";
 import {persistentObservation} from "./persistent-decision.mjs";
+import {installDirectedContactSearch} from "./directed-contact.mjs";
 import {IntentionState} from "./intention-state.mjs";
 import {ArrangementState} from "./arrangement-state.mjs";
 import {installIntentionalCoordination} from "./intentional-coordination.mjs";
@@ -17,8 +18,9 @@ const motivation={version:1,id:"reference.coordination-needs",forces:[{id:"conta
 const limits={horizonTicks:8,discountTicks:8,maxDepth:1,maxNodes:8};
 const fatigueModel={version:1,id:"reference.coordination-fatigue",template:"human",scope:[{start:0n,end:2n}],fields:[{id:"fatigue",initial:"0",operator:{version:1,id:"fatigue.recovery",unit:"micro-ratio",timeUnit:"tick",min:"0",max:"1000000",kind:"relax",baseline:"0",halfLife:"100"},feedback:[{id:"work-strain",kind:"activity",mechanism:"reference.coordination-fatigue",rolePrefix:"actor",operation:"impulse",amount:"1000000"}]}]};
 const same=(a,b)=>JSON.stringify(a,(_,v)=>typeof v==="bigint"?["bigint",String(v)]:v)===JSON.stringify(b,(_,v)=>typeof v==="bigint"?["bigint",String(v)]:v);
-function createCoordinationReference({checkpoint=null,mode="cooperate"}={}){
+function createCoordinationReference({checkpoint=null,mode="cooperate",contactMode="passive"}={}){
  if(!["cooperate","decline","cancel","miss","retry","unfulfilled"].includes(mode))throw Error("Invalid reference coordination mode");
+ if(!["passive","directed"].includes(contactMode))throw Error("Invalid reference contact mode");
  const w=checkpoint?MacroWorld.fromCheckpoint(checkpoint.world):new MacroWorld({id:"reference.intentional-coordination",count:2n,initialState:"susceptible"});
  if(!checkpoint){w.partition("world",[{id:"home",count:1n},{id:"venue",count:1n}]);w.defineCondition({region:"venue",id:"speech",value:mode!=="retry"});}
  function fatigue(){const p=w.locate(1n);return w.recordParticipation({expectedRevision:w.revision,region:p.region,activityId:"reference.coordination-fatigue",template:p.template,state:p.state,ranges:range(1n),reason:"Reference strenuous work experience"})}
@@ -38,7 +40,7 @@ function createCoordinationReference({checkpoint=null,mode="cooperate"}={}){
   return {accept:result.selected==="contact",reason:result.selected==="contact"?"contact-valued":"competing-priority",evidence:observation.anchor.event===null?[]:[observation.anchor.event],basis:{version:1,stage,observation,input,result}};
  }
  const provider={
-  configuration:()=>({version:1,mode,policy:"reference-contact-versus-rest",motivation,limits,fatigue:psychology.configurationKey()}),
+  configuration:()=>({version:1,mode,contactMode,policy:"reference-contact-versus-rest",motivation,limits,fatigue:psychology.configurationKey()}),
   propose({actor,intention,at}){return {id:"meeting."+intention.attempts,terms:{kind:"contact",target:"useful-conversation",mechanism:"reference.arranged-conversation",region:"venue",from:at+2n,until:at+4n}}},
   appraise:({actor,stage})=>rank(actor,stage),
   perform({world,arrangement,choices,perceptions,causes,expectedRevision}){
@@ -47,9 +49,10 @@ function createCoordinationReference({checkpoint=null,mode="cooperate"}={}){
   recognize({occurrence}){const e=w.events(occurrence-1,1)[0],fulfilled=e.evidence.result==="useful";return {fulfilled,reason:fulfilled?"useful-conversation":"conversation-inconclusive",evidence:[occurrence]}}
  };
  const agency=installIntentionalCoordination(scheduler,{intentions,arrangements,encounterContext,commitments,actors:[0n,1n],provider});
- installSpatialEncounters(scheduler,{sites:[{id:"venue",region:"venue",every:1n,ratePerTick:U,maxPairs:1n}],agency,seed:!checkpoint});
+ const search=contactMode==="directed"?installDirectedContactSearch(scheduler,{intentions,commitments,sites:[{region:"venue",duration:1n,coverageBps:10000}],agency,priority:0}):null;
+ if(!search)installSpatialEncounters(scheduler,{sites:[{id:"venue",region:"venue",every:1n,ratePerTick:U,maxPairs:1n}],agency,seed:!checkpoint});
  const rule="reference.intentional-review";
- const state={version:1,mode};
+ const state={version:1,mode,contactMode};
  const task=at=>({key:"review",at,priority:-1,payload:null});
  function recordRank(actor,stage){
   const d=rank(actor,stage),p=w.locate(actor);
@@ -66,9 +69,11 @@ function createCoordinationReference({checkpoint=null,mode="cooperate"}={}){
    if(a.status==="proposed"&&time>=a.terms.from)arrangements.change({id:a.id,actor:0n,action:"expire"});
    if(a.status==="agreed"&&time>=a.terms.until)arrangements.change({id:a.id,actor:0n,action:"miss"});
   }
+  const activeArrangement=arrangements.active(0n).find(a=>a.proposer===0n)??null;
+  const searchWindow=search&&activeArrangement?.status==="agreed"&&time+1n>=activeArrangement.terms.from&&time+1n<activeArrangement.terms.until;
   if(i&&["formed","pursuing","deferred"].includes(i.status)){
    if(time>=i.expiresAt)intentions.change({actor:0n,id:i.id,action:"expire",reason:"intention-window-ended"});
-   else if(time>=i.reviewAt&&!arrangements.active(0n).some(a=>a.proposer===0n)){
+   else if(time>=i.reviewAt&&commitments.owner(0n)===null&&(!activeArrangement||searchWindow)){
     // This reference permits retry after communication failure only; the
     // other variants deliberately stop seeking after a resolved proposal.
     const previous=i.attempts?arrangements.get("meeting."+String(i.attempts-1)):null;
@@ -90,9 +95,10 @@ function createCoordinationReference({checkpoint=null,mode="cooperate"}={}){
   if(mode==="cancel"&&time===4n)fatigue();
   if(mode==="retry"&&time===4n)w.setCondition({region:"venue",id:"speech",value:true,reason:"Reference communication restored"});
   if(mode==="miss"&&time===4n&&w.locate(1n).region==="venue")w.transferRanges({expectedRevision:w.revision,from:"venue",to:"home",template:"human",state:"susceptible",ranges:range(1n),reason:"Reference recipient leaves venue"});
+  if(search&&i?.status==="pursuing"&&(!activeArrangement||searchWindow)&&w.locate(0n).region==="venue")search.start({actor:0n,intentionId:i.id});
   if(time<12n)schedule(rule,task(time+1n));
  }});
  if(checkpoint)scheduler.restoreCheckpoint(checkpoint.scheduler);else scheduler.schedule(rule,task(1n));
- return {world:w,scheduler,intentions,arrangements,commitments,checkpoint:()=>({world:w.checkpoint(),scheduler:scheduler.checkpoint()})};
+ return {world:w,scheduler,intentions,arrangements,commitments,search,checkpoint:()=>({world:w.checkpoint(),scheduler:scheduler.checkpoint()})};
 }
 export {createCoordinationReference};
