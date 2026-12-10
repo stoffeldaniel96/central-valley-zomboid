@@ -260,6 +260,7 @@ class HostService{
        q.expectedProjectionRevision!==undefined&&hostInt(q.expectedProjectionRevision,"projection revision")!==s.projectionRevision)throw Error("Stale host observation");
     let result;
     if(["reserve","beginSpawn","spawnAck","cancelReservation","spawnFailed","beginReturn","teardownAck"].includes(q.kind)){
+      nativeText(host,"host");
       if(q.expectedProjectionRevision===undefined)throw Error("Managed realization requires projection revision");
       result=this.#realization(host,q);
     }else switch(q.kind){
@@ -301,6 +302,7 @@ class HostService{
       const lease={host:l.host,ordinal:id,token:l.token};
       if(l.phase!==undefined){
         if(c.version!==3||!MANAGED_PHASES.includes(l.phase))throw Error("Invalid saved realization phase");
+        nativeText(l.host,"saved host");
         lease.phase=l.phase;lease.anchor=validateAnchor(l.anchor);
         if(l.phase!=="reserved")lease.nativeSession=nativeText(l.nativeSession,"saved native session");
         else if(l.nativeSession!==undefined)throw Error("Unexpected saved native session");

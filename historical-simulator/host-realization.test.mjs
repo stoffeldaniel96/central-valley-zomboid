@@ -142,3 +142,33 @@ test("selection is optional, bounded and refuses stale or unsettled observations
   assert.equal(s.selectionDrop({id:"scan"}).dropped,true);
   s.selectionStart(req);assert.deepEqual(scan(s,"scan"),[candidate(big,"farm","dead")]);
 });
+
+test("returning checkpoint cannot reacquire a missing native handle without explicit teardown confirmation",()=>{
+  const {run,service:s}=fixture(),l=reserve(s),p=leaseBody(l),before=encodeCheckpoint(run.checkpoint());
+  cmd(s,"a",2,{kind:"beginSpawn",...p,nativeSession:native.nativeSession});
+  cmd(s,"a",3,{kind:"spawnAck",...p,...native});
+  const ret=q(s,"a",4,{kind:"beginReturn",...p,...native});const receipt=s.command(ret);
+  const restored=HostService.restore({registry,checkpoint:s.checkpoint()});
+  assert.deepEqual(restored.command(ret),receipt);
+  assert.equal(restored.status().realizations.returning,1);
+  assert.throws(()=>reserve(restored,"b"),/already reserved/);
+  assert.equal(reconcile(restored,[]).absenceInferred,false);
+  assert.equal(reconcile(restored,[{...p,...native}]).dispositions[0].action,"teardown-required");
+  assert.throws(()=>cmd(restored,"a",5,{kind:"teardownAck",...p,...native,nativeSession:"new-generation",confirmedAbsent:true}),/Stale native session/);
+  cmd(restored,"a",5,{kind:"teardownAck",...p,...native,confirmedAbsent:true});
+  assert.equal(restored.status().leased,0);
+  assert.equal(encodeCheckpoint(restored.checkpoint().run),before);
+});
+test("stale reserved anchor cannot begin native creation; fresh selection excludes all lease phases",()=>{
+  const {service:s}=fixture(),l=reserve(s),p=leaseBody(l);
+  s.selectionStart({id:"leased",host:"b",region:"farm",template:"human",state:"living"});
+  assert.deepEqual(scan(s,"leased"),[candidate(big+1n)]);
+  s.advance({target:6n});
+  assert.throws(()=>cmd(s,"a",2,{kind:"beginSpawn",...p,nativeSession:native.nativeSession}),/Stale spawn anchor/);
+  assert.equal(view(s).realization.phase,"reserved");
+  s.selectionStart({id:"dead",host:"b",region:"farm",template:"human",state:"dead"});
+  assert.deepEqual(scan(s,"dead"),[]);
+  cmd(s,"a",2,{kind:"cancelReservation",...p});
+  s.selectionStart({id:"fresh-dead",host:"b",region:"farm",template:"human",state:"dead"});
+  assert.deepEqual(scan(s,"fresh-dead"),[candidate(big,"farm","dead")]);
+});

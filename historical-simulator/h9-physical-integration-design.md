@@ -500,3 +500,12 @@ operations are additive. No durable cross-process commit or host save
 coordination yet (H9D). Status reports exact phase counts, which are
 projection counts not additional population. Native game integration
 remains untouched.
+
+Native integration test now exercises discovery in a separate fresh
+process, exact managed reserve/spawn/ack/reconciliation/return, save,
+restart in returning and final teardown. Native verification has not
+been run in this environment. Initial adapted V8 execution: 7/7
+managed realization bodies using 20 repository modules (Node test/
+assert and structuredClone compatibility; unrelated inquiry/preview
+constructors replaced with no-op shims due connector retrieval cap).
+Two additional restart/eligibility bodies are included in the gate.

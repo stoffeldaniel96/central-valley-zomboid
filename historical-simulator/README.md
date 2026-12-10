@@ -3929,3 +3929,6 @@ Zomboid hook. See H9 design for recovery limits.
 ```powershell
 node --test historical-simulator/host-realization.test.mjs historical-simulator/host-service-cooperative.test.mjs historical-simulator/host-service.node.test.mjs
 ```
+
+Native H9B integration coverage includes a returning lease across a
+JSON-lines process save/restart. Native test execution remains pending.

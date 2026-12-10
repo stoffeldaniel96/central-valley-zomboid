@@ -56,5 +56,36 @@ try{
   const rendered=unpack(output[4]);assert.equal(rendered.complete,true);assert.equal(rendered.frames.length,1);
   assert.equal(rendered.frames[0].time,4n);assert.equal(rendered.authority,"conditional-branch");
   assert.equal(unpack(output[5]).time,4n);assert.equal(unpack(output[6]).dropped,true);
-  console.log("Native host JSON-lines v1/v2, errors, exact demand, save, restore, inquiries and isolated preview passed");
+  const discovered=run([],[
+    packed(23,{op:"selectionStart",id:"candidates",host:"native-a",region:"farm",template:"human",state:"living"}),
+    packed(24,{op:"selectionSlice",id:"candidates",options:{workBudget:64,maxResults:1}})
+  ]);
+  assert.ok(discovered.every(x=>x.ok));
+  const selection=unpack(discovered[1]),candidate=selection.candidates[0],basis=selection.basis;
+  assert.ok(candidate);
+  const command=(sequence,body)=>({op:"command",command:{host:"native-a",sequence,world:basis.world,branch:basis.branch,
+    at:basis.time,expectedRevision:basis.revision,expectedProjectionRevision:BigInt(sequence-1),...body}});
+  const identity={ordinal:candidate.ordinal,token:"1"},native={nativeSession:"generation",nativeHandle:"native-object"};
+  const life=run([],[
+    packed(25,command(1,{kind:"reserve",candidates:[candidate]})),
+    packed(26,command(2,{kind:"beginSpawn",...identity,nativeSession:native.nativeSession})),
+    packed(27,command(3,{kind:"spawnAck",...identity,...native})),
+    packed(28,{op:"reconcileNative",host:"native-a",entries:[{...identity,...native}],expectedTime:basis.time,
+      expectedRevision:basis.revision,expectedProjectionRevision:3n}),
+    packed(29,command(4,{kind:"beginReturn",...identity,...native})),
+    packed(30,{op:"save",path})
+  ]);
+  assert.ok(life.every(x=>x.ok),JSON.stringify(life));
+  assert.equal(unpack(life[2]).result.lease.realization.phase,"active");
+  assert.equal(unpack(life[3]).dispositions[0].action,"retain");
+  const afterRestart=run(["--load",path],[
+    packed(31,{op:"poll",host:"native-a"}),
+    packed(32,command(5,{kind:"teardownAck",...identity,...native,confirmedAbsent:true})),
+    packed(33,{op:"status"})
+  ]);
+  assert.ok(afterRestart.every(x=>x.ok),JSON.stringify(afterRestart));
+  assert.equal(unpack(afterRestart[0]).leases[0].realization.phase,"returning");
+  assert.equal(unpack(afterRestart[2]).leased,0);
+  assert.equal(unpack(afterRestart[2]).eventCount,unpack(results[0]).eventCount);
+  console.log("Native host JSON-lines v1/v2, errors, exact demand, save, restore, inquiries, isolated preview and managed realization passed");
 }finally{rmSync(dir,{recursive:true,force:true})}
