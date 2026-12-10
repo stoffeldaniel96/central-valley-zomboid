@@ -142,12 +142,13 @@ class NodeHistoryPageStore {
   async getAsync(ref){
     this.#validateReference(ref);
     // Snapshot descriptors before yielding to host code.
-    const copy={...ref,chunks:ref.chunks.map(c=>({...c}))};
+    const immutable=Object.isFrozen(ref)&&Object.isFrozen(ref.chunks)&&ref.chunks.every(Object.isFrozen);
+    const copy=immutable?ref:{...ref,chunks:ref.chunks.map(c=>({...c}))};
     const bytes=Buffer.alloc(copy.bytes);let offset=0;
     for(const c of copy.chunks){
       const part=await readChunkAsync(this.#dir,c);part.copy(bytes,offset);offset+=part.length;this.#stats.readBytes+=part.length;
     }
-    return this.#decodeReference(Object.isFrozen(ref)&&Object.isFrozen(ref.chunks)&&ref.chunks.every(Object.isFrozen)?ref:copy,bytes);
+    return this.#decodeReference(copy,bytes);
   }
   #decodeReference(ref,bytes){
     if(digest(bytes)!==ref.sha256)fail("corrupted or reordered page");

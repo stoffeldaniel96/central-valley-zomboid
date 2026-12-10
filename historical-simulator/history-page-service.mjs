@@ -67,7 +67,7 @@ class HistoryPageService{
             const q=this.#pending.values().next().value;
             const info=world.historyPageInfo(q.journal,q.index);
             inspected++;
-            if(info&&info.kind!=="expanded"&&!info.cached&&info.cacheLimit){
+            if(info&&info.kind!=="expanded"&&!info.cached&&info.cacheEnabled){
               if(info.kind==="external"&&maxReadBytes!==Infinity&&(info.externalBytes===null||info.externalBytes>maxReadBytes-readBytes)){
                 reason="read-byte-budget";blocked=true;return;
               }
@@ -78,7 +78,7 @@ class HistoryPageService{
             }
             this.#pending.delete(q.key);
             try{
-              if(info?.kind==="external"&&!info.cached&&info.cacheLimit){
+              if(info?.kind==="external"&&!info.cached&&info.cacheEnabled){
                 if(info.externalBytes===null)unknownReads++;else readBytes+=info.externalBytes;
               }
               const result=world.prefetchHistoryPage(q.journal,q.index);

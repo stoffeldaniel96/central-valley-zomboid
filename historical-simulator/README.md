@@ -3790,3 +3790,13 @@ returns a host-owned cursor with `step({workBudget,maxResults})`
 for bounded-output exact scans without a full index. Discover
 pins a historical prefix, availability pins the current revision.
 The scan is linear and each event projection remains atomic.
+
+### H8D — Decoded cache cost policy
+
+`world.configureHistoryCache("events",{cachePages,cacheCodeUnits})`
+or the changes journal applies a per-journal LRU page/count
+and encoded-code-unit retention proxy, including mandatory
+reads. `world.historyCacheResidency()` reports the cost.
+Oversized required pages are still read exactly without
+retaining them. Reapply host policies after restoration.
+This is not a hard JavaScript heap or transient allocation bound.

@@ -755,3 +755,28 @@ decoded bytes, transient fan-out or the authoritative residue
 mutation map. Existing eager APIs/default checkpoint formats
 remain unchanged. Five focused bodies cover cap, release,
 exact scan parity, invalidation, and independent stage progress.
+
+## H8D — Decoded cache residency accounting
+
+At 847cf2f5, all 17 focused history residency, live-history and
+optional-work bodies passed adapted-source V8. Decoded journal
+cache entries now carry their encoded source length as a
+deterministic retention-cost proxy. configureHistoryCache(name,
+{cachePages,cacheCodeUnits}) applies a per-journal LRU cap on
+both pages and encoded code units, including mandatory read
+insertion. Oversized mandatory reads still decode exact facts
+but do not retain the page; optional prefetch reports cache-budget
+or cache-disabled rather than claiming a cache hit. In-flight
+async prefetch checks the current policy at installation.
+historyCacheResidency reports limits and accounted cost without
+changing existing historyStorageStats shape. The policy is
+host-owned, not serialized; reapply after restore/fork.
+Encoded code units are not actual JS heap bytes or a hard peak
+allocation limit. Decoding one large required page remains atomic.
+Async store reads snapshot mutable reference descriptors before
+yield and only register originally immutable verified references
+for reuse. Legacy HistoricalRun.advance completes the stage
+even when an explicitly configured derived cap prevents sync,
+returning a history block only in that opt-in case. Four new
+focused bodies cover LRU cost, mandatory reads, in-flight
+policy changes and legacy stage progress.

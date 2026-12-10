@@ -43,7 +43,7 @@ class AsyncHistoryPageService{
               if(capture.encoded.length>this.#maxCodeUnits){world.discardHistoryTransfer(journal,capture.token);reason="capture-size-budget";return}
             }else{
               const info=world.historyPageInfo(journal,index);
-              if(!info||info.kind!=="external"||info.cached||!info.cacheLimit){reason="no-page";return}
+              if(!info||info.kind!=="external"||info.cached||!info.cacheEnabled){reason="no-page";return}
               if(this.#maxReadBytes!==Infinity&&(info.externalBytes===null||info.externalBytes>this.#maxReadBytes)){reason="read-byte-budget";return}
               capture=world.prepareHistoryPrefetch(journal,index);
               if(!capture){reason="no-page";return}

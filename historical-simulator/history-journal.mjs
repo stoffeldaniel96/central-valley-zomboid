@@ -3,7 +3,7 @@ import { encodeCheckpoint, decodeCheckpoint } from "./checkpoint-codec.mjs";
 // Ordered append-only journal. Explicit maintenance seals full pages;
 // append never encodes or performs host I/O. Only the owner may mutate.
 class HistoryJournal {
-  #rows; #cacheLimit; #pages=[]; #length=0; #sealed=0; #cache=new Map();
+  #rows; #cacheLimit; #pages=[]; #length=0; #sealed=0; #cache=new Map(); #cacheUnits=0; #cacheUnitLimit=Infinity;
   #encodedUnits=0; #decodes=0; #hits=0; #external=0; #externalReads=0; #prefetches=0; #transfers=new WeakMap();
   constructor({pageRows=256,cachePages=2}={}){
     if(!Number.isSafeInteger(pageRows)||pageRows<1||pageRows>100000||
@@ -60,7 +60,7 @@ class HistoryJournal {
     const external=page!==null&&typeof page==="object"&&page.store;
     if(typeof page!=="string"&&!external)throw Error("Missing authoritative history page "+index);
     if(this.#cache.has(index)){
-      const rows=this.#cache.get(index);this.#cache.delete(index);this.#cache.set(index,rows);this.#hits++;return rows;
+      const entry=this.#cache.get(index);this.#cache.delete(index);this.#cache.set(index,entry);this.#hits++;return entry.rows;
     }
     const encoded=external?page.store.get(page.reference):page;
     if(external)this.#externalReads++;
@@ -71,11 +71,29 @@ class HistoryJournal {
     const rows=decodeCheckpoint(encoded);
     if(!Array.isArray(rows)||rows.length!==this.#rows)throw Error("Invalid authoritative history page "+index);
     this.#decodes++;
-    if(this.#cacheLimit){
-      this.#cache.set(index,rows);
-      if(this.#cache.size>this.#cacheLimit)this.#cache.delete(this.#cache.keys().next().value);
+    if(this.#cacheLimit&&encoded.length<=this.#cacheUnitLimit){
+      this.#removeCache(index);
+      this.#cache.set(index,{rows,codeUnits:encoded.length});this.#cacheUnits+=encoded.length;
+      this.#trimCache();
     }
     return rows;
+  }
+  #removeCache(index){
+    const entry=this.#cache.get(index);
+    if(entry){this.#cacheUnits-=entry.codeUnits;this.#cache.delete(index)}
+  }
+  #trimCache(){
+    while(this.#cache.size>this.#cacheLimit||this.#cacheUnits>this.#cacheUnitLimit)this.#removeCache(this.#cache.keys().next().value);
+  }
+  cacheResidency(){
+    return {pages:this.#cache.size,maxPages:this.#cacheLimit,encodedCodeUnits:this.#cacheUnits,
+      maxEncodedCodeUnits:Number.isFinite(this.#cacheUnitLimit)?this.#cacheUnitLimit:null};
+  }
+  configureCache({cachePages=this.#cacheLimit,cacheCodeUnits=this.#cacheUnitLimit}={}){
+    if(!Number.isSafeInteger(cachePages)||cachePages<0||cachePages>100000||
+       cacheCodeUnits!==Infinity&&(!Number.isSafeInteger(cacheCodeUnits)||cacheCodeUnits<0))throw Error("Invalid history cache policy");
+    this.#cacheLimit=cachePages;this.#cacheUnitLimit=cacheCodeUnits;this.#trimCache();
+    return this.cacheResidency();
   }
   get(index){
     if(!Number.isSafeInteger(index)||index<0||index>=this.#length)throw RangeError("Invalid history row index");
@@ -116,7 +134,7 @@ class HistoryJournal {
     const encoded=sealed?this.#pages[index]:this.#encode(index);
     const reference=store.put(encoded);
     if(store.get(reference)!==encoded)throw Error("External history page read-back mismatch: "+index);
-    this.#pages[index]={store,reference};this.#cache.delete(index);
+    this.#pages[index]={store,reference};this.#removeCache(index);
     if(sealed)this.#encodedUnits-=encoded.length;
     else this.#sealed++;
     this.#external++;return true;
@@ -137,14 +155,14 @@ class HistoryJournal {
     const {index,source,encoded}=t;
     if(index!==this.#external||this.#pages[index]!==source)return {status:"stale",archived:false};
     const sealed=index<this.#sealed;
-    this.#pages[index]={store,reference};this.#cache.delete(index);
+    this.#pages[index]={store,reference};this.#removeCache(index);
     if(sealed)this.#encodedUnits-=encoded.length;else this.#sealed++;
     this.#external++;
     return {status:"archived",archived:true};
   }
   preparePrefetch(index){
     const info=this.pageInfo(index);
-    if(!info||info.kind!=="external"||info.cached||!info.cacheLimit)return null;
+    if(!info||info.kind!=="external"||info.cached||!info.cacheEnabled)return null;
     const source=this.#pages[index],token=Object.freeze({});
     this.#transfers.set(token,{kind:"prefetch",index,source});
     return {token,index,store:source.store,reference:source.reference,externalBytes:info.externalBytes};
@@ -156,8 +174,9 @@ class HistoryJournal {
     if(this.#pages[index]!==source){this.#transfers.delete(token);return {status:"stale",loaded:false}}
     if(this.#cache.has(index)){this.#transfers.delete(token);return {status:"resident",loaded:false}}
     if(typeof encoded!=="string")throw Error("Invalid external history page "+index);
-    this.#decodePage(index,encoded);this.#prefetches++;this.#transfers.delete(token);
-    return {status:"loaded",loaded:true};
+    this.#decodePage(index,encoded);this.#transfers.delete(token);
+    if(!this.#cache.has(index))return {status:"cache-budget",loaded:false};
+    this.#prefetches++;return {status:"loaded",loaded:true};
   }
   discardTransfer(token){return this.#transfers.delete(token)}
   // Metadata only. Opaque stores need not expose encoded byte length.
@@ -168,6 +187,7 @@ class HistoryJournal {
     const size=kind==="external"?p.reference?.bytes:null;
     return {index,start:index*this.#rows,rows:Math.min(this.#rows,this.#length-index*this.#rows),
       kind,cached:this.#cache.has(index),cacheLimit:this.#cacheLimit,
+      cacheEnabled:this.#cacheLimit>0&&this.#cacheUnitLimit>0,
       encodedCodeUnits:kind==="encoded"?p.length:null,
       externalBytes:Number.isSafeInteger(size)&&size>=0?size:null};
   }
@@ -175,11 +195,13 @@ class HistoryJournal {
     const info=this.pageInfo(index);
     if(info===null)return {status:"missing",loaded:false};
     if(info.kind==="expanded"||info.cached)return {status:"resident",loaded:false};
-    if(!this.#cacheLimit)return {status:"cache-disabled",loaded:false};
-    this.#page(index);this.#prefetches++;
-    return {status:"loaded",loaded:true};
+    if(!info.cacheEnabled)return {status:"cache-disabled",loaded:false};
+    if(info.encodedCodeUnits!==null&&info.encodedCodeUnits>this.#cacheUnitLimit)return {status:"cache-budget",loaded:false};
+    this.#page(index);
+    if(!this.#cache.has(index))return {status:"cache-budget",loaded:false};
+    this.#prefetches++;return {status:"loaded",loaded:true};
   }
-  clearCache(){this.#cache.clear()}
+  clearCache(){this.#cache.clear();this.#cacheUnits=0}
   prefetchStats(){return {prefetches:this.#prefetches}}
   stats(){
     return {rows:this.#length,pageRows:this.#rows,pages:this.#pages.length,

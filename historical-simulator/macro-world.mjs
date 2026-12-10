@@ -326,6 +326,8 @@ class MacroWorld {
     throw Error("Invalid history journal name");
   }
   historyPageInfo(name,index){this.#assertBoundary();return this.#historyJournal(name).pageInfo(index)}
+  historyCacheResidency(){this.#assertBoundary();return {events:this.#events.cacheResidency(),changes:this.#changes.cacheResidency()}}
+  configureHistoryCache(name,options){this.#assertWritable();return this.#historyJournal(name).configureCache(options)}
   prepareHistoryArchive(name){this.#assertWritable();return this.#historyJournal(name).prepareArchive()}
   finishHistoryArchive(name,token,publication){this.#assertWritable();return this.#historyJournal(name).finishArchive(token,publication)}
   prepareHistoryPrefetch(name,index){this.#assertWritable();return this.#historyJournal(name).preparePrefetch(index)}

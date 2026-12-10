@@ -70,8 +70,13 @@ class HistoricalRun{
     if(!Number.isSafeInteger(budget)||budget<0)throw Error("Invalid historical budget");
     const stage=this.#stages[this.#cursor];if(!stage)return {status:this.status(),stage:null,work:null};
     const work=this.#scheduler.advance(stage.at,{budget});
-    if(work.complete){this.#history.sync();this.#cursor++;this.#playable||=stage.playable}
-    return {status:this.status(),stage:scClone(stage),work};
+    let history=null;
+    if(work.complete){
+      const indexed=this.#history.syncPage({budget:Number.MAX_SAFE_INTEGER});
+      this.#cursor++;this.#playable||=stage.playable;
+      if(indexed.blockedReason)history=indexed;
+    }
+    return {status:this.status(),stage:scClone(stage),work,...(history?{history}:{})};
   }
   // Mandatory stage progress is independent of the derived archive cursor.
   #advanceCooperative(options,admission=null){
