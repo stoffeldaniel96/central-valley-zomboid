@@ -27,6 +27,8 @@ test("repeat statements deduplicate a cycle, censorship preserves known results 
  assert.equal(m.recall(query).estimate.completed,1);assert.equal(m.recall(query).estimate.unknown,0);
  m.remember(delivery({at:10n,event:30,observations:[report("completed",10n,30)]}));
  assert.equal(m.recall(query).estimate.completed,1);
+ m.remember(delivery({at:10n,event:30,observations:[{...report("completed",10n,30),event:2,causes:[2,30]}]}));
+ assert.equal(m.recall(query).estimate.completed,1);
  const changed={...ad,output:[{unit:"food",quantity:3n}]};
  m.remember(delivery({at:12n,event:40,advertisement:changed}));
  assert.equal(m.recall({...query,at:12n}).estimate.probabilityBps,5000);
