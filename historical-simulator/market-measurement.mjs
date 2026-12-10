@@ -31,6 +31,7 @@ function measureReferenceMarket({events,summary,config,openingSources={}}){
  const at=summary.at,actors=actorRows(config),byActor=new Map(actors.map(a=>[a.actor,a]));
  const get=id=>{const a=byActor.get(id);if(!a)throw Error("Unknown reference participant");return a};
  const work=[],finished=[],rest=[],rested=[],settlements={},tradedByUnit={},notes=[];
+ const advanced=new Set(),returned=new Set(),defaulted=new Set();
  let turns=0,negotiationActions={},served=0,unmet=0;
  for(const e of events){
   if(e.at>at)throw Error("Future event in reference measurement");
@@ -43,9 +44,12 @@ function measureReferenceMarket({events,summary,config,openingSources={}}){
     if(p.served[unit]){served++;a.fulfilled++;row.fulfilled++;row.currentMissRun=0}
     else{unmet++;a.unmet++;row.unmet++;row.currentMissRun++;row.longestMissRun=Math.max(row.longestMissRun,row.currentMissRun)}
    }
-  }else if(id===tradeId){
-   settlements[p.outcome]=(settlements[p.outcome]??0)+1;
-   if(p.outcome==="settled"){
+  }else if(id===tradeId||id==="economy.arranged-transfer.v1"){
+   if(id===tradeId)settlements[p.outcome]=(settlements[p.outcome]??0)+1;
+   else if(p.stage==="advance"){if(advanced.has(p.arrangement))throw Error("Duplicate measured advance");advanced.add(p.arrangement)}
+   else if(p.stage==="return"){if(!advanced.has(p.arrangement)||returned.has(p.arrangement))throw Error("Unmatched measured return");returned.add(p.arrangement)}
+   else throw Error("Invalid measured arranged transfer");
+   if(id!==tradeId||p.outcome==="settled"){
     let notesMoved=0n;
     for(const x of p.postings){
      if(x.delta<0n)tradedByUnit[x.unit]=(tradedByUnit[x.unit]??0n)-x.delta;
@@ -57,6 +61,8 @@ function measureReferenceMarket({events,summary,config,openingSources={}}){
     }
     if(notesMoved)notes.push({event:e.id,at:e.at,quantity:notesMoved});
    }
+  }else if(id==="agency.arrangement-resolution.v1"||id==="agency.arrangement-message.v1"){
+   const t=p.arrangementTransition;if(advanced.has(t.id)&&!returned.has(t.id)&&["miss","cancel"].includes(t.action))defaulted.add(t.id);
   }else if(id==="economy.negotiation-turn.v1"){
    turns++;const action=p.negotiation.action;negotiationActions[action]=(negotiationActions[action]??0)+1;
   }else if(id===workStart){
@@ -94,9 +100,11 @@ function measureReferenceMarket({events,summary,config,openingSources={}}){
   return {actor:p.actor,initial:p.initial,available:state.available,capacity:state.capacity,spent:a.effortSpent,recovered:a.effortRecovered,residual:p.initial-a.effortSpent+a.effortRecovered-state.available,inBounds:state.available>=0n&&state.available<=state.capacity};
  });
  const fulfilledLots=goods.reduce((n,u)=>n+summary.consumed[u],0n);
- const checks={balances,materials,effort,noteResidual:openingNotes-notesHeld,noteFlowResidual:sum(actors,a=>a.noteSent-a.noteReceived),demandResidual:BigInt(served)-fulfilledLots,unmetResidual:unmet-summary.unmet,settledResidual:(settlements.settled??0)-summary.settled};
- const reconciled=balances.every(x=>x.residual===0n)&&materials.every(x=>x.residual===0n)&&effort.every(x=>x.residual===0n&&x.inBounds)&&checks.noteResidual===0n&&checks.noteFlowResidual===0n&&checks.demandResidual===0n&&checks.unmetResidual===0&&checks.settledResidual===0;
- return {at,eventCount:events.length,requirements:{observed:served+unmet,fulfilled:served,unmet,fulfillmentRate:served+unmet?served/(served+unmet):null},actors,settlements,negotiation:{turns,actions:negotiationActions},tradedByUnit,monetary,production,extraction,recovery,checks,reconciled};
+ const arrangedSupply=config.settlement?.arrangedExchange?{advanced:advanced.size,returned:returned.size,unreturned:advanced.size-returned.size,defaulted:defaulted.size}:null;
+ const arrangedResidual=arrangedSupply?Object.keys(arrangedSupply).reduce((n,k)=>n+Math.abs(arrangedSupply[k]-summary.arrangedSupply[k]),0):0;
+ const checks={...(arrangedSupply?{arrangedResidual}:{}),balances,materials,effort,noteResidual:openingNotes-notesHeld,noteFlowResidual:sum(actors,a=>a.noteSent-a.noteReceived),demandResidual:BigInt(served)-fulfilledLots,unmetResidual:unmet-summary.unmet,settledResidual:(settlements.settled??0)-summary.settled};
+ const reconciled=arrangedResidual===0&&balances.every(x=>x.residual===0n)&&materials.every(x=>x.residual===0n)&&effort.every(x=>x.residual===0n&&x.inBounds)&&checks.noteResidual===0n&&checks.noteFlowResidual===0n&&checks.demandResidual===0n&&checks.unmetResidual===0&&checks.settledResidual===0;
+ return {at,eventCount:events.length,...(arrangedSupply?{arrangedSupply}:{}),requirements:{observed:served+unmet,fulfilled:served,unmet,fulfillmentRate:served+unmet?served/(served+unmet):null},actors,settlements,negotiation:{turns,actions:negotiationActions},tradedByUnit,monetary,production,extraction,recovery,checks,reconciled};
 }
 function intervalMeasurement(before,after){
  if(after.at<before.at||after.eventCount<before.eventCount)throw Error("Invalid measurement interval");
