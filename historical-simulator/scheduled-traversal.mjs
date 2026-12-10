@@ -99,7 +99,18 @@ function installScheduledTraversal(scheduler,{id="scheduled.traversal",nodes,edg
    if(!j||["done","abandoned"].includes(s.phase))return null;
    return clone({job:j.id,phase:s.phase,edge:s.edge,due:s.due,physicalHandoff:j.physicalHandoff??null,grant:s.handoff??null});
   },
-  claims(){return [...claims].map(([job,grant])=>clone({job,grant}))},
+  claims(){
+   // Offline adoption/checkpoint verification, not a per-frame scan.
+   if(claims.size){
+    const pending=new Map(scheduler.pendingExplicit(id).map(t=>[t.key,t]));
+    for(const [job,g] of claims){
+     const task=pending.get(job);
+     if(g.waiting?task!==undefined:(!task||task.at!==g.due||task.priority!==priority||task.payload!==job))
+      throw Error("Saved traversal handoff activation mismatch");
+    }
+   }
+   return [...claims].map(([job,grant])=>clone({job,grant}));
+  },
   grant(input){
    const {j,s,entity}=handoffSubject(input);
    if(s.handoff)throw Error("Traversal edge already delegated");
@@ -211,7 +222,20 @@ function installScheduledTraversal(scheduler,{id="scheduled.traversal",nodes,edg
        !Number.isSafeInteger(g.grantEvent)||g.grantEvent<1||g.grantEvent>w.eventCount)throw Error("Invalid saved traversal handoff");
     const event=w.events(g.grantEvent-1,1)[0],proof=event?.evidence?.traversalHandoff;
     if(event?.activityId!=="host.traversal-handoff.v1"||proof?.version!==1||proof.operation!=="grant"||proof.provider!==id||proof.job!==key||
-       proof.edge!==g.edge||proof.due!==g.due||proof.at!==event.at||event.at>=g.due||!ownerMatches(proof.owner,g.owner))throw Error("Saved traversal handoff evidence mismatch");
+       proof.edge!==g.edge||proof.due!==g.due||proof.at!==event.at||event.at>=g.due||!ownerMatches(proof.owner,g.owner)||
+       event.assessment!==true||event.region!==links.get(g.edge).lane||event.template!==j.template||
+       event.ranges?.length!==1||event.ranges[0].start!==actor||event.ranges[0].end!==actor+1n)throw Error("Saved traversal handoff evidence mismatch");
+    if(s.last.length!==1)throw Error("Invalid saved traversal handoff frontier");
+    if(g.waiting){
+     const hold=w.events(s.last[0]-1,1)[0],p=hold?.evidence?.traversalHandoff;
+     if(hold?.activityId!=="host.traversal-handoff.v1"||hold.assessment!==true||hold.id<=g.grantEvent||hold.at!==g.due||
+        hold.region!==links.get(g.edge).lane||hold.ranges?.length!==1||hold.ranges[0].start!==actor||hold.ranges[0].end!==actor+1n||
+        p?.version!==1||p.operation!=="hold"||p.provider!==id||p.job!==key||p.edge!==g.edge||
+        p.at!==hold.at||p.due!==g.due||p.grantEvent!==g.grantEvent||!hold.causes.includes(g.grantEvent))throw Error("Saved traversal hold evidence mismatch");
+    }else if(s.last[0]!==g.grantEvent)throw Error("Saved traversal grant frontier mismatch");
+   }else if(s.phase==="edge"&&s.last.length===1){
+    const p=w.events(s.last[0]-1,1)[0]?.evidence?.traversalHandoff;
+    if(p?.provider===id&&p.job===key&&["grant","hold"].includes(p.operation))throw Error("Missing saved traversal handoff");
    }
    if(s.started)rows(j,s.phase==="edge"?links.get(s.edge).lane:locations.get(s.node));
    seen.add(key);const restored=clone(s);states.set(key,restored);if(restored.handoff)claims.set(key,restored.handoff);

@@ -118,3 +118,40 @@ test("delegated intermediate arrival preserves provider itinerary and ordinary n
  assert.equal(run.world.locate(0n).region,"lane.bc");
  advance(s,7n);assert.equal(run.world.locate(0n).region,"c");assert.equal(run.world.total,2n);
 });
+
+test("projection reanchor follows authoritative movement without creating an event and allows another edge grant",()=>{
+ const {run,s}=fixture({destination:"c"}),p=active(s),g=grant(s,p);settle(s);advance(s,4n);
+ cmd(s,5,{...p,kind:"traversalArrival",grantEvent:g.grantEvent,observed:observed(s)});settle(s);
+ const before=encodeCheckpoint(run.checkpoint()),st=s.status(),entries=[{ordinal:p.ordinal,token:p.token,...native}];
+ const rec=s.reconcileNative({host:"a",entries,expectedRevision:st.revision,expectedTime:st.time,expectedProjectionRevision:st.projectionRevision});
+ assert.equal(rec.dispositions[0].action,"reanchor-required");
+ assert.throws(()=>cmd(s,6,{...p,kind:"reanchor",observed:observed(s)}),/Confirmed native placement/);
+ const ack=cmd(s,6,{...p,kind:"reanchor",observed:observed(s),confirmedPlacement:true});
+ assert.equal(ack.lease.realization.anchor.region,"lane.bc");assert.equal(ack.lease.realization.anchorCurrent,true);
+ assert.equal(encodeCheckpoint(run.checkpoint()),before);
+ const second=cmd(s,7,{...p,kind:"traversalHandoff",observed:observed(s)}).grant;
+ assert.equal(second.edge,"bc");settle(s);advance(s,7n);
+ cmd(s,8,{...p,kind:"traversalArrival",grantEvent:second.grantEvent,observed:observed(s)});settle(s);
+ assert.equal(run.world.locate(0n).region,"c");
+ assert.equal(s.poll({host:"a"}).leases[0].realization.anchorCurrent,true);
+});
+test("checkpoint validates held evidence, missing grant, and the exact pending activation",()=>{
+ const {s}=fixture(),p=active(s);grant(s,p);settle(s);
+ const pending=s.checkpoint(),missing=decodeCheckpoint(encodeCheckpoint(pending));
+ const scheduler=missing.run.simulation.scheduler;
+ scheduler.explicit=scheduler.explicit.filter(x=>x.rule!=="scheduled.traversal"||x.key!=="one");
+ assert.throws(()=>HostService.restore({registry,checkpoint:missing}),/handoff activation mismatch/);
+ advance(s,5n);const held=s.checkpoint();
+ const bad=decodeCheckpoint(encodeCheckpoint(held)),state=bad.run.simulation.scheduler.rules.find(x=>x.id==="scheduled.traversal").state.states.find(([key])=>key==="one")[1];
+ delete state.handoff;
+ assert.throws(()=>HostService.restore({registry,checkpoint:bad}),/Missing saved traversal handoff/);
+ const badHold=decodeCheckpoint(encodeCheckpoint(held)),h=badHold.run.simulation.scheduler.rules.find(x=>x.id==="scheduled.traversal").state.states.find(([key])=>key==="one")[1];
+ h.last=[h.handoff.grantEvent];
+ assert.throws(()=>HostService.restore({registry,checkpoint:badHold}),/hold evidence mismatch/);
+});
+test("macro lifecycle remains authoritative and cannot be reconciled by changing the native anchor",()=>{
+ const {s}=fixture({death:true}),p=active(s),g=grant(s,p);settle(s);advance(s,5n);
+ assert.throws(()=>cmd(s,5,{...p,kind:"reanchor",observed:observed(s),confirmedPlacement:true}),/unchanged type and state/);
+ cmd(s,5,{...p,kind:"traversalRelease",grantEvent:g.grantEvent});settle(s);
+ assert.throws(()=>cmd(s,6,{...p,kind:"reanchor",observed:observed(s),confirmedPlacement:true}),/unchanged type and state/);
+});

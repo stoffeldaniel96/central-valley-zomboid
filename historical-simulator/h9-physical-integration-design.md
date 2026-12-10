@@ -644,3 +644,21 @@ No automatic branch adoption or host takeover.
 No multi-member split, dynamic arbitrary action delegation, physical
 reroute, movement time recalibration or independent verification of
 native progress. Existing transit/lifecycle constraints remain.
+
+Hardening: provider restore checks exact grant and hold assessment
+evidence, and host adoption/checkpoint verifies the pending explicit
+activation exists iff the edge has not reached its hold. This is
+offline consistency validation, not a frame-time scan. A standalone
+fork retains the provider state but cannot become a new HostService
+with unresolved grants from a different branch.
+
+Active leases can use reanchor after confirmed native placement at
+the new authoritative region, only if the authoritative template and
+state remain unchanged, no edge grant is outstanding, and the current
+settled observation/handle matches. This is projection reconciliation,
+not a transfer or historical event. Inventory reconciliation reports
+reanchor-required for that case, teardown-required for changed
+template/state or a stale outstanding grant. This supports repeated
+edge handoffs without mandatory native respawn after each ordinary
+provider step. The adapter must actually reconcile its native object;
+HE does not infer exact coordinates or prove placement.

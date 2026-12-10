@@ -209,6 +209,16 @@ class HostService{
         nativeText(q.reason,"failure reason");this.#removeLease(l);this.#projectionRevision++;
         return {released:l.ordinal};
       }
+      case "reanchor":{
+        const l=this.#managed(host,q,["active"]);this.#nativeHandle(l,q);
+        const current=this.#world.locate(l.ordinal),anchor=validateAnchor(q.observed);
+        if(q.confirmedPlacement!==true)throw Error("Confirmed native placement required");
+        if(!anchorMatches(anchor,current)||l.anchor.template!==current.template||l.anchor.state!==current.state)
+          throw Error("Native reanchor requires current unchanged type and state");
+        if(l.anchor.region===current.region)throw Error("Native anchor is already current");
+        if(traversalOwnership(this.#scheduler,l.ordinal).some(x=>x.grant))throw Error("Release traversal handoff before reanchor");
+        l.anchor=anchor;this.#projectionRevision++;return {lease:this.#view(l),classification:"projection-reconciliation"};
+      }
       case "beginReturn":{
         const l=this.#managed(host,q,["active"]);this.#nativeHandle(l,q);
         if(traversalOwnership(this.#scheduler,l.ordinal).some(x=>x.grant))throw Error("Release traversal handoff before return");
@@ -335,8 +345,14 @@ class HostService{
       else if(!l.phase||l.phase==="reserved"||l.nativeSession!==e.nativeSession||
         l.nativeHandle!==undefined&&l.nativeHandle!==e.nativeHandle)action="quarantine-conflict";
       else if(l.phase==="creating")action="ack-spawn";
-      else if(l.phase==="returning"||!anchorMatches(l.anchor,this.#world.locate(l.ordinal)))action="teardown-required";
-      else action="retain";
+      else if(l.phase==="returning")action="teardown-required";
+      else{
+        const current=this.#world.locate(l.ordinal);
+        if(anchorMatches(l.anchor,current))action="retain";
+        else if(l.anchor.template===current.template&&l.anchor.state===current.state&&!traversalOwnership(this.#scheduler,l.ordinal).some(x=>x.grant))
+          action="reanchor-required";
+        else action="teardown-required";
+      }
       return {...e,action};
     });
     return {time:s.time,revision:s.revision,projectionRevision:s.projectionRevision,dispositions,
@@ -354,7 +370,7 @@ class HostService{
     if(q.world!==s.world||q.branch!==s.branch||hostInt(q.at,"command tick")!==s.time||q.expectedRevision!==s.revision||
        q.expectedProjectionRevision!==undefined&&hostInt(q.expectedProjectionRevision,"projection revision")!==s.projectionRevision)throw Error("Stale host observation");
     let result;
-    if(["reserve","beginSpawn","spawnAck","cancelReservation","spawnFailed","beginReturn","teardownAck"].includes(q.kind)){
+    if(["reserve","beginSpawn","spawnAck","cancelReservation","spawnFailed","reanchor","beginReturn","teardownAck"].includes(q.kind)){
       nativeText(host,"host");
       if(q.expectedProjectionRevision===undefined)throw Error("Managed realization requires projection revision");
       result=this.#realization(host,q);

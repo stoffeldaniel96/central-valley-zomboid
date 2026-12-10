@@ -3961,3 +3961,12 @@ return resumes execution. Independent lifecycle/environment activity
 continues. Active grant evidence and native lease cross-checks
 survive checkpoint restore. Generic movement cannot bypass bound
 scheduled jobs. See H9 design for limitations.
+
+Managed active native projections can explicitly acknowledge a
+macro-driven region change (reanchor), without emitting a second
+movement event. Held traversal checkpoint validation includes grant/
+hold provenance and pending scheduler task consistency.
+
+```powershell
+node --test historical-simulator/host-traversal-handoff.test.mjs historical-simulator/scheduled-traversal.test.mjs
+```
