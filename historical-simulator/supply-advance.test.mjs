@@ -13,10 +13,11 @@ const definition={version:1,id:"supply-needs",minimumGain:0.1,temporal:{version:
 const terms={kind:"acquisition",target:"food",mechanism:"economy.arranged-transfer.v1",region:"world",from:4n,until:6n,exchange:{version:1,advance:lot("raw"),return:lot("food")}};
 const config={version:1,source:"staged-supply-test",accounts:["raw","food"].flatMap(unit=>[...([0n,1n].map(actor=>({id:unit+"."+actor,unit,owner:{kind:"individual",id:String(actor)},opening:unit==="raw"&&actor===0n?1n:0n,signers:[actor]}))),{id:unit+".boundary",unit,owner:{kind:"boundary",id:"source"},opening:unit==="raw"?-1n:0n,signers:[]}]),settlement:{version:1,units:["raw","food"].map(unit=>({unit,form:"physical",denomination:unit,issuer:"reference"})),terminals:[],credentials:[],acceptance:[0n,1n].map(actor=>({actor,valuation:definition,negotiationRequired:true})),custody:{version:1,sites:[],initial:[]},arrangedExchange:true},production:[{id:"food",actor:1n,region:"world",duration:1n,group:"workers",requires:[{region:"world",id:"power",value:true}],inputs:[{account:"raw.1",boundary:"raw.boundary",quantity:1n}],outputs:[{account:"food.1",boundary:"food.boundary",quantity:2n}]}]};
 function fixture(checkpoint=null){
- const w=checkpoint?MacroWorld.fromCheckpoint(checkpoint):new MacroWorld({id:"staged-supply",count:2n,initialState:"susceptible"});
+ const w=checkpoint?MacroWorld.fromCheckpoint(checkpoint.world):new MacroWorld({id:"staged-supply",count:2n,initialState:"susceptible"});
  if(!checkpoint){w.defineCondition({region:"world",id:"power",value:true});w.defineCondition({region:"world",id:"speech",value:true});w.defineGroup({id:"workers",members:range(1n)})}
  const ledger=new EconomicLedger(w,config),intentions=new IntentionState(w),arrangements=new ArrangementState(w,{intentions});
  const sampler=new SpatialEncounterSampler({world:w,region:"world",ratePerTick:U,maxPairs:1n,minimumOverlap:1n});
+ if(checkpoint)sampler.restore(checkpoint.sampler);
  const context=createEncounterContext(w,{actors:[0n,1n].map(actor=>({actor,attention:U,visibility:U,send:["speech"],receive:["speech"]})),sites:[{region:"world",visibility:U,awarenessThreshold:1n,receptionThreshold:1n,channels:[{id:"speech",strength:U,condition:{region:"world",id:"speech"}}]}]});
  const perceive=(actor,eventId)=>context.observe({actor,eventId,expectedRevision:w.revision});
  const contact=()=>sampler.sample({expectedRevision:w.revision}).eventId;
@@ -46,7 +47,7 @@ function fixture(checkpoint=null){
   assert.equal(ledger.account("raw.1").balance,0n);assert.equal(ledger.account("food.1").balance,0n);
   w.advanceLifecycle(3n);return ledger.producePhysical({actor:1n,recipe:"food",phase:"finish",start:start.eventId,assent:true},{expectedRevision:w.revision});
  }
- return {w,ledger,intentions,arrangements,agree,transfer,contact,produce,appraisal};
+ return {w,ledger,intentions,arrangements,agree,transfer,contact,produce,appraisal,checkpoint:()=>({world:w.checkpoint(),sampler:sampler.checkpoint()})};
 }
 test("both perspectives evaluate exact future physical exchange without imaginary inventory",()=>{
  const f=fixture();f.w.advanceLifecycle(1n);
@@ -65,7 +66,7 @@ test("actual advance enables actual manufacture; return transfers only existing 
  assert.equal(f.ledger.account("raw.0").balance,0n);assert.equal(f.ledger.account("raw.1").balance,1n);
  assert.throws(()=>advance.perform(),/Duplicate/);
  f.arrangements.change({id:"supply",actor:0n,action:"advance",occurrence:e.eventId,evidence:[e.eventId]});
- const restored=fixture(f.w.checkpoint());assert.deepEqual(restored.ledger.arrangedTransferState("supply"),{advance:e.eventId});
+ const restored=fixture(f.checkpoint());assert.deepEqual(restored.ledger.arrangedTransferState("supply"),{advance:e.eventId});
  for(const r of [f,restored]){
   const completion=r.produce();assert.equal(r.ledger.account("food.1").balance,2n);
   r.w.advanceLifecycle(4n);const t=r.transfer("return",r.contact()),done=t.perform();
@@ -74,9 +75,9 @@ test("actual advance enables actual manufacture; return transfers only existing 
   r.arrangements.change({id:"supply",actor:0n,action:"complete",occurrence:done.eventId,evidence:[done.eventId]});
   assert.equal(r.arrangements.get("supply").status,"completed");assert.ok(r.w.events(done.eventId-1,1)[0].causes.includes(e.eventId));assert.ok(r.w.events(done.eventId-1,1)[0].causes.includes(completion.eventId));
   assert.throws(()=>t.perform(),/stage/);
-  assert.deepEqual(fixture(r.w.checkpoint()).ledger.arrangedTransferState("supply"),{advance:e.eventId,return:done.eventId});
+  assert.deepEqual(fixture(r.checkpoint()).ledger.arrangedTransferState("supply"),{advance:e.eventId,return:done.eventId});
  }
- assert.deepEqual(f.w.checkpoint(),restored.w.checkpoint());
+ assert.deepEqual(f.checkpoint(),restored.checkpoint());
 });
 test("declined or unavailable staged tender creates no transfer; missed repayment preserves funded exposure",()=>{
  const f=fixture(),contact=f.agree(),declined=f.transfer("advance",contact,{decline:true});let rev=f.w.revision;
