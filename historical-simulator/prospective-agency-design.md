@@ -1243,3 +1243,125 @@ not acceptance sign-off. Next finish the explicit future market
 arrangement boundary and extend context beyond downside risk where
 required; run long-horizon and nontrivial disruption controls,
 full native regression and geographic/HTTP/browser/scale H6 gates.
+
+
+## B4d4 continued — staged supply financing and B6 capacity control
+
+A physical supply arrangement can now specify exact advance and return
+lots (different units), with a future delivery window. The agreement
+does not create assets. At an actual encounter both participants
+independently reappraise the advance; the authority checks their
+current appraisals, exact terms, contact, actor attribution, causal
+frontier, physical holdings/custody and the configured producer recipe.
+The advance debits the owner and credits the recipient. A subsequent
+ordinary production activation consumes actual raw input and delivers
+actual output. At a later contact within the agreed window the parties
+independently appraise delivery and actual existing stock can be
+transferred back. The ledger rejects duplicates and unsupported
+advance proofs. Completion/fulfillment is recorded only after the
+return event. Cancellation/miss preserves the funded exposure; neither
+automatic refund nor manufactured repayment is permitted.
+
+The supply appraisal compares retention/ordinary opportunities against
+a staged portfolio. The advancer spends physical input and forecasts
+a conditional future receipt; the producer forecasts funding, work and
+mandatory payment from successful manufacture rather than valuing all
+output as personal stock. The advance forecasts and exact configured
+recipe are checked at settlement. The return provider compares the
+promise's configured motivational weight against actual alternative
+uses; its decision remains discretionary. Return authority verifies
+current independent assent and physical tender, not universal replay
+of every possible subjective provider. The controlled reference
+commitment weight is illustrative, not calibrated psychology. No
+legal debt or enforcement mechanism is implied. Transfers and
+arrangement transitions are distinct causal journal occurrences;
+the scheduler executes both within one activation. Recovery of an
+arbitrary externally interrupted write between these occurrences is
+not established. Future productive work/negotiation menus do not yet
+bind outstanding promises as ongoing competing concerns. Consequently
+funding does not guarantee production, retention, or delivery.
+
+Optional stagedSupply requires remembered production, observed ordinary
+purchase, explicit purchase contact prior and no effort policy.
+A proposer uses own held input and fresh communicated capability, not
+another actor's stock. Six-tick appraisal and a three-tick delivery
+window are bounded reference choices. Earliest advertised completion
+is the forecast receipt time, not guaranteed attendance. Joint funded
+return reliability uses up to eight own recent resolved agreements
+within twelve ticks, with explicit 1:1 prior; zero selected advances
+means that prior has not yet acquired market-specific evidence.
+No gain threshold or success prior was adjusted to force circulation.
+Staged transfers have separate measurement counts (advanced, returned,
+unreturned, defaulted), independent reconciliation, and gross unit
+flows; immediate settlement totals remain distinct.
+
+The optional capacitySufficient control changes only manufacturing
+yield (two to four lots per raw input per cycle); raw input quantities,
+production cadence, extraction and opening stock are unchanged.
+Advertisements and contingent extraction forecasts use the corresponding
+yield. With two producers and a two-tick cadence, maximum manufactured
+output rises from four to eight lots per two ticks, equal to the eight
+requirements of four agents. This is a physical capacity ablation,
+not a behavioral improvement or assurance of complete fulfillment.
+
+Actual-source adapted V8 verification: at 7a9d245428ec59ba2aa1e5013c2fcc25020a1a12
+all seven new test bodies passed (five staged supply authority/appraisal/
+scheduler tests and two extended matrix/coupled restore tests). Three
+existing arrangement test bodies also passed earlier. The positive
+controlled fixture uses real funding, ordinary scheduled production
+with an explicit standing choice, and independently appraised return;
+it is not evidence of selection in the reference market. A default
+control changes only illustrative promise weight, and retains the
+manufactured output without fictional return. Native full suite remains
+pending; no remote CI used.
+
+Four additional matched runs to tick 18 at ae278528 (checkpoints
+4/8/12/18, including opening):
+
+| Scenario | Fulfilled/72 | Extraction | Manufacturing | Immediate settlements | Advances | Max advance gain |
+|---|---:|---:|---:|---:|---:|---:|
+| motivated-staged | 26 | 4 | 2 | 7 | 0 | 0.0833333 |
+| motivated-contextual-staged | 26 | 4 | 2 | 7 | 0 | 0.0625 |
+| motivated-capacity | 44 | 8 | 6 | 16 | disabled | — |
+| motivated-capacity-staged | 44 | 8 | 6 | 16 | 0 | 0.0625 |
+
+All twenty samples reconciled and conserved twelve notes.
+Capacity-staged final checkpoint, samples and diagnostic trace were
+exact under budget-one execution and restoration at tick eight.
+Original gain threshold 0.1 remains unchanged.
+
+Actual-source longer runs at 7a9d245 (checkpoints 9/18/27/36,
+without disruption):
+
+| Scenario | Fulfilled at 9/18/27/36 | Manufacturing at 36 | Extraction at 36 | Immediate settlements at 36 | Advance appraisals/selected |
+|---|---|---:|---:|---:|---|
+| motivated-contextual-staged | 24/26/26/26 | 2 | 4 | 7 | 30/0 |
+| motivated-capacity | 24/44/60/80 | 16 | 18 | 29 | disabled |
+| motivated-capacity-staged | 24/44/60/80 | 16 | 18 | 29 | 16/0 |
+
+All fifteen samples reconciled with twelve notes conserved. Total
+observed requirements at tick 36 were 144. Capacity enables continued
+circulation after the opening stocks are depleted; financing does not
+improve the coupled outcome yet. In the final interval the capacity
+control fulfills 20/40 newly observed requirements, not all demand.
+This isolates physical yield from the still unresolved behavioral
+limitations. Preserve the original low-capacity fixture, rather than
+relabel the capacity control as a corrected baseline.
+
+The original 14-case B6 matrix remains unchanged; optional
+prospective-supply adds four cases and six single-policy comparisons
+(18 cases, 19 contrasts with the default disruption). The next
+behavioral focus is dynamic per-force urgency and persistence of
+accepted commitments across subsequent production/spending decisions,
+not tuning the minimum gain or the joint return prior. Then test
+long-horizon disruption/recovery and native/regional integration.
+B6/H6 acceptance remains open.
+
+Native commands:
+
+```powershell
+git pull --ff-only
+node --test historical-simulator/*.test.mjs
+node historical-simulator/run-market-experiments.mjs --suite=prospective-supply --horizon=18 --diagnostics=decisions > market-b6-supply.json
+node historical-simulator/run-market-experiments.mjs --suite=prospective-supply --scenario=motivated-capacity-staged --horizon=36 --diagnostics=decisions > market-capacity-staged-36.json
+```
