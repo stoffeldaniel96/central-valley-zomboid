@@ -7,8 +7,8 @@ const cmp=(a,b)=>a<b?-1:a>b?1:0;
 const plain=(x,keys)=>{if(!x||typeof x!=="object"||Array.isArray(x)||Object.keys(x).some(k=>!keys.includes(k)))throw Error("Invalid exchange search contract");return x};
 const pos=x=>typeof x==="bigint"&&x>0n;
 const sorted=xs=>[...xs].sort((a,b)=>cmp(a.id,b.id));
-function buildProspectiveContext({experience,base,directUses=[],exchangeUses=[],maxUses=6}){
- if(!Number.isSafeInteger(maxUses)||maxUses<1||maxUses>8||!Array.isArray(directUses)||!Array.isArray(exchangeUses)||directUses.length+exchangeUses.length>maxUses)throw Error("Prospective search budget exceeded");
+function buildProspectiveContext({experience,base,directUses=[],exchangeUses=[],maxUses=6,expandedCashflow=false}){
+ if(typeof expandedCashflow!=="boolean"||!Number.isSafeInteger(maxUses)||maxUses<1||maxUses>(expandedCashflow?8:6)||!Array.isArray(directUses)||!Array.isArray(exchangeUses)||directUses.length+exchangeUses.length>maxUses)throw Error("Prospective search budget exceeded");
  plain(base,["actor","subject","at","horizon","holdings","measurements","evidence"]);
  const estimates=exchangeUses.map(x=>{
   plain(x,["id","topic","amount","delay","effects"]);
@@ -81,7 +81,7 @@ function buildTemporalProspectiveContext({experience,base,requirements=[],reserv
  }
  const anchors=[...new Set([...(base.evidence??[]),...evidence,...inflowEvidence])].sort(cmp);
  if(anchors.length>64)throw Error("Temporal timeline evidence budget exceeded");
- const result=buildProspectiveContext({base:{...base,evidence:anchors},directUses:uses,maxUses});
+ const result=buildProspectiveContext({base:{...base,evidence:anchors},directUses:uses,maxUses,expandedCashflow:cashflow});
  return {context:{...result.context,timeline:{...timeline,...(cashflow?{inflows:structuredClone(inflows)}:{})}},estimates};
 }
 // Receivable forecasts are scoped to explicit actor-known claim revisions.
