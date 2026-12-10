@@ -98,3 +98,78 @@ test("cooperative execution resumes through an unchanged scheduler checkpoint",(
   assert.deepEqual(world.checkpoint(),a.world.checkpoint());
   assert.deepEqual(scheduler.checkpoint(),a.scheduler.checkpoint());
 });
+
+function simultaneous(){
+  const world=new MacroWorld({id:"simultaneous",templates:[{id:"human",states:["living","dead"],lifecycle:{
+    transitions:[{from:"living",to:"dead",via:"exhaustion"}],
+    requirements:[{id:"food",forceId:"viability.energy",metric:"energyBalance",states:["living"],capacity:10,drain:2,onExhaustion:"dead"}]
+  }}],populations:[{template:"human",state:"living",count:6}]});
+  world.partition("world",[{id:"first",count:2},{id:"second",count:2},{id:"third",count:2}]);
+  const scheduler=new ActivationScheduler({world}),observed=[];
+  let plans=0;
+  scheduler.register({id:"planner",plan:()=>{plans++;return []},saveState:()=>null,loadState:()=>{},execute:()=>{}});
+  scheduler.register({id:"observe",execute:({world})=>observed.push(world.summary().counts.dead)});
+  scheduler.schedule("observe",{key:"at-deadline",at:5,priority:-999});
+  return {world,scheduler,observed,plans:()=>plans};
+}
+
+test("simultaneous deadlines resume one leaf at a time before same-tick activation",()=>{
+  const a=simultaneous(),b=simultaneous();a.scheduler.advance(7);
+  let r=b.scheduler.advanceCooperative(7,{workBudget:2});
+  assert.equal(r.lifecyclePending,true);assert.equal(r.lifecycleLeaves,1);assert.equal(r.clockJumps,1);
+  assert.equal(r.time,5n);assert.equal(r.settledTime,0n);assert.equal(r.pendingAtCurrent,true);
+  assert.equal(r.ready,false);assert.equal(r.nextDue,5n);assert.equal(b.plans(),1);
+  r=b.scheduler.advanceCooperative(7,{workBudget:1});
+  assert.equal(r.lifecyclePending,true);assert.equal(r.lifecycleLeaves,1);assert.equal(r.clockJumps,0);assert.equal(b.plans(),1);
+  r=b.scheduler.advanceCooperative(7,{workBudget:1});
+  assert.equal(r.lifecyclePending,false);assert.equal(r.lifecycleLeaves,1);assert.equal(b.plans(),1);
+  assert.deepEqual(b.world.events().map(x=>x.region),["first","second","third"]);
+  assert.deepEqual(b.observed,[]);
+  finish(b.scheduler,7,()=>({workBudget:1}));
+  assert.deepEqual(b.observed,[6n]);assert.deepEqual(b.world.checkpoint(),a.world.checkpoint());
+  assert.deepEqual(b.scheduler.checkpoint(),a.scheduler.checkpoint());
+  assert.deepEqual(b.world.lifecycleStats(),a.world.lifecycleStats());
+});
+
+test("unsettled lifecycle boundary rejects reads, mutation, checkpoint and legacy advancement",()=>{
+  const {world,scheduler}=simultaneous();
+  const open=world.ranges();assert.equal(open.next().done,false);
+  const pinned=world.checkpointParts();
+  scheduler.advanceCooperative(7,{workBudget:2});
+  for(const read of [()=>world.summary(),()=>world.events(),()=>world.eventCount,()=>world.revision,
+    ()=>world.locate(0),()=>world.changesSince(),()=>world.checkpoint(),()=>world.checkpointParts(),
+    ()=>world.ranges().next(),()=>open.next(),()=>world.transition({}),()=>world.defineCondition({}),
+    ()=>world.advanceLifecycle(5),()=>scheduler.next(),()=>scheduler.checkpoint(),
+    ()=>scheduler.advance(7),()=>scheduler.schedule("observe",{key:"external",at:5}),
+    ()=>scheduler.cancel("observe","at-deadline"),()=>scheduler.wake("planner","x")]){
+    assert.throws(read,/Unsettled lifecycle boundary/);
+  }
+  assert.deepEqual(pinned.readJournal("events",0,0),[]);
+  const r=scheduler.advanceCooperative(7,{workBudget:0});
+  assert.equal(r.lifecyclePending,true);assert.equal(r.admission.admitted,0);assert.equal(r.commits,0);
+  assert.throws(()=>world.advanceLifecycleSlice(6),/finish current boundary/);
+  finish(scheduler,7,()=>({workBudget:1}));
+  assert.equal(world.summary().counts.dead,6n);
+});
+
+test("lifecycle slices preserve exact state with increasing host demand",()=>{
+  const a=simultaneous(),b=simultaneous(),driver=new LiveSimulationDriver({scheduler:b.scheduler});
+  a.scheduler.advance(9);driver.requestThrough(5);
+  let r=driver.slice({workBudget:2});assert.equal(r.lifecyclePending,true);
+  driver.requestThrough(9);
+  for(let i=0;i<50&&!r.complete;i++)r=driver.slice({workBudget:1});
+  assert.equal(r.complete,true);assert.deepEqual(b.world.checkpoint(),a.world.checkpoint());
+  assert.deepEqual(b.scheduler.checkpoint(),a.scheduler.checkpoint());
+});
+
+test("direct lifecycle slice rejects bypass and retains exact legacy hierarchy order",()=>{
+  const a=simultaneous(),b=simultaneous();
+  assert.throws(()=>b.world.advanceLifecycleSlice(6),/bypass deadline/);
+  assert.equal(b.world.time,0n);
+  a.world.advanceLifecycle(5);
+  for(let i=0;i<3;i++){
+    const r=b.world.advanceLifecycleSlice(5);
+    assert.equal(r.leaves,1);assert.equal(r.commits,1);assert.equal(r.complete,i===2);
+  }
+  assert.deepEqual(b.world.checkpoint(),a.world.checkpoint());
+});

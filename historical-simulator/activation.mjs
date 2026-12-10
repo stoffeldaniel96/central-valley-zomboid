@@ -39,13 +39,14 @@ class ActivationScheduler {
   constructor({world}){if(!world||typeof world.nextLifecycleDeadline!=="function")throw new Error("Macro world required");this.#world=world}
   get time(){return this.#world.time}
   get world(){return this.#world}
+  #assertLifecycleBoundary(){if(this.#world.lifecyclePending===true)throw Error("Unsettled lifecycle boundary")}
   queueStats(){return {...this.#queueStats,pending:this.#queue.size}}
   // Bounded read-only explicit-task query for providers that need to
   // account for outstanding commitments. No checkpoint refresh or mutation.
-  ruleState(rule){const r=this.#rules.get(rule);return r?.saveState?simCopy(r.saveState()):null}
-  pendingExplicit(rule){if(!this.#rules.has(rule))return [];return [...this.#explicit.values()].filter(t=>t.rule===rule).map(simCopy)}
+  ruleState(rule){this.#assertLifecycleBoundary();const r=this.#rules.get(rule);return r?.saveState?simCopy(r.saveState()):null}
+  pendingExplicit(rule){this.#assertLifecycleBoundary();if(!this.#rules.has(rule))return [];return [...this.#explicit.values()].filter(t=>t.rule===rule).map(simCopy)}
 
-  register({id,plan,planDelta,execute,saveState,loadState}){
+  register({id,plan,planDelta,execute,saveState,loadState}){this.#assertLifecycleBoundary();
     if(this.#running)throw new Error("Cannot register during advance");
     simId(id);if(this.#rules.has(id)||typeof execute!=="function"||(plan!==undefined&&typeof plan!=="function")||(planDelta!==undefined&&typeof planDelta!=="function")||(plan&&planDelta))throw new Error("Invalid activation rule");
     if((saveState===undefined)!==(loadState===undefined)||saveState!==undefined&&(typeof saveState!=="function"||typeof loadState!=="function"))throw Error("Invalid checkpoint hooks");
@@ -53,7 +54,7 @@ class ActivationScheduler {
   }
   // Capture at a settled synchronous boundary. Providers are rebound by the
   // caller; executable closures are never serialized or evaluated from disk.
-  checkpoint(){
+  checkpoint(){this.#assertLifecycleBoundary();
     if(this.#running)throw Error("Cannot checkpoint during advance");
     this.#refresh();
     const rules=[];
@@ -63,7 +64,7 @@ class ActivationScheduler {
     }
     return {format:"activation-scheduler",version:1,world:this.#world.id,time:this.time,revision:this.#world.revision,effectRevision:this.#world.effectRevision,rules,explicit:[...this.#explicit.values()].map(simCopy),blocked:[...this.#blocked.values()].map(simCopy)};
   }
-  restoreCheckpoint(snapshot){
+  restoreCheckpoint(snapshot){this.#assertLifecycleBoundary();
     if(this.#running||this.#cacheRevision!==null||this.#explicit.size||this.#queue.size)throw Error("Restore requires a newly configured empty scheduler");
     const s=simCopy(snapshot);
     if(!s||s.format!=="activation-scheduler"||s.version!==1||s.world!==this.#world.id||s.time!==this.time||s.revision!==this.#world.revision||s.effectRevision!==this.#world.effectRevision||!Array.isArray(s.rules)||!Array.isArray(s.explicit)||!Array.isArray(s.blocked))throw Error("Scheduler checkpoint does not match world");
@@ -114,16 +115,16 @@ class ActivationScheduler {
     if(!this.#revisit.has(t.rule))this.#revisit.set(t.rule,new Map());
     this.#revisit.get(t.rule).set(t.key,t);
   }
-  schedule(rule,raw){
+  schedule(rule,raw){this.#assertLifecycleBoundary();
     const d=this.#rules.get(rule);if(!d)throw new Error("Unknown activation rule");
     const t=this.#task(rule,raw,"explicit"),k=this.#key(t);
     if(this.#explicit.has(k))throw new Error("Duplicate explicit activation");
     if(d.planned.has(t.key))throw new Error("Duplicate activation key");
     this.#explicit.set(k,t);this.#put(k,t);this.#dirty=true;return simCopy(t);
   }
-  cancel(rule,key){const k=JSON.stringify([rule,key]),removed=this.#explicit.delete(k);if(removed){this.#drop(k);this.#dirty=true}return removed}
-  wake(rule,key){if(!this.#rules.has(rule))throw new Error("Unknown activation rule");const k=JSON.stringify([rule,key]),t=this.#blocked.get(k);if(t){this.#blocked.delete(k);this.#mark(t)}this.#dirty=true;return !!t}
-  #refreshNeeded(){return this.#dirty||this.#cacheRevision!==this.#world.revision}
+  cancel(rule,key){this.#assertLifecycleBoundary();const k=JSON.stringify([rule,key]),removed=this.#explicit.delete(k);if(removed){this.#drop(k);this.#dirty=true}return removed}
+  wake(rule,key){this.#assertLifecycleBoundary();if(!this.#rules.has(rule))throw new Error("Unknown activation rule");const k=JSON.stringify([rule,key]),t=this.#blocked.get(k);if(t){this.#blocked.delete(k);this.#mark(t)}this.#dirty=true;return !!t}
+  #refreshNeeded(){return this.#world.lifecyclePending===true||this.#dirty||this.#cacheRevision!==this.#world.revision}
   #refresh(){
     const rev=this.#world.revision;
     if(!this.#refreshNeeded())return;
@@ -172,7 +173,7 @@ class ActivationScheduler {
     if(deadline!==null&&(!activation||deadline<=activation.at))return {kind:"lifecycle",at:deadline};
     return activation?{kind:"activation",task:activation,at:activation.at}:null;
   }
-  next(){
+  next(){this.#assertLifecycleBoundary();
     this.#refresh();
     const next=this.#peekNext();
     return next?.kind==="activation"?{kind:"activation",...simCopy(next.task)}:next;
@@ -191,7 +192,7 @@ class ActivationScheduler {
     if(this.#world.revision===rev&&t.source==="planned")this.#blocked.set(key,t);
     work.commits+=this.#world.eventCount-before;work.activations++;work.units++;this.#dirty=true;
   }
-  advance(target,{budget=Number.MAX_SAFE_INTEGER}={}){
+  advance(target,{budget=Number.MAX_SAFE_INTEGER}={}){this.#assertLifecycleBoundary();
     target=simTick(target);
     if(target<this.time||!Number.isSafeInteger(budget)||budget<0)throw new Error("Invalid advance");
     if(this.#running)throw new Error("Reentrant advance");
@@ -207,18 +208,30 @@ class ActivationScheduler {
     }finally{this.#running=false}
     return {time:this.time,target,...work};
   }
-  // No planner, lifecycle jump, or activation may start without admission.
-  // Reconciliation and one lifecycle jump remain indivisible in H8A.
+  #cooperativeStep(next,target,work){
+    if(typeof this.#world.advanceLifecycleSlice==="function"&&(this.#world.lifecyclePending===true||!next||next.at>this.time)){
+      const stop=this.#world.lifecyclePending===true?this.time:next&&next.at<target?next.at:target;
+      const r=this.#world.advanceLifecycleSlice(stop);
+      work.clockJumps+=r.clockJumps;work.exhaustions+=r.commits;work.commits+=r.commits;work.lifecycleLeaves+=r.leaves;work.units++;return;
+    }
+    this.#step(next,target,work);
+  }
+  // Reconciliation and provider callbacks remain indivisible; due leaves
+  // resume without replanning or admitting same-tick activations early.
   advanceCooperative(target,options={}){
     target=simTick(target);
     if(target<this.time)throw Error("Invalid advance");
     if(this.#running)throw Error("Reentrant advance");
     this.#running=true;
     try{
-      const admission=new WorkAdmission(options),work={units:0,activations:0,clockJumps:0,exhaustions:0,commits:0,complete:false};
+      const admission=new WorkAdmission(options),work={units:0,activations:0,clockJumps:0,exhaustions:0,commits:0,lifecycleLeaves:0,complete:false};
       let next=null,ready=false;
       while(true){
         ready=false;next=null;
+        if(this.#world.lifecyclePending===true){
+          if(!admission.run("lifecycle-leaf",()=>this.#cooperativeStep(null,target,work)))break;
+          continue;
+        }
         if(this.#refreshNeeded()){
           if(!admission.run("reconcile",()=>this.#refresh()))break;
         }
@@ -226,14 +239,14 @@ class ActivationScheduler {
         next=this.#peekNext();ready=!next||next.at>this.time;
         if(ready)this.#lastSettled=this.time;
         if(ready&&this.time===target){work.complete=true;break}
-        if(!admission.run(next&&next.at<=this.time?"activation":"lifecycle",()=>this.#step(next,target,work)))break;
+        if(!admission.run(next&&next.at<=this.time?"activation":"lifecycle",()=>this.#cooperativeStep(next,target,work)))break;
       }
-      const reconciled=!this.#refreshNeeded();
+      const lifecyclePending=this.#world.lifecyclePending===true,reconciled=!this.#refreshNeeded();
       const settledTime=ready?this.time:this.#lastSettled!==null&&this.#lastSettled<this.time?this.#lastSettled:null;
-      return {time:this.time,target,...work,settledTime,ready,reconciled,
+      return {time:this.time,target,...work,settledTime,ready,reconciled,lifecyclePending,
         tickDebt:target-this.time,settledTickDebt:settledTime===null?null:target-settledTime,
-        pendingAtCurrent:reconciled?!!next&&next.at<=this.time:null,
-        queuedActivations:this.#queue.size,nextDue:reconciled?next?.at??null:null,
+        pendingAtCurrent:lifecyclePending?true:reconciled?!!next&&next.at<=this.time:null,
+        queuedActivations:this.#queue.size,nextDue:lifecyclePending?this.time:reconciled?next?.at??null:null,
         blockedReason:work.complete?null:admission.reason,admission:admission.report()};
     }finally{this.#running=false}
   }

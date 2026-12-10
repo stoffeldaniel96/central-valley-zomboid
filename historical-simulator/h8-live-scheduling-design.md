@@ -1,6 +1,6 @@
 # H8 — Live execution and host-safe scheduling
 
-Status: H8A initial implementation, 2026-12-10.
+Status: H8A implemented; H8B due-leaf phase initial implementation, 2026-12-10.
 H7 reference acceptance recorded in h7-archive-design.md.
 Verified workload baseline: 587e8d88e814b885bbdd53f3c5c66738dab177ba.
 Native regression: 796/796 reported after test correction
@@ -188,3 +188,53 @@ reentrancy/clock validation, and exact checkpoint continuation.
 Run `node --test historical-simulator/live-scheduling.test.mjs
 historical-simulator/activation.test.mjs historical-simulator/scenario.test.mjs`
 (on one command line). Native integration and full regression pending.
+
+## H8B — Resumable simultaneous lifecycle deadlines (initial)
+
+H8A's seven focused test bodies passed against 14 actual repository
+source modules in adapted V8 at d0ed8c37b61344504d31962064c7680da423307a.
+The Node test/assert wrappers were adapted; no native integration or
+full regression result is implied.
+
+The existing leaf-resolution body is shared by legacy advanceLifecycle
+and opt-in advanceLifecycleSlice. The latter admits one logical clock
+jump and at most one deadline leaf, then one leaf per continuation.
+It uses the existing heap/hierarchy order, records exactly the same
+events/revisions, and returns counts rather than copying journal rows.
+The scheduler must finish that deadline before reconciliation or any
+same-tick activation, including a higher-priority activation. Requests
+may grow while a phase is pending, but cannot bypass its boundary.
+A single leaf, including chained state transitions, is still atomic;
+this is not a hard frame-time bound.
+
+A pending lifecycle phase is deliberately not a serializable state.
+MacroWorld's public state reads, mutation, history maintenance,
+checkpoint and legacy advancement reject access while it is pending;
+the only public metadata permitted is world identity, raw logical time
+(work cursor, not settled time), and lifecyclePending. Range iterators
+check at each yielded row; already captured immutable checkpoint
+prefixes remain valid. Scheduler state access/queue mutation, next,
+checkpoint and legacy advance reject before touching planners; queue
+stats remain stale telemetry. HistoricalRun fork/archive calls fail
+through these guards. A leaf exception leaves a failed phase, requiring
+recovery from an earlier settled checkpoint rather than retrying an
+unknown partial mutation. No checkpoint schema change, no mid-phase
+snapshot and no implicit rollback. External adapters must respect the
+single-writer contract and may not call the world phase API independently
+of their active scheduler.
+
+Cooperative telemetry includes lifecycleLeaves and lifecyclePending;
+pendingAtCurrent is true and nextDue is the raw current tick while
+pending, even though the activation queue is unreconciled. Zero-budget
+calls cannot advance the phase. The H8A work-unit convention is
+extended: each continuation leaf counts as one admitted mandatory
+unit; clockJumps counts only actual clock changes. Legacy units remain
+unchanged. Current-boundary readiness still requires reconciliation
+and no due activation after the lifecycle phase finishes.
+
+Four additional native bodies exercise multi-leaf budget-one execution,
+exact world/scheduler/stats parity and same-tick precedence, protected
+read/mutation/checkpoint boundaries and pinned-prefix access, increasing
+host demand, and direct phase deadline validation. Planner reconciliation
+and domain-operator subdivision are still outstanding H8B work.
+Native verification of the complete H8A/B increment is pending.

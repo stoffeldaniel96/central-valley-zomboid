@@ -3575,3 +3575,26 @@ node --test historical-simulator/live-scheduling.test.mjs historical-simulator/a
 ```
 
 Native integration and full regression pending.
+
+### H8B — Resumable lifecycle deadline phases (initial)
+
+Cooperative scheduling now resolves at most one due lifecycle leaf
+per admitted unit, retains existing hierarchy order and blocks
+same-tick activations until every due leaf is processed. The world
+rejects public state reads, mutation, checkpoint and legacy advance
+while the phase is pending. Only identity, raw logical time and
+phase status are available; use the scheduler's readiness result.
+A pending phase cannot be checkpointed; a failed phase requires
+restoration from a prior settled checkpoint. Legacy lifecycle advance
+and checkpoint formats are unchanged. A single leaf is still atomic.
+Planner reconciliation subdivision remains open.
+
+Seven H8A test bodies passed actual-source adapted V8 verification
+before this increment. Native focused and full regression pending:
+
+```powershell
+node --test historical-simulator/live-scheduling.test.mjs historical-simulator/activation.test.mjs historical-simulator/scenario.test.mjs
+node historical-simulator/run-h6-verification.mjs --native-only
+```
+
+See h8-live-scheduling-design.md for precise scope and safeguards.
