@@ -976,3 +976,133 @@ Compare --extraction=chain and --extraction=remembered with
 fixed. This isolates the remembered-capability requirement and learned
 completion estimate from merely observing advertisements. Do not claim
 market recovery before native coupled experiments.
+
+
+## B4d4 persistent intention, bilateral arrangement and directed contact
+
+Implemented a domain-neutral, event-projected intention journal. Formation,
+pursuit, deferral, attempt/progress, fulfillment, abandonment and expiration
+are distinct transitions with actor ownership, dated review boundaries,
+causal predecessors and bounded active counts. A completed attempt may
+support fulfillment but a private goal is neither a reservation nor an
+objective accomplished fact. Intention and arrangement indexes rebuild
+from the authoritative event history; historical lookup verifies the
+intention frontier at an earlier proposal. The arrangement journal keeps
+delivered proposals, recipient-attributed independent appraisals,
+acceptance/decline, cancellation, expiry, missed execution and actual
+joint occurrences separate. A current bilateral arrangement is not a
+claim on future physical stock or guaranteed attendance. A latest-arrangement
+index is scoped to the initiating intention, not a transient attempt
+counter.
+
+The scheduled coordination reference uses a deliberate visit to a known
+venue and actual contact opportunities. The recipient has its own
+decision menu. At execution both parties independently reappraise;
+only an actual domain interaction can support completed performance.
+The initiating actor separately recognizes whether the performance
+fulfilled its motivating goal. A history-driven fatigue observation
+can reverse an earlier willingness without changing the appraisal rule.
+Controls cover cooperation, refusal, cancellation, absence, channel
+failure/retry, and completed but inconclusive conversation. These are
+controlled mechanism demonstrations, not calibrated human behavior.
+
+Directed contact adds a positive-duration exclusive activity owned by
+the searching actor. Formation alone does not acquire that activity.
+At completion authority checks actual eligibility, same-region presence
+and configured search coverage; failed coverage, absence or a closed
+site can all yield the same actor-local not-found observation. A
+deterministic draw is keyed by world, actor, counterpart, intention and
+start tick rather than unrelated event IDs. A successful search produces
+a modeled observation interaction recognized by the existing encounter
+peer/context interfaces; it does not establish awareness, message
+reception, assent or settlement. The searcher has no direct target
+location lookup in appraisal. In-flight commitments and activations
+restore exactly; interruption releases the commitment. Current reference
+search checks endpoint co-presence, not a continuous spatial route or
+guaranteed contact with a moving target. Directed-only reference runs
+demonstrate the complete arrangement loop without passive encounters.
+
+The optional reference market policy activeContactSearch requires
+rememberedProduction, observedPurchaseForecast and purchaseContactPrior,
+and currently excludes effort-enabled scenarios. CLI --contact=directed
+is separate from --pairing=rotated and other existing controls. A customer
+appraises only recalled communicated capabilities, own stock, known
+requirement schedule and bounded actor-local negotiation experience.
+Active acquisition uses a four-tick appraisal horizon, one-tick exclusive
+search, conditional contact probability and conditional exchange
+probability, followed by a physical receipt that must actually fund
+consumption. Search does not itself provide utility, create a receipt,
+reserve another actor, or bypass normal independent bargaining. The
+same remembered route, exact tender and receipt, and matched explicit
+1:1 contact prior are available to the passive alternatives at each
+positive usable delay. The passive and active alternatives substitute
+the same purchase slot rather than double-counting one receipt. The
+unchanged minimumGain 0.1 remains operative; no target-dependent
+threshold, probability, money, production or pressure adjustment was made.
+
+A selected search forms/reviews a persistent acquisition intention.
+Actor-local settled receipt observations can support fulfillment;
+contact without the requested receipt can support a failed attempt
+and deferral. Search experience retains bounded actor-scoped rows:
+not-found is failure, physical contact without a retained negotiating
+message is censored, a retained message supports successful negotiating
+access. In particular contact success is not evidence of stock.
+The existing settlement operator remains authoritative. Optional
+same-pair same-tick negotiation dispatch deduplication prevents a passive
+and directed contact from creating two negotiation sessions for that
+pair; its frontier is pinned on checkpoint restore. Diagnostics retain
+compact alternative gains and conditional forecasts; a selected
+appraisal retains its full valuation proof. This is a bounded reference
+policy, not a general optimal planner. Active/passive estimates and
+conditional stages remain simplified; appraisals do not authenticate
+every subjective provider input. The reference market currently uses
+directed acquisition rather than future supply appointments; generalized
+market arrangements, effort/rest/search competition and richer dynamic
+need and expectation feedback remain subsequent work.
+
+Verification: actual-source adapted V8 intention/arrangement and
+coordination tests passed 11/11 at 9b7e74840b64de09c7a474a6589ba025dea6b396;
+expanded coordination/directed tests passed 11/11 at
+f4fe5ff7c98bdb27a2e48cd17312f0d82eb9a01e (includes five previous
+coordination cases), with four existing spatial tests also passed
+earlier. Ordinary purchase and market-contact-choice test bodies passed
+7/7 at 26198b4975d40402a174044aa7fb388477feb491. Three new
+market-directed-contact test bodies passed at
+d3991884dbad317cbfeecc6b9bda64ce981efbd4: selected-search lifecycle
+using a controlled synthetic acquisition observer, censored observations,
+and actual full reference-market execution and restore. The controlled
+observer is not a physical ledger settlement test; the coupled run
+uses the actual ledger and negotiation implementation. Actual sources
+were loaded through connector-fetched source bundles, with adapted
+ESM, Node test/assert and structuredClone; no production stubs in the
+coupled run. Native full suite still needs local execution; remote CI
+was not used.
+
+Actual-source 18-tick comparison at 26198b4 (checkpoints 4/8/12/18):
+renewable motivated, prospective service, rotated pairing, remembered
+extraction, prior-assisted ordinary purchase, active contact off/on.
+Both fulfilled 26/72 requirements, settled seven exchanges, completed
+four extraction and two manufacturing cycles, transferred zero notes
+and conserved 12 notes. All samples reconciled. Active policy produced
+32 appraisals, selected zero searches, maximum incremental gain
+0.020850000000000035. Exact samples, complete final checkpoint and
+diagnostics reproduced with budget one and restoration at tick eight.
+This is a negative ablation result, not restored circulation. Do not
+change gain thresholds or prior success counts to compel search.
+Investigate value across multi-stage negotiated supply and deliberate
+future commitments, and the effect of dynamic needs and bounded
+opportunity menus before calibration.
+
+Native:
+```powershell
+git pull --ff-only
+node --test historical-simulator/*.test.mjs
+node historical-simulator/run-market-experiments.mjs --scenario=renewable-motivated --horizon=18 --service=prospective --pairing=rotated --purchase=prior --extraction=remembered --diagnostics=decisions > market-passive.json
+node historical-simulator/run-market-experiments.mjs --scenario=renewable-motivated --horizon=18 --service=prospective --pairing=rotated --purchase=prior --extraction=remembered --contact=directed --diagnostics=decisions > market-directed.json
+```
+
+CLI derives quarter checkpoints (4/9/13/18) rather than the exact
+library experiment checkpoints above; use matched boundaries for
+comparisons. Continue B4d4 market appointment integration and B5
+dynamic psychological state; preserve the separation of remembered
+facts, predictions, intentions, agreements and actual execution.
