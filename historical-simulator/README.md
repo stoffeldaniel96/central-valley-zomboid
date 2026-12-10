@@ -3949,3 +3949,15 @@ Host checkpoints v4 read v1-v3. See H9 design for scope and limitations.
 Physical contracts explicitly declare ordinal scope, and reference
 leaf transfer refuses transit containers; last physical observation
 sequence is checked against its retained ledger event on restore.
+
+### H9C — Provider-owned traversal handoff
+
+Opt-in exact single-member scheduled traversal edges may delegate
+completion to an active managed physical host. HE retains lane
+admission, occupancy, service headway, minimum due, exit conditions
+and subsequent itinerary. At due, unresolved delegation holds the
+lane without periodic retry; explicit provider-validated arrival or
+return resumes execution. Independent lifecycle/environment activity
+continues. Active grant evidence and native lease cross-checks
+survive checkpoint restore. Generic movement cannot bypass bound
+scheduled jobs. See H9 design for limitations.

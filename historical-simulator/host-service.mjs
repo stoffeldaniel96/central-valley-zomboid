@@ -4,6 +4,7 @@ import { HostTemporalInquiry } from "./host-temporal-inquiry.mjs";
 import { HostTimelinePreview } from "./host-timeline-preview.mjs";
 import { RealizationSelection } from "./realization-selection.mjs";
 import { physicalAdmission, physicalIngressContracts } from "./physical-ingress.mjs";
+import { traversalProvider, traversalOwnership, traversalClaims } from "./traversal-handoff.mjs";
 import { encodeCheckpoint, decodeCheckpoint } from "./checkpoint.mjs";
 
 function hostText(v,k){if(typeof v!=="string"||!v.trim())throw Error("Invalid "+k);return v}
@@ -12,6 +13,7 @@ function hostInt(v,k){if(typeof v==="number"&&!Number.isSafeInteger(v))throw Err
 
 function hostClone(v){return decodeCheckpoint(encodeCheckpoint(v))}
 const HOST_CONTRACT_VERSION=2;
+const RESTORING=Symbol("restoring host service");
 const MANAGED_PHASES=["reserved","creating","active","returning"];
 const MAX_RESERVATION=256;
 function nativeText(v,k){if(typeof v!=="string"||!v.trim()||v.length>256)throw Error("Invalid "+k);return v}
@@ -34,7 +36,7 @@ function upperBound(ids,id){let lo=0,hi=ids.length;while(lo<hi){const mid=lo+Mat
 
 class HostService{
   #run;#world;#scheduler; #driver;#inquiry;#timeline; #selection;#ingress;#native=new Map();#phases={legacy:0,reserved:0,creating:0,active:0,returning:0};#leases=new Map();#byHost=new Map();#hosts=new Map();#counter=0n;#projectionRevision=0n;#cap;#hostCap;#targetCap;
-  constructor({run,maxLeases=10000,maxHosts=4096,maxPendingTargets=4096,maxPreviewSessions=2,maxSelectionSessions=16}){
+  constructor({run,maxLeases=10000,maxHosts=4096,maxPendingTargets=4096,maxPreviewSessions=2,maxSelectionSessions=16,[RESTORING]:restoring=false}){
     if(!run.status().playable||!run.status().complete)throw Error("Host service requires completed playable historical run");
     this.#cap=hostCap(maxLeases,"lease cap");this.#hostCap=hostCap(maxHosts,"host cap");this.#targetCap=hostCap(maxPendingTargets,"target cap");
     this.#run=run;this.#world=run.world;this.#scheduler=run.scheduler;this.#ingress=physicalIngressContracts(run.physicalIngress??[]);
@@ -44,6 +46,7 @@ class HostService{
     this.#inquiry=new HostTemporalInquiry({run,status:()=>this.status()});
     this.#timeline=new HostTimelinePreview({run,status:()=>this.status(),capacity:maxPreviewSessions});
     this.#selection=new RealizationSelection({world:this.#world,status:()=>this.status(),leased:id=>this.#leases.has(id),capacity:maxSelectionSessions});
+    if(!restoring)this.#verifyTraversalClaims();
   }
   // Only fully drained, reconciled boundaries authorize host reads and ingress.
   // processingTime is diagnostic, never a revision or event cursor.
@@ -101,6 +104,7 @@ class HostService{
     if(l.phase!==undefined)Object.assign(v,{realization:{phase:l.phase,anchor:{...l.anchor},anchorFidelity:"region-only",
       anchorCurrent:anchorMatches(l.anchor,entity),nativeSession:l.nativeSession??null,nativeHandle:l.nativeHandle??null,
       authority:"representation-only",observationSequence:l.observationSequence??0n,lastObservationEvent:l.lastObservationEvent??null}});
+    if(l.phase!==undefined){const traversal=traversalOwnership(this.#scheduler,l.ordinal);if(traversal.length)v.traversal=traversal}
     return v;
   }
   #insertLease(l){
@@ -207,6 +211,7 @@ class HostService{
       }
       case "beginReturn":{
         const l=this.#managed(host,q,["active"]);this.#nativeHandle(l,q);
+        if(traversalOwnership(this.#scheduler,l.ordinal).some(x=>x.grant))throw Error("Release traversal handoff before return");
         this.#setPhase(l,"returning");return {lease:this.#view(l)};
       }
       case "teardownAck":{
@@ -236,6 +241,9 @@ class HostService{
       action=nativeText(q.action,"physical action"),disposition=nativeText(q.disposition,"physical disposition"),
       to=nativeText(q.to,"physical target"),reason=nativeText(q.reason,"physical reason");
     const c=physicalAdmission(this.#ingress,{host,contract,contractVersion,entity,action,disposition,to});
+    const ownership=disposition==="effect"?traversalOwnership(this.#scheduler,l.ordinal):[];
+    if(action==="movement"&&ownership.length)throw Error("Physical movement requires owning traversal provider");
+    if(action==="lifecycle"&&ownership.some(x=>x.grant))throw Error("Release traversal handoff before physical lifecycle effect");
     const causes=q.causes??[];
     if(!Array.isArray(causes)||causes.length>64||causes.some(x=>!Number.isSafeInteger(x)||x<1||x>s.eventCount)||new Set(causes).size!==causes.length)throw Error("Invalid physical causal links");
     const evidenceRef=q.evidenceRef===undefined?null:nativeText(q.evidenceRef,"physical evidence reference");
@@ -264,6 +272,44 @@ class HostService{
     else this.#projectionRevision++;
     return {classification:evidence.classification,event,observationSequence:obs,
       phase:l.phase,teardownRequired:l.phase==="returning",anchor:{...l.anchor},projectionRevision:this.#projectionRevision};
+  }
+  #verifyTraversalClaims(){
+    const seen=new Set();
+    for(const {grant} of traversalClaims(this.#scheduler)){
+      const o=grant.owner,l=this.#leases.get(o.ordinal);
+      if(!l||l.phase!=="active"||l.host!==o.host||l.token!==o.leaseToken||l.nativeSession!==o.nativeSession||
+         l.nativeHandle!==o.nativeHandle||o.world!==this.#world.id||o.branch!==this.#run.branch||seen.has(o.ordinal))
+        throw Error("Traversal handoff has no matching active native lease");
+      seen.add(o.ordinal);
+    }
+  }
+  #traversal(host,q,s,seq){
+    nativeText(host,"host");
+    if(q.expectedProjectionRevision===undefined)throw Error("Traversal handoff requires projection revision");
+    const allowed=["host","sequence","world","branch","at","expectedRevision","expectedProjectionRevision","kind",
+      "ordinal","token","nativeSession","nativeHandle","provider","job","grantEvent","observed","evidenceRef"];
+    if(Object.keys(q).some(k=>!allowed.includes(k)))throw Error("Invalid traversal handoff field");
+    const l=this.#managed(host,q,["active"]);this.#nativeHandle(l,q);
+    const provider=nativeText(q.provider,"traversal provider"),job=nativeText(q.job,"traversal job"),binding=traversalProvider(this.#scheduler,provider),
+      owned=traversalOwnership(this.#scheduler,l.ordinal);
+    if(!binding||owned.length!==1||owned[0].provider!==provider||owned[0].job!==job)throw Error("Traversal ownership mismatch");
+    const entity=this.#world.locate(l.ordinal);
+    if(q.kind!=="traversalRelease"){
+      if(!anchorMatches(l.anchor,entity)||!anchorMatches(validateAnchor(q.observed),entity))throw Error("Stale physical anchor");
+    }else if(q.observed!==undefined)throw Error("Release does not accept observed anchor");
+    const owner={host,world:s.world,branch:s.branch,ordinal:l.ordinal,leaseToken:l.token,nativeSession:l.nativeSession,nativeHandle:l.nativeHandle};
+    const input={job,owner,hostSequence:seq,evidenceRef:q.evidenceRef===undefined?null:nativeText(q.evidenceRef,"physical evidence reference")};
+    let result;
+    if(q.kind==="traversalHandoff"){
+      if(q.grantEvent!==undefined)throw Error("Unexpected traversal grant event");
+      result=binding.grant(input);
+    }else{
+      if(!Number.isSafeInteger(q.grantEvent)||q.grantEvent<1||q.grantEvent>s.eventCount)throw Error("Invalid traversal grant event");
+      result=q.kind==="traversalArrival"?binding.arrive({...input,grantEvent:q.grantEvent}):binding.release({...input,grantEvent:q.grantEvent});
+      if(q.kind==="traversalArrival")l.anchor={...l.anchor,region:result.region};
+    }
+    this.#projectionRevision++;
+    return {...result,projectionRevision:this.#projectionRevision,anchor:{...l.anchor}};
   }
   // Native inventory is a trusted observation, not proof of absence. Report
   // dispositions without changing projection or macro state. A host must
@@ -313,6 +359,7 @@ class HostService{
       if(q.expectedProjectionRevision===undefined)throw Error("Managed realization requires projection revision");
       result=this.#realization(host,q);
     }else if(q.kind==="physicalIngress")result=this.#physical(host,q,s,seq);
+    else if(["traversalHandoff","traversalArrival","traversalRelease"].includes(q.kind))result=this.#traversal(host,q,s,seq);
     else switch(q.kind){
       case "acquire":result=this.#acquire(host,q);break;
       case "release":{
@@ -324,6 +371,7 @@ class HostService{
       }
       case "transfer":{
         const l=this.#lease(host,q.ordinal,q.token);if(l.phase)throw Error("Managed representation has no causal authority");
+        if(traversalOwnership(this.#scheduler,l.ordinal).length)throw Error("Physical movement requires owning traversal provider");
         result={event:this.#world.transferEntity({ordinal:l.ordinal,expectedRevision:s.revision,to:q.to,reason:hostText(q.reason,"reason"),causes:q.causes??[]})};break;
       }
       default:throw Error("Unknown host command");
@@ -332,7 +380,7 @@ class HostService{
     this.#hosts.set(host,{sequence:seq,fingerprint:key,receipt:hostClone(receipt)});return hostClone(receipt);
   }
   checkpoint(){
-    this.#settled();
+    this.#settled();this.#verifyTraversalClaims();
     return {format:"host-service",version:4,run:this.#run.checkpoint(),maxLeases:this.#cap,maxHosts:this.#hostCap,maxPendingTargets:this.#targetCap,
       counter:this.#counter,projectionRevision:this.#projectionRevision,leases:hostClone([...this.#leases.values()]),hosts:hostClone([...this.#hosts])};
   }
@@ -340,7 +388,7 @@ class HostService{
     const c=hostClone(checkpoint);if(!c||c.format!=="host-service"||![1,2,3,4].includes(c.version)||!Array.isArray(c.leases)||!Array.isArray(c.hosts))throw Error("Invalid host checkpoint");
     const run=HistoricalRun.restore({registry,checkpoint:c.run}),service=new HostService({run,maxLeases:c.maxLeases,
       maxHosts:c.version===1?Math.max(4096,c.hosts.length):hostCap(c.maxHosts,"saved host cap"),
-      maxPendingTargets:c.version===1?4096:hostCap(c.maxPendingTargets,"saved target cap"),maxPreviewSessions,maxSelectionSessions});
+      maxPendingTargets:c.version===1?4096:hostCap(c.maxPendingTargets,"saved target cap"),maxPreviewSessions,maxSelectionSessions,[RESTORING]:true});
     if(c.hosts.length>service.#hostCap)throw Error("Invalid saved host count");
     service.#counter=hostInt(c.counter,"lease counter");
     service.#projectionRevision=c.version===1?0n:hostInt(c.projectionRevision,"projection revision");
@@ -380,7 +428,7 @@ class HostService{
       if(request.host!==host||hostInt(request.sequence,"saved request sequence")!==h.sequence)throw Error("Invalid saved request");
       service.#hosts.set(host,{...h,fingerprint:fingerprint(request)});
     }
-    return service;
+    service.#verifyTraversalClaims();return service;
   }
 }
 

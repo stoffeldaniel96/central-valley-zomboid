@@ -591,3 +591,56 @@ checks its physical ingress evidence against the retained lease,
 native session/handle, branch and observation sequence on restore.
 This is a latest evidence consistency check, not a full historical
 host input log. The wire exposes physicalContracts for inspection.
+
+## H9C — Provider-owned edge execution handoff
+
+The scheduled traversal provider may explicitly enable physicalHandoff
+per single-member job ({hosts,states}). No configuration change or
+extra checkpoint fields for ordinary jobs. Trusted provider runtime
+bindings are registered against the actual scheduler, not supplied
+by a host. An ownership index over compressed job membership prevents
+generic host transfers from bypassing active scheduled jobs, including
+before departure. Other unbound movement providers remain scenario
+scope constraints.
+
+At a settled admitted corridor edge, an active managed representation
+with matching native handle and current anchor can submit
+traversalHandoff(provider,job,observed). The provider validates exact
+subject, host, allowed state, current lane and that modeled due is
+still in the future. It records an administrative grant assessment
+and retains existing occupancy, service headway, itinerary and due.
+At due the activation records one administrative hold and retains
+containment without periodic retries or automatic timeout. Other
+agents and lifecycle/environment mechanisms continue normally.
+
+traversalArrival requires the same grant event, active native
+identity, current anchor/state, settled boundary at or after modeled
+due, and current exit condition. The provider commits its ordinary
+exact corridor exit with structured host evidence and causal chain,
+advances its itinerary and schedules the next ordinary step if any.
+Early arrival and closed corridor are refused; detailed host timing
+does not yet override the coarse minimum duration. This is a trusted
+reported completion, not independent physical proof or continuous
+path validation. Only admitted edge completion is delegated.
+
+traversalRelease explicitly returns execution responsibility, not
+arrival. It may be used despite a stale native anchor (e.g. macro
+death), with exact grant/session/handle. Before due the original
+activation remains; after hold it schedules normal exit evaluation
+at the current logical tick. Physical return or physical lifecycle
+effect cannot bypass the grant; release first. A subsequent ordinary
+macro step can make the native anchor stale; reconcile normally.
+
+Provider grant state is in existing scheduler checkpoint (opt-in
+job policy pinned by configuration), with grant-event provenance
+validated during provider restore. HostService additionally requires
+every outstanding grant to match exactly one active managed lease
+and branch on adoption/restore/checkpoint. No separate lease field
+or host checkpoint version change. Forked historical runs retain
+unresolved commitments; they do not silently grant a forecast access
+to live physical input. A forecast can hold such an edge indefinitely.
+No automatic branch adoption or host takeover.
+
+No multi-member split, dynamic arbitrary action delegation, physical
+reroute, movement time recalibration or independent verification of
+native progress. Existing transit/lifecycle constraints remain.

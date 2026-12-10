@@ -4,6 +4,7 @@
 // usable intentions. A planned edge is never a historical location.
 import {selectExact} from "./selection.mjs";
 import {compileTraversal} from "./traversal-model.mjs";
+import {registerTraversalProvider} from "./traversal-handoff.mjs";
 const mechanism="reference.scheduled-traversal.v1";
 const cmp=(a,b)=>a<b?-1:a>b?1:0, nat=x=>typeof x==="bigint"&&x>=0n,pos=x=>nat(x)&&x>0n;
 const token=x=>typeof x==="string"&&/^[a-zA-Z][a-zA-Z0-9._:-]{0,127}$/.test(x)&&!["constructor","prototype","__proto__"].includes(x);
@@ -11,6 +12,16 @@ const ceil=(a,b)=>(a+b-1n)/b,max=(a,b)=>a>b?a:b;
 const size=rs=>rs.reduce((n,r)=>n+r.end-r.start,0n);
 const fingerprint=x=>JSON.stringify(x,(_,v)=>typeof v==="bigint"?{bigint:String(v)}:v&&typeof v==="object"&&!Array.isArray(v)?Object.fromEntries(Object.keys(v).sort().map(k=>[k,v[k]])):v);
 const clone=x=>structuredClone(x);
+function handoffPolicy(raw,count){
+ if(raw===undefined)return undefined;
+ if(!raw||typeof raw!=="object"||Array.isArray(raw)||Object.keys(raw).some(k=>!["hosts","states"].includes(k))||count!==1n)throw Error("Physical handoff requires an exact single-member traversal");
+ const normalize=(v,k)=>{if(!Array.isArray(v)||!v.length||v.length>64||v.some(x=>typeof x!=="string"||!x.trim()||x.length>256)||new Set(v).size!==v.length)throw Error("Invalid physical handoff "+k);return [...v].sort(cmp)};
+ return {hosts:normalize(raw.hosts,"hosts"),states:normalize(raw.states,"states")};
+}
+function ownerMatches(a,b){return ["host","world","branch","ordinal","leaseToken","nativeSession","nativeHandle"].every(k=>a?.[k]===b?.[k])}
+function ownerValid(o,actor,world){
+ return o&&o.ordinal===actor&&o.world===world&&["host","world","branch","leaseToken","nativeSession","nativeHandle"].every(k=>typeof o[k]==="string"&&o[k].length>0&&o[k].length<=256);
+}
 function membership(raw){
  if(!Array.isArray(raw)||!raw.length||raw.length>100000)throw Error("Invalid traversal membership");
  const out=[];
@@ -23,7 +34,7 @@ function membership(raw){
 function installScheduledTraversal(scheduler,{id="scheduled.traversal",nodes,edges,jobs,seed=true,retryTicks=1n,profile,priority=-100,agency=null}){
  const w=scheduler.world,model=compileTraversal(profile);
  if(!token(id)||!Array.isArray(nodes)||!nodes.length||!Array.isArray(edges)||!edges.length||!Array.isArray(jobs)||jobs.length>100000||typeof seed!=="boolean"||!pos(retryTicks)||!Number.isSafeInteger(priority))throw Error("Invalid traversal configuration");
- const locations=new Map(),links=new Map(),lanes=new Set(),specs=new Map(),states=new Map(),service=new Map();
+ const locations=new Map(),links=new Map(),lanes=new Set(),specs=new Map(),states=new Map(),service=new Map(),claims=new Map();
  if(agency!==null&&(!token(agency.id)||typeof agency.configuration!=="function"||typeof agency.decide!=="function"))throw Error("Invalid traversal agency");
  for(const n of nodes){
   if(!token(n.id)||!token(n.region)||locations.has(n.id)||[...locations.values()].includes(n.region)||w.summary(n.region).children.length)throw Error("Invalid traversal node");
@@ -48,15 +59,83 @@ function installScheduledTraversal(scheduler,{id="scheduled.traversal",nodes,edg
    if(node!==j.destination)throw Error("Invalid traversal destination");routes.push([...route]);
   }
   const c={id:j.id,template:j.template,firstAt:j.firstAt,traveler:clone(j.traveler),origin:j.origin,destination:j.destination,members,routes,count:size(members),guided:j.guided===true};
+  const policy=handoffPolicy(j.physicalHandoff,c.count);if(policy!==undefined)c.physicalHandoff=policy;
   if(c.guided&&(!agency||c.count!==1n||c.template!=="human"))throw Error("Guided traversal requires an exact human and agency");
   for(const r of members)all.push({...r,job:j.id});
   specs.set(j.id,c);states.set(j.id,{node:j.origin,phase:"node",edge:null,due:j.firstAt,last:[],route:0,started:false,...(c.guided?{decisionEvent:null,feedback:[],attempts:0,waits:0,visited:[j.origin]}: {})});
  }
  // One scheduled ownership contract per identity in this reference. Repeat
  // journeys and split/rejoin are a future extension, not overlapping claims.
- membership(all);
+ membership(all);all.sort((a,b)=>cmp(a.start,b.start));
  const configuration=fingerprint({version:1,id,retryTicks,priority,profile:model.definition(),nodes:[...locations].sort(([a],[b])=>cmp(a,b)),edges:[...links].sort(([a],[b])=>cmp(a,b)),jobs:[...specs].sort(([a],[b])=>cmp(a,b)),...(agency===null?{}:{agency:{id:agency.id,configuration:agency.configuration()}})});
  const task=(j,at)=>({key:j.id,at,priority,payload:j.id});
+ const findJob=ordinal=>{
+  let lo=0,hi=all.length;
+  while(lo<hi){const mid=Math.floor((lo+hi)/2);if(all[mid].end<=ordinal)lo=mid+1;else hi=mid}
+  return lo<all.length&&all[lo].start<=ordinal?specs.get(all[lo].job):null;
+ };
+ function handoffEvent(j,s,operation,owner,hostSequence,evidenceRef,reason){
+  const entity=w.locate(owner.ordinal),proof={version:1,provider:id,job:j.id,edge:s.edge,operation,owner,
+    hostSequence,evidenceRef,at:w.time,due:s.due,...(s.handoff?{grantEvent:s.handoff.grantEvent}:{})};
+  const event=w.recordAssessment({expectedRevision:w.revision,region:entity.region,template:entity.template,state:entity.state,
+    ranges:[{start:entity.ordinal,end:entity.ordinal+1n}],activityId:"host.traversal-handoff.v1",reason,
+    causes:[...new Set(s.last)].sort(cmp),evidence:{traversalHandoff:proof}});
+  s.last=[event.id];return event;
+ }
+ function handoffSubject({job,owner,hostSequence,evidenceRef=null}){
+  const ready=scheduler.readiness();
+  if(!ready.ready||ready.acceptedTarget!==null)throw Error("Traversal handoff requires settled scheduler");
+  const j=specs.get(job),s=j&&states.get(j.id);
+  if(!j?.physicalHandoff||!ownerValid(owner,j.members[0].start,w.id)||!j.physicalHandoff.hosts.includes(owner.host)||
+     !pos(hostSequence)||evidenceRef!==null&&(typeof evidenceRef!=="string"||!evidenceRef.trim()||evidenceRef.length>256))throw Error("Traversal handoff not authorized");
+  if(s.phase!=="edge")throw Error("Traversal handoff requires admitted edge");
+  const e=links.get(s.edge),entity=w.locate(owner.ordinal);
+  if(entity.region!==e.lane||entity.template!==j.template)throw Error("Traversal handoff containment mismatch");
+  return {j,s,e,entity};
+ }
+ const handoff={
+  inspect(ordinal){
+   const j=findJob(ordinal),s=j&&states.get(j.id);
+   if(!j||["done","abandoned"].includes(s.phase))return null;
+   return clone({job:j.id,phase:s.phase,edge:s.edge,due:s.due,physicalHandoff:j.physicalHandoff??null,grant:s.handoff??null});
+  },
+  claims(){return [...claims].map(([job,grant])=>clone({job,grant}))},
+  grant(input){
+   const {j,s,entity}=handoffSubject(input);
+   if(s.handoff)throw Error("Traversal edge already delegated");
+   if(!j.physicalHandoff.states.includes(entity.state))throw Error("Traversal handoff state not authorized");
+   if(w.time>=s.due)throw Error("Traversal handoff must precede modeled due");
+   const {owner,hostSequence,evidenceRef=null}=input;
+   const event=handoffEvent(j,s,"grant",owner,hostSequence,evidenceRef,"Physical edge execution granted");
+   s.handoff={version:1,owner:clone(owner),grantEvent:event.id,edge:s.edge,due:s.due,waiting:false};
+   claims.set(j.id,s.handoff);
+   return {event,grant:clone(s.handoff),classification:"edge-execution-grant"};
+  },
+  release(input){
+   const {j,s}=handoffSubject(input),g=s.handoff;
+   if(!g||g.grantEvent!==input.grantEvent||!ownerMatches(g.owner,input.owner))throw Error("Invalid traversal handoff grant");
+   const event=handoffEvent(j,s,"release",input.owner,input.hostSequence,input.evidenceRef??null,"Physical edge execution returned to provider");
+   delete s.handoff;claims.delete(j.id);
+   if(g.waiting){s.due=w.time;scheduler.schedule(id,task(j,w.time))}
+   return {event,classification:"edge-execution-return",resumeAt:s.due};
+  },
+  arrive(input){
+   const {j,s,e,entity}=handoffSubject(input),g=s.handoff;
+   if(!g||g.grantEvent!==input.grantEvent||!ownerMatches(g.owner,input.owner))throw Error("Invalid traversal handoff grant");
+   if(!g.waiting||w.time<g.due)throw Error("Physical arrival precedes modeled due");
+   if(!j.physicalHandoff.states.includes(entity.state))throw Error("Physical arrival state not authorized");
+   const c=condition(e);
+   if(!c.value)throw Error("Physical arrival blocked by corridor condition");
+   const proof={version:1,provider:id,job:j.id,edge:e.id,operation:"arrival",owner:input.owner,grantEvent:g.grantEvent,
+    hostSequence:input.hostSequence,evidenceRef:input.evidenceRef??null,at:w.time,due:g.due,
+    source:"trusted-host-report",validation:"provider-admission-not-independent-physical-proof"};
+   const events=commit(j,s,e.lane,locations.get(e.to),{phase:"exit",edge:e.id,node:e.to,at:w.time,physicalHandoff:proof},[c.lastEvent]);
+   delete s.handoff;claims.delete(j.id);
+   s.node=e.to;if(j.guided&&!s.visited.includes(e.to))s.visited.push(e.to);s.edge=null;s.phase=s.node===j.destination?"done":"node";s.due=w.time;
+   if(s.phase!=="done")scheduler.schedule(id,task(j,w.time));
+   return {event:events[0],classification:"accepted-edge-arrival",region:locations.get(e.to),complete:s.phase==="done"};
+  }
+ };
  const condition=e=>e.condition===null?{value:true,lastEvent:null}:w.condition(e.condition.region,e.condition.id);
  const rows=(j,region)=>{
   const p=selectExact([...w.ranges(region,undefined,j.template)],j.members);
@@ -65,11 +144,11 @@ function installScheduledTraversal(scheduler,{id="scheduled.traversal",nodes,edg
  function byState(rs){const out=new Map();for(const r of rs){const list=out.get(r.state)??[];list.push(r);out.set(r.state,list)}return [...out].sort(([a],[b])=>cmp(a,b))}
  function commit(j,s,from,to,evidence,checks=[]){
   if(w.summary(to).children.length)throw Error("Traversal target is not a leaf");
-  const selected=rows(j,from),causes=[...new Set([...s.last,...checks].filter(x=>x!==null))].sort(cmp),events=[];
+  const selected=rows(j,from),causes=[...new Set([...s.last,...checks].filter(x=>x!==null))].sort(cmp),events=[],committed=[];
   for(const [state,rs] of byState(selected)){
-   const e=w.transferRanges({expectedRevision:w.revision,from,to,template:j.template,state,ranges:rs.map(({start,end})=>({start,end})),movementId:mechanism,reason:evidence.phase==="enter"?"Scheduled corridor entry":"Scheduled corridor exit",causes,evidence:{traversal:{version:1,job:j.id,...evidence}}});events.push(e.id);
+   const e=w.transferRanges({expectedRevision:w.revision,from,to,template:j.template,state,ranges:rs.map(({start,end})=>({start,end})),movementId:mechanism,reason:evidence.phase==="enter"?"Scheduled corridor entry":"Scheduled corridor exit",causes,evidence:{traversal:{version:1,job:j.id,...evidence}}});events.push(e.id);committed.push(e);
   }
-  s.last=events;
+  s.last=events;return committed;
  }
  function recordWait(j,s,region,reason,details,checks=[]){
   const causes=[...new Set([...s.last,...checks].filter(x=>x!==null))].sort(cmp),events=[];
@@ -125,8 +204,17 @@ function installScheduledTraversal(scheduler,{id="scheduled.traversal",nodes,edg
    const j=specs.get(key);
    if(!j||seen.has(key)||!locations.has(s.node)||!["node","edge","done","abandoned"].includes(s.phase)||!nat(s.due)||!Array.isArray(s.last)||s.last.some(x=>!Number.isSafeInteger(x)||x<1||x>w.eventCount)||!Number.isSafeInteger(s.route)||!j.routes[s.route]||typeof s.started!=="boolean"||(s.phase==="edge"?(!links.has(s.edge)||links.get(s.edge).from!==s.node||!j.guided&&!j.routes[s.route].includes(s.edge)):s.edge!==null)||s.phase==="done"&&s.node!==j.destination)throw Error("Invalid traversal checkpoint state");
    if(j.guided&&(!Array.isArray(s.visited)||s.visited.length>locations.size||new Set(s.visited).size!==s.visited.length||s.visited.some(n=>!locations.has(n))||!s.visited.includes(s.node)||!Number.isSafeInteger(s.attempts)||s.attempts<0||!Number.isSafeInteger(s.waits)||s.waits<0||s.decisionEvent!==null&&(!Number.isSafeInteger(s.decisionEvent)||s.decisionEvent<1||s.decisionEvent>w.eventCount)||(!Array.isArray(s.feedback)||s.feedback.length>4096||new Set(s.feedback.map(f=>f.edge)).size!==s.feedback.length||s.feedback.some(f=>!f||!links.has(f.edge)||links.get(f.edge).from!==s.node||!nat(f.at)||f.at>w.time||!Number.isSafeInteger(f.eventId)||f.eventId<1||f.eventId>w.eventCount))))throw Error("Invalid guided checkpoint state");
+   if(s.handoff!==undefined){
+    const g=s.handoff,actor=j.members[0].start;
+    if(!j.physicalHandoff||s.phase!=="edge"||g.version!==1||!ownerValid(g.owner,actor,w.id)||!j.physicalHandoff.hosts.includes(g.owner.host)||
+       g.edge!==s.edge||g.due!==s.due||typeof g.waiting!=="boolean"||(g.waiting?g.due>w.time:g.due<w.time)||
+       !Number.isSafeInteger(g.grantEvent)||g.grantEvent<1||g.grantEvent>w.eventCount)throw Error("Invalid saved traversal handoff");
+    const event=w.events(g.grantEvent-1,1)[0],proof=event?.evidence?.traversalHandoff;
+    if(event?.activityId!=="host.traversal-handoff.v1"||proof?.version!==1||proof.operation!=="grant"||proof.provider!==id||proof.job!==key||
+       proof.edge!==g.edge||proof.due!==g.due||proof.at!==event.at||event.at>=g.due||!ownerMatches(proof.owner,g.owner))throw Error("Saved traversal handoff evidence mismatch");
+   }
    if(s.started)rows(j,s.phase==="edge"?links.get(s.edge).lane:locations.get(s.node));
-   seen.add(key);states.set(key,clone(s));
+   seen.add(key);const restored=clone(s);states.set(key,restored);if(restored.handoff)claims.set(key,restored.handoff);
   }
   seen.clear();for(const [key,t] of raw.service){if(!links.has(key)||seen.has(key)||!nat(t))throw Error("Invalid traversal service checkpoint");seen.add(key);service.set(key,t)}
  },execute({world,time,activation,schedule}){
@@ -135,6 +223,15 @@ function installScheduledTraversal(scheduler,{id="scheduled.traversal",nodes,edg
   const reschedule=at=>{s.due=at;schedule(id,task(j,at))};
   if(s.phase==="edge"){
    const e=links.get(s.edge),c=condition(e);
+   if(s.handoff){
+    if(s.handoff.waiting)throw Error("Unexpected activation of held traversal");
+    const g=s.handoff,entity=w.locate(g.owner.ordinal);
+    const event=w.recordAssessment({expectedRevision:w.revision,region:e.lane,template:j.template,state:entity.state,
+      ranges:[{start:entity.ordinal,end:entity.ordinal+1n}],activityId:"host.traversal-handoff.v1",
+      reason:"Traversal awaiting physical arrival",causes:[...new Set([...s.last,c.lastEvent].filter(x=>x!==null))].sort(cmp),
+      evidence:{traversalHandoff:{version:1,provider:id,job:j.id,edge:e.id,operation:"hold",grantEvent:g.grantEvent,at:time,due:g.due}}});
+    s.last=[event.id];g.waiting=true;return;
+   }
    // Reference closure policy holds occupants in the corridor until open;
    // no teleport, retroactive route edit, or uncommitted arrival.
    if(!c.value){recordWait(j,s,e.lane,"exit-restricted",{edge:e.id,at:time},[c.lastEvent]);return reschedule(time+retryTicks)}
@@ -178,6 +275,7 @@ function installScheduledTraversal(scheduler,{id="scheduled.traversal",nodes,edg
   for(const lane of lanes)if(w.summary(lane).total)throw Error("Scheduled traversal requires empty exclusive transit leaves");
   for(const j of specs.values())scheduler.schedule(id,task(j,j.firstAt));
  }
+ registerTraversalProvider(scheduler,id,handoff);
  const guidedActors=new Map([...specs.values()].filter(j=>j.guided).map(j=>[j.members[0].start,j]));
  return {assistanceNeed(actor){const j=guidedActors.get(actor);if(!j)return null;const s=states.get(j.id);if(s.phase!=="node"||!s.waits||!s.last.length)return null;const eventId=s.last.at(-1),e=w.events(eventId-1,1)[0],d=e?.evidence?.traversal;if(e?.activityId!=="reference.traversal-wait.v1"||d?.job!==j.id||d.reason!=="no-usable-route-knowledge"||d.node!==s.node||e.region!==w.locate(actor).region)return null;return {actor,job:j.id,node:s.node,destination:j.destination,mode:j.traveler.mode,eventId}},state:key=>{const s=states.get(key);if(!s)throw Error("Unknown traversal job");return clone(s)},serviceAt:edge=>service.get(edge)??null};
 }
