@@ -3116,3 +3116,99 @@ terminal policy and chosen work/retention route distributions and
 expected physical service. See prospective-agency-design.md for
 scope, invariants, verification and commands. Full native coupled
 execution of the new continuation remains pending.
+
+
+### B6 reference behavior consolidation and local H6 verification (2026-12-09)
+
+Native terminal-service reports supplied by the user:
+`market-b6-terminal.json` (40 scenarios, 46 contrasts, 200 samples)
+and `market-b6-terminal-outage-36.json` (one scenario, five samples).
+All 205 sampled states reconcile. Independent inspection of the
+uploaded reports recomputed physical material balances, note balances,
+actor work totals, all 46 comparison rows at each of their five
+checkpoints, and the terminal route selection/receipt masses. The 35
+previous contact-timed scenario reports are structurally identical,
+including diagnostics, to the corresponding runs in the new matrix.
+
+Matched terminal continuation results at tick 18:
+
+| Control | Extraction before/after | Manufacture | Fulfilled / 72 |
+| --- | --- | --- | --- |
+| Importance | 4 / 4 | 2 | 26 |
+| Importance + readiness | 6 / 8 | 4 | 30 |
+| Downside + readiness | 4 / 6 | 2 | 26 |
+| Sufficient capacity | 8 / 10 | 6 | 44 |
+| Outage + readiness | 4 / 4 | 2 | 26 |
+
+Settlement, monetary transfer and arranged-supply counts are unchanged
+in all five contrasts. The 36-tick outage result retains 34/144
+fulfilled, eight extraction completions, six manufacturing completions,
+six advances, four returns and two historical defaults. These are
+matching aggregate outcomes, not identical event histories.
+
+At tick 5 actor zero's terminal service expectation increases from
+0.1197875 to 0.125 with new extraction; the current best retention
+portfolio falls back to note tender in 0.125 of prefix probability
+mass, whereas the work portfolio has raw barter available in all
+branches. Gain changes from zero to 0.000434375. This shifts work
+earlier in all five variants; three finish with two additional raw
+lots without forcing further transactions. The 90 standard and 36
+extended terminal forecasts include 34 and 12 selected work or
+retention portfolios respectively with multiple conditional terminal
+routes. No further outcome tuning is indicated by these results.
+
+The B6 behavioral experiment scope is sufficiently demonstrated to
+enter final acceptance. B6 is NOT yet marked fully accepted: the
+latest native regression and long-horizon checkpoint replay are
+pending. More elaborate adaptive policies, recursive instrumental
+motives, unknown opportunities, carrying/effort composition,
+physiological calibration and sustained real-world economic modeling
+are deferred extensions, not requirements to make this reference
+economy prosperous. H6's broader geographic, HTTP/browser, and
+production-scale gates remain independent.
+
+New `market-acceptance.mjs` independently audits compact reference
+reports; verifies sample boundaries, opening and ongoing material
+balances, physical service, actor work, notes, recorded residuals,
+activity counts, interval deltas, arranged-supply counts, outage
+interventions, selected terminal choices and exact forecast terms,
+probability mass and report/matrix coverage. It checks a reference
+four-actor production/sourcing fixture only. It does not authenticate
+event anchors, independently replay a world journal, or establish
+psychological or historical truth from compact JSON. The verifier
+is read-only and does not add output targets. The native
+`verify-market-acceptance.mjs` CLI reads the uploaded reports in UTF-8
+or BOM-marked UTF-16LE and pins the actual suite configuration.
+
+New `market-acceptance-integration.test.mjs` exercises the audit
+against actual generated runs and verifies full final checkpoint,
+trace, sample and intervention parity under budget-one restoration at
+tick 26 of the extended outage. The existing tick-8 restore/diagnostic
+parity tests remain included. The latest acceptance audit unit tests
+passed 4/4 actual-source test bodies in adapted V8; the five new
+modules/entry points were syntax checked with import/export adaptation.
+Independent Python checks of the actual uploaded reports are distinct
+from execution of the new JavaScript verifier. New native audit CLI,
+native coupled tests and full regression have not yet been executed.
+
+Local native verification driver `run-h6-verification.mjs` discovers
+all .test.mjs files recursively (including HTTP tests), records Git
+HEAD, tracked worktree changes, Node/platform and test file count,
+and propagates native gate failures. Optional --browser and --scale
+run existing browser and integrated geographic/town workloads.
+Omitted gates are explicitly reported as not-run. Workloads record
+measurements and validate their invariants; wall-clock performance
+and full H6 feature acceptance require separate review.
+
+```powershell
+git pull --ff-only
+node historical-simulator/verify-market-acceptance.mjs market-b6-terminal.json market-b6-terminal-outage-36.json
+node historical-simulator/run-h6-verification.mjs 2>&1 | Tee-Object -FilePath historical-engine-h6-regression.txt
+# With local Playwright configured, run the remaining gates:
+node historical-simulator/run-h6-verification.mjs --browser --scale 2>&1 | Tee-Object -FilePath historical-engine-h6-acceptance.txt
+```
+
+No remote CI was used. Full B6 acceptance requires successful native
+report audit and coupled regression/replay; broader H6 acceptance
+requires reviewing all native integration, browser and scale evidence
+and explicitly tracking remaining architecture limitations.
