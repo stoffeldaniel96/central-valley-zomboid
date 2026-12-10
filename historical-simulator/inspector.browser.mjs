@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
-import {pathToFileURL} from "node:url";
+import {loadInspectorPlaywright} from "./inspector-playwright.mjs";
 import {parseGeography} from "./geography.mjs";
 import {refineLocalCity} from "./local-pilot.mjs";
 import {refineWeeklyCity} from "./weekly-pilot.mjs";
@@ -8,7 +8,7 @@ import {refineCommerceCity} from "./commerce-pilot.mjs";
 import {refineCompetitionCity,readCoordinationTemplate} from "./competition-pilot.mjs";
 import {SimulatorInspector} from "./inspector.mjs";
 import {createInspectorServer} from "./inspector-server.mjs";
-const {chromium}=await import(pathToFileURL(process.env.INSPECTOR_PLAYWRIGHT).href);
+const {chromium}=await loadInspectorPlaywright();
 const data=parseGeography(readFileSync(new URL("./california-2020.geography.json",import.meta.url),"utf8"));
 const i=new SimulatorInspector(data,{horizon:36}),server=createInspectorServer(i);
 await new Promise(resolve=>server.listen(0,"127.0.0.1",resolve));
