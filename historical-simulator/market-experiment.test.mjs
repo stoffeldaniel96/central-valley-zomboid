@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {normalizeExperiment,runMarketExperiment,compareExperiments,referenceExperimentSuite} from "./market-experiment.mjs";
+import {normalizeExperiment,runMarketExperiment,compareExperiments,referenceExperimentSuite,prospectiveExperimentSuite,compareProspectiveExperiments} from "./market-experiment.mjs";
 test("experiment specification validates bounded sample times and outage intervals",()=>{
  const checkpoints=[2n,4n,6n],raw={id:"control",checkpoints};
  assert.deepEqual(normalizeExperiment(raw).checkpoints,checkpoints);
@@ -221,4 +221,25 @@ test("contextual preference policy binds actor-specific decaying experience acro
  assert.ok(appraisals.some(t=>t.candidates.length));
  assert.ok(appraisals.every(t=>t.chosen===null||t.candidates.some(c=>c.eligible&&c.gain>0)));
  assert.throws(()=>runMarketExperiment({...spec,market:{...market,prospectiveService:false}}),/policy/);
+});
+
+
+test("B6 comparison matrix pins independent policy contrasts and preserves separate standing controls",()=>{
+ const matrix=prospectiveExperimentSuite(),byId=new Map(matrix.specs.map(s=>[s.id,s]));
+ assert.equal(byId.size,14);assert.equal(matrix.comparisons.length,13);
+ const flags={"motivated-extraction":"extractionChoice","contingent-contact-prior":"contingentPrior","physical-receipt":"physicalPurchaseForecast","observed-contact-and-exchange":"observedPurchaseForecast","ordinary-contact-prior":"purchaseContactPrior","extraction-horizon":"extendedExtractionHorizon","contingent-extraction":"contingentExtraction","remembered-capability":"rememberedProduction","directed-acquisition":"activeContactSearch","contextual-downside":"contextualPreferences"};
+ for(const s of matrix.specs)normalizeExperiment(s);
+ for(const p of matrix.comparisons){
+  const a=byId.get(p.control),b=byId.get(p.variant);
+  assert.deepEqual(a.checkpoints,b.checkpoints);
+  const changed=[...new Set([...Object.keys(a.market),...Object.keys(b.market)])].filter(k=>!!a.market[k]!==!!b.market[k]);
+  if(p.policy==="speech-disruption"){assert.deepEqual(changed,[]);assert.equal(b.outages.length,1)}
+  else{assert.deepEqual(changed,[flags[p.policy]]);assert.deepEqual(a.outages,b.outages)}
+ }
+ const measurement={requirements:{fulfilled:1,unmet:0},settlements:{settled:1},monetary:{transferred:0n},production:{completed:0},extraction:{completed:0},recovery:{completed:0}};
+ const report=id=>({spec:{id},samples:[{at:4n,measurement}]});
+ const compared=compareProspectiveExperiments(matrix,[report("motivated-contextual"),report("motivated-directed"),report("standing-rotated-prior")]);
+ assert.equal(compared.length,1);assert.equal(compared[0].policy,"contextual-downside");assert.equal(compared[0].control,"motivated-directed");
+ assert.throws(()=>compareProspectiveExperiments(matrix,[report("motivated-contextual"),report("motivated-contextual")]),/Duplicate/);
+ assert.equal(prospectiveExperimentSuite({disruption:null}).specs.length,13);
 });
