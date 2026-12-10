@@ -86,3 +86,24 @@ test("contingent market experiment preserves controls, scope and checkpoint pari
   assert.ok(f.evidence.every(e=>t.context.evidence.includes(e)));
  }
 });
+
+test("six-tick negotiation horizon extends actual consumption and preserves bounded replay",()=>{
+ const spec={id:"long-planning",market:{productive:true,productionChoice:true,temporal:true,upstream:true,sourcing:true,renewable:true,prospectiveService:true,rotatedEncounters:true,productionKnowledge:true,contingentSupply:true,contingentPrior:true,extendedNegotiationHorizon:true},checkpoints:[4n,8n,12n]};
+ const a=runMarketExperiment(spec,{diagnostics:true}),b=runMarketExperiment(spec,{diagnostics:true,budget:1,restoreAt:8n});
+ assert.deepEqual(a.samples,b.samples);assert.deepEqual(a.final,b.final);assert.deepEqual(a.diagnostics,b.diagnostics);
+ assert.ok(a.samples.every(s=>s.measurement.reconciled));assert.equal(a.samples.at(-1).measurement.monetary.held,12n);
+ const menus=a.diagnostics.traces.filter(t=>t.kind==="negotiation"&&t.stage==="menu");
+ assert.ok(menus.length);
+ for(const t of menus){
+  assert.equal(t.context.horizon,6n);
+  for(const unit of ["beans","water"]){
+   const uses=t.context.uses.filter(u=>u.id.startsWith("consume-"+unit+"-"));
+   const next=2n-t.at%2n;
+   assert.deepEqual(uses.map(u=>u.delay).sort((a,b)=>a<b?-1:a>b?1:0),[next,next+2n,next+4n]);
+  }
+  assert.ok(t.context.plans.length<=512);assert.ok(t.context.plans.every(p=>p.uses.length<=8));
+ }
+ assert.ok(menus.some(t=>t.opportunityForecast?.contacts?.some(c=>c.delay>=4n)));
+ const production=a.diagnostics.traces.filter(t=>t.kind==="production"&&t.stage==="choice"&&t.choice?.snapshot);
+ assert.ok(production.every(t=>t.choice.snapshot.horizon===4n));
+});
