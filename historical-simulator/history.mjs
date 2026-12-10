@@ -1,5 +1,6 @@
 import { encodeCheckpoint, decodeCheckpoint } from "./checkpoint.mjs";
 import { planBatches, realizeBatch } from "./history-batches.mjs";
+import { WorkAdmission } from "./live-scheduling.mjs";
 import { projectOccurrence, historicalHooks, historicalContract, hookFacts } from "./history-model.mjs";
 
 const clone=v=>decodeCheckpoint(encodeCheckpoint(v));
@@ -7,11 +8,12 @@ const nonempty=(v,label)=>{if(typeof v!=="string"||!v.trim())throw Error("Invali
 const integer=(v,label)=>{if(typeof v!=="bigint"||v<0n)throw Error("Invalid "+label);return v};
 const page=(after,limit)=>{if(!Number.isSafeInteger(after)||after<0||!Number.isSafeInteger(limit)||limit<1||limit>10000)throw Error("Invalid history page")};
 class HistoricalArchive{
-  #world;#branch;#contract;#globalHooks=[];#regionalHooks=new Map();#hookCandidates=0;#contractVerified=false;#elaborations=new Map();#byHook=new Map();#sites=new Map();#settled;#ready;#cursor=0;#queryPrefix=false;
+  #world;#branch;#contract;#globalHooks=[];#regionalHooks=new Map();#hookCandidates=0;#contractVerified=false;#elaborations=new Map();#byHook=new Map();#sites=new Map();#settled;#ready;#optionalReady;#cursor=0;#queryPrefix=false;#maxResidue=Infinity;#capacityBlocked=false;
   #residue=[];#regions=new Map();#siteEntries=new Map();#byId=new Map();#presentSites=new Map();
-  constructor({world,branch="root",hooks=[],sites=[],elaborations=[],isSettled=()=>true,isReady=null}){
-    if(!world||typeof world.events!=="function"||typeof isSettled!=="function"||isReady!==null&&typeof isReady!=="function")throw Error("Invalid historical world");
-    this.#world=world;this.#branch=nonempty(branch,"branch");this.#settled=isSettled;this.#ready=isReady;
+  constructor({world,branch="root",hooks=[],sites=[],elaborations=[],isSettled=()=>true,isReady=null,isOptionalReady=null,maxResidue=Infinity}){
+    if(!world||typeof world.events!=="function"||typeof isSettled!=="function"||isReady!==null&&typeof isReady!=="function"||isOptionalReady!==null&&typeof isOptionalReady!=="function")throw Error("Invalid historical world");
+    this.#world=world;this.#branch=nonempty(branch,"branch");this.#settled=isSettled;this.#ready=isReady;this.#optionalReady=isOptionalReady??isReady;
+    this.#maxResidue=this.#residueLimit(maxResidue);
     const contract=historicalContract({hooks,sites,elaborations});this.#contract=contract;
     for(const r of contract.elaborations)this.#elaborations.set(r.interaction,r);
     for(const s of contract.sites){
@@ -37,8 +39,27 @@ class HistoricalArchive{
   }
   stats(){return {events:this.#cursor,residue:this.#residue.length,sites:this.#sites.size,hooks:this.#byHook.size,hookCandidates:this.#hookCandidates}}
   get cursor(){return this.#cursor}
+  #residueLimit(value){
+    if(value!==Infinity&&(!Number.isSafeInteger(value)||value<0))throw Error("Invalid derived residue capacity");
+    return value;
+  }
+  residency(){return {maxResidue:Number.isFinite(this.#maxResidue)?this.#maxResidue:null,residue:this.#residue.length,
+    indexedThrough:this.cursor,capacityBlocked:this.#capacityBlocked}}
+  configureResidency({maxResidue=this.#maxResidue,release=false}={}){
+    maxResidue=this.#residueLimit(maxResidue);
+    if(typeof release!=="boolean"||this.#queryPrefix)throw Error("Invalid archive residency change");
+    this.#maxResidue=maxResidue;
+    if(release||this.#residue.length>maxResidue){
+      this.#residue=[];this.#regions=new Map();this.#siteEntries=new Map();this.#byId=new Map();this.#presentSites=new Map();
+      this.#cursor=0;this.#hookCandidates=0;
+    }
+    this.#capacityBlocked=false;return this.residency();
+  }
   sync(){
-    if(!this.#queryPrefix)this.syncPage({budget:Number.MAX_SAFE_INTEGER});
+    if(!this.#queryPrefix){
+      const r=this.syncPage({budget:Number.MAX_SAFE_INTEGER});
+      if(!r.complete)throw Error("Historical index capacity exceeded; use bounded scan or increase capacity");
+    }
     return {world:this.#world.id,branch:this.#branch,events:this.cursor,residue:this.#residue.length,sites:this.#sites.size};
   }
   // Explicit incremental catch-up; compatibility queries still use sync().
@@ -64,7 +85,7 @@ class HistoricalArchive{
     const goal=throughEvent??state.target;
     if(goal>state.target)throw Error("Historical index target exceeds settled ledger");
     const r=this.#syncRange(budget,Math.max(this.cursor,goal));
-    return {...this.readiness(),processed:r.processed,throughEvent:goal,complete:this.cursor>=goal,blockedReason:null};
+    return {...this.readiness(),processed:r.processed,throughEvent:goal,complete:this.cursor>=goal,blockedReason:r.blockedReason??null};
   }
   // Query a known indexed prefix without any implicit catch-up. Present-day
   // availability requires the complete current index, not a stale prefix.
@@ -82,6 +103,7 @@ class HistoricalArchive{
     }
     // A residue identity may belong to an unindexed occurrence.
     if(!state.indexComplete&&method==="trace"&&!this.#byId.has(input?.id))return {...state,status:"index-lag",value:null};
+    if(!state.indexComplete&&((method==="occurrences"&&input?.after>this.cursor)||(method==="discover"&&input?.after>this.#residue.length)))return {...state,status:"index-lag",value:null};
     this.#queryPrefix=true;
     try{return {...state,status:state.indexComplete?"ready":"prefix",value:this[method](input)}}
     finally{this.#queryPrefix=false}
@@ -95,16 +117,11 @@ class HistoricalArchive{
       if(events.length!==size)throw Error("Incomplete authoritative historical page");
       for(const event of events){
         if(event.id!==this.cursor+1)throw Error("Noncontiguous historical ledger");
-        const o=this.#project(event),records=[];
-        const candidates=this.#candidates(o);
-        for(const h of candidates){
-          const site=h.site===undefined?null:this.#sites.get(h.site);
-          for(const [index,p] of hookFacts(o,h).entries()){
-            if(site&&site.region!==p.region)continue;
-            records.push({id:JSON.stringify([event.id,h.id,index]),eventId:event.id,at:event.at,hook:h.id,
-              kind:h.kind,region:p.region,facet:h.facet,index,
-              representation:site?"authored-record":"logical",...(site?{site:site.id}:{})});
-          }
+        const {records,candidates}=this.#recordProjection(event);
+        if(records.length>this.#maxResidue-this.#residue.length){
+          this.#capacityBlocked=true;
+          return {world:this.#world.id,branch:this.#branch,cursor:this.cursor,processed:this.cursor-start,
+            target:count,complete:false,residue:this.#residue.length,sites:this.#sites.size,blockedReason:"index-capacity"};
         }
         // Only publish availability and counters once projection succeeds.
         if(event.kind==="residue-change")this.#applyAvailability(event);
@@ -120,11 +137,92 @@ class HistoricalArchive{
             this.#siteEntries.get(r.site).push(r);this.#present(r.site).set(r.id,r);
           }
         }
-        this.#cursor++;
+        this.#cursor++;this.#capacityBlocked=false;
       }
     }
     return {world:this.#world.id,branch:this.#branch,cursor:this.cursor,processed:this.cursor-start,
       target:count,complete:this.cursor===count,residue:this.#residue.length,sites:this.#sites.size};
+  }
+  #recordProjection(event){
+    const o=this.#project(event),records=[];
+    const candidates=this.#candidates(o);
+    for(const h of candidates){
+      const site=h.site===undefined?null:this.#sites.get(h.site);
+      for(const [index,p] of hookFacts(o,h).entries()){
+        if(site&&site.region!==p.region)continue;
+        records.push({id:JSON.stringify([event.id,h.id,index]),eventId:event.id,at:event.at,hook:h.id,
+          kind:h.kind,region:p.region,facet:h.facet,index,
+          representation:site?"authored-record":"logical",...(site?{site:site.id}:{})});
+      }
+    }
+    return {o,records,candidates};
+  }
+  // A host-owned cursor over an immutable event prefix. No index growth;
+  // each step emits a bounded page. Availability is revision-pinned.
+  beginScan({mode="discover",site,region,kind,after=0,through,throughEvent}={}){
+    if(!["discover","available"].includes(mode)||site===undefined&&region===undefined)throw Error("Invalid historical scan");
+    if(site!==undefined&&!this.#sites.has(site))throw Error("Unknown historical site");
+    if(region!==undefined)nonempty(region,"scan region");
+    if(kind!==undefined)nonempty(kind,"residue kind");
+    page(after,1);
+    if(through!==undefined){if(mode!=="discover")throw Error("Availability scan cannot use historical tick");integer(through,"discovery tick")}
+    const initial=this.readiness();
+    if(!initial.ready)throw Error("Historical scan requires settled boundary");
+    const goal=throughEvent??initial.target;
+    if(!Number.isSafeInteger(goal)||goal<0||goal>initial.target||mode==="available"&&goal!==initial.target)throw Error("Invalid historical scan prefix");
+    let eventCursor=0,offset=0,sequence=0,complete=goal===0,invalidated=false,running=false;
+    const basis=Object.freeze({mode,throughEvent:goal,...(mode==="available"?{revision:initial.revision,time:initial.time}:{})});
+    const status=()=>({basis:{...basis},scannedThrough:eventCursor,sequence,complete,invalidated});
+    const step=(options={},sharedAdmission=null)=>{
+      if(running)throw Error("Reentrant historical scan");
+      const maxResults=options.maxResults??64;
+      page(0,maxResults);
+      if(sharedAdmission!==null&&!(sharedAdmission instanceof WorkAdmission))throw Error("Invalid shared admission");
+      const admission=sharedAdmission??new WorkAdmission(options),current=this.readiness(),residue=[];
+      let processed=0,reason=null,error;
+      running=true;
+      try{
+        if(invalidated)reason="invalidated";
+        else if(!current.ready)reason="unsettled";
+        else if(mode==="available"&&current.revision!==basis.revision){invalidated=true;reason="invalidated"}
+        else if(current.target<goal){invalidated=true;reason="ledger-rewound"}
+        else if(!this.#optionalReady?.())reason="mandatory-debt";
+        else while(!complete&&residue.length<maxResults){
+          if(!admission.run("history-scan",()=>{
+            try{
+              if(mode==="available")this.#bound();
+              const event=this.#world.events(eventCursor,1)[0];
+              if(!event||event.id!==eventCursor+1)throw Error("Incomplete historical scan event");
+              if(through!==undefined&&event.at>through){complete=true;return}
+              const {o,records}=this.#recordProjection(event);
+              let nextOffset=offset,nextSequence=sequence;const emitted=[];
+              for(;nextOffset<records.length;nextOffset++){
+                const r=records[nextOffset];r.sequence=++nextSequence;
+                if(r.sequence<=after||kind!==undefined&&kind!==r.kind)continue;
+                if(mode==="discover"){
+                  if(site!==undefined&&site!==r.site||region!==undefined&&region!==r.region)continue;
+                  emitted.push(this.#view(r,o));
+                }else{
+                  if(r.site===undefined)continue;
+                  const state=this.#world.residueState(r.id),currentSite=state.site===null?null:this.#sites.get(state.site);
+                  if(state.status!=="available"||!currentSite||site!==undefined&&site!==state.site||region!==undefined&&region!==currentSite.region)continue;
+                  emitted.push({...this.#view(r,o),availability:state,currentRegion:currentSite.region});
+                }
+                if(residue.length+emitted.length===maxResults){nextOffset++;break}
+              }
+              // Publish scan progress only after the entire admitted step succeeds.
+              residue.push(...emitted);sequence=nextSequence;offset=nextOffset;processed++;
+              if(offset===records.length){eventCursor++;offset=0;complete=eventCursor===goal}
+            }catch(e){reason="scan-failed";error=String(e?.message??e)}
+          }))break;
+          if(reason)break;
+        }
+        if(!complete&&!reason)reason=residue.length===maxResults?"result-budget":admission.reason;
+        return {...status(),processed,residue:this.#scope({residue}).residue,blockedReason:reason,
+          ...(error===undefined?{}:{error}),admission:admission.report()};
+      }finally{running=false}
+    };
+    return Object.freeze({status,step});
   }
   #present(site){if(!this.#presentSites.has(site))this.#presentSites.set(site,new Map());return this.#presentSites.get(site)}
   #applyAvailability(event){

@@ -3778,3 +3778,15 @@ admission resumes at most one provider step per unit; planBatch
 planner phases remain protected/noncheckpointable. Profile
 planner-step:interactions reports resume costs. Individual
 preview and world scan helpers remain atomic.
+
+### H8D — Derived index residency and bounded scans
+
+`run.configureHistoryResidency({maxResidue,release})` caps the
+optional derived residue index by record count and can release
+it for rebuild. Insufficient capacity reports index-capacity;
+mandatory stages remain independent. `run.beginHistoryScan(
+{mode:"discover"|"available",site,region,after,throughEvent})`
+returns a host-owned cursor with `step({workBudget,maxResults})`
+for bounded-output exact scans without a full index. Discover
+pins a historical prefix, availability pins the current revision.
+The scan is linear and each event projection remains atomic.

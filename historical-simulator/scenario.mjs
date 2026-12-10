@@ -33,7 +33,7 @@ class HistoricalRun{
     this.#registry=registry;this.#def=definition;this.#configuration=scClone(configuration);this.#world=world;this.#scheduler=scheduler;
     this.#stages=scClone(stages);this.#branch=scText(branch,"branch");this.#parent=scClone(parent);this.#cursor=cursor;this.#playable=playable;world.bindHistoryContract(this.#def.historyContract);this.#history=this.#makeHistory();this.#optional=new OptionalWorkQueue({scheduler});
   }
-  #makeHistory(){return new HistoricalArchive({world:this.#world,branch:this.#branch,...this.#def.historyContract,isSettled:()=>{const n=this.#scheduler.next();return !n||n.at>this.#world.time},isReady:()=>this.#scheduler.readiness().ready})}
+  #makeHistory(){return new HistoricalArchive({world:this.#world,branch:this.#branch,...this.#def.historyContract,isSettled:()=>{const n=this.#scheduler.next();return !n||n.at>this.#world.time},isReady:()=>this.#scheduler.readiness().ready,isOptionalReady:()=>{const r=this.#scheduler.readiness();return r.ready&&r.acceptedTarget===null}})}
   get history(){this.#history.sync();return this.#history}
   static start({registry,scenario,configuration=null,branch="root",stages}){
     const d=registry.get(scenario),config=scClone(configuration),world=d.initialize(scClone(config));
@@ -82,6 +82,13 @@ class HistoricalRun{
   }
   advanceCooperative(options={}){return this.#advanceCooperative(options)}
   historyReadiness(){return this.#history.readiness()}
+  historyResidency(){return this.#history.residency()}
+  configureHistoryResidency(options){
+    const r=this.#scheduler.readiness();
+    if(!r.ready||r.acceptedTarget!==null)throw Error("History residency requires settled boundary without mandatory debt");
+    return this.#history.configureResidency(options);
+  }
+  beginHistoryScan(options){return this.#history.beginScan(options)}
   get optionalWork(){return this.#optional}
   configureOptionalWork({capacity=256}={}){
     if(this.#optional.status().pending)throw Error("Optional queue must be empty before reconfiguration");
@@ -99,11 +106,14 @@ class HistoricalRun{
       while(processed<historyBudget&&this.#history.cursor<target){
         if(!admission.run("history-index",()=>{
           const r=this.#history.syncReadyPage({budget:1,throughEvent:target});
-          if(!r.ready||r.processed!==1)throw Error("Historical index admission lost settled boundary");
+          if(!r.ready)throw Error("Historical index admission lost settled boundary");
+          if(r.blockedReason==="index-capacity"){reason=r.blockedReason;return}
+          if(r.processed!==1)throw Error("Historical index admission lost settled boundary");
           processed++;
         }))break;
+        if(reason)break;
       }
-      if(this.#history.cursor<target)reason=admission.reason??"history-budget";
+      if(this.#history.cursor<target&&reason===null)reason=admission.reason??"history-budget";
     }
     return {...this.#history.readiness(),processed,blockedReason:reason,admission:admission.report()};
   }

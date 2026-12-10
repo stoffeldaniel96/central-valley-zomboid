@@ -718,3 +718,40 @@ providers retain existing interfaces. Four new focused bodies
 cover bounded candidate previews, registration/delta parity,
 failure and invalid continuation validation. The mandatory
 diagnostic accepts --plan-batch=N and reports plannerSteps.
+
+## H8D — Bounded derived residue residency and scan fallback
+
+At fd550b93, four resumable planner, 20 scheduling and 15 legacy
+interaction bodies passed adapted-source V8. Derived residue
+metadata is now optionally capped by record count (default
+unbounded for compatibility). An event's derived records are
+projected before atomic index publication; if the entire set
+cannot fit, the archive reports index-capacity without changing
+its cursor, counters or availability for that event. Mandatory
+progress never waits on this capacity. Explicit release drops
+all derived reference maps and resets the index cursor; raising
+the cap permits exact incremental rebuilding. Legacy eager
+queries refuse a partial index under a finite cap rather than
+silently presenting incomplete results.
+
+A host-owned beginScan cursor provides a bounded-output fallback
+without building any residue index. Discover scans the pinned
+immutable event prefix in canonical hook/sequence order; available
+scans the complete pinned ledger and resolves authored records
+against authoritative current residue state, preserving moved/
+destroyed semantics. Availability invalidates when the pinned
+world revision changes; discover can continue across revisions.
+Both wait for settled readiness and the optional admission
+predicate. Each admitted scan step processes at most one event
+(or resumes its remaining results), returns at most maxResults
+per slice, and exposes progress, explicit invalidation/failure,
+and completion. No result list is retained by the cursor.
+The scan recomputes a partially consumed event when needed;
+single-event hook projection and current residue lookup remain
+atomic. Callers must retain returned pages; this is a linear
+fallback, not an efficient arbitrary-access disk index.
+The record count bounds derived index references, not exact
+decoded bytes, transient fan-out or the authoritative residue
+mutation map. Existing eager APIs/default checkpoint formats
+remain unchanged. Five focused bodies cover cap, release,
+exact scan parity, invalidation, and independent stage progress.
