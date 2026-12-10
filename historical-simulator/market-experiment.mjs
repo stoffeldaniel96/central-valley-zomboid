@@ -35,11 +35,21 @@ function restoreMarket(m,market,trace){
  const copy=createReferenceMarket({...market,world:MacroWorld.fromCheckpoint(m.world.checkpoint()),config:m.config,seed:false,trace});
  copy.scheduler.restoreCheckpoint(m.scheduler.checkpoint());return copy;
 }
+// Compact recovery traces retain the causal forecast and outcome, not the
+// full combinatorial offer menus and production valuation snapshots.
+function recoveryTrace(row){
+ if(row.kind==="extraction"||row.kind==="supply-advance"||row.kind==="commitment-readiness")return row;
+ if(row.kind!=="production")return null;
+ if(row.stage!=="choice"||typeof row.choice==="boolean")return row;
+ const {choice,...event}=row,v=choice.valuation;
+ const plan=id=>v?.snapshot?.plans?.find(p=>p.id===id)?.uses??[];
+ return {...event,choice:{assent:choice.assent,gain:v?.gain??null,eligible:v?.eligible??null,retain:v?.retain??null,work:v?.work??null,retainUses:plan(v?.retain?.id),workUses:plan(v?.work?.id),opportunities:v?.snapshot?.uses?.map(u=>u.id)??[]}};
+}
 function runMarketExperiment(raw,{budget=Number.MAX_SAFE_INTEGER,restoreAt=null,diagnostics=false}={}){
  const spec=normalizeExperiment(raw);
  if(!Number.isSafeInteger(budget)||budget<1||restoreAt!==null&&(!tick(restoreAt)||restoreAt>spec.checkpoints.at(-1)))throw Error("Invalid experiment execution policy");
- if(typeof diagnostics!=="boolean")throw Error("Invalid experiment diagnostics policy");
- const traces=[],trace=diagnostics?row=>traces.push(row):null;
+ if(typeof diagnostics!=="boolean"&&diagnostics!=="recovery")throw Error("Invalid experiment diagnostics policy");
+ const traces=[],trace=diagnostics?row=>{const item=diagnostics==="recovery"?recoveryTrace(row):row;if(item!==null)traces.push(item)}:null;
  let m=createReferenceMarket({...spec.market,trace});
  const openingSources={};
  if(m.sourcing)for(const unit of ["bean-input","water-input"])openingSources[unit]=m.world.resource("market","reserve-"+unit).amount+m.world.resource("market","accessible-"+unit).amount;
@@ -63,13 +73,13 @@ function runMarketExperiment(raw,{budget=Number.MAX_SAFE_INTEGER,restoreAt=null,
   samples.push({at,summary,measurement,interval:previous===null?null:intervalMeasurement(previous,measurement)});
   previous=measurement;
  }
- return {version:1,spec,openingSources,interventions,samples,execution,learning:m.learningSummary(),...(diagnostics?{diagnostics:{version:1,traces}}:{}),final:{world:m.world.checkpoint(),scheduler:m.scheduler.checkpoint()}};
+ return {version:1,spec,openingSources,interventions,samples,execution,learning:m.learningSummary(),...(diagnostics?{diagnostics:{version:1,...(diagnostics==="recovery"?{mode:"recovery"}:{}),traces}}:{}),final:{world:m.world.checkpoint(),scheduler:m.scheduler.checkpoint()}};
 }
 function compareExperiments(a,b){
  if(a.samples.length!==b.samples.length||a.samples.some((s,i)=>s.at!==b.samples[i].at))throw Error("Incompatible experiment sample times");
  return {control:a.spec.id,variant:b.spec.id,rows:a.samples.map((s,i)=>{
   const x=s.measurement,y=b.samples[i].measurement;
-  return {at:s.at,fulfilled:y.requirements.fulfilled-x.requirements.fulfilled,unmet:y.requirements.unmet-x.requirements.unmet,settled:(y.settlements.settled??0)-(x.settlements.settled??0),notesTransferred:y.monetary.transferred-x.monetary.transferred,productionCompleted:y.production.completed-x.production.completed,extractionCompleted:y.extraction.completed-x.extraction.completed,restCompleted:y.recovery.completed-x.recovery.completed};
+  return {at:s.at,fulfilled:y.requirements.fulfilled-x.requirements.fulfilled,unmet:y.requirements.unmet-x.requirements.unmet,settled:(y.settlements.settled??0)-(x.settlements.settled??0),notesTransferred:y.monetary.transferred-x.monetary.transferred,productionCompleted:y.production.completed-x.production.completed,extractionCompleted:y.extraction.completed-x.extraction.completed,restCompleted:y.recovery.completed-x.recovery.completed,...(x.arrangedSupply||y.arrangedSupply?{arrangedSupply:Object.fromEntries(["advanced","returned","unreturned","defaulted"].map(k=>[k,(y.arrangedSupply?.[k]??0)-(x.arrangedSupply?.[k]??0)]))}:{})};
  })};
 }
 function referenceExperimentSuite({checkpoints=[4n,12n,24n,36n],disruption={from:12n,until:24n}}={}){
