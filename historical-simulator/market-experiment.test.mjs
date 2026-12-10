@@ -199,3 +199,26 @@ test("remembered production policy uses earlier communicated capability and rest
  }
  assert.throws(()=>runMarketExperiment({...spec,market:{...market,productionKnowledge:false}}),/Invalid remembered production policy/);
 });
+
+
+test("contextual preference policy binds actor-specific decaying experience across the real coupled market and preserves replay",()=>{
+ const market={productive:true,productionChoice:true,temporal:true,upstream:true,sourcing:true,renewable:true,prospectiveService:true,rotatedEncounters:true,extractionChoice:true,extendedExtractionHorizon:true,contingentExtraction:true,productionKnowledge:true,rememberedProduction:true,physicalPurchaseForecast:true,observedPurchaseForecast:true,purchaseContactPrior:true,activeContactSearch:true,contextualPreferences:true};
+ const spec={id:"contextual-market",market,checkpoints:[4n,8n,12n,18n]};
+ const a=runMarketExperiment(spec,{diagnostics:true}),b=runMarketExperiment(spec,{diagnostics:true,budget:1,restoreAt:8n});
+ assert.deepEqual(a.final,b.final);assert.deepEqual(a.samples,b.samples);assert.deepEqual(a.diagnostics,b.diagnostics);
+ const control=runMarketExperiment({...spec,market:{...market,contextualPreferences:false}},{diagnostics:true});
+ assert.ok(a.samples.every(s=>s.measurement.reconciled));assert.ok(control.samples.every(s=>s.measurement.reconciled));
+ assert.equal(a.samples.at(-1).measurement.monetary.held,12n);
+ const menus=a.diagnostics.traces.filter(t=>t.kind==="negotiation"&&t.stage==="menu");
+ assert.ok(menus.some(t=>t.context.riskContext.observations.some(o=>o.value>0n)));
+ assert.ok(menus.some(t=>t.context.riskContext.observations.every(o=>o.value===0n)));
+ for(const t of menus){
+  const c=t.context.riskContext;assert.equal(c.actor,t.actor);assert.equal(c.asOf,t.at);assert.equal(c.validUntil,t.at+1n);
+  assert.ok(c.observations.every(o=>o.actor===t.actor&&o.observedAt===t.at&&(o.anchor.event===null||t.context.evidence.includes(o.anchor.event))));
+ }
+ assert.ok(control.diagnostics.traces.filter(t=>t.kind==="negotiation"&&t.stage==="menu").every(t=>!t.context.riskContext));
+ const appraisals=a.diagnostics.traces.filter(t=>t.kind==="market-contact");
+ assert.ok(appraisals.some(t=>t.candidates.length));
+ assert.ok(appraisals.every(t=>t.chosen===null||t.candidates.some(c=>c.eligible&&c.gain>0)));
+ assert.throws(()=>runMarketExperiment({...spec,market:{...market,prospectiveService:false}}),/policy/);
+});
