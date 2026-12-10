@@ -2953,3 +2953,27 @@ broader dynamic context, informative disruption and long-horizon
 checks, native full regression, geographic/browser and scale
 acceptance remain outstanding. Do not treat isolated adapted runtime
 passes as full H6 completion.
+
+
+### B6 staged supply and capacity extension
+
+The prospective-agency candidate now includes optional physical input
+advances against agreed future output. Exact independently appraised
+terms, real balanced title/custody transfers, ordinary manufacturing,
+future delivery, missed repayment and deterministic checkpoint replay
+are covered by controlled regressions. The coupled market uses remembered
+capability and bounded funded-return experience; it does not compel
+funding, manufacture or repayment. The original B6 matrix is preserved;
+`--suite=prospective-supply` adds staged supply and capacity controls.
+The capacity control doubles manufactured output per input from two
+to four lots without changing the extraction policy, input or cadence.
+
+At tick 18, the original-capacity contextual staged market fulfills
+26/72 requirements; the capacity-sufficient version fulfills 44/72.
+At tick 36 the corresponding totals are 26/144 and 80/144. The latter
+continues manufacturing (16 completed cycles) and settles 29 immediate
+trades. Neither staged market selects an advance under the unchanged
+0.1 minimum gain. Seven new test bodies passed using actual-source
+adapted V8; the native suite still needs rerunning. See
+[prospective-agency-design.md](prospective-agency-design.md) for
+mechanisms, matched results, limitations and native commands.
