@@ -540,3 +540,46 @@ byte/residency refusal, opaque store behavior, disabled cache,
 failed publication/read, mandatory debt and operator attribution.
 No asynchronous page store, byte-accounted decoded cache,
 checkpoint publication scheduling or derived index eviction yet.
+
+## H8D — Explicit checkpoint capture/publication service
+
+At 083b6f92e0b2e8400b06ca8f42cd148b8fce9ec0 all six new page
+service/profiling bodies passed in adapted V8 against 15 modules.
+The 32 earlier focused bodies passed at the preceding revision;
+the combined native regression remains outstanding.
+
+CheckpointPublicationService separates a bounded FIFO request
+queue, admitted synchronous parts capture, and explicit async
+host publication. Default capacity four requests including one
+retained capture; only one capture can be pinned at a time.
+Capture requires cheap settled readiness and no accepted
+mandatory target, consumes one WorkAdmission unit and reports
+atomic overrun. Zero admission never invokes capture. The
+host supplies trusted synchronous captureParts (e.g.
+HistoricalRun.checkpointParts) and publishParts (e.g.
+writeCheckpointGenerationFromParts). Publication is explicitly
+started by the host outside simulation slices, not implicitly
+started by capture or request. No platform facility imported
+by the kernel.
+
+A captured mutable-state copy and immutable ledger prefix stay
+pinned while live simulation advances. One publication in flight;
+concurrent requests may queue but cannot capture until that slot
+is released. Failure retains the exact capture and expected
+generation; explicit retry or discard is required. No silent
+recapture or generation rebasing. On ambiguous failure the host
+must inspect durable generation state before retry/discard.
+Capture failures retain the pending request. Pending requests
+may be canceled, captures discarded only while not publishing.
+Service state is host policy, not authoritative checkpoint data.
+
+The capture callback remains atomic; pinned state size and
+publisher CPU/I/O are not bounded by request count. The existing
+Node publisher asynchronously writes/verifies chunks, but encoding
+and live source reads can still block the event loop. This service
+does not claim background threads, a hard memory limit, or
+asynchronous mandatory history reads. A worker-backed adapter
+or finer-grained capture/publication would be a later refinement.
+Five focused tests cover debt/zero budgets, pinned asynchronous
+publication concurrent with simulation, failure and exact retry,
+capacity/cancel/discard, and capture overrun.

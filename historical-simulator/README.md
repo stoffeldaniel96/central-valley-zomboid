@@ -3711,3 +3711,27 @@ soft, synchronous maintenance, not asynchronous or hard memory I/O.
 node --test historical-simulator/live-history.test.mjs historical-simulator/optional-work.test.mjs historical-simulator/history-page-service.test.mjs historical-simulator/live-scheduling.test.mjs
 node --expose-gc historical-simulator/live-scheduling.bench.mjs --ticks=120 --profile-operators
 ```
+
+### H8D — Explicit checkpoint publication
+
+`CheckpointPublicationService({scheduler,captureParts,publishParts,capacity})`
+queues bounded requests, admits one settled parts capture at a time,
+and leaves publication to an explicit async host call. No publication
+on simulation slices; pinned captures survive subsequent simulation.
+Failure retains the same parts and expected generation for explicit
+retry or discard. No kernel Node dependency or hard capture/I/O bound.
+
+```js
+const saves = new CheckpointPublicationService({
+  scheduler: run.scheduler,
+  captureParts: () => run.checkpointParts(),
+  publishParts: (parts, {expectedGeneration}) =>
+    writeCheckpointGenerationFromParts(directory, parts, {expectedGeneration})
+});
+saves.request({key:"save-1", expectedGeneration:0});
+saves.capture({workBudget:1}); // only at settled boundary without debt
+// Separate host persistence service, outside simulation execution:
+await saves.publish();
+```
+
+See H8 design for failure and admission semantics.
