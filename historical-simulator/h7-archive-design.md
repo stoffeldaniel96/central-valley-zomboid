@@ -585,3 +585,25 @@ exact captured tail ranges, full reference counts, and matching digest;
 also explicitly disables reference reuse for a second generation stream
 to verify every original bounded row range and matching checkpoint.
 No production code or acceptance scope changed. Native rerun pending.
+
+### H7E native regression and sustained workload gate
+
+User supplied 796/796 native regression tests passed, zero failures,
+122811 ms test duration, 123223 ms driver elapsed, after the pinned
+prefix assertion correction. Branch observed at fa04de5b4576d1e7426ef7ade40234bc30dbfaa3.
+The native driver's start header was not supplied: local HEAD and
+tracked cleanliness are not independently established. Browser and
+five scale gates explicitly not run; H6 accepted baseline is separate.
+
+New local run-h7-acceptance.mjs reports Git HEAD/cleanliness and runs
+120- and 480-tick external/streamed/paged/persistence-only workloads
+in separate processes. Requires bounded resident journal payloads,
+direct aligned references, manifest-only unchanged saves, growing
+history and prior reference counts. Each benchmark independently
+checks exact state/rows and archive replay. Reports heap, disk,
+query, maintenance, publication, restoration, replay and stage samples.
+Optional --expanded-control adds an independent 480-tick legacy
+expanded comparison; this can require more memory. No arbitrary
+performance thresholds or automatic H7 acceptance. Native driver
+execution pending. No engine behavior changed; no repeat of the
+796-test regression is requested for this diagnostic-only increment.

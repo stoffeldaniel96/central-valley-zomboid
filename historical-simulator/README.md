@@ -3517,3 +3517,16 @@ validation, and periodic stage samples for persistence-only
 diagnostics. Eight selected adapted-V8 source checks passed.
 39 focused native bodies and full regression pending at this
 increment. See H7 design for limits and verification scope.
+
+### H7 — Native regression and sustained workload gate
+
+796/796 native tests passed after the pinned-prefix test correction.
+Browser and geographic scale gates not rerun. Remaining gate:
+sustained reference workload and performance review.
+
+```powershell
+node historical-simulator/run-h7-acceptance.mjs
+```
+
+Optional `--expanded-control` adds a 480-tick expanded comparison.
+No engine changes; does not rerun the completed native regression.
