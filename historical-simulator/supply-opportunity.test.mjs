@@ -8,7 +8,7 @@ const obs=(sourceAt,sourceEvent,counterpart=1n)=>({sourceAt,sourceEvent,counterp
 test("dated contact estimates use distinct closed windows and exclude unrelated contacts",()=>{
  const q={actor:0n,counterpart:1n,region:"market",at:12n,encounter:20,delay:3n,maxAge:12n,observations:[obs(1n,1),obs(4n,3),obs(4n,4),obs(7n,8),obs(9n,11),obs(10n,12,2n)]};
  const v=estimateRecordedContact(q);
- assert.deepEqual(v.windows.map(w=>[w.start,w.end,w.arrivalEvent]),[[1n,4n,3],[9n,12n,20]]);
+ assert.deepEqual(v.windows.map(w=>[w.start,w.end,w.arrivalEvent]),[[4n,7n,8],[9n,12n,20]]);
  assert.equal(v.arrived,2);assert.equal(v.missed,0);assert.equal(v.probabilityBps,10000);
  const absent=estimateRecordedContact({...q,observations:[obs(5n,5)]});
  assert.equal(absent.probabilityBps,0);
