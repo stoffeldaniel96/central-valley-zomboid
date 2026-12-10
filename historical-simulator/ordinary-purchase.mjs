@@ -7,7 +7,7 @@ const links=xs=>[...new Set(xs)].sort(cmp);
 function projectOrdinaryPurchase({actor,at,horizon,region,unit,mealDelays,contact,experience,maxAge=12n,prior=null,knownRoutes=[]}){
  const observations=experience.negotiationObservations(actor).filter(o=>o.region===region&&o.sourceAt<=at&&at-o.sourceAt<=maxAge);
  const outcomes=experience.negotiatedOutcomes(actor).filter(o=>o.region===region&&o.sourceAt<=at&&at-o.sourceAt<=maxAge);
- if(!Array.isArray(knownRoutes)||knownRoutes.length>64||knownRoutes.some(r=>r.observer!==actor||typeof r.counterpart!=="bigint"||r.counterpart===actor||r.region!==region||typeof r.unit!=="string"||typeof r.observedAt!=="bigint"||r.observedAt>at||!Number.isSafeInteger(r.event)||r.event<1))throw Error("Invalid remembered purchase route scope");
+ if(!Array.isArray(knownRoutes)||knownRoutes.length>64||knownRoutes.some(r=>r.observer!==actor||typeof r.counterpart!=="bigint"||r.counterpart<0n||r.counterpart===actor||r.region!==region||typeof r.unit!=="string"||typeof r.observedAt!=="bigint"||r.observedAt<0n||r.observedAt>at||!Number.isSafeInteger(r.event)||r.event<1))throw Error("Invalid remembered purchase route scope");
  const peers=new Map();
  const remember=(counterpart,sourceAt,event,kind)=>{
   if(counterpart===actor)return;
