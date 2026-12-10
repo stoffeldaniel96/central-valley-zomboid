@@ -9,7 +9,7 @@ const pos=x=>typeof x==="bigint"&&x>0n;
 const sorted=xs=>[...xs].sort((a,b)=>cmp(a.id,b.id));
 function buildProspectiveContext({experience,base,directUses=[],exchangeUses=[],maxUses=6,expandedCashflow=false}){
  if(typeof expandedCashflow!=="boolean"||!Number.isSafeInteger(maxUses)||maxUses<1||maxUses>(expandedCashflow?8:6)||!Array.isArray(directUses)||!Array.isArray(exchangeUses)||directUses.length+exchangeUses.length>maxUses)throw Error("Prospective search budget exceeded");
- plain(base,["actor","subject","at","horizon","holdings","measurements","evidence","riskContext"]);
+ plain(base,["actor","subject","at","horizon","holdings","measurements","evidence","riskContext","importanceContext"]);
  const estimates=exchangeUses.map(x=>{
   plain(x,["id","topic","amount","delay","effects"]);
   if(!experience)throw Error("Missing economic experience");
