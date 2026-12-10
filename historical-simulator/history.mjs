@@ -7,11 +7,11 @@ const nonempty=(v,label)=>{if(typeof v!=="string"||!v.trim())throw Error("Invali
 const integer=(v,label)=>{if(typeof v!=="bigint"||v<0n)throw Error("Invalid "+label);return v};
 const page=(after,limit)=>{if(!Number.isSafeInteger(after)||after<0||!Number.isSafeInteger(limit)||limit<1||limit>10000)throw Error("Invalid history page")};
 class HistoricalArchive{
-  #world;#branch;#contract;#globalHooks=[];#regionalHooks=new Map();#hookCandidates=0;#contractVerified=false;#elaborations=new Map();#byHook=new Map();#sites=new Map();#settled;#cursor=0;
+  #world;#branch;#contract;#globalHooks=[];#regionalHooks=new Map();#hookCandidates=0;#contractVerified=false;#elaborations=new Map();#byHook=new Map();#sites=new Map();#settled;#ready;#cursor=0;#queryPrefix=false;
   #residue=[];#regions=new Map();#siteEntries=new Map();#byId=new Map();#presentSites=new Map();
-  constructor({world,branch="root",hooks=[],sites=[],elaborations=[],isSettled=()=>true}){
-    if(!world||typeof world.events!=="function"||typeof isSettled!=="function")throw Error("Invalid historical world");
-    this.#world=world;this.#branch=nonempty(branch,"branch");this.#settled=isSettled;
+  constructor({world,branch="root",hooks=[],sites=[],elaborations=[],isSettled=()=>true,isReady=null}){
+    if(!world||typeof world.events!=="function"||typeof isSettled!=="function"||isReady!==null&&typeof isReady!=="function")throw Error("Invalid historical world");
+    this.#world=world;this.#branch=nonempty(branch,"branch");this.#settled=isSettled;this.#ready=isReady;
     const contract=historicalContract({hooks,sites,elaborations});this.#contract=contract;
     for(const r of contract.elaborations)this.#elaborations.set(r.interaction,r);
     for(const s of contract.sites){
@@ -33,13 +33,12 @@ class HistoricalArchive{
     const entries=[...this.#globalHooks];
     for(const region of new Set(o.anchors.map(a=>a.region)))entries.push(...(this.#regionalHooks.get(region)??[]));
     entries.sort((a,b)=>a.order-b.order);
-    this.#hookCandidates+=entries.length;
     return entries.map(e=>e.hook);
   }
   stats(){return {events:this.#cursor,residue:this.#residue.length,sites:this.#sites.size,hooks:this.#byHook.size,hookCandidates:this.#hookCandidates}}
   get cursor(){return this.#cursor}
   sync(){
-    this.syncPage({budget:Number.MAX_SAFE_INTEGER});
+    if(!this.#queryPrefix)this.syncPage({budget:Number.MAX_SAFE_INTEGER});
     return {world:this.#world.id,branch:this.#branch,events:this.cursor,residue:this.#residue.length,sites:this.#sites.size};
   }
   // Explicit incremental catch-up; compatibility queries still use sync().
@@ -47,7 +46,48 @@ class HistoricalArchive{
   syncPage({budget=1024}={}){
     if(!Number.isSafeInteger(budget)||budget<0)throw Error("Invalid historical index budget");
     if(!this.#settled())throw Error("Historical archive requires settled boundary");
-    const count=this.#world.eventCount,start=this.cursor;
+    return this.#syncRange(budget,this.#world.eventCount);
+  }
+  // The live readiness predicate must be cheap and must never refresh a
+  // planner. The legacy isSettled callback is not used by these methods.
+  readiness(){
+    if(this.#ready===null||!this.#ready())return {ready:false,indexedThrough:this.cursor,target:null,remaining:null,indexComplete:false};
+    const count=this.#world.eventCount;
+    if(count<this.cursor)throw Error("Historical ledger rewound");
+    return {ready:true,indexedThrough:this.cursor,target:count,remaining:count-this.cursor,indexComplete:count===this.cursor,
+      revision:this.#world.revision,time:this.#world.time};
+  }
+  syncReadyPage({budget=1,throughEvent}={}){
+    if(!Number.isSafeInteger(budget)||budget<0||throughEvent!==undefined&&(!Number.isSafeInteger(throughEvent)||throughEvent<0))throw Error("Invalid historical index budget or target");
+    const state=this.readiness();
+    if(!state.ready)return {...state,processed:0,complete:false,blockedReason:"unsettled"};
+    const goal=throughEvent??state.target;
+    if(goal>state.target)throw Error("Historical index target exceeds settled ledger");
+    const r=this.#syncRange(budget,Math.max(this.cursor,goal));
+    return {...this.readiness(),processed:r.processed,throughEvent:goal,complete:this.cursor>=goal,blockedReason:null};
+  }
+  // Query a known indexed prefix without any implicit catch-up. Present-day
+  // availability requires the complete current index, not a stale prefix.
+  queryReady(method,input,{allowPrefix=false}={}){
+    const prefixMethods=["occurrence","occurrences","elaborate","partitionRole","elaborateBatch","partitionBatches","causalTrace","sites","discover","trace"];
+    if(!prefixMethods.includes(method)&&!["available","residueState"].includes(method))throw Error("Invalid live historical query");
+    if(typeof allowPrefix!=="boolean"||this.#queryPrefix)throw Error("Invalid live historical query mode");
+    const state=this.readiness();
+    if(!state.ready)return {...state,status:"unsettled",value:null};
+    if(!state.indexComplete&&(!allowPrefix||!prefixMethods.includes(method)))return {...state,status:"index-lag",value:null};
+    // A query for an unindexed identity must not masquerade as nonexistent.
+    if(!state.indexComplete&&(["occurrence","elaborate","partitionRole","elaborateBatch","partitionBatches","causalTrace"].includes(method))){
+      const id=method==="occurrence"?input:input?.eventId;
+      if(Number.isSafeInteger(id)&&id>this.cursor&&id<=state.target)return {...state,status:"index-lag",value:null};
+    }
+    // A residue identity may belong to an unindexed occurrence.
+    if(!state.indexComplete&&method==="trace"&&!this.#byId.has(input?.id))return {...state,status:"index-lag",value:null};
+    this.#queryPrefix=true;
+    try{return {...state,status:state.indexComplete?"ready":"prefix",value:this[method](input)}}
+    finally{this.#queryPrefix=false}
+  }
+  #syncRange(budget,count){
+    const start=this.cursor;
     if(count<start)throw Error("Historical ledger rewound");
     const target=start+Math.min(budget,count-start);
     while(this.cursor<target){
@@ -56,8 +96,8 @@ class HistoricalArchive{
       for(const event of events){
         if(event.id!==this.cursor+1)throw Error("Noncontiguous historical ledger");
         const o=this.#project(event),records=[];
-        if(event.kind==="residue-change")this.#applyAvailability(event);
-        for(const h of this.#candidates(o)){
+        const candidates=this.#candidates(o);
+        for(const h of candidates){
           const site=h.site===undefined?null:this.#sites.get(h.site);
           for(const [index,p] of hookFacts(o,h).entries()){
             if(site&&site.region!==p.region)continue;
@@ -66,6 +106,9 @@ class HistoricalArchive{
               representation:site?"authored-record":"logical",...(site?{site:site.id}:{})});
           }
         }
+        // Only publish availability and counters once projection succeeds.
+        if(event.kind==="residue-change")this.#applyAvailability(event);
+        this.#hookCandidates+=candidates.length;
         // Index compact references, not duplicate event payloads. Rebuild the
         // fact from the immutable ledger on retrieval.
         for(const r of records){
@@ -117,7 +160,7 @@ class HistoricalArchive{
   occurrence(eventId){this.sync();return this.#scope(this.#get(eventId))}
   occurrences({after=0,limit=1000}={}){
     page(after,limit);this.sync();if(after>this.cursor)throw Error("Invalid occurrence cursor");
-    const occurrences=this.#world.events(after,limit).map(e=>this.#project(e)),next=after+occurrences.length;
+    const occurrences=this.#world.events(after,Math.min(limit,this.cursor-after)).map(e=>this.#project(e)),next=after+occurrences.length;
     return this.#scope({occurrences,next,complete:next===this.cursor});
   }
   #focus(o,p,r,start,end){

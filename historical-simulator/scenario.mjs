@@ -1,4 +1,5 @@
 import { HistoricalArchive, historicalContract } from "./history.mjs";
+import { WorkAdmission } from "./live-scheduling.mjs";
 import { captureCheckpoint, captureCheckpointParts, restoreWorld, restoreWorldParts, encodeCheckpoint, decodeCheckpoint } from "./checkpoint.mjs";
 
 function scText(v,k){if(typeof v!=="string"||!v.trim())throw Error("Invalid "+k);return v}
@@ -31,7 +32,7 @@ class HistoricalRun{
     this.#registry=registry;this.#def=definition;this.#configuration=scClone(configuration);this.#world=world;this.#scheduler=scheduler;
     this.#stages=scClone(stages);this.#branch=scText(branch,"branch");this.#parent=scClone(parent);this.#cursor=cursor;this.#playable=playable;world.bindHistoryContract(this.#def.historyContract);this.#history=this.#makeHistory();
   }
-  #makeHistory(){return new HistoricalArchive({world:this.#world,branch:this.#branch,...this.#def.historyContract,isSettled:()=>{const n=this.#scheduler.next();return !n||n.at>this.#world.time}})}
+  #makeHistory(){return new HistoricalArchive({world:this.#world,branch:this.#branch,...this.#def.historyContract,isSettled:()=>{const n=this.#scheduler.next();return !n||n.at>this.#world.time},isReady:()=>this.#scheduler.readiness().ready})}
   get history(){this.#history.sync();return this.#history}
   static start({registry,scenario,configuration=null,branch="root",stages}){
     const d=registry.get(scenario),config=scClone(configuration),world=d.initialize(scClone(config));
@@ -70,6 +71,51 @@ class HistoricalRun{
     const work=this.#scheduler.advance(stage.at,{budget});
     if(work.complete){this.#history.sync();this.#cursor++;this.#playable||=stage.playable}
     return {status:this.status(),stage:scClone(stage),work};
+  }
+  // Mandatory stage progress is independent of the derived archive cursor.
+  #advanceCooperative(options,admission=null){
+    const stage=this.#stages[this.#cursor]??null;
+    const work=this.#scheduler.advanceCooperative(stage?.at??this.#world.time,options,admission);
+    if(stage&&work.complete){this.#cursor++;this.#playable||=stage.playable}
+    return {status:this.status(),stage:scClone(stage),work,history:this.#history.readiness()};
+  }
+  advanceCooperative(options={}){return this.#advanceCooperative(options)}
+  historyReadiness(){return this.#history.readiness()}
+  queryHistoryReady(method,input,options){return this.#history.queryReady(method,input,options)}
+  #syncHistory(admission,historyBudget){
+    const start=this.#history.readiness();
+    const mandatory=this.#scheduler.readiness();
+    let processed=0,reason=null;
+    if(!start.ready)reason="unsettled";
+    else if(mandatory.acceptedTarget!==null)reason="mandatory-debt";
+    else{
+      const target=start.target;
+      while(processed<historyBudget&&this.#history.cursor<target){
+        if(!admission.run("history-index",()=>{
+          const r=this.#history.syncReadyPage({budget:1,throughEvent:target});
+          if(!r.ready||r.processed!==1)throw Error("Historical index admission lost settled boundary");
+          processed++;
+        }))break;
+      }
+      if(this.#history.cursor<target)reason=admission.reason??"history-budget";
+    }
+    return {...this.#history.readiness(),processed,blockedReason:reason,admission:admission.report()};
+  }
+  syncHistoryCooperative(options={}){
+    const historyBudget=options.historyBudget??64;
+    if(!Number.isSafeInteger(historyBudget)||historyBudget<0)throw Error("Invalid history budget");
+    return this.#syncHistory(new WorkAdmission(options),historyBudget);
+  }
+  // Shared admission: mandatory first, optional only after the accepted
+  // stage target completes, and only from the unused slice budget.
+  slice(options={}){
+    const historyBudget=options.historyBudget??0;
+    if(!Number.isSafeInteger(historyBudget)||historyBudget<0)throw Error("Invalid history budget");
+    const admission=new WorkAdmission(options);
+    const result=this.#advanceCooperative(options,admission);
+    const derived=historyBudget>0&&result.work.complete?this.#syncHistory(admission,historyBudget):
+      {...result.history,processed:0,blockedReason:result.work.complete?"history-budget":"mandatory-debt",admission:admission.report()};
+    return {...result,history:derived,admission:admission.report()};
   }
   extendStages(stages){
     const next=this.#scheduler.next();

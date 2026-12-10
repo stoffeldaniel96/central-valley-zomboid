@@ -3650,3 +3650,29 @@ also now rejects changing an unfinished accepted target.
 Twenty focused bodies, full native regression and the 120-tick
 native diagnostic above are the next integration gate. H8B operator
 subdivision and H8C/D/E are not accepted or complete.
+
+### H8A/B — Native mandatory reference gate passed
+
+816/816 native regression passed; clean diagnostic HEAD cec1963,
+139,516,000 represented individuals, 4971 events / 4996 changes,
+exact legacy/cooperative parity and zero final debt. 637 slices,
+P50/P95/P99/max 0.780/1.154/1.462/16.005 ms with one overrun.
+Largest atom was reconciliation (12.283 ms); no specific provider
+attribution yet. See H8 design for complete provenance and limits.
+
+### H8C — Separate mandatory stages and derived archive readiness
+
+`HistoricalRun.advanceCooperative(options)` completes authoritative
+stages without eager index sync. `historyReadiness()` reports settled
+ledger target and indexed cursor. `syncHistoryCooperative(options)`
+admits bounded occurrence catch-up only when no accepted mandatory
+target remains. `slice({workBudget,timeBudgetMs,clock,historyBudget})`
+shares a single budget, mandatory first; historyBudget defaults to 0.
+`queryHistoryReady(method,input,{allowPrefix:true})` can explicitly
+read the indexed historical prefix without catch-up. Present
+availability requires a complete index. Legacy APIs are unchanged.
+Per-event hook work and query/I/O costs remain atomic.
+
+```powershell
+node --test historical-simulator/live-history.test.mjs historical-simulator/live-scheduling.test.mjs historical-simulator/scenario.test.mjs historical-simulator/history-journal.test.mjs
+```

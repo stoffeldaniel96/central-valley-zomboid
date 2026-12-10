@@ -44,6 +44,15 @@ class ActivationScheduler {
     if((this.#refreshPhase!==null||this.#world.plannerReconciliationPending===true)&&!(read&&this.#plannerReading))throw Error("Unsettled planner reconciliation");
   }
   queueStats(){return {...this.#queueStats,pending:this.#queue.size}}
+  // Non-refreshing observation. Never copy a task payload or invoke a provider.
+  readiness(){
+    const time=this.time,lifecyclePending=this.#world.lifecyclePending===true,
+      plannerPending=this.#refreshPhase!==null||this.#world.plannerReconciliationPending===true;
+    const reconciled=!this.#running&&!lifecyclePending&&!plannerPending&&!this.#refreshNeeded();
+    const next=reconciled?this.#peekNext():null;
+    return {time,ready:reconciled&&(!next||next.at>time),reconciled,lifecyclePending,plannerPending,
+      nextDue:lifecyclePending?time:next?.at??null,acceptedTarget:this.#cooperativeTarget};
+  }
   // Bounded read-only explicit-task query for providers that need to
   // account for outstanding commitments. No checkpoint refresh or mutation.
   ruleState(rule){this.#assertSchedulerBoundary(true);const r=this.#rules.get(rule);return r?.saveState?simCopy(r.saveState()):null}
@@ -319,7 +328,7 @@ class ActivationScheduler {
   }
   // Reconciliation and due leaves resume before any activation admission.
   // Each individual provider callback and payload remains atomic.
-  advanceCooperative(target,options={}){
+  advanceCooperative(target,options={},sharedAdmission=null){
     target=simTick(target);
     if(target<this.time)throw Error("Invalid advance");
     this.#checkCooperativeTarget(target);
@@ -328,7 +337,8 @@ class ActivationScheduler {
     try{
       const batch=options.reconcileBatch??64;
       if(!Number.isSafeInteger(batch)||batch<1)throw Error("Invalid reconciliation batch");
-      const admission=new WorkAdmission(options),work={units:0,activations:0,clockJumps:0,exhaustions:0,commits:0,lifecycleLeaves:0,reconciliationItems:0,plannerCallbacks:0,complete:false};
+      if(sharedAdmission!==null&&!(sharedAdmission instanceof WorkAdmission))throw Error("Invalid shared admission");
+      const admission=sharedAdmission??new WorkAdmission(options),work={units:0,activations:0,clockJumps:0,exhaustions:0,commits:0,lifecycleLeaves:0,reconciliationItems:0,plannerCallbacks:0,complete:false};
       this.#cooperativeTarget=target;
       let next=null,ready=false;
       while(true){

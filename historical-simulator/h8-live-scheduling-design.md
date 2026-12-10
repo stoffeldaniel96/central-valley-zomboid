@@ -1,6 +1,6 @@
 # H8 — Live execution and host-safe scheduling
 
-Status: H8A implemented; H8B due-leaf and reconciliation phases implemented, 2026-12-10.
+Status: H8A/B native reference gate passed; H8C initial archive admission, 2026-12-10.
 H7 reference acceptance recorded in h7-archive-design.md.
 Verified workload baseline: 587e8d88e814b885bbdd53f3c5c66738dab177ba.
 Native regression: 796/796 reported after test correction
@@ -368,3 +368,82 @@ mandatory phase state machines and broad world access protections
 have changed. Run the focused suite, complete native regression,
 and actual 1000-region/120-tick diagnostic above. Do not infer
 production latency or H8 acceptance from adapted-source results.
+
+## H8A/B — Native integration result (2026-12-10)
+
+User supplied 816/816 native regression passes, zero fail/skip/todo,
+125695.44 ms test duration and 125958 ms driver duration. Native
+start header not supplied; browser and all five scale gates not run.
+The independently supplied mandatory diagnostic identifies clean
+tracked HEAD cec1963421c1d2e41f40879e0c4354c4de5db397, Windows
+x64 Node v26.4.0, explicit GC. 1000 regions, four pairs, scale
+1000, seed 42, 120 ticks, ten ordered 12-tick targets, represented
+139,516,000. Exact world state, 4971 events, 4996 changes,
+scheduler state and queue statistics match unrestricted execution.
+Cooperative work budget 32, reconciliation batch 64, 4 ms soft
+time limit. 637 slices, 20229 admissions, 15144 planner calls,
+187227 reconciliation items, eight deadline leaves, 622 unready
+slices, three planner-pending slices, zero final debt. Legacy
+560.91 ms versus cooperative 528.46 ms, single-run diagnostic.
+Slice p50/p95/p99/max 0.780/1.154/1.462/16.005 ms. One time
+overrun (11.641 ms past budget). Largest atomic reconciliation
+12.283 ms, activation 0.724 ms, lifecycle 0.089 ms, continuation
+leaf 0.054 ms. Combined two-world peak RSS 144044 KiB; post-
+cooperative heap 28649336 bytes. No archive or external I/O.
+H8A and H8B mandatory core reference gate passed; not a latency
+guarantee or H8E acceptance. The outlier is reconciliation, not
+evidence that any specific provider requires subdivision; gather
+provider-level costs before making that decision.
+
+## H8C — Independent archive readiness and admission (initial)
+
+ActivationScheduler.readiness() is a non-refreshing O(1) queue/
+deadline observation: dirty, running or protected phase means
+unknown current readiness. It never copies a payload or calls a
+planner. acceptedTarget is execution demand, not checkpoint state.
+
+HistoricalRun.advanceCooperative advances the same ordered
+authored stages without archive catch-up. Stage completion/playable
+retains the existing meaning (an authoritative stage reached);
+live adapters must additionally inspect current readiness and
+history readiness. After the last stage it can settle the current
+tick without creating another stage. Legacy advance/history
+remain eager compatibility APIs.
+
+HistoricalArchive receives a distinct cheap isReady predicate
+for explicit live operations. readiness() reports cursor, current
+settled ledger target, remaining and revision/time; target and
+remaining are unknown while unsettled. syncReadyPage admits
+bounded occurrence rows, optionally through a pinned event ID;
+no legacy settlement refresh or implicit catch-up. Projection
+and hook evaluation complete before publishing event-derived
+counters/availability. HistoricalRun.syncHistoryCooperative
+charges one occurrence per WorkAdmission unit; it refuses to
+perform optional work with an unfinished accepted mandatory
+target. HistoricalRun.slice shares one admission across mandatory
+stage execution and optional history catch-up, only after that
+target completes, with historyBudget default zero. Subsequent
+stages take priority on subsequent calls. One occurrence can
+still fan out into many hooks/residue and read external pages
+synchronously. No hard bound on per-event CPU or bytes.
+
+queryHistoryReady explicitly returns unsettled, index-lag, ready,
+or prefix (opt-in immutable indexed historical prefix). No
+implicit catch-up; current availability and residue state
+require complete index. Prefix occurrence pagination is limited
+to the indexed cursor; wrapper indexComplete describes full
+ledger readiness, inner complete describes prefix pagination.
+Requests for known unindexed event IDs and unknown residue IDs
+during lag report index-lag, not absence. Existing query
+semantics/shape are unchanged on the eager API. Query CPU,
+payload reconstruction and external cache misses still atomic;
+the new query path bounds catch-up, not query latency. No
+authoritative decisions may depend on optional index readiness;
+use the underlying authoritative facts instead. No checkpoint
+format change; archive rebuild is still derived after restore.
+
+Six focused native test bodies cover independent stage progress,
+restore, zero budgets, explicit prefix/current availability,
+shared mandatory-first admission, accepted target debt, and
+residue mutation invalidation. Native gate pending. General
+optional job admission, invalidation and prioritization follow.
