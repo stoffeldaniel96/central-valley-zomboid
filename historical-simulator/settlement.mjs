@@ -16,7 +16,7 @@ const cmp=(a,b)=>a<b?-1:a>b?1:0;
 const integer=x=>{if(typeof x==="bigint")return x;if(typeof x==="string"&&/^(0|[1-9]\d*)$/.test(x)||Number.isSafeInteger(x)&&x>=0)return BigInt(x);throw Error("Invalid tender integer")};
 const rating=x=>{if(!Number.isSafeInteger(x)||x<0||x>10000)throw Error("Invalid personal acceptance assessment");return x};
 function normalizeSettlement(raw,accounts,{poolUnits=[],resolveAccount=()=>null}={}){
- plain(raw,["version","units","terminals","credentials","acceptance","era","custody","deferred","authority","merchants","procurement"]);
+ plain(raw,["version","units","terminals","credentials","acceptance","era","custody","deferred","authority","merchants","procurement","arrangedExchange"]);
  if(raw.version!==1||!Array.isArray(raw.units)||!raw.units.length||raw.units.length>256||!Array.isArray(raw.terminals)||raw.terminals.length>1024||!Array.isArray(raw.credentials)||raw.credentials.length>100000||!Array.isArray(raw.acceptance)||raw.acceptance.length>100000)throw Error("Invalid settlement profile");
  const ids=new Set(),units=raw.units.map(x=>{
   plain(x,["unit","form","denomination","issuer"]);
@@ -55,8 +55,9 @@ function normalizeSettlement(raw,accounts,{poolUnits=[],resolveAccount=()=>null}
  const custody=raw.custody===undefined?null:normalizeCustody(raw.custody,accounts,units,credentials);
  const merchants=raw.merchants===undefined?null:normalizeMerchants(raw.merchants,accounts,units,authority,custody);
  const procurement=raw.procurement===undefined?null:normalizeProcurement(raw.procurement,{merchants,accounts,units,authority,custody});
+ if(raw.arrangedExchange!==undefined&&(raw.arrangedExchange!==true||!custody||era||!acceptance.every(p=>p.valuation)))throw Error("Arranged exchange requires prospective physical custody profile");
  if(procurement?.some(p=>p.credit)&&raw.deferred===undefined)throw Error("Trade credit requires obligation ledger");
- return {version:1,units,terminals,credentials,acceptance,...(authority?{authority}:{}),...(merchants?{merchants}:{}),...(procurement?{procurement}:{}),...(era?{era}:{}),...(custody?{custody}:{}),...(raw.deferred===undefined?{}:{deferred:normalizeDeferred(raw.deferred,{era,custody,terminals,credentials,units})})};
+ return {version:1,units,terminals,credentials,acceptance,...(raw.arrangedExchange?{arrangedExchange:true}:{}),...(authority?{authority}:{}),...(merchants?{merchants}:{}),...(procurement?{procurement}:{}),...(era?{era}:{}),...(custody?{custody}:{}),...(raw.deferred===undefined?{}:{deferred:normalizeDeferred(raw.deferred,{era,custody,terminals,credentials,units})})};
 }
 // Bind existing world stock, not a second inventory.
 function normalizeQuoteCalibration(raw,perLot){
