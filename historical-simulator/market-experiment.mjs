@@ -152,6 +152,14 @@ function prospectiveExperimentSuite({checkpoints=[4n,8n,12n,18n],disruption={fro
    const market=specs.find(s=>s.id===control).market,variant=control+"-readiness";
    add(variant,{...market,commitmentReadiness:true});pair(control,variant,"commitment-readiness");
   }
+  // A separate reference stress control interrupts communication after
+  // the tick-six funding opportunity and through its return window.
+  // Keep this intervention fixed across longer horizons.
+  if(disruption!==null&&checkpoints.at(-1)>=12n){
+   const control="motivated-staged-importance-readiness",market=specs.find(s=>s.id===control).market,variant=control+"-outage";
+   add(variant,market,[{condition:"speech",from:8n,until:12n}]);
+   pair(control,variant,"funded-return-disruption");
+  }
  }
  // Return the public raw experiment schema, not the normalized version
  // field, because runMarketExperiment normalizes at its own boundary.
