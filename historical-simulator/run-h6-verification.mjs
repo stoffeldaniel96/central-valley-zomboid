@@ -6,11 +6,12 @@ import {fileURLToPath} from "node:url";
 import {spawnSync} from "node:child_process";
 import {performance} from "node:perf_hooks";
 const directory=dirname(fileURLToPath(import.meta.url)),root=resolve(directory,"..");
-const argv=process.argv.slice(2),allowed=["--browser","--scale","--help"];
+const argv=process.argv.slice(2),allowed=["--browser","--scale","--browser-only","--help"];
 if(argv.some(a=>!allowed.includes(a))||new Set(argv).size!==argv.length)throw Error("Invalid H6 verification option");
+if(argv.includes("--browser-only")&&(argv.includes("--browser")||argv.includes("--scale")))throw Error("--browser-only cannot be combined with --browser or --scale");
 if(argv.includes("--help")){
- console.log("node historical-simulator/run-h6-verification.mjs [--browser] [--scale]");
- console.log("Default: complete native Node test suite including HTTP integration. Optional: existing browser and scale workloads.");
+ console.log("node historical-simulator/run-h6-verification.mjs [--browser] [--scale] | --browser-only");
+ console.log("Default: complete native Node test suite including HTTP integration. Optional: existing browser and scale workloads. --browser-only retries only the two browser gates.");
  process.exit(0);
 }
 function discover(dir){
@@ -32,9 +33,9 @@ gates.push(...optional);
 const revision=spawnSync("git",["rev-parse","HEAD"],{cwd:root,encoding:"utf8"});
 const dirty=spawnSync("git",["status","--porcelain","--untracked-files=no"],{cwd:root,encoding:"utf8"});
 console.log(JSON.stringify({kind:"h6-verification-start",version:1,head:revision.status===0?revision.stdout.trim():null,trackedChanges:dirty.status===0?!!dirty.stdout.trim():null,node:process.version,platform:process.platform,arch:process.arch,testFiles:tests.length,requested:argv}));
-const results=[];
+const results=[],browserOnly=argv.includes("--browser-only");
 for(const gate of gates){
- if(gate.flag&&!argv.includes(gate.flag)){results.push({id:gate.id,status:"not-run"});continue}
+ if(browserOnly?gate.flag!=="--browser":gate.flag&&!argv.includes(gate.flag)){results.push({id:gate.id,status:"not-run"});continue}
  console.log("\n--- "+gate.id+" ---");
  const start=performance.now();
  const child=spawnSync(process.execPath,gate.args,{cwd:root,stdio:"inherit",windowsHide:true});
