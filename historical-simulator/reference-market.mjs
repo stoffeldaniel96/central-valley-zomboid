@@ -318,7 +318,7 @@ function createReferenceMarket({world=null,config=null,seed=true,learning=false,
   // Production appraisal constructs the bounded route portfolios itself.
   if(staged?.uses.length)context.uses.push(...staged.uses);
   const {plans,...menu}=bindEffort(context,actor),terms=rows=>rows.map(x=>({unit:config.accounts.find(a=>a.id===x.account).unit,quantity:x.quantity}));
-  const valuation=assessProduction({definition:r.valuation,context:menu,costs:terms(r.inputs),receive:terms(r.outputs),duration:r.duration,probabilityBps:preview.experience?.probabilityBps??10000,evidence:anchors,exclusive:true,...(effort?{effortCost:r.effort}:{})});
+  const valuation=assessProduction({definition:r.valuation,context:menu,costs:terms(r.inputs),receive:terms(r.outputs),duration:r.duration,probabilityBps:preview.experience?.probabilityBps??10000,evidence:anchors,exclusive:true,...(trace&&contactTimedExtraction?{observeAlternatives:diagnostic=>trace(structuredClone({kind:"extraction",stage:"alternatives",actor,at,recipe,diagnostic}))}:{}),...(effort?{effortCost:r.effort}:{})});
   return {assent:valuation.eligible,valuation};
  }
  const demandRule="reference.market-consumption";
