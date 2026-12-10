@@ -5,7 +5,7 @@ const cmp=(a,b)=>a<b?-1:a>b?1:0;
 const tick=x=>typeof x==="bigint"&&x>=0n;
 const token=x=>typeof x==="string"&&/^[a-z][a-z0-9-]{0,127}$/.test(x);
 const plain=(x,keys)=>{if(!x||typeof x!=="object"||Array.isArray(x)||Object.keys(x).some(k=>!keys.includes(k)))throw Error("Invalid experiment specification")};
-const flags=["learning","variedQuantities","discoverQuotes","temporal","productive","productionChoice","productionLearning","upstream","sourcing","extractionChoice","renewable","effort","effortChoice","prospectiveService","rotatedEncounters","productionKnowledge","contingentSupply","contingentPrior","extendedNegotiationHorizon","physicalPurchaseForecast","observedPurchaseForecast","purchaseContactPrior","extendedExtractionHorizon","contingentExtraction","rememberedProduction","activeContactSearch","contextualPreferences","stagedSupply","capacitySufficient"];
+const flags=["learning","variedQuantities","discoverQuotes","temporal","productive","productionChoice","productionLearning","upstream","sourcing","extractionChoice","renewable","effort","effortChoice","prospectiveService","rotatedEncounters","productionKnowledge","contingentSupply","contingentPrior","extendedNegotiationHorizon","physicalPurchaseForecast","observedPurchaseForecast","purchaseContactPrior","extendedExtractionHorizon","contingentExtraction","rememberedProduction","activeContactSearch","contextualPreferences","stagedSupply","capacitySufficient","contextualImportance"];
 function normalizeExperiment(raw){
  plain(raw,["id","market","checkpoints","outages"]);
  if(!token(raw.id)||!Array.isArray(raw.checkpoints)||!raw.checkpoints.length||raw.checkpoints.length>64||raw.checkpoints.some((t,i)=>!tick(t)||t===0n||t>1000n||i&&t<=raw.checkpoints[i-1]))throw Error("Invalid experiment checkpoints");
@@ -86,8 +86,8 @@ function referenceExperimentSuite({checkpoints=[4n,12n,24n,36n],disruption={from
 }
 // B6 candidate matrix: independent policy changes and explicit positive
 // controls. The suite does not prescribe any economic output target.
-function prospectiveExperimentSuite({checkpoints=[4n,8n,12n,18n],disruption={from:6n,until:12n},supply=false}={}){
- if(typeof supply!=="boolean")throw Error("Invalid supply matrix option");
+function prospectiveExperimentSuite({checkpoints=[4n,8n,12n,18n],disruption={from:6n,until:12n},supply=false,importance=false}={}){
+ if(typeof importance!=="boolean"||importance&&!supply||typeof supply!=="boolean")throw Error("Invalid supply matrix option");
  const base={productive:true,productionChoice:true,temporal:true,upstream:true,sourcing:true,renewable:true,prospectiveService:true,rotatedEncounters:true,productionKnowledge:true};
  const standing={...base,contingentSupply:true,contingentPrior:true,extendedNegotiationHorizon:true};
  const motivated={...base,extractionChoice:true};
@@ -134,6 +134,17 @@ function prospectiveExperimentSuite({checkpoints=[4n,8n,12n,18n],disruption={fro
   add("motivated-capacity-staged",{...fundedContextual,capacitySufficient:true});
   pair("motivated-contextual-staged","motivated-capacity-staged","capacity-control");
   pair("motivated-capacity","motivated-capacity-staged","staged-supply");
+ }
+ if(importance){
+  const funded={...directed,stagedSupply:true};
+  const priority=add("motivated-staged-importance",{...funded,contextualImportance:true});
+  pair("motivated-staged","motivated-staged-importance","contextual-importance");
+  add("motivated-contextual-staged-importance",{...priority,contextualPreferences:true});
+  pair("motivated-contextual-staged","motivated-contextual-staged-importance","contextual-importance");
+  pair("motivated-staged-importance","motivated-contextual-staged-importance","contextual-downside");
+  add("motivated-capacity-staged-importance",{...priority,contextualPreferences:true,capacitySufficient:true});
+  pair("motivated-capacity-staged","motivated-capacity-staged-importance","contextual-importance");
+  pair("motivated-contextual-staged-importance","motivated-capacity-staged-importance","capacity-control");
  }
  // Return the public raw experiment schema, not the normalized version
  // field, because runMarketExperiment normalizes at its own boundary.
