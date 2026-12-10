@@ -3,7 +3,7 @@
 const mechanism="agency.intention.v1";
 const cmp=(a,b)=>a<b?-1:a>b?1:0;
 const nat=x=>typeof x==="bigint"&&x>=0n;
-const token=x=>typeof x==="string"&&/^[a-zA-Z][a-zA-Z0-9._:-]{0,127}$/.test(x);
+const token=x=>typeof x==="string"&&/^[a-zA-Z][a-zA-Z0-9._:-]{0,127}$/.test(x)&&!["constructor","prototype","__proto__"].includes(x);
 const event=x=>Number.isSafeInteger(x)&&x>0;
 const links=xs=>[...new Set(xs)].sort(cmp);
 const terminal=new Set(["fulfilled","abandoned","expired"]);
@@ -12,7 +12,8 @@ const fields={form:["goal","motivation","expiresAt"],review:["reviewAt","disposi
 function validateActionEvidence(world,p,prior,at){
  if(p.actionEvent===undefined)return;
  const e=world.events(p.actionEvent-1,1)[0];
- if(!e||e.id<=prior.lastEvent||e.at<prior.updatedAt||e.at>at||e.assessment||e.activityId===mechanism||!e.ranges?.some(r=>r.start<=p.actor&&p.actor<r.end)&&!e.participants?.some(r=>r.ranges?.some(q=>q.start<=p.actor&&p.actor<q.end)))throw Error("Intention action evidence does not identify recent actor action");
+ const recognized=p.action==="fulfill"&&prior.lastAttempt?.event===p.actionEvent&&prior.lastAttempt.outcome==="succeeded";
+ if(!e||!recognized&&(e.id<=prior.lastEvent||e.at<prior.updatedAt)||e.at>at||e.assessment||e.activityId===mechanism||!e.ranges?.some(r=>r.start<=p.actor&&p.actor<r.end)&&!e.participants?.some(r=>r.ranges?.some(q=>q.start<=p.actor&&p.actor<q.end)))throw Error("Intention action evidence does not identify recent actor action");
 }
 function goal(g){
  if(!g||!token(g.kind)||!token(g.target)||Object.keys(g).some(k=>!["kind","target","counterpart","region"].includes(k))||g.counterpart!==undefined&&!nat(g.counterpart)||g.region!==undefined&&!token(g.region))throw Error("Invalid intention goal");
@@ -50,7 +51,7 @@ class IntentionState{
  #apply(e){
   const p=e.evidence?.intention,k=this.#key(p?.actor,p?.id),prior=this.#rows.get(k);
   if(p?.version!==1||e.assessment!==true||e.count!==1n||e.ranges?.length!==1||e.ranges[0].start!==p.actor||e.ranges[0].end!==p.actor+1n||p.evidence?.some(n=>!e.causes.includes(n))||prior&&!e.causes.includes(prior.lastEvent))throw Error("Invalid historical intention attribution");
-  const next=transition(prior,p,e.at,e.id);validateActionEvidence(this.#world,p,prior,e.at);const n=this.#active.get(p.actor)??0;
+  const next=transition(prior,p,e.at,e.id);if(p.goal?.counterpart!==undefined)this.#world.locate(p.goal.counterpart);validateActionEvidence(this.#world,p,prior,e.at);const n=this.#active.get(p.actor)??0;
   if(!prior&&n>=this.#max)throw Error("Intention budget exceeded");
   this.#rows.set(k,next);if(!prior){this.#active.set(p.actor,n+1);const ids=this.#activeIds.get(p.actor)??new Set();ids.add(p.id);this.#activeIds.set(p.actor,ids)}else if(terminal.has(next.status)){this.#active.set(p.actor,n-1);this.#activeIds.get(p.actor).delete(p.id)}
  }
@@ -63,6 +64,7 @@ class IntentionState{
   const w=this.#world;this.sync();if(expectedRevision!==w.revision)throw Error("Stale intention decision");
   if(!request||Object.hasOwn(request,"version")||Object.hasOwn(request,"previous"))throw Error("Invalid intention request");
   const {actor,id,action}=request,prior=this.#rows.get(this.#key(actor,id));
+  if(request.evidence!==undefined&&!Array.isArray(request.evidence))throw Error("Invalid intention evidence");
   const p={...copy(request),version:1,evidence:links(request.evidence??[]),...(prior?{previous:prior.lastEvent}:{})};
   if(action==="form"&&(this.#active.get(actor)??0)>=this.#max)throw Error("Intention budget exceeded");
   transition(prior,p,w.time,w.eventCount+1);
