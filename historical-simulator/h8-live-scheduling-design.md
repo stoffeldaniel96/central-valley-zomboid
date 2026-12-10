@@ -583,3 +583,50 @@ or finer-grained capture/publication would be a later refinement.
 Five focused tests cover debt/zero budgets, pinned asynchronous
 publication concurrent with simulation, failure and exact retry,
 capacity/cancel/discard, and capture overrun.
+
+## H8C/D — Coupled native history/persistence diagnostic
+
+At 6672b7918e81c6cd53d2cdce210651cb16a326a5 all five new
+checkpoint publication service test bodies passed in adapted V8
+against 16 actual modules, including async callback sequencing.
+The earlier six page-service/profiling tests and 32 prior focused
+bodies passed at their respective increments. No native filesystem
+or full regression claim follows from those adapted runs.
+
+New live-history.bench.mjs exercises a coupled reference world
+against unrestricted legacy control. All ordered targets are
+accepted before execution, archive catch-up and optional jobs
+are withheld until mandatory debt reaches zero. A revision-scoped
+job submitted at the first completed intermediate target must
+invalidate without invocation; a prefix job must read its exact
+pinned prefix. The bounded optional queue rejects overflow.
+Full archive backlog and final catch-up are explicit. The
+benchmark externalizes full pages via the actual Node content-
+addressed store, refuses a zero-byte prefetch, then admits and
+checks a cache hit. It compares full world and scheduler state,
+every journal row, archive stats and sample discovery/availability.
+A bounded checkpoint capture is published using the existing
+async generation writer while simulation advances to another
+ordered target; the paged restore must match the earlier pinned
+world, scheduler snapshot and historical queries exactly, while
+the live continuation matches legacy control. Restored scheduler
+provider rebinding is covered separately by focused tests, not
+this diagnostic. Reports per-phase latency, admission counts,
+atomic maxima, overruns, archive/optional debt, storage statistics,
+prefetch and publication outcomes, and combined memory. No hard
+deadline, isolated I/O latency, per-world memory or empirical
+calibration claim.
+
+Meaningful native integration gate for H8C and the first H8D
+resource services:
+```powershell
+node historical-simulator/run-h6-verification.mjs
+node --expose-gc historical-simulator/live-scheduling.bench.mjs --ticks=120 --profile-operators
+node --expose-gc historical-simulator/live-history.bench.mjs --ticks=120
+```
+The native driver start header and diagnostic JSON should be
+retained. Expect 839 test bodies if the prior 816 baseline is
+unchanged (23 additional bodies). H8D still lacks asynchronous
+mandatory reads, explicit decoded-byte/index residency accounting
+and fine-grained capture/encode/verification admission. H8E
+acceptance remains open; no claim of production real-time safety.

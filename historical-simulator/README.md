@@ -3735,3 +3735,21 @@ await saves.publish();
 ```
 
 See H8 design for failure and admission semantics.
+
+### H8C/D — Native integration gate
+
+The new coupled diagnostic covers mandatory-first archive debt,
+optional revision invalidation and prefix progress, bounded page
+publication/prefetch, exact historical queries, pinned checkpoint
+publication while simulation continues, and paged restoration.
+
+```powershell
+node historical-simulator/run-h6-verification.mjs
+node --expose-gc historical-simulator/live-scheduling.bench.mjs --ticks=120 --profile-operators
+node --expose-gc historical-simulator/live-history.bench.mjs --ticks=120
+```
+
+23 new focused test bodies since the 816 native baseline.
+Adapted source checks passed at each implementation increment;
+native regression and actual filesystem diagnostic pending.
+See H8 design for remaining resource and acceptance limitations.
