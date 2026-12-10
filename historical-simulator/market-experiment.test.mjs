@@ -66,3 +66,23 @@ test("production knowledge diagnostic follows directed contacts and replays with
  assert.ok(menus.some(t=>t.knowledge.some(k=>k.estimate.probabilityBps===null)));
  assert.ok(menus.some(t=>t.knowledge.some(k=>k.observations.some(o=>o.outcome==="completed"))),"expected a communicated completed cycle after raw delivery");
 });
+
+test("contingent market experiment preserves controls, scope and checkpoint parity without target tuning",()=>{
+ const spec={id:"contingent",market:{productive:true,productionChoice:true,temporal:true,upstream:true,sourcing:true,renewable:true,prospectiveService:true,rotatedEncounters:true,productionKnowledge:true,contingentSupply:true,contingentPrior:true},checkpoints:[4n,8n,12n]};
+ const a=runMarketExperiment(spec,{diagnostics:true}),b=runMarketExperiment(spec,{diagnostics:true,budget:1,restoreAt:8n});
+ assert.deepEqual(a.samples,b.samples);assert.deepEqual(a.final,b.final);assert.deepEqual(a.diagnostics,b.diagnostics);
+ assert.ok(a.samples.every(s=>s.measurement.reconciled));assert.equal(a.samples.at(-1).measurement.monetary.held,12n);
+ const menus=a.diagnostics.traces.filter(t=>t.kind==="negotiation"&&t.stage==="menu"&&t.opportunityForecast);
+ assert.ok(menus.length);
+ const estimates=menus.filter(t=>t.opportunityForecast.status==="estimated");
+ assert.ok(estimates.length,"expected at least one bounded contingent opportunity");
+ for(const t of estimates){
+  const f=t.opportunityForecast;
+  assert.equal(f.production.actor,t.actor);assert.equal(f.production.counterpart,t.other);
+  assert.equal(f.externalActivity.offer.counterpart,t.other);
+  assert.ok(f.externalActivity.delay<f.use.delay&&f.use.delay<t.context.horizon);
+  assert.ok(t.context.plans.some(p=>p.id.startsWith("contingent.")));
+  assert.ok(t.context.plans.some(p=>p.id.startsWith("plan.")));
+  assert.ok(f.evidence.every(e=>t.context.evidence.includes(e)));
+ }
+});
