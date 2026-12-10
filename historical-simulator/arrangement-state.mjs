@@ -11,13 +11,17 @@ const links=xs=>[...new Set(xs)].sort(cmp);
 const copy=x=>structuredClone(x);
 const canonical=x=>typeof x==="bigint"?["bigint",String(x)]:Array.isArray(x)?x.map(canonical):x&&typeof x==="object"?Object.fromEntries(Object.keys(x).sort(cmp).map(k=>[k,canonical(x[k])])):x;
 const same=(a,b)=>JSON.stringify(canonical(a))===JSON.stringify(canonical(b));
-const fields={propose:["other","terms","intentionId","intentionEvent","perception"],accept:["other","appraisalEvent","perception"],decline:["other","appraisalEvent","perception"],cancel:["other","reason","perception"],expire:[],miss:[],complete:["occurrence"]};
+const fields={propose:["other","terms","intentionId","intentionEvent","perception"],accept:["other","appraisalEvent","perception"],decline:["other","appraisalEvent","perception"],cancel:["other","reason","perception"],expire:[],miss:[],advance:["occurrence"],complete:["occurrence"]};
 const active=s=>s==="proposed"||s==="agreed";
 const range=actor=>[{start:actor,end:actor+1n}];
 const exact=(r,actor)=>r?.count===1n&&r.ranges?.length===1&&r.ranges[0].start===actor&&r.ranges[0].end===actor+1n;
 const atEvent=(w,id)=>event(id)?w.events(id-1,1)[0]:null;
 function validateTerms(t,at){
- if(!t||Object.keys(t).some(k=>!["kind","target","mechanism","region","from","until"].includes(k))||![t.kind,t.target,t.mechanism,t.region].every(token)||[message,resolution,appraisal,"agency.intention.v1"].includes(t.mechanism)||!nat(t.from)||!nat(t.until)||t.from<=at||t.until<=t.from)throw Error("Invalid arrangement terms");
+ if(!t||Object.keys(t).some(k=>!["kind","target","mechanism","region","from","until","exchange"].includes(k))||![t.kind,t.target,t.mechanism,t.region].every(token)||[message,resolution,appraisal,"agency.intention.v1"].includes(t.mechanism)||!nat(t.from)||!nat(t.until)||t.from<=at||t.until<=t.from)throw Error("Invalid arrangement terms");
+ if(t.exchange!==undefined){
+  const x=t.exchange,lot=l=>l&&Object.keys(l).length===2&&token(l.unit)&&typeof l.quantity==="bigint"&&l.quantity>0n;
+  if(t.kind!=="acquisition"||t.mechanism!=="economy.arranged-transfer.v1"||!x||Object.keys(x).length!==3||x.version!==1||!lot(x.advance)||!lot(x.return)||x.advance.unit===x.return.unit||t.target!==x.return.unit)throw Error("Invalid staged exchange terms");
+ }else if(t.mechanism==="economy.arranged-transfer.v1")throw Error("Missing staged exchange terms");
  return copy(t);
 }
 function assess(w,{id,actor,decision,reason,evidence=[],basis=null},{expectedRevision=w.revision}={}){
@@ -78,15 +82,21 @@ function transition(w,prior,p,at,id,region){
   if(prior.status!=="agreed"||at<prior.terms.until)throw Error("Premature arrangement miss");
   return {...row,status:"missed"};
  }
+ if(p.action==="advance"){
+  const e=atEvent(w,p.occurrence);
+  if(prior.status!=="agreed"||!prior.terms.exchange||prior.advanceEvent!==undefined||p.actor!==prior.proposer||!e||e.id<=prior.agreementEvent||e.id>=id||e.at>=prior.terms.from||e.at>at||e.region!==prior.terms.region||e.interactionId!==prior.terms.mechanism||e.evidence?.arrangement!==p.id||e.evidence?.stage!=="advance"||e.evidence?.agreement!==prior.agreementEvent||!e.causes.includes(prior.agreementEvent)||!p.evidence.includes(e.id)||![prior.proposer,prior.recipient].every(a=>e.participants?.some(r=>exact(r,a))))throw Error("Invalid arrangement advance occurrence");
+  return {...row,advanceEvent:e.id};
+ }
  if(p.action==="complete"){
   const e=atEvent(w,p.occurrence);
   if(prior.status!=="agreed"||!e||e.id<=prior.agreementEvent||e.id>=id||e.at<prior.terms.from||e.at>=prior.terms.until||e.at>at||e.region!==prior.terms.region||e.interactionId!==prior.terms.mechanism||e.evidence?.arrangement!==p.id||!e.causes.includes(prior.agreementEvent)||!p.evidence.includes(e.id)||![prior.proposer,prior.recipient].every(a=>e.participants?.some(r=>exact(r,a))))throw Error("Invalid arrangement occurrence");
+  if(prior.terms.exchange&&(!prior.advanceEvent||e.evidence?.stage!=="return"||e.evidence?.advance!==prior.advanceEvent||!e.causes.includes(prior.advanceEvent)))throw Error("Invalid funded arrangement return");
   return {...row,status:"completed",occurrence:e.id};
  }
  throw Error("Unknown arrangement transition");
 }
 class ArrangementState{
- #world;#intentions;#cursor=0;#rows=new Map();#active=new Map();#latestByIntention=new Map();#limit;
+ #world;#intentions;#cursor=0;#rows=new Map();#active=new Map();#latestByIntention=new Map();#history=new Map();#limit;
  constructor(world,{intentions,maxActivePerActor=16}={}){
   if(!intentions||!Number.isSafeInteger(maxActivePerActor)||maxActivePerActor<1||maxActivePerActor>128)throw Error("Invalid arrangement configuration");
   this.#world=world;this.#intentions=intentions;this.#limit=maxActivePerActor;
@@ -103,10 +113,12 @@ class ArrangementState{
    for(const actor of [row.proposer,row.recipient]){const ids=this.#ids(actor);ids.add(row.id);this.#active.set(actor,ids)}
    this.#latestByIntention.set(row.proposer+":"+row.intentionId,row.id);
   }else if(!active(row.status))for(const actor of [row.proposer,row.recipient])this.#ids(actor).delete(row.id);
+  const history=this.#history.get(p.id)??[];history.push(row);this.#history.set(p.id,history);
   this.#rows.set(p.id,row);
  }
  sync(){const page=this.#world.mechanismEvents(this.#cursor,[message,resolution]);for(const e of page.events){this.#apply(e);this.#cursor=e.id}this.#cursor=page.next}
  get(id){this.sync();return copy(this.#rows.get(id)??null)}
+ before(id,eventId){this.sync();if(!event(eventId)||eventId>this.#world.eventCount+1)throw Error("Invalid arrangement historical boundary");const rows=this.#history.get(id)??[];let lo=0,hi=rows.length;while(lo<hi){const mid=(lo+hi)>>1;if(rows[mid].lastEvent<eventId)lo=mid+1;else hi=mid}return copy(lo?rows[lo-1]:null)}
  latestForIntention(actor,id){this.sync();return copy(this.#rows.get(this.#latestByIntention.get(actor+":"+id))??null)}
  active(actor){this.sync();return [...this.#ids(actor)].sort(cmp).map(id=>copy(this.#rows.get(id)))}
  appraise({id,actor,decision,reason,evidence=[],basis=null},options={}){
