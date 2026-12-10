@@ -2,6 +2,10 @@
 
 An independent, headless simulation engine. Central Valley and Project Zomboid are its first consumers, not its dependencies. This workstream is independent of the terrain/elevation branch of development.
 
+## Current direction and delivery order (2026-12-10)
+
+The [reality and shared-semantics roadmap](reality-roadmap.md) is the governing forward plan. HE pursues high-fidelity deterministic contextual reality, not narrative generation. Reuse COGR semantic tiers and shared action/affordance contracts without importing its runtime; prioritize causal density, ordinary-life observation, semantic/context interactions and measurable emergence. H1–H8 remain accepted reference scopes; H9A continues. The new R1–R6 reality expansion lane starts in parallel with host integration and does not depend on Zomboid. Older delivery notes below are historical where superseded by this plan. No runtime behavior or acceptance status changes merely from this update.
+
 ## Design commitments
 
 - **World first:** Simulation De Jure supplies a frozen authored baseline, free of Knox, native tableaux and randomized scenario variance. De Facto is the realized historical/live state. Native De Jure remains separately playable under native assumptions.

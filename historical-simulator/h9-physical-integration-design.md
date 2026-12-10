@@ -1,5 +1,7 @@
 # H9 — Physical entity integration (handoff and proposed design)
 
+**Roadmap update (2026-12-10):** [Reality and shared-semantics roadmap](reality-roadmap.md) governs the parallel host-independent R1–R6 track. H9 remains the generic authority/representation/recovery boundary and H10 the game realization lane, not completion of HE. Continue H9A settlement and native verification while R1 audits the shared corpus and registries. Master timeline inquiries must pin corpus/model/LOD provenance when those contracts become available; distinguish optional rendering from authoritative semantic/lexical records. Do not make the standalone observatory or reality expansion depend on actual Zomboid integration.
+
 Status: H9A initial implementation below; no gameplay verification. H8 accepted implementation
 fa519935ab0c7c38f3e8dfb830cc991a9dba8408. See the final H8
 acceptance section for verified scope and residual resource risks.
