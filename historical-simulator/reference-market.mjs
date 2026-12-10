@@ -46,14 +46,14 @@ function openingConfig(temporal=false,productive=false,productionChoice=false,pr
 }
 const settings={version:1,actors:ids,topics:goods.map(unit=>({id:"buy-"+unit,region:"market",kind:"reciprocal",give:"note",receive:unit,quantity:1n})),samples:8,maxAgeTicks:12n,priorSuccess:1,priorFailure:1,reports:{weightBps:5000,maxHops:2}};
 const demandActivity="reference.market-demand.v1",consumeActivity="economy.physical-consumption.v1";
-function createReferenceMarket({world=null,config=null,seed=true,learning=false,generalization=null,variedQuantities=false,discoverQuotes=false,temporal=false,productive=false,productionChoice=false,productionLearning=false,upstream=false,sourcing=false,extractionChoice=false,renewable=false,renewalBudget=null,effort=false,effortChoice=false,prospectiveService=false,rotatedEncounters=false,productionKnowledge=false,contingentSupply=false,contingentPrior=false,extendedNegotiationHorizon=false,physicalPurchaseForecast=false,observedPurchaseForecast=false,purchaseContactPrior=false,extendedExtractionHorizon=false,contingentExtraction=false,rememberedProduction=false,activeContactSearch=false,contextualPreferences=false,stagedSupply=false,capacitySufficient=false,trace=null}={}){
+function createReferenceMarket({world=null,config=null,seed=true,learning=false,generalization=null,variedQuantities=false,discoverQuotes=false,temporal=false,productive=false,productionChoice=false,productionLearning=false,upstream=false,sourcing=false,extractionChoice=false,renewable=false,renewalBudget=null,effort=false,effortChoice=false,prospectiveService=false,rotatedEncounters=false,productionKnowledge=false,contingentSupply=false,contingentPrior=false,extendedNegotiationHorizon=false,physicalPurchaseForecast=false,observedPurchaseForecast=false,purchaseContactPrior=false,extendedExtractionHorizon=false,contingentExtraction=false,rememberedProduction=false,activeContactSearch=false,contextualPreferences=false,contextualImportance=false,stagedSupply=false,capacitySufficient=false,trace=null}={}){
  if(typeof extendedNegotiationHorizon!=="boolean"||extendedNegotiationHorizon&&(!upstream||!temporal||!prospectiveService))throw Error("Invalid extended negotiation horizon policy");
  if(typeof physicalPurchaseForecast!=="boolean"||physicalPurchaseForecast&&(!upstream||!temporal||!prospectiveService))throw Error("Invalid physical purchase forecast policy");
  if(typeof observedPurchaseForecast!=="boolean"||typeof purchaseContactPrior!=="boolean"||observedPurchaseForecast&&!physicalPurchaseForecast||purchaseContactPrior&&!observedPurchaseForecast)throw Error("Invalid observed purchase forecast policy");
  if(typeof extendedExtractionHorizon!=="boolean"||typeof contingentExtraction!=="boolean"||extendedExtractionHorizon&&(!extractionChoice||!prospectiveService||effortChoice)||contingentExtraction&&!extendedExtractionHorizon)throw Error("Invalid extraction chain policy");
  if(typeof rememberedProduction!=="boolean"||rememberedProduction&&(!contingentExtraction||!productionKnowledge))throw Error("Invalid remembered production policy");
  if(typeof activeContactSearch!=="boolean"||activeContactSearch&&(!rememberedProduction||!observedPurchaseForecast||!purchaseContactPrior||effort))throw Error("Invalid active market contact policy");
- if(typeof contextualPreferences!=="boolean"||contextualPreferences&&(!upstream||!prospectiveService||effort))throw Error("Invalid contextual market preference policy");
+ if(typeof contextualPreferences!=="boolean"||typeof contextualImportance!=="boolean"||(contextualPreferences||contextualImportance)&&(!upstream||!prospectiveService||effort))throw Error("Invalid contextual market preference policy");
  if(typeof stagedSupply!=="boolean"||stagedSupply&&(!rememberedProduction||!observedPurchaseForecast||!purchaseContactPrior||effort))throw Error("Invalid staged supply policy");
  if(typeof capacitySufficient!=="boolean"||capacitySufficient&&!upstream)throw Error("Invalid capacity control");
  const outputQuantity=capacitySufficient?4n:2n;
@@ -89,22 +89,26 @@ function createReferenceMarket({world=null,config=null,seed=true,learning=false,
  // requirement adds salience; elapsed time relaxes it independently.
  // This is not a calibrated stress model or an additional need debit.
  const preferenceProfile={version:1,id:"reference.market-shortfall-salience",template:"human",scope:[{start:0n,end:4n}],fields:goods.map(unit=>({id:unit,initial:"0",operator:{version:1,id:"reference.salience."+unit,unit:"micro-ratio",timeUnit:"tick",min:"0",max:"1000000",kind:"relax",baseline:"0",halfLife:"8"},feedback:[{id:"shortfall."+unit,kind:"activity",mechanism:demandActivity,rolePrefix:"actor",operation:"impulse",amountField:unit}]}))};
- const preferenceState=contextualPreferences?new PersistentModelState(world,preferenceProfile):null;
- const contextualRisk=preferenceState?{version:1,id:"reference.market-contextual-risk",inputs:goods.map(unit=>({id:unit,model:preferenceProfile.id,field:unit,sourceVersion:preferenceState.configurationKey()})),bindings:goods.map(unit=>({force:unit,terms:[{input:unit,coefficientBps:10000}]}))}:null;
+ // Importance and downside sensitivity are separate state fields and
+ // operators. Both may respond to the same personally experienced shortfall.
+ if(contextualImportance)preferenceProfile.fields.push(...goods.map(unit=>({id:"priority."+unit,initial:"0",operator:{version:1,id:"reference.priority."+unit,unit:"micro-ratio",timeUnit:"tick",min:"0",max:"1000000",kind:"relax",baseline:"0",halfLife:"4"},feedback:[{id:"priority-shortfall."+unit,kind:"activity",mechanism:demandActivity,rolePrefix:"actor",operation:"impulse",amountField:unit}]})));
+ const preferenceState=contextualPreferences||contextualImportance?new PersistentModelState(world,preferenceProfile):null;
+ const contextualRisk=contextualPreferences?{version:1,id:"reference.market-contextual-risk",inputs:goods.map(unit=>({id:unit,model:preferenceProfile.id,field:unit,sourceVersion:preferenceState.configurationKey()})),bindings:goods.map(unit=>({force:unit,terms:[{input:unit,coefficientBps:10000}]}))}:null;
  const risk={version:1,tailBps:2000,forceWeightsBps:{beans:0,water:0}};
- const preferenceValuation=v=>contextualRisk?{...v,risk,contextualRisk}:v;
+ const importancePolicy=contextualImportance?{version:1,id:"reference.market-contextual-importance",inputs:goods.map(unit=>({id:unit,model:preferenceProfile.id,field:"priority."+unit,sourceVersion:preferenceState.configurationKey()})),bindings:goods.map(unit=>({force:unit,terms:[{input:unit,coefficientBps:10000}]}))}:null;
+ const preferenceValuation=v=>({...v,...(contextualRisk?{risk,contextualRisk}:{}),...(importancePolicy?{contextualImportance:importancePolicy}:{})});
  if(!config){
   config=openingConfig(temporal,productive,productionChoice,productionLearning,upstream,sourcing,extractionChoice,effort,effortChoice);
   if(stagedSupply)config.settlement.arrangedExchange=true;
   if(capacitySufficient)config.production=config.production.map(r=>r.sources?r:{...r,outputs:r.outputs.map(o=>({...o,quantity:outputQuantity}))});
-  if(contextualRisk){
+  if(contextualRisk||importancePolicy){
    config.settlement.acceptance=config.settlement.acceptance.map(p=>({...p,valuation:preferenceValuation(p.valuation)}));
    config.production=config.production.map(p=>p.valuation?{...p,valuation:preferenceValuation(p.valuation)}:p);
   }
  }
  if(productive&&config.production.some(r=>!r.sources&&r.outputs.some(o=>o.quantity!==outputQuantity)))throw Error("Incompatible production capacity control");
  if(!!config.settlement.arrangedExchange!==stagedSupply)throw Error("Incompatible staged supply policy");
- for(const p of [...config.settlement.acceptance,...(config.production??[]).filter(p=>p.valuation)])if(!!p.valuation?.contextualRisk!==contextualPreferences||contextualPreferences&&(JSON.stringify(p.valuation.contextualRisk)!==JSON.stringify(contextualRisk)||JSON.stringify(p.valuation.risk)!==JSON.stringify(risk)))throw Error("Incompatible reference contextual preference policy");
+ for(const p of [...config.settlement.acceptance,...(config.production??[]).filter(p=>p.valuation)])if(!!p.valuation?.contextualRisk!==contextualPreferences||contextualPreferences&&(JSON.stringify(p.valuation.contextualRisk)!==JSON.stringify(contextualRisk)||JSON.stringify(p.valuation.risk)!==JSON.stringify(risk))||!!p.valuation?.contextualImportance!==contextualImportance||contextualImportance&&JSON.stringify(p.valuation.contextualImportance)!==JSON.stringify(importancePolicy))throw Error("Incompatible reference contextual preference policy");
  if(!!config.effort!==effort||config.effort?.some(p=>!!p.valuation!==effortChoice))throw Error("Incompatible reference market effort policy");
  if(!!config.production!==productive||config.production?.some(r=>!!r.valuation!==(r.sources?extractionChoice:productionChoice)||!!r.exclusive!==(!!r.sources&&extractionChoice)||!!r.experience!==productionLearning)||!!config.production?.some(r=>r.sources)!==sourcing)throw Error("Incompatible reference market production policy");
  if(config.settlement.acceptance.some(p=>(p.valuation?.temporal?.version??0)!==(temporal?(upstream?2:1):0)))throw Error("Incompatible reference market temporal valuation policy");
@@ -133,9 +137,11 @@ function createReferenceMarket({world=null,config=null,seed=true,learning=false,
  }
  function bindRisk(base){
   if(!preferenceState)return base;
-  const read=readPersistentRiskContext({world:w,policy:contextualRisk,actor:base.actor,states:[preferenceState],budget:100000});
-  if(read.status!=="ready")throw Error("Reference contextual risk projection budget exceeded");
-  base.riskContext=read.context;base.evidence=[...new Set([...base.evidence,...read.evidence])].sort(cmp);
+  for(const [key,policy] of [["riskContext",contextualRisk],["importanceContext",importancePolicy]])if(policy){
+   const read=readPersistentRiskContext({world:w,policy,actor:base.actor,states:[preferenceState],budget:100000});
+   if(read.status!=="ready")throw Error("Reference contextual preference projection budget exceeded");
+   base[key]=read.context;base.evidence=[...new Set([...base.evidence,...read.evidence])].sort(cmp);
+  }
   return base;
  }
  function bindEffort(context,actor,metric){
@@ -498,6 +504,6 @@ function createReferenceMarket({world=null,config=null,seed=true,learning=false,
   const learned=choices.filter(e=>e.evidence.negotiation.learning?.version===2);
   return {enabled:learning,choices:choices.length,learned:learned.length,experienceDriven:learned.filter(e=>e.evidence.negotiation.learning.causes.length>0).length,changedRanking:learned.filter(e=>{const p=e.evidence.negotiation.learning,independent=[...p.alternatives].sort((a,b)=>b.gain-a.gain||a.legCount-b.legCount||cmp(a.id,b.id))[0];return independent.id!==p.alternatives[0].id}).length,audit:experience.verifyNegotiationLearning(),...(discoverQuotes?{discoveredAlternatives:learned.reduce((n,e)=>n+(e.evidence.negotiation.learning.discovery?.length??0),0),discoveredSelections:learned.filter(e=>{const p=e.evidence.negotiation;return p.learning.discovery?.some(d=>d.id===p.proposal.id)}).length}:{})};
  }
- return {world:w,config,learning,variedQuantities,discoverQuotes,temporal,productive,productionChoice,productionLearning,upstream,sourcing,extractionChoice,renewable,renewalBudget,effort,effortChoice,prospectiveService,...(productionKnowledge?{productionKnowledge:true}:{}),...(contingentSupply?{contingentSupply:true,contingentPrior}:{}),...(extendedNegotiationHorizon?{extendedNegotiationHorizon:true}:{}),...(physicalPurchaseForecast?{physicalPurchaseForecast:true}:{}),...(observedPurchaseForecast?{observedPurchaseForecast:true,purchaseContactPrior}:{}),...(extendedExtractionHorizon?{extendedExtractionHorizon:true,contingentExtraction}:{}),...(rememberedProduction?{rememberedProduction:true}:{}),...(activeContactSearch?{activeContactSearch:true,marketIntentions}:{}),...(contextualPreferences?{contextualPreferences:true,preferenceState}:{}),...(stagedSupply?{stagedSupply:true,marketArrangements}:{}),...(capacitySufficient?{capacitySufficient:true}:{}),generalization:experience.configuration().generalization??null,ledger,experience,scheduler,summary,learningSummary};
+ return {world:w,config,learning,variedQuantities,discoverQuotes,temporal,productive,productionChoice,productionLearning,upstream,sourcing,extractionChoice,renewable,renewalBudget,effort,effortChoice,prospectiveService,...(productionKnowledge?{productionKnowledge:true}:{}),...(contingentSupply?{contingentSupply:true,contingentPrior}:{}),...(extendedNegotiationHorizon?{extendedNegotiationHorizon:true}:{}),...(physicalPurchaseForecast?{physicalPurchaseForecast:true}:{}),...(observedPurchaseForecast?{observedPurchaseForecast:true,purchaseContactPrior}:{}),...(extendedExtractionHorizon?{extendedExtractionHorizon:true,contingentExtraction}:{}),...(rememberedProduction?{rememberedProduction:true}:{}),...(activeContactSearch?{activeContactSearch:true,marketIntentions}:{}),...(contextualPreferences?{contextualPreferences:true}:{}),...(contextualImportance?{contextualImportance:true}:{}),...(preferenceState?{preferenceState}:{}),...(stagedSupply?{stagedSupply:true,marketArrangements}:{}),...(capacitySufficient?{capacitySufficient:true}:{}),generalization:experience.configuration().generalization??null,ledger,experience,scheduler,summary,learningSummary};
 }
 export {createReferenceMarket};
