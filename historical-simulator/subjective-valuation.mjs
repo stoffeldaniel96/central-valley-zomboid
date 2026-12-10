@@ -179,7 +179,7 @@ function compileSubjectiveValuation(raw){
    if(u.externalClaims.length&&u.completion!==u.delay)throw Error("External stock claim requires immediate exchange");
   }
   const plans=[{id:"retain",uses:[]}],ids=new Set(["retain"]);
-  for(const p of bounded(input.plans,externalActivities.length?128:64)){
+  for(const p of bounded(input.plans,cashflow&&input.uses.length>8?512:cashflow&&input.uses.length>6?256:externalActivities.length?128:64)){
    plain(p,["id","uses"]);if(!token(p.id)||ids.has(p.id)||!Array.isArray(p.uses)||!p.uses.length||p.uses.length>8||new Set(p.uses).size!==p.uses.length||p.uses.some(id=>!useById.has(id)))throw Error("Invalid prospective portfolio");
    ids.add(p.id);plans.push({id:p.id,uses:[...p.uses].sort(cmp)});
   }
