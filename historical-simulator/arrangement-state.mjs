@@ -86,7 +86,7 @@ function transition(w,prior,p,at,id,region){
  throw Error("Unknown arrangement transition");
 }
 class ArrangementState{
- #world;#intentions;#cursor=0;#rows=new Map();#active=new Map();#limit;
+ #world;#intentions;#cursor=0;#rows=new Map();#active=new Map();#latestByIntention=new Map();#limit;
  constructor(world,{intentions,maxActivePerActor=16}={}){
   if(!intentions||!Number.isSafeInteger(maxActivePerActor)||maxActivePerActor<1||maxActivePerActor>128)throw Error("Invalid arrangement configuration");
   this.#world=world;this.#intentions=intentions;this.#limit=maxActivePerActor;
@@ -101,11 +101,13 @@ class ArrangementState{
   if(!prior){
    for(const actor of [row.proposer,row.recipient])if(this.#ids(actor).size>=this.#limit)throw Error("Arrangement budget exceeded");
    for(const actor of [row.proposer,row.recipient]){const ids=this.#ids(actor);ids.add(row.id);this.#active.set(actor,ids)}
+   this.#latestByIntention.set(row.proposer+":"+row.intentionId,row.id);
   }else if(!active(row.status))for(const actor of [row.proposer,row.recipient])this.#ids(actor).delete(row.id);
   this.#rows.set(p.id,row);
  }
  sync(){const page=this.#world.mechanismEvents(this.#cursor,[message,resolution]);for(const e of page.events){this.#apply(e);this.#cursor=e.id}this.#cursor=page.next}
  get(id){this.sync();return copy(this.#rows.get(id)??null)}
+ latestForIntention(actor,id){this.sync();return copy(this.#rows.get(this.#latestByIntention.get(actor+":"+id))??null)}
  active(actor){this.sync();return [...this.#ids(actor)].sort(cmp).map(id=>copy(this.#rows.get(id)))}
  appraise({id,actor,decision,reason,evidence=[],basis=null},options={}){
   const row=this.get(id);if(!row||row.status!=="proposed"||actor!==row.recipient||this.#world.time>=row.terms.from)throw Error("Invalid arrangement appraisal scope");
