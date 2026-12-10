@@ -32,7 +32,15 @@ test("refusal, changed preference and absent counterpart block actual performanc
   assert.equal(r.arrangements.get("meeting.0").status,status);
   assert.equal(r.intentions.get(0n,"seek-contact").status,"abandoned");
   assert.equal(events(r.world,"reference.arranged-conversation").length,0);
-  if(mode==="cancel")assert.equal(r.arrangements.get("meeting.0").cancelledBy,1n);
+  if(mode==="cancel"){
+   assert.equal(r.arrangements.get("meeting.0").cancelledBy,1n);
+   const fatigue=events(r.world,"reference.coordination-fatigue")[0];
+   const refusal=events(r.world,"agency.arrangement-execution-appraisal.v1").find(e=>e.evidence.arrangementExecutionAppraisal.actor===1n);
+   assert.ok(refusal.causes.includes(fatigue.id));assert.equal(refusal.evidence.arrangementExecutionAppraisal.basis.observation.anchor.event,fatigue.id);
+   assert.equal(refusal.evidence.arrangementExecutionAppraisal.basis.result.selected,"rest");
+   const earlier=events(r.world,"agency.arrangement-appraisal.v1")[0].evidence.arrangementAppraisal;
+   assert.equal(earlier.basis.result.selected,"contact");
+  }
  }
 });
 test("failed communication retains intention; retry uses restored channel and a new encounter",()=>{
@@ -47,7 +55,7 @@ test("failed communication retains intention; retry uses restored channel and a 
  assert.equal(events(r.world,"reference.arranged-conversation").length,1);
 });
 test("budgeted scheduler restoration preserves the whole coordination history across every mode",()=>{
- for(const mode of ["cooperate","decline","cancel","miss","retry"]){
+ for(const mode of ["cooperate","decline","cancel","miss","retry","unfulfilled"]){
   const a=createCoordinationReference({mode}),b=createCoordinationReference({mode});
   a.scheduler.advance(12n);b.scheduler.advance(3n);
   const cp=b.checkpoint(),c=createCoordinationReference({mode,checkpoint:cp});
@@ -56,4 +64,14 @@ test("budgeted scheduler restoration preserves the whole coordination history ac
   assert.deepEqual(c.intentions.get(0n,"seek-contact"),a.intentions.get(0n,"seek-contact"));
   assert.deepEqual(c.arrangements.get(mode==="retry"?"meeting.1":"meeting.0"),a.arrangements.get(mode==="retry"?"meeting.1":"meeting.0"));
  }
+});
+
+test("actual performance is not automatically fulfillment of the motivating intention",()=>{
+ const r=createCoordinationReference({mode:"unfulfilled"});r.scheduler.advance(5n);
+ assert.equal(r.arrangements.get("meeting.0").status,"completed");
+ assert.equal(r.intentions.get(0n,"seek-contact").status,"formed");
+ const outcome=events(r.world,"agency.intention-outcome.v1")[0];
+ assert.equal(outcome.evidence.intentionOutcome.fulfilled,false);
+ assert.equal(events(r.world,"reference.arranged-conversation").length,1);
+ r.scheduler.advance(12n);assert.equal(r.intentions.get(0n,"seek-contact").status,"abandoned");
 });
