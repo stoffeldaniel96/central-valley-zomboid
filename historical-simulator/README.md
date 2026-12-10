@@ -3594,7 +3594,24 @@ before this increment. Native focused and full regression pending:
 
 ```powershell
 node --test historical-simulator/live-scheduling.test.mjs historical-simulator/activation.test.mjs historical-simulator/scenario.test.mjs
-node historical-simulator/run-h6-verification.mjs --native-only
+node historical-simulator/run-h6-verification.mjs
 ```
 
 See h8-live-scheduling-design.md for precise scope and safeguards.
+
+### H8B — Bounded planner reconciliation
+
+Cooperative refresh is staged across admitted units. Each unit visits
+at most reconcileBatch items (default 64) and invokes at most one
+provider. Wakeup, task/removal validation and heap application resume
+without executing an activation against a partially reconciled queue.
+World and scheduler checkpoint/read/write guards cover the phase;
+admitted planners retain read-only access to world facts. Provider
+callbacks and individual payloads remain atomic, and large raw
+planner results can still consume memory. Exact causal rules and
+checkpoint formats remain unchanged.
+
+Eleven focused bodies passed in adapted V8 through the due-leaf
+increment; four additional focused bodies now exercise reconciliation.
+Use the native focused command above and the full regression driver
+with no arguments. See H8 design for limitations and next gate.

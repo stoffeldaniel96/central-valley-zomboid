@@ -1,6 +1,6 @@
 # H8 — Live execution and host-safe scheduling
 
-Status: H8A implemented; H8B due-leaf phase initial implementation, 2026-12-10.
+Status: H8A implemented; H8B due-leaf and reconciliation phases implemented, 2026-12-10.
 H7 reference acceptance recorded in h7-archive-design.md.
 Verified workload baseline: 587e8d88e814b885bbdd53f3c5c66738dab177ba.
 Native regression: 796/796 reported after test correction
@@ -238,3 +238,47 @@ read/mutation/checkpoint boundaries and pinned-prefix access, increasing
 host demand, and direct phase deadline validation. Planner reconciliation
 and domain-operator subdivision are still outstanding H8B work.
 Native verification of the complete H8A/B increment is pending.
+
+## H8B — Resumable planner reconciliation
+
+The 11 focused bodies through the due-leaf phase passed in adapted
+V8 against 14 actual repository modules at
+6ab819da0da47845055d16bbe32cd44c2b3fc78f. Native verification pending.
+
+Cooperative refresh stages blocked-key wakeup, rule discovery,
+provider invocation, task validation, removal/revisit validation and
+heap application. One admitted reconciliation unit visits at most
+reconcileBatch items (default 64) and invokes at most one provider.
+Staged deltas are all validated before heap application, preserving
+registration order, revisit semantics, heap tie-breaks and queue
+statistics. Legacy refresh remains synchronous and uses the same
+task-validation and heap-application helpers. A provider callback,
+revisit input copy, individual payload validation/copy and heap
+operation remain atomic; providers returning huge arrays can still
+consume substantial CPU/memory in a single call. Trusted provider
+results must remain stable until consumed. An item count is not a
+byte, CPU or latency bound.
+
+MacroWorld supplies a private-owner reconciliation capability used by
+the scheduler: between slices, public state reads, writes, checkpoint
+and history maintenance fail closed. During the admitted provider
+callback, world facts and existing scheduler read-only provider
+queries are available; world mutation and scheduler queue mutation
+remain forbidden. The phase token is not serializable or host-owned.
+Legacy/custom worlds without this capability retain atomic refresh
+and report null reconciliation item/callback counts. No new
+checkpoint format. A failed cooperative refresh is explicitly
+unrecoverable in place (provider cursors may have advanced);
+restore a prior settled checkpoint. Zero admission cannot invoke
+a provider or advance the phase. Telemetry includes plannerPending,
+reconciliationPhase, reconciliationItems and plannerCallbacks;
+partial heap size is stale until ready. No same-tick activation
+or optional archive catch-up is admitted during reconciliation.
+
+Four additional focused native bodies cover saturation, item bounds,
+registration/order and exact checkpoint/stats parity, fake-clock
+overrun, read/write guards, failure and invalid options. Native
+regression is a meaningful integration gate before further domain
+operator subdivision and optional scheduling. The existing H6
+driver runs native regression with no arguments; no --native-only
+flag is needed.

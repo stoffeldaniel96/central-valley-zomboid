@@ -173,3 +173,69 @@ test("direct lifecycle slice rejects bypass and retains exact legacy hierarchy o
   }
   assert.deepEqual(b.world.checkpoint(),a.world.checkpoint());
 });
+
+function saturated({size=130,advanceClock=()=>{}}={}){
+  const world=new MacroWorld({id:"planner-saturation",count:1});
+  const scheduler=new ActivationScheduler({world}),seen=[],planned=[];
+  let cursor=0;
+  scheduler.register({id:"snapshot",plan:({time})=>{
+    planned.push(["snapshot",time]);advanceClock(5);
+    return time===0n?Array.from({length:size},(_,i)=>({key:String(i).padStart(4,"0"),at:3,priority:1})):time===3n?[]:[];
+  },saveState:()=>null,loadState:()=>{},execute:({activation})=>seen.push(activation.key)});
+  scheduler.register({id:"delta",planDelta:({world,time,revisit})=>{
+    planned.push(["delta",time]);advanceClock(7);assert.equal(world.summary().total,1n);
+    assert.equal(scheduler.pendingExplicit("delta").length,0);
+    cursor++;
+    return {upsert:time===0n?[{key:"delta",at:2}]:[],remove:time===0n?[]:["delta",...revisit.map(t=>t.key)]};
+  },saveState:()=>({cursor}),loadState:s=>{cursor=s.cursor},execute:()=>seen.push("delta")});
+  // An explicit task verifies that all planning completes before admission.
+  scheduler.register({id:"explicit",execute:()=>seen.push("explicit")});
+  scheduler.schedule("explicit",{key:"before",at:1});
+  return {world,scheduler,seen,planned};
+}
+
+test("planner reconciliation bounds validation and queue application and preserves exact legacy state",()=>{
+  const a=saturated(),b=saturated();a.scheduler.advance(5);
+  let r,items=0,callbacks=0,pending=0;
+  for(let i=0;i<2000;i++){
+    r=b.scheduler.advanceCooperative(5,{workBudget:1,reconcileBatch:8});
+    assert.equal(r.reconciliationItems<=8,true);assert.equal(r.plannerCallbacks<=1,true);
+    items+=r.reconciliationItems;callbacks+=r.plannerCallbacks;
+    if(r.plannerPending){pending++;assert.equal(r.ready,false);assert.equal(r.reconciled,false);assert.equal(r.activations,0)}
+    if(r.complete)break;
+  }
+  assert.equal(r.complete,true);assert.equal(pending>20,true);assert.equal(items>260,true);
+  assert.equal(callbacks,b.planned.length);assert.deepEqual(b.planned,a.planned);
+  assert.deepEqual(b.seen,a.seen);assert.deepEqual(b.world.checkpoint(),a.world.checkpoint());
+  assert.deepEqual(b.scheduler.checkpoint(),a.scheduler.checkpoint());assert.deepEqual(b.scheduler.queueStats(),a.scheduler.queueStats());
+});
+
+test("planner phase protects world, queue and checkpoint while admitting provider reads",()=>{
+  let now=0;const {world,scheduler,planned}=saturated({advanceClock:ms=>now+=ms});
+  let r=scheduler.advanceCooperative(5,{workBudget:10,timeBudgetMs:2,clock:()=>now});
+  assert.equal(r.plannerPending,true);assert.equal(r.admission.atomicOverruns,1);
+  assert.equal(r.plannerCallbacks,1);assert.equal(planned.length,1);assert.equal(world.plannerReconciliationPending,true);
+  for(const access of [()=>world.summary(),()=>world.events(),()=>world.checkpoint(),()=>world.transition({}),()=>world.advanceLifecycleSlice(1),
+    ()=>scheduler.next(),()=>scheduler.checkpoint(),()=>scheduler.advance(5),()=>scheduler.schedule("explicit",{key:"late",at:1}),
+    ()=>scheduler.ruleState("delta"),()=>scheduler.pendingExplicit("delta"),()=>scheduler.cancel("explicit","before")]){
+    assert.throws(access,/Unsettled planner reconciliation/);
+  }
+  r=scheduler.advanceCooperative(5,{workBudget:0});assert.equal(r.plannerPending,true);assert.equal(r.admission.admitted,0);assert.equal(planned.length,1);
+  assert.equal(finish(scheduler,5,()=>({workBudget:3,reconcileBatch:64})).complete,true);
+  assert.equal(world.plannerReconciliationPending,false);
+});
+
+test("failed cooperative planner phase prevents mutation and unsafe retry",()=>{
+  const world=new MacroWorld({id:"bad-planner",count:1}),scheduler=new ActivationScheduler({world});
+  scheduler.register({id:"bad",plan:()=>{world.transition({region:"world",from:"living",to:"dead",count:1,reason:"illegal planner"});return []},execute:()=>{}});
+  assert.throws(()=>scheduler.advanceCooperative(1),/cannot mutate world/);
+  assert.equal(world.plannerReconciliationPending,true);
+  assert.throws(()=>scheduler.advanceCooperative(1),/Failed planner reconciliation/);
+  assert.throws(()=>world.checkpoint(),/Unsettled planner reconciliation/);
+});
+
+test("reconciliation batch is validated before provider admission",()=>{
+  const {scheduler,plans}=fixture();
+  for(const reconcileBatch of [0,-1,1.5,Infinity])assert.throws(()=>scheduler.advanceCooperative(5,{reconcileBatch}),/Invalid reconciliation batch/);
+  assert.equal(plans(),0);
+});

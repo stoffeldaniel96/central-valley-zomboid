@@ -35,18 +35,21 @@ class ActivationHeap {
 }
 
 class ActivationScheduler {
-  #world; #rules=new Map(); #explicit=new Map(); #queue=new ActivationHeap(); #queueStats={refreshes:0,upserts:0,removals:0,legacyTasks:0,deltaTasks:0,deltaRemovals:0,deltaCalls:0}; #blocked=new Map(); #revisit=new Map(); #cacheRevision=null; #effectRevision=null; #dirty=true; #running=false; #lastSettled=null;
+  #world; #rules=new Map(); #explicit=new Map(); #queue=new ActivationHeap(); #queueStats={refreshes:0,upserts:0,removals:0,legacyTasks:0,deltaTasks:0,deltaRemovals:0,deltaCalls:0}; #blocked=new Map(); #revisit=new Map(); #cacheRevision=null; #effectRevision=null; #dirty=true; #running=false; #lastSettled=null; #refreshPhase=null; #plannerToken={}; #plannerReading=false;
   constructor({world}){if(!world||typeof world.nextLifecycleDeadline!=="function")throw new Error("Macro world required");this.#world=world}
   get time(){return this.#world.time}
   get world(){return this.#world}
-  #assertLifecycleBoundary(){if(this.#world.lifecyclePending===true)throw Error("Unsettled lifecycle boundary")}
+  #assertSchedulerBoundary(read=false){
+    if(this.#world.lifecyclePending===true)throw Error("Unsettled lifecycle boundary");
+    if((this.#refreshPhase!==null||this.#world.plannerReconciliationPending===true)&&!(read&&this.#plannerReading))throw Error("Unsettled planner reconciliation");
+  }
   queueStats(){return {...this.#queueStats,pending:this.#queue.size}}
   // Bounded read-only explicit-task query for providers that need to
   // account for outstanding commitments. No checkpoint refresh or mutation.
-  ruleState(rule){this.#assertLifecycleBoundary();const r=this.#rules.get(rule);return r?.saveState?simCopy(r.saveState()):null}
-  pendingExplicit(rule){this.#assertLifecycleBoundary();if(!this.#rules.has(rule))return [];return [...this.#explicit.values()].filter(t=>t.rule===rule).map(simCopy)}
+  ruleState(rule){this.#assertSchedulerBoundary(true);const r=this.#rules.get(rule);return r?.saveState?simCopy(r.saveState()):null}
+  pendingExplicit(rule){this.#assertSchedulerBoundary(true);if(!this.#rules.has(rule))return [];return [...this.#explicit.values()].filter(t=>t.rule===rule).map(simCopy)}
 
-  register({id,plan,planDelta,execute,saveState,loadState}){this.#assertLifecycleBoundary();
+  register({id,plan,planDelta,execute,saveState,loadState}){this.#assertSchedulerBoundary();
     if(this.#running)throw new Error("Cannot register during advance");
     simId(id);if(this.#rules.has(id)||typeof execute!=="function"||(plan!==undefined&&typeof plan!=="function")||(planDelta!==undefined&&typeof planDelta!=="function")||(plan&&planDelta))throw new Error("Invalid activation rule");
     if((saveState===undefined)!==(loadState===undefined)||saveState!==undefined&&(typeof saveState!=="function"||typeof loadState!=="function"))throw Error("Invalid checkpoint hooks");
@@ -54,7 +57,7 @@ class ActivationScheduler {
   }
   // Capture at a settled synchronous boundary. Providers are rebound by the
   // caller; executable closures are never serialized or evaluated from disk.
-  checkpoint(){this.#assertLifecycleBoundary();
+  checkpoint(){this.#assertSchedulerBoundary();
     if(this.#running)throw Error("Cannot checkpoint during advance");
     this.#refresh();
     const rules=[];
@@ -64,7 +67,7 @@ class ActivationScheduler {
     }
     return {format:"activation-scheduler",version:1,world:this.#world.id,time:this.time,revision:this.#world.revision,effectRevision:this.#world.effectRevision,rules,explicit:[...this.#explicit.values()].map(simCopy),blocked:[...this.#blocked.values()].map(simCopy)};
   }
-  restoreCheckpoint(snapshot){this.#assertLifecycleBoundary();
+  restoreCheckpoint(snapshot){this.#assertSchedulerBoundary();
     if(this.#running||this.#cacheRevision!==null||this.#explicit.size||this.#queue.size)throw Error("Restore requires a newly configured empty scheduler");
     const s=simCopy(snapshot);
     if(!s||s.format!=="activation-scheduler"||s.version!==1||s.world!==this.#world.id||s.time!==this.time||s.revision!==this.#world.revision||s.effectRevision!==this.#world.effectRevision||!Array.isArray(s.rules)||!Array.isArray(s.explicit)||!Array.isArray(s.blocked))throw Error("Scheduler checkpoint does not match world");
@@ -115,65 +118,160 @@ class ActivationScheduler {
     if(!this.#revisit.has(t.rule))this.#revisit.set(t.rule,new Map());
     this.#revisit.get(t.rule).set(t.key,t);
   }
-  schedule(rule,raw){this.#assertLifecycleBoundary();
+  schedule(rule,raw){this.#assertSchedulerBoundary();
     const d=this.#rules.get(rule);if(!d)throw new Error("Unknown activation rule");
     const t=this.#task(rule,raw,"explicit"),k=this.#key(t);
     if(this.#explicit.has(k))throw new Error("Duplicate explicit activation");
     if(d.planned.has(t.key))throw new Error("Duplicate activation key");
     this.#explicit.set(k,t);this.#put(k,t);this.#dirty=true;return simCopy(t);
   }
-  cancel(rule,key){this.#assertLifecycleBoundary();const k=JSON.stringify([rule,key]),removed=this.#explicit.delete(k);if(removed){this.#drop(k);this.#dirty=true}return removed}
-  wake(rule,key){this.#assertLifecycleBoundary();if(!this.#rules.has(rule))throw new Error("Unknown activation rule");const k=JSON.stringify([rule,key]),t=this.#blocked.get(k);if(t){this.#blocked.delete(k);this.#mark(t)}this.#dirty=true;return !!t}
-  #refreshNeeded(){return this.#world.lifecyclePending===true||this.#dirty||this.#cacheRevision!==this.#world.revision}
+  cancel(rule,key){this.#assertSchedulerBoundary();const k=JSON.stringify([rule,key]),removed=this.#explicit.delete(k);if(removed){this.#drop(k);this.#dirty=true}return removed}
+  wake(rule,key){this.#assertSchedulerBoundary();if(!this.#rules.has(rule))throw new Error("Unknown activation rule");const k=JSON.stringify([rule,key]),t=this.#blocked.get(k);if(t){this.#blocked.delete(k);this.#mark(t)}this.#dirty=true;return !!t}
+  #refreshNeeded(){return this.#refreshPhase!==null||this.#world.lifecyclePending===true||this.#dirty||this.#cacheRevision!==this.#world.revision}
+  #readPlan(rule){
+    let rawTasks,remove,revisit=this.#revisit.get(rule.id)??new Map();
+    if(rule.planDelta){
+      const delta=rule.planDelta({world:this.#world,time:this.time,revisit:[...revisit.values()].map(simCopy)})??{};
+      rawTasks=delta.upsert??[];remove=delta.remove??[];
+      if(!Array.isArray(rawTasks)||!Array.isArray(remove))throw Error("Invalid activation delta");
+      this.#queueStats.deltaCalls++;this.#queueStats.deltaTasks+=rawTasks.length;this.#queueStats.deltaRemovals+=remove.length;
+    }else{
+      rawTasks=rule.plan({world:this.#world,time:this.time})??[];
+      if(!Array.isArray(rawTasks))throw Error("Planner must return activation array");
+      this.#queueStats.legacyTasks+=rawTasks.length;
+      remove=null;
+    }
+    return {rawTasks,remove,revisit};
+  }
+  #validatePlanned(rule,tasks,raw){
+    const t=this.#task(rule.id,raw,"planned"),k=this.#key(t);
+    if(tasks.has(t.key)||this.#explicit.has(k))throw Error("Duplicate activation key");
+    tasks.set(t.key,t);
+  }
+  #validateRevisit(tasks,removals,key){
+    if(!tasks.has(key)&&!removals.has(key))throw Error("Delta planner did not resolve revisited key: "+key);
+  }
+  #applyRemoval(rule,tasks,key){
+    if(tasks.has(key))return;
+    if(rule.planned.delete(key))this.#drop(JSON.stringify([rule.id,key]));
+  }
+  #applyUpsert(rule,key,t){
+    rule.planned.set(key,t);const k=this.#key(t);
+    if(this.#blocked.has(k))this.#drop(k);else this.#put(k,t);
+  }
+  #finishRefresh(rev,effectRev){
+    if(this.#queue.peek()?.at<this.time)throw Error("Activation was bypassed by external clock advancement");
+    this.#cacheRevision=rev;this.#effectRevision=effectRev;this.#dirty=false;
+  }
   #refresh(){
     const rev=this.#world.revision;
     if(!this.#refreshNeeded())return;
     const effectRev=this.#world.effectRevision;
     if(this.#effectRevision!==effectRev){for(const t of this.#blocked.values())this.#mark(t);this.#blocked.clear()}
-    // Planners are trusted pure callbacks. Stage all validated deltas before
-    // changing the queue, as with legacy snapshot reconciliation.
+    // Stage all validated deltas before changing the queue.
     const staged=[];
     for(const rule of this.#rules.values()){
       if(!rule.plan&&!rule.planDelta)continue;
-      let rawTasks,remove,revisit=this.#revisit.get(rule.id)??new Map();
-      if(rule.planDelta){
-        const delta=rule.planDelta({world:this.#world,time:this.time,revisit:[...revisit.values()].map(simCopy)})??{};
-        rawTasks=delta.upsert??[];remove=delta.remove??[];
-        if(!Array.isArray(rawTasks)||!Array.isArray(remove))throw Error("Invalid activation delta");
-        this.#queueStats.deltaCalls++;this.#queueStats.deltaTasks+=rawTasks.length;this.#queueStats.deltaRemovals+=remove.length;
-      }else{
-        rawTasks=rule.plan({world:this.#world,time:this.time})??[];
-        if(!Array.isArray(rawTasks))throw Error("Planner must return activation array");
-        this.#queueStats.legacyTasks+=rawTasks.length;
-        remove=null;
-      }
-      const tasks=new Map();
-      for(const raw of rawTasks){
-        const t=this.#task(rule.id,raw,"planned"),k=this.#key(t);
-        if(tasks.has(t.key)||this.#explicit.has(k))throw Error("Duplicate activation key");
-        tasks.set(t.key,t);
-      }
+      const {rawTasks,remove,revisit}=this.#readPlan(rule),tasks=new Map();
+      for(const raw of rawTasks)this.#validatePlanned(rule,tasks,raw);
       const removals=new Set(remove??[...rule.planned.keys()].filter(k=>!tasks.has(k)));
       for(const k of removals)simId(k);
-      if(rule.planDelta)for(const k of revisit.keys())if(!tasks.has(k)&&!removals.has(k))throw Error("Delta planner did not resolve revisited key: "+k);
+      if(rule.planDelta)for(const k of revisit.keys())this.#validateRevisit(tasks,removals,k);
       staged.push({rule,tasks,removals});
     }
     if(this.#world.revision!==rev)throw new Error("Planner mutated world");
     this.#queueStats.refreshes++;
     for(const {rule,tasks,removals} of staged){
-      for(const key of removals){if(tasks.has(key))continue;if(rule.planned.delete(key))this.#drop(JSON.stringify([rule.id,key]))}
-      for(const [key,t] of tasks){rule.planned.set(key,t);const k=this.#key(t);if(this.#blocked.has(k))this.#drop(k);else this.#put(k,t)}
+      for(const key of removals)this.#applyRemoval(rule,tasks,key);
+      for(const [key,t] of tasks)this.#applyUpsert(rule,key,t);
       this.#revisit.delete(rule.id);
     }
-    if(this.#queue.peek()?.at<this.time)throw Error("Activation was bypassed by external clock advancement");
-    this.#cacheRevision=rev;this.#effectRevision=effectRev;this.#dirty=false;
+    this.#finishRefresh(rev,effectRev);
+  }
+  #supportsPlannerPhases(){
+    return typeof this.#world.beginPlannerReconciliation==="function"&&typeof this.#world.readPlannerReconciliation==="function"&&typeof this.#world.endPlannerReconciliation==="function";
+  }
+  #refreshSlice(batch){
+    if(!this.#supportsPlannerPhases()){this.#refresh();return {items:null,callbacks:null}}
+    if(this.#refreshPhase===null){
+      const rev=this.#world.revision,effectRev=this.#world.effectRevision;
+      this.#world.beginPlannerReconciliation(this.#plannerToken);
+      this.#refreshPhase={rev,effectRev,stage:"wake",wake:this.#effectRevision!==effectRev?this.#blocked.entries():null,
+        rules:this.#rules.values(),current:null,staged:[],applyIndex:0,applying:null,failed:false};
+    }
+    const p=this.#refreshPhase;
+    if(p.failed)throw Error("Failed planner reconciliation; restore a settled checkpoint");
+    let items=0,callbacks=0;
+    try{
+      while(items<batch){
+        if(p.stage==="wake"){
+          const n=p.wake?.next();
+          if(!n||n.done){p.stage="plan";continue}
+          const [key,t]=n.value;this.#mark(t);this.#blocked.delete(key);items++;continue;
+        }
+        if(p.stage==="plan"){
+          if(p.current===null){
+            const n=p.rules.next();
+            if(n.done){
+              this.#world.readPlannerReconciliation(this.#plannerToken,()=>{if(this.#world.revision!==p.rev)throw Error("Planner mutated world")});
+              this.#queueStats.refreshes++;p.stage="apply";continue;
+            }
+            items++;
+            if(n.value.plan||n.value.planDelta)p.current={rule:n.value,stage:"callback"};
+            continue;
+          }
+          const c=p.current;
+          if(c.stage==="callback"){
+            if(callbacks)break; // One indivisible provider invocation per admission.
+            this.#plannerReading=true;
+            try{Object.assign(c,this.#world.readPlannerReconciliation(this.#plannerToken,()=>this.#readPlan(c.rule)))}
+            finally{this.#plannerReading=false}
+            c.tasks=new Map();c.removals=new Set();c.taskIndex=0;c.stage="tasks";items++;callbacks++;continue;
+          }
+          if(c.stage==="tasks"){
+            if(c.taskIndex<c.rawTasks.length){this.#validatePlanned(c.rule,c.tasks,c.rawTasks[c.taskIndex++]);items++;continue}
+            c.removalIterator=(c.remove??c.rule.planned.keys())[Symbol.iterator]();c.stage="removals";continue;
+          }
+          if(c.stage==="removals"){
+            const n=c.removalIterator.next();
+            if(!n.done){
+              if(c.remove!==null||!c.tasks.has(n.value)){simId(n.value);c.removals.add(n.value)}
+              items++;continue;
+            }
+            c.revisitIterator=c.rule.planDelta?c.revisit.keys():null;c.stage="revisit";continue;
+          }
+          const n=c.revisitIterator?.next();
+          if(n&&!n.done){this.#validateRevisit(c.tasks,c.removals,n.value);items++;continue}
+          p.staged.push({rule:c.rule,tasks:c.tasks,removals:c.removals});p.current=null;continue;
+        }
+        if(p.applying===null){
+          if(p.applyIndex>=p.staged.length){
+            this.#finishRefresh(p.rev,p.effectRev);
+            this.#world.endPlannerReconciliation(this.#plannerToken);
+            this.#refreshPhase=null;break;
+          }
+          const s=p.staged[p.applyIndex++];
+          p.applying={...s,removalIterator:s.removals.values(),taskIterator:s.tasks.entries(),stage:"removals"};items++;continue;
+        }
+        const a=p.applying;
+        if(a.stage==="removals"){
+          const n=a.removalIterator.next();
+          if(!n.done){this.#applyRemoval(a.rule,a.tasks,n.value);items++;continue}
+          a.stage="tasks";continue;
+        }
+        const n=a.taskIterator.next();
+        if(!n.done){this.#applyUpsert(a.rule,...n.value);items++;continue}
+        this.#revisit.delete(a.rule.id);p.applying=null;
+      }
+    }catch(e){p.failed=true;throw e}
+    return {items,callbacks};
   }
   #peekNext(){
     const activation=this.#queue.peek(),deadline=this.#world.nextLifecycleDeadline();
     if(deadline!==null&&(!activation||deadline<=activation.at))return {kind:"lifecycle",at:deadline};
     return activation?{kind:"activation",task:activation,at:activation.at}:null;
   }
-  next(){this.#assertLifecycleBoundary();
+  next(){this.#assertSchedulerBoundary();
     this.#refresh();
     const next=this.#peekNext();
     return next?.kind==="activation"?{kind:"activation",...simCopy(next.task)}:next;
@@ -192,7 +290,7 @@ class ActivationScheduler {
     if(this.#world.revision===rev&&t.source==="planned")this.#blocked.set(key,t);
     work.commits+=this.#world.eventCount-before;work.activations++;work.units++;this.#dirty=true;
   }
-  advance(target,{budget=Number.MAX_SAFE_INTEGER}={}){this.#assertLifecycleBoundary();
+  advance(target,{budget=Number.MAX_SAFE_INTEGER}={}){this.#assertSchedulerBoundary();
     target=simTick(target);
     if(target<this.time||!Number.isSafeInteger(budget)||budget<0)throw new Error("Invalid advance");
     if(this.#running)throw new Error("Reentrant advance");
@@ -216,15 +314,17 @@ class ActivationScheduler {
     }
     this.#step(next,target,work);
   }
-  // Reconciliation and provider callbacks remain indivisible; due leaves
-  // resume without replanning or admitting same-tick activations early.
+  // Reconciliation and due leaves resume before any activation admission.
+  // Each individual provider callback and payload remains atomic.
   advanceCooperative(target,options={}){
     target=simTick(target);
     if(target<this.time)throw Error("Invalid advance");
     if(this.#running)throw Error("Reentrant advance");
     this.#running=true;
     try{
-      const admission=new WorkAdmission(options),work={units:0,activations:0,clockJumps:0,exhaustions:0,commits:0,lifecycleLeaves:0,complete:false};
+      const batch=options.reconcileBatch??64;
+      if(!Number.isSafeInteger(batch)||batch<1)throw Error("Invalid reconciliation batch");
+      const admission=new WorkAdmission(options),work={units:0,activations:0,clockJumps:0,exhaustions:0,commits:0,lifecycleLeaves:0,reconciliationItems:0,plannerCallbacks:0,complete:false};
       let next=null,ready=false;
       while(true){
         ready=false;next=null;
@@ -233,7 +333,12 @@ class ActivationScheduler {
           continue;
         }
         if(this.#refreshNeeded()){
-          if(!admission.run("reconcile",()=>this.#refresh()))break;
+          if(!admission.run("reconcile",()=>{
+            const r=this.#refreshSlice(batch);
+            work.reconciliationItems=r.items===null?null:work.reconciliationItems+r.items;
+            work.plannerCallbacks=r.callbacks===null?null:work.plannerCallbacks+r.callbacks;
+          }))break;
+          if(this.#refreshPhase!==null)continue;
         }
         // The heap/deadline peek is read-only; no payload cloning or planning.
         next=this.#peekNext();ready=!next||next.at>this.time;
@@ -241,9 +346,9 @@ class ActivationScheduler {
         if(ready&&this.time===target){work.complete=true;break}
         if(!admission.run(next&&next.at<=this.time?"activation":"lifecycle",()=>this.#cooperativeStep(next,target,work)))break;
       }
-      const lifecyclePending=this.#world.lifecyclePending===true,reconciled=!this.#refreshNeeded();
+      const lifecyclePending=this.#world.lifecyclePending===true,plannerPending=this.#refreshPhase!==null,reconciled=!this.#refreshNeeded();
       const settledTime=ready?this.time:this.#lastSettled!==null&&this.#lastSettled<this.time?this.#lastSettled:null;
-      return {time:this.time,target,...work,settledTime,ready,reconciled,lifecyclePending,
+      return {time:this.time,target,...work,settledTime,ready,reconciled,lifecyclePending,plannerPending,reconciliationPhase:this.#refreshPhase?.stage??null,
         tickDebt:target-this.time,settledTickDebt:settledTime===null?null:target-settledTime,
         pendingAtCurrent:lifecyclePending?true:reconciled?!!next&&next.at<=this.time:null,
         queuedActivations:this.#queue.size,nextDue:lifecyclePending?this.time:reconciled?next?.at??null:null,
