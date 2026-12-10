@@ -28,3 +28,14 @@ test("passive acquisition, owned stock, lack of tender and timing compete with d
  assert.equal(projectMarketContactChoice({...fixture(),searchBps:0}).eligible,false);
  assert.equal(projectMarketContactChoice({...fixture(),exchangeBps:0}).eligible,false);
 });
+
+test("active barter competes against passive barter on the same terms and cannot double-count a receipt",()=>{
+ const q=fixture();q.context.holdings.push(lot("raw"));q.route.tender="raw";
+ const passive={id:"exchange-food.0",delay:1n,costs:[lot("raw")],outcomes:[{probabilityBps:5000,effects:{},receive:[lot("food")]},{probabilityBps:5000,effects:{},costs:[],receive:[]}],evidence:[2]};
+ const activeOnly=projectMarketContactChoice(q);assert.equal(activeOnly.eligible,true);
+ const compared=projectMarketContactChoice({...q,passiveAlternatives:[passive]});
+ assert.equal(compared.eligible,false);assert.equal(compared.gain,-0.25);
+ assert.equal(compared.retain.source,"comparable-passive.0");
+ assert.equal(compared.passiveComparisons.length,1);
+ assert.throws(()=>projectMarketContactChoice({...q,passiveAlternatives:[{...passive,costs:[lot("note")]}]}),/terms/);
+});
