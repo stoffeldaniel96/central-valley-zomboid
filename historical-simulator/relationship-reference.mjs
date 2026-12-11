@@ -159,7 +159,7 @@ function commitSemanticContact(world,{sender,recipient,intention,received,causes
  }
  const shared=validateSharedAction(world,sharedAction,{action:"cogr.common-person/concept/speak-action",binding:{id:"he.semantic.local-expression",version:1},actor:sender,parameters:{actor:sender,recipient,meaning:"cogr.common-communication/concept/"+intention}});
  if(shared.evidence!==null&&(!utterance||received!==null||utterance.frame.other!==recipient||utterance.frame.stance!=="intention"||!["request","refusal","accept","acknowledge"].includes(intention)))throw Error("Invalid shared expression projection");
- causes=[...new Set([...causes,...shared.causes])].sort((a,b)=>a-b);
+ if(shared.evidence!==null)causes=[...new Set([...causes,...shared.causes])].sort((a,b)=>a-b);
  human(world,sender);human(world,recipient);if(sender===recipient||!textId(intention))throw Error("Invalid contact");
  const a=world.locate(sender),b=world.locate(recipient);if(a.region!==b.region)throw Error("Contact requires common region");
  if(received!==null){shape(received,["meaning","appraisal"],"recipient awareness");if(!textId(received.meaning))throw Error("Invalid received meaning");compileRelationship(referenceRelationshipProfile()).evaluate(Object.fromEntries(dims.map(d=>[d,0n])),received.appraisal)}
