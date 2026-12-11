@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
-import {resolveCorpus,corpusHash} from "./shared-corpus.mjs";
+import {resolveCorpus,corpusHash,verifyCorpusPin} from "./shared-corpus.mjs";
 import {compileActionContracts} from "./action-contracts.mjs";
 import {createBindingRegistry} from "./model-bindings.mjs";
 import {createOpportunityRegistry} from "./registered-opportunities.mjs";
@@ -17,7 +17,10 @@ const world=()=>new MacroWorld({id:"shared-actions",count:3n,initialState:"susce
 const scope=w=>({world:w,expectedRevision:w.revision,time:w.time,selected:true,admitted:true});
 const mutate=(s,id,fn)=>fn(s.packages.find(p=>p.document.packageId===id).document);
 test("pinned non-harness upstream corpus resolves with reproducible package order, passive records and action mappings",async()=>{
- const s=read(),c=resolveCorpus(s);
+ const s=read(),c=resolveCorpus(s),lock=JSON.parse(readFileSync(new URL("./corpus/cogr-lock.v1.json",import.meta.url),"utf8"));
+ await verifyCorpusPin(c,lock);
+ await assert.rejects(()=>verifyCorpusPin(c,{...lock,semanticSha256:"0".repeat(64)}),/Incompatible corpus pin/);
+ const altered=structuredClone(s);altered.packages[0].document.artifacts[0].payload+=" ";await assert.rejects(()=>verifyCorpusPin(resolveCorpus(altered),lock),/Incompatible corpus pin/);
  assert.equal(c.order().length,21);assert.equal(c.artifacts().length,480);assert.equal(c.artifacts().filter(a=>a.kind==="concept").length,200);assert.equal(c.actions().length,26);
  assert.equal(c.action(speech).capabilityMappings[0].actionType,"communication.speak_local");
  assert.equal(c.action(person),null);assert.equal(c.recognizes(person),true);
