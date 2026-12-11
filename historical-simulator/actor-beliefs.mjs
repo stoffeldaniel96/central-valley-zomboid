@@ -12,8 +12,8 @@ const mechanism="shared.belief-evidence.v1",evaluation="shared.belief-evaluation
 const typed=(v,t)=>t==="id"?token(v):t==="boolean"?typeof v==="boolean":t==="quantity"?nat(v):false;
 class ActorBeliefs{
  #world;#profile;#predicates=new Map();#sources=new Map();#actors=new Map();#entries=new Map();#cursor=0;
- constructor({world,id="reference.actor-beliefs",predicates,sources,halfLife=20n,maximumAge=100n,minimumSupport=350000n,minimumMargin=100000n,maxLineages=64}){
-  if(!world||!token(id)||!Array.isArray(predicates)||!predicates.length||predicates.length>128||!Array.isArray(sources)||!sources.length||sources.length>128||!nat(halfLife)||halfLife===0n||!nat(maximumAge)||!ratio(minimumSupport)||minimumSupport===0n||!ratio(minimumMargin)||!Number.isSafeInteger(maxLineages)||maxLineages<1||maxLineages>128)throw Error("Invalid belief profile");
+ constructor({world,id="reference.actor-beliefs",predicates,sources,halfLife=20n,maximumAge=100n,minimumSupport=350000n,minimumMargin=100000n,maxLineages=64,combination="bounded-product"}){
+  if(!world||!token(id)||!Array.isArray(predicates)||!predicates.length||predicates.length>128||!Array.isArray(sources)||!sources.length||sources.length>128||!nat(halfLife)||halfLife===0n||!nat(maximumAge)||!ratio(minimumSupport)||minimumSupport===0n||!ratio(minimumMargin)||!Number.isSafeInteger(maxLineages)||maxLineages<1||maxLineages>64||!["bounded-product","strongest"].includes(combination))throw Error("Invalid belief profile");
   this.#world=world;
   for(const p of predicates){
    if(!exact(p,["id","version","subject","values"])||!token(p.id)||p.version!==1||this.#predicates.has(p.id)||!p.subject||Object.keys(p.subject).length<1||Object.keys(p.subject).length>16||Object.entries(p.subject).some(([k,t])=>!token(k)||!["id","boolean","quantity"].includes(t))||!Array.isArray(p.values)||p.values.length<2||p.values.length>16||new Set(p.values).size!==p.values.length||p.values.some(v=>typeof v!=="boolean"&&!token(v)))throw Error("Invalid belief predicate");
@@ -23,7 +23,7 @@ class ActorBeliefs{
    if(!exact(s,["id","version","predicate","configuration","read"])||!token(s.id)||s.version!==1||this.#sources.has(s.id)||!this.#predicates.has(s.predicate)||typeof s.read!=="function")throw Error("Invalid belief source binding");
    const {read,...definition}=s;fingerprint(definition);this.#sources.set(s.id,{definition:clone(definition),read});
   }
-  this.#profile={version:1,id,halfLife,maximumAge,minimumSupport,minimumMargin,maxLineages,predicates:[...this.#predicates.values()].sort((a,b)=>cmp(a.id,b.id)),sources:[...this.#sources.values()].map(s=>s.definition).sort((a,b)=>cmp(a.id,b.id))};
+  this.#profile={version:1,id,halfLife,maximumAge,minimumSupport,minimumMargin,maxLineages,combination,predicates:[...this.#predicates.values()].sort((a,b)=>cmp(a.id,b.id)),sources:[...this.#sources.values()].map(s=>s.definition).sort((a,b)=>cmp(a.id,b.id))};
  }
  boundTo(world){return world===this.#world}
  configuration(){return clone(this.#profile)}
@@ -46,6 +46,7 @@ class ActorBeliefs{
  ingest({actor,binding,sourceEvent,expectedRevision}){
   this.#ready(expectedRevision);this.#actor(actor,true);
   const c=this.#source(actor,binding,sourceEvent,this.#world.eventCount+1),rows=this.#topic(actor,c.key),old=rows?.get(c.lineage);
+  if([...rows?.values()??[]].some(r=>r.claim.origin===c.origin&&r.claim.lineage!==c.lineage))throw Error("Belief origin cannot change lineage");
   if(old&&c.origin===old.claim.origin)return {status:"duplicate-origin",event:null,previous:old.eventId};
   if(old&&(c.observedAt<old.claim.observedAt||c.observedAt===old.claim.observedAt&&c.origin<old.claim.origin))return {status:"superseded-observation",event:null,previous:old.eventId};
   if(!old&&(rows?.size??0)>=this.#profile.maxLineages)return {status:"lineage-limit",event:null,previous:null};
@@ -64,7 +65,7 @@ class ActorBeliefs{
  #resolve(actor,predicate,subject,at){
   const key=this.#subject(predicate,subject),rows=[...(this.#topic(actor,key)?.values()??[])].sort((a,b)=>cmp(a.claim.lineage,b.claim.lineage));
   const evidence=rows.map(r=>{const age=at-r.claim.observedAt;if(age<0n)throw Error("Future belief observation");const weight=r.retained&&age<=this.#profile.maximumAge?r.confidence*this.#profile.halfLife/(this.#profile.halfLife+age):0n;return {eventId:r.eventId,sourceEvent:r.sourceEvent,origin:r.claim.origin,lineage:r.claim.lineage,value:r.claim.value,observedAt:r.claim.observedAt,confidence:r.confidence,retained:r.retained,age,weight,details:clone(r.claim.details)}});
-  const scores=this.#predicates.get(predicate).values.map(value=>{let residual=U;for(const e of evidence)if(e.value===value)residual=residual*(U-e.weight)/U;return {value,support:U-residual}}).sort((a,b)=>cmp(b.support,a.support)||cmp(String(a.value),String(b.value)));
+  const scores=this.#predicates.get(predicate).values.map(value=>{let residual=U;for(const e of evidence)if(e.value===value)residual=this.#profile.combination==="strongest"?(residual<U-e.weight?residual:U-e.weight):residual*(U-e.weight)/U;return {value,support:U-residual}}).sort((a,b)=>cmp(b.support,a.support)||cmp(String(a.value),String(b.value)));
   const best=scores[0],next=scores[1],status=best.support<this.#profile.minimumSupport?"unknown":best.support===next.support||best.support-next.support<this.#profile.minimumMargin?"contested":"supported";
   const witness=status==="supported"?evidence.filter(e=>e.value===best.value&&e.weight>0n).sort((a,b)=>cmp(b.weight,a.weight)||cmp(b.observedAt,a.observedAt)||cmp(b.eventId,a.eventId))[0]?.eventId??null:null;
   return {classification:"modeled-categorical-belief",actor,predicate,subject:clone(subject),at,status,value:status==="supported"?best.value:null,scores,evidence,witness};
@@ -83,7 +84,7 @@ class ActorBeliefs{
    if(e.kind==="activity"&&e.activityId===mechanism&&r?.profile===this.#profile.id){
     if(!exact(r,["version","profile","kind","actor","binding","sourceEvent","claim","confidence","retained","previous","reason"])||r.version!==1||!e.assessment||e.template!=="human"||!living.has(e.state)||e.count!==1n||e.ranges?.length!==1||e.ranges[0].start!==r.actor||e.ranges[0].end!==r.actor+1n||!ratio(r.confidence)||typeof r.retained!=="boolean"||!token(r.reason))throw Error("Invalid belief evidence history");
     const c=this.#source(r.actor,r.binding,r.sourceEvent,e.id),rows=this.#topic(r.actor,c.key,true),old=rows.get(c.lineage);
-    if(!same(c,r.claim)||r.previous!==(old?.eventId??null)||old&&!e.causes.includes(old.eventId))throw Error("Invalid belief lineage chronology");
+    if([...rows.values()].some(x=>x.claim.origin===c.origin&&x.claim.lineage!==c.lineage)||!same(c,r.claim)||r.previous!==(old?.eventId??null)||old&&!e.causes.includes(old.eventId))throw Error("Invalid belief lineage chronology");
     if(r.kind==="ingest"){
      if(!e.causes.includes(r.sourceEvent)||r.confidence!==c.confidence||!r.retained||r.reason!=="source-admitted"||old&&(c.origin===old.claim.origin||c.observedAt<old.claim.observedAt||c.observedAt===old.claim.observedAt&&c.origin<old.claim.origin)||!old&&rows.size>=this.#profile.maxLineages)throw Error("Invalid belief ingestion");
     }else if(r.kind==="revise"){
