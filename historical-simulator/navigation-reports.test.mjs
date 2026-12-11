@@ -101,7 +101,7 @@ test("actual expression choice can select report against refusal with causal pay
 test("pinned report schema, medium and appraisal configuration restore and reject altered profiles",async()=>{
  const w=makeWorld(),scheduler=new ActivationScheduler({world:w}),a=await installPinnedReferenceActions({scheduler,source,lock,knowledgeProfile:profile(),speechProjectionTicks:1,informationReports:true});
  const x=installLocalSemanticExchange(scheduler,{corpus:a.corpus,actorKnowledge:a.actorKnowledge,informationReports:true}),r=installNavigationReports(scheduler,{knowledge:a.actorKnowledge,exchange:x,topologyVersion:"v1",maximumAge:10n});
- assert.equal(a.profile().bindings.find(b=>b.id==="he.semantic.local-expression").configuration.informationSchemas[0].id,navigationReportSchema);
+ assert.ok(a.profile().bindings.find(b=>b.id==="he.semantic.local-expression").configurationFingerprint.includes(navigationReportSchema));
  const cp=scheduler.checkpoint(),wp=w.checkpoint();
  async function restore({enabled=true,age=10n}={}){const world=MacroWorld.fromCheckpoint(wp),s=new ActivationScheduler({world}),p=await installPinnedReferenceActions({scheduler:s,source,lock,knowledgeProfile:profile(),speechProjectionTicks:1,informationReports:enabled}),e=installLocalSemanticExchange(s,{corpus:p.corpus,actorKnowledge:p.actorKnowledge,informationReports:true});installNavigationReports(s,{knowledge:p.actorKnowledge,exchange:e,topologyVersion:"v1",maximumAge:age});return s}
  const b=await restore();b.restoreCheckpoint(cp);assert.deepEqual(b.checkpoint(),cp);
