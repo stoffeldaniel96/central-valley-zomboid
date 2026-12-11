@@ -8,7 +8,7 @@ const exact=(x,ks)=>x&&typeof x==="object"&&!Array.isArray(x)&&Object.keys(x).le
 const clone=x=>structuredClone(x),cmp=(a,b)=>a<b?-1:a>b?1:0;
 const ratio=x=>nat(x)&&x<=1000000n,pos=x=>nat(x)&&x>0n;
 const reportMeaning="cogr.common-person/concept/report",requestMeaning="cogr.common-communication/concept/request",navigationReportSchema="he.information.navigation-observation",navigationQuestionSchema="he.information.navigation-question";
-const definition=Object.freeze({id:navigationReportSchema,version:1,intent:reportMeaning,concepts:["cogr.common-local-movement/concept/direct-route","cogr.common-spatial/concept/location"],sourceActivity:"reference.navigation-discovery.v1",fields:{topologyVersion:"id",node:"id",edge:"id",mode:"id",available:"boolean",expectedTicks:"positive",effort:"ratio",risk:"ratio",confidence:"ratio",pathKind:"path-kind",observedAt:"tick"}});
+const definition=Object.freeze({id:navigationReportSchema,version:1,intent:reportMeaning,concepts:["cogr.common-local-movement/concept/direct-route","cogr.common-spatial/concept/location"],sourceActivity:"reference.navigation-discovery.v1",relayPolicy:{payloadVersions:[1,2],maximumHops:8,attribution:["named","withheld"],alterable:["available","expectedTicks"],confidence:"nonincreasing"},fields:{topologyVersion:"id",node:"id",edge:"id",mode:"id",available:"boolean",expectedTicks:"positive",effort:"ratio",risk:"ratio",confidence:"ratio",pathKind:"path-kind",observedAt:"tick"}});
 const questionDefinition=Object.freeze({id:navigationQuestionSchema,version:1,intent:requestMeaning,concepts:[...definition.concepts],sourceActivity:null,fields:{topologyVersion:"id",node:"id",edge:"id",mode:"id"}});
 const validators={id:token,boolean:x=>typeof x==="boolean",positive:pos,ratio,tick:nat,"path-kind":x=>["established","constructed","improvised"].includes(x)};
 const definitions=new Map([[definition.id,definition],[questionDefinition.id,questionDefinition]]);
@@ -107,7 +107,7 @@ function relayValues(source,relay){
 }
 // Explicit assertion from the speaker's own accepted report. No access
 // to another person's private discovery. Alteration is not observation.
-function prepareNavigationRelay({world,knowledge,reports,actor,expression,attribution="named",confidence,available,expectedTicks,expectedRevision}){
+function prepareNavigationRelay({world,knowledge,reports,actor,expression,attribution,confidence,available,expectedTicks,expectedRevision}){
  if(world.revision!==expectedRevision||!knowledge?.boundTo(world)||!reports?.boundTo(world))throw Error("Invalid navigation relay boundary");
  const person=world.locate(actor);
  if(person.template!=="human"||!["susceptible","resistant","incubating","ill"].includes(person.state))throw Error("Ineligible relay author");
@@ -116,7 +116,7 @@ function prepareNavigationRelay({world,knowledge,reports,actor,expression,attrib
  const source=relaySource(world,actor,accepted.eventId,0),def=definition;
  if(world.time-source.parent.values.observedAt>reports.configuration().maximumAge)throw Error("Relay source expired");
  const v=source.parent.values;
- const relay={origin:source.origin,observer:source.observer,hops:source.hops+1,attribution,fidelity:(available??v.available)!==v.available||(expectedTicks??v.expectedTicks)!==v.expectedTicks?"altered":"faithful",confidence:confidence??source.confidence,available:available??v.available,expectedTicks:expectedTicks??v.expectedTicks};
+ const relay={origin:source.origin,observer:source.observer,hops:source.hops+1,attribution:attribution??(source.parent.version===2?source.parent.relay.attribution:"named"),fidelity:(available??v.available)!==v.available||(expectedTicks??v.expectedTicks)!==v.expectedTicks?"altered":"faithful",confidence:confidence??source.confidence,available:available??v.available,expectedTicks:expectedTicks??v.expectedTicks};
  const values=relayValues(source,relay),recognition=knowledge.evidence(actor,{knowledge:[reportMeaning,...def.concepts]}).rows,links=validateKnowledgeRows(world,actor,recognition,[reportMeaning,...def.concepts],world.eventCount+1),corpusRevision=knowledge.configuration().source.revision;
  if(corpusRevision!==source.parent.corpusRevision)throw Error("Incompatible relay corpus");
  const informationPayload={version:2,schema:def.id,schemaVersion:def.version,actor,corpusRevision,sourceEvent:accepted.eventId,values,recognition,relay};
