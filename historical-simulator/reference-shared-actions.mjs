@@ -12,9 +12,9 @@ const meanings=Object.freeze(Object.fromEntries(["request","refusal","accept","a
 const parameters={actor:"quantity",recipient:"quantity",meaning:"id"};
 const binding={id:"he.semantic.local-expression",version:1};
 function registerReferenceSpeech(registry,world){
- registry.register({...binding,kind:"effect",authority:"commitSemanticUtterance",inputs:parameters,configuration:{meanings,received:null},run:({actor,recipient,meaning},{expectedRevision,time})=>{
+ registry.register({...binding,kind:"effect",authority:"commitSemanticUtterance",inputs:parameters,configuration:{meanings,received:null},run:({actor,recipient,meaning},{expectedRevision,time,sharedAction=null})=>{
   if(!Object.hasOwn(meanings,meaning)||world.revision!==expectedRevision||world.time!==time)throw Error("Invalid local expression boundary");
-  return commitSemanticUtterance(world,{expectedRevision,actor,recipient,frame:{meaning:meanings[meaning],other:recipient,stance:"intention"},received:null});
+  return commitSemanticUtterance(world,{expectedRevision,actor,recipient,frame:{meaning:meanings[meaning],other:recipient,stance:"intention"},received:null,sharedAction});
  }});
 }
 function referenceSpeechContract(){
