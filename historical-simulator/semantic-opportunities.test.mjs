@@ -12,6 +12,7 @@ import {buildCoverageInventory} from "./semantic-coverage.mjs";
 import {NavigationDiscovery} from "./navigation-discovery.mjs";
 import {observeAction,navigationObservationCapability,referenceNavigationObservationContract} from "./reference-navigation-action.mjs";
 import {createNavigationObservationProvider} from "./navigation-observation-opportunity.mjs";
+import {projectSharedAction} from "./shared-semantic-evidence.mjs";
 import {compileActionContracts} from "./action-contracts.mjs";
 import {createBindingRegistry} from "./model-bindings.mjs";
 
@@ -82,7 +83,7 @@ test("typed navigation affordance observes a closed edge but rejects invisible, 
  assert.equal(runtime.recognize(req(survey("bc","b"),{available:false})).status,"recognized-action");
  assert.equal(world.eventCount,0);
  const event=runtime.dispatch(req(survey("ac")),{world,expectedRevision:world.revision,time:world.time,selected:true,admitted:true});
- assert.equal(event.evidence.discovery.available,false);assert.equal(discovery.knownObservation(0n,{edge:"ac",mode:"walk"}).observation.sourceEvent,event.id);
+ assert.equal(event.evidence.discovery.available,false);assert.equal(projectSharedAction(world,event.id).evidence.action,observeAction);assert.equal(discovery.knownObservation(0n,{edge:"ac",mode:"walk"}).observation.sourceEvent,event.id);
  assert.equal(discovery.knownObservation(1n,{edge:"ac",mode:"walk"}),null);assert.equal(world.locate(0n).region,"a");
  const inventory=buildCoverageInventory({corpus,actionRuntime:runtime,bindingRegistry:registry});
  assert.equal(inventory.summary.executableActions,2);assert.equal(inventory.summary.affordances,1);assert.equal(inventory.summary.bindings,3);
