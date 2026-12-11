@@ -94,6 +94,13 @@ class NavigationDiscovery{
   }
   return {cursor:this.#cursor,complete:this.#cursor===w.eventCount,work:page.length};
  }
+ // Indexed single observation lookup; no scan of all actor knowledge.
+ knownObservation(actor,{edge,mode}={}){
+  if(this.#cursor!==this.#world.eventCount)throw Error("Discovery projection requires synchronization");
+  if(!nat(actor)||actor>=this.#world.total||!token(edge)||!token(mode))throw Error("Invalid discovery knowledge query");
+  const row=this.#knowledge.get(actor)?.get(key(edge,mode));
+  return row?clone(row.known):null;
+ }
  knowledge(actor,{mode}={}){
   if(this.#cursor!==this.#world.eventCount)throw Error("Discovery projection requires synchronization");
   if(!nat(actor)||actor>=this.#world.total||!token(mode))throw Error("Invalid discovery knowledge query");
