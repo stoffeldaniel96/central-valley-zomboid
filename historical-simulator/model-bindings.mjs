@@ -37,7 +37,7 @@ function createBindingRegistry(){
   const row=rows.get(ref.id);if(!row||row.definition.version!==ref.version||row.definition.kind!==kind)throw Error("Missing or incompatible "+kind+" binding");
   return row;
  }
- return {register,seal(){sealed=true},resolve(ref,kind){if(!sealed)throw Error("Seal binding registry before compilation");const row=resolve(ref,kind);return {definition:structuredClone(row.definition),run:row.run}}};
+ return {register,seal(){sealed=true},definitions(){if(!sealed)throw Error("Seal binding registry before inspection");return [...rows.values()].map(r=>structuredClone(r.definition)).sort((a,b)=>cmp(a.id,b.id))},resolve(ref,kind){if(!sealed)throw Error("Seal binding registry before compilation");const row=resolve(ref,kind);return {definition:structuredClone(row.definition),run:row.run}}};
 }
 function compileBoundSchedule(raw,registry){
  keys(raw,["version","id","inputs","operators","guard","effect","tasks","configuration"],"bound schedule");
