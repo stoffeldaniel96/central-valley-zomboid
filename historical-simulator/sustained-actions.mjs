@@ -97,7 +97,7 @@ function installSustainedActions(scheduler,{runtime,commitments,profiles,observe
   if(!stockOK(spec,true)){terminal(row,"interrupted","stock-claim-lost",spec.claims.map(c=>w.resourceLastEvent(c.region,c.id)).filter(x=>x!==null));return}
   if(prepare){const rev=w.revision,ready=prepare({world:w,actor:row.actor,time});if(w.revision!==rev||w.time!==time||typeof ready!=="boolean")throw Error("Invalid sustained preparation");if(!ready){schedule(rule,task(row));return}}
   const request=requestAt(row),assessment=lifecycle.inspect(request);
-  if(assessment.status!=="eligible"){terminal(row,"interrupted",assessment.status);return}
+  if(assessment.status!=="eligible"){terminal(row,"interrupted",assessment.status,(assessment.recognitionEvidence??[]).filter(r=>!r.known&&r.sourceEvent!==null).map(r=>r.sourceEvent));return}
   if(time<row.due){row.nextAt=time+BigInt(spec.checkEvery);if(row.nextAt>row.due)row.nextAt=row.due;schedule(rule,task(row));return}
   const before=w.eventCount,result=lifecycle.complete(request,{world:w,time,expectedRevision:w.revision,selected:true,admitted:true});
   if(!result||!integer(result.id,before+1,w.eventCount)||projectSharedAction(w,result.id)?.evidence.action!==row.action)throw Error("Sustained action effect did not return its authoritative shared occurrence");
