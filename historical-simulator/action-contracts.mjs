@@ -14,7 +14,10 @@ function typed(v,t){
  if(t==="boolean")return typeof v==="boolean";
  return typeof v==="bigint"&&(t==="integer"||(["quantity","tick"].includes(t)&&v>=0n));
 }
-function compileActionContracts({corpus,registry,world=null,contracts=[],enabled=[]}){
+function compileActionContracts({corpus,registry,world=null,actorKnowledge=null,semanticSha256=null,contracts=[],enabled=[]}){
+ if(actorKnowledge!==null&&!actorKnowledge.boundTo(world))throw Error("Foreign semantic knowledge authority");
+ if(semanticSha256!==null&&!/^[a-f0-9]{64}$/.test(semanticSha256))throw Error("Invalid semantic digest");
+ const corpusRevision=corpus.pin().revision;
  const byId=new Map(),enabledIds=new Set(list(enabled,"enabled actions"));
  for(const id of enabledIds)if(!corpus.action(id))throw Error("Unknown enabled action: "+id);
  if(!Array.isArray(contracts))throw Error("Invalid contracts");
@@ -44,7 +47,7 @@ function compileActionContracts({corpus,registry,world=null,contracts=[],enabled
   const contract={version:raw.version,action:raw.action,binding:copy(raw.binding),parameters:params,roles:copy(raw.roles),conceptParameters,conceptValues,capabilities,fidelities,limitations,authority:effect.definition.authority,...(affordance?{affordance,timing}:{})};
   byId.set(raw.action,{contract,effect,availability});
  }
- function recognize({action,inputs,fidelity,knowledge,capabilities,actor,projectionTicks}={}){
+ function preflight({action,inputs,fidelity,actor,projectionTicks}={}){
   const known=corpus.recognizes(action),declared=!!corpus.action(action),enabled=enabledIds.has(action),row=byId.get(action);
   const base={recognized:known,declared,enabled,bound:!!row,action};
   if(!declared)return {...base,status:known?"not-action":"unknown-action"};
@@ -57,10 +60,21 @@ function compileActionContracts({corpus,registry,world=null,contracts=[],enabled
   if(actor!==undefined&&(typeof actor!=="bigint"||actor<0n||inputs[c.roles.actor]!==actor))return {...base,status:"actor-mismatch"};
   if(c.conceptParameters.some(k=>!corpus.recognizes(inputs[k])))return {...base,status:"unknown-concept"};
   if(Object.entries(c.conceptValues).some(([k,vs])=>!vs.includes(inputs[k])))return {...base,status:"unsupported-concept"};
-  if(!(knowledge instanceof Set)||!(capabilities instanceof Set))return {...base,status:"actor-context-required"};
+  return {...base,status:"actor-context-required"};
+ }
+ function recognize(request={}){
+  const base=preflight(request);
+  if(base.status!=="actor-context-required")return base;
+  const {action,inputs}=request,c=byId.get(action).contract;
+  let {knowledge,capabilities}=request,recognitionEvidence;
+  if(actorKnowledge){
+   const observed=actorKnowledge.evidence(inputs[c.roles.actor],{knowledge:[...new Set([action,...c.conceptParameters.map(k=>inputs[k])])],capabilities:c.capabilities});
+   knowledge=observed.knowledge;capabilities=observed.capabilities;recognitionEvidence=observed.rows;
+  }
+  if(!(knowledge instanceof Set)||!(capabilities instanceof Set))return base;
   if(!knowledge.has(action)||c.conceptParameters.some(k=>!knowledge.has(inputs[k])))return {...base,status:"unknown-to-actor"};
   if(c.capabilities.some(x=>!capabilities.has(x)))return {...base,status:"missing-capability"};
-  return {...base,status:"recognized-action",authority:c.authority};
+  return {...base,status:"recognized-action",authority:c.authority,...(recognitionEvidence?{recognitionEvidence}:{})};
  }
  function inspect(request={}){
   const base=recognize(request);
@@ -87,10 +101,12 @@ function compileActionContracts({corpus,registry,world=null,contracts=[],enabled
   const assessment=inspect(request);
   if(assessment.status!=="eligible")throw Error("Action not eligible: "+assessment.status);
   if(selected!==true||admitted!==true)throw Error("Action not selected and admitted");
-  const row=byId.get(request.action),result=row.effect.run(Object.freeze({...request.inputs}),Object.freeze({expectedRevision,time}));
+  const row=byId.get(request.action),c=row.contract;
+  const sharedAction={version:1,corpusRevision,semanticSha256,action:request.action,binding:copy(c.binding),actor:request.inputs[c.roles.actor],parameters:structuredClone(request.inputs),fidelity:request.fidelity,recognition:assessment.recognitionEvidence??null};
+  const result=row.effect.run(Object.freeze({...request.inputs}),Object.freeze({expectedRevision,time,sharedAction}));
   if(result&&typeof result.then==="function")throw Error("Action effect must be synchronous");
   return result;
  }
- return Object.freeze({recognize,inspect,dispatch,boundTo:actual=>world!==null&&actual===world,definitions:()=>[...byId.keys()].sort(cmp).map(id=>copy(byId.get(id).contract)),enabled:()=>[...enabledIds].sort(cmp)});
+ return Object.freeze({preflight,recognize,inspect,dispatch,boundTo:actual=>world!==null&&actual===world,definitions:()=>[...byId.keys()].sort(cmp).map(id=>copy(byId.get(id).contract)),enabled:()=>[...enabledIds].sort(cmp)});
 }
 export {compileActionContracts};
