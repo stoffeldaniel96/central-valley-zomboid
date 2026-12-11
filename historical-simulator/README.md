@@ -11,13 +11,13 @@ The [reality and shared-semantics roadmap](reality-roadmap.md) is the governing 
 See [R1 source audit, compatibility and verification](r1-shared-semantics.md). The engine resolves a pinned offline snapshot of 21 actual COGR packages, recognizes 200 concepts and 26 action concepts, compiles shared contracts against sealed HE effect/affordance bindings, and pins opt-in action configurations in scheduler checkpoints. Strict registered opportunity composition separates conditional plan recognition from present availability, removes unsupported dependent projections and revalidates the selected root before authority admission. The two reference mappings are bounded local semantic expression and local navigation observation; the latter has a real candidate discovery provider. The generated inventory includes scoped optional opportunity assessment/evaluation/commit counters and explicit unknowns. Local Git source audit/candidate export does not silently adopt upstream changes. Tier A portable identity remains unresolved. No default legacy migration or game integration.
 
 ```powershell
-node --test historical-simulator/shared-corpus.test.mjs historical-simulator/semantic-opportunities.test.mjs historical-simulator/cogr-corpus-sync.node.test.mjs
+node --test historical-simulator/shared-corpus.test.mjs historical-simulator/semantic-opportunities.test.mjs historical-simulator/cogr-corpus-sync.node.test.mjs historical-simulator/actor-semantic-knowledge.test.mjs
 node historical-simulator/run-semantic-coverage.mjs > build/semantic-coverage.json
 # Optional, against a local COGR clone with the pinned commit:
 node historical-simulator/run-cogr-corpus-sync.mjs C:\path\to\COGR master
 ```
 
-Initial seven focused native cases were reported passing; nine additional focused tests await native execution. Adapted ranker, strict graph, actual local navigation authority and restore, telemetry parity and corpus diff checks passed within documented scope. R1 acceptance and H9E/H10 resumption are not implied.
+All 16 prior focused and requested legacy regression cases were reported green. The next R1 increment adds sparse cohort-seeded actor recognition with event-backed exact overrides, strict action and thought admission, pinned cohort checkpoint configuration, shared action provenance and historical recognition reconstruction, and passive opaque foreign attachments. Six additional focused tests await native execution (22 total). Adapted actual-source billion-person, thought/utterance authority, provenance, historical frontier and scheduler restore checks passed within documented scope. R1 acceptance and H9E/H10 resumption are not implied.
 
 ## Design commitments
 
