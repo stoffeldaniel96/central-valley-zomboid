@@ -17,6 +17,7 @@ function createOpportunityRegistry({semanticGate=null}={}){
   const semanticScope={world,actor,time,revision};
   if(contextEvents!==undefined&&(!semanticGate||!Array.isArray(contextEvents)||contextEvents.length>64||new Set(contextEvents).size!==contextEvents.length||contextEvents.some(id=>!Number.isSafeInteger(id)||id<1||id>world.eventCount)))throw Error("Invalid opportunity context events");
   const causalContext=contextEvents===undefined?undefined:[...contextEvents].sort((a,b)=>a-b);
+  if(causalContext!==undefined)semanticScope.contextEvents=causalContext;
   const fresh=()=>{if(world.revision!==revision||world.time!==time)throw Error("Stale opportunity boundary")};
   for(const [provider,p] of [...providers].sort(([a],[b])=>cmp(a,b))){
    const result=p.discover({world,actor,time,revision,initial:structuredClone(opening),metrics:structuredClone(bindings),context:structuredClone(shared)});
