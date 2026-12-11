@@ -12,9 +12,9 @@ function registerReferenceNavigationObservation(registry,world,discovery){
   if(world.revision!==expectedRevision||world.time!==time)throw Error("Stale navigation observation reader");
   return discovery.assessObservation({...inputs,expectedRevision});
  }});
- registry.register({...effect,kind:"effect",authority:"NavigationDiscovery.observe",inputs:parameters,configuration,run:(inputs,{expectedRevision,time})=>{
+ registry.register({...effect,kind:"effect",authority:"NavigationDiscovery.observe",inputs:parameters,configuration,run:(inputs,{expectedRevision,time,sharedAction=null})=>{
   if(world.revision!==expectedRevision||world.time!==time)throw Error("Stale navigation observation effect");
-  return discovery.observe({...inputs,expectedRevision});
+  return discovery.observe({...inputs,expectedRevision,sharedAction});
  }});
 }
 function referenceNavigationObservationContract(){
