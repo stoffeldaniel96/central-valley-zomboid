@@ -39,7 +39,7 @@ class ActorSemanticKnowledge{
  #valid(kind,id){return kind==="concept"?this.#corpus.recognizes(id):kind==="capability"&&this.#capabilities.has(id)}
  #value(actor,kind,id){const row=this.#overrides.get(actor)?.get(kind+":"+id);if(row)return {known:row.known,sourceEvent:row.event,cohort:null};const base=this.#base(actor);return {known:(kind==="concept"?base?.knowledge:base?.capabilities)?.has(id)??false,sourceEvent:null,cohort:base?.id??null}}
  #ready(){if(this.#cursor!==this.#world.eventCount)throw Error("Semantic knowledge projection requires synchronization")}
- #normalize(raw){if(!exact(raw,["version","profile","actor","kind","id","known","previous"])||raw.version!==1||raw.profile!==this.#profile.id||!nat(raw.actor)||!this.#valid(raw.kind,raw.id)||typeof raw.known!=="boolean"||!(raw.previous===null||Number.isSafeInteger(raw.previous)&&raw.previous>0))throw Error("Invalid semantic knowledge change");return raw}
+ #normalize(raw){if(!exact(raw,["version","profile","actor","kind","id","known","previous",...(raw?.version===2?["instruction"]:[])])||![1,2].includes(raw.version)||raw.profile!==this.#profile.id||!nat(raw.actor)||!this.#valid(raw.kind,raw.id)||typeof raw.known!=="boolean"||!(raw.previous===null||Number.isSafeInteger(raw.previous)&&raw.previous>0))throw Error("Invalid semantic knowledge change");if(raw.version===2&&(raw.kind!=="concept"||raw.known!==true||!Number.isSafeInteger(raw.instruction)||raw.instruction<1))throw Error("Invalid learned concept change");return raw}
  sync({budget=2048,through=this.#world.eventCount}={}){
   if(!Number.isSafeInteger(budget)||budget<0||budget>100000||!Number.isSafeInteger(through)||through<this.#cursor||through>this.#world.eventCount)throw Error("Invalid semantic knowledge frontier");
   const rows=this.#world.events(this.#cursor,Math.min(budget,through-this.#cursor));
@@ -48,18 +48,33 @@ class ActorSemanticKnowledge{
    if(e.kind==="activity"&&e.activityId===mechanism&&e.evidence?.semanticKnowledge?.profile===this.#profile.id){
     const r=this.#normalize(e.evidence.semanticKnowledge),before=this.#value(r.actor,r.kind,r.id);
     if(!e.assessment||e.template!=="human"||e.count!==1n||e.ranges?.length!==1||e.ranges[0].start!==r.actor||e.ranges[0].end!==r.actor+1n||r.actor>=this.#world.total||!living.has(e.state)||before.known===r.known||before.sourceEvent!==r.previous||r.previous!==null&&(r.previous>=e.id||!e.causes.includes(r.previous)))throw Error("Invalid semantic knowledge history");
+    if(r.version===2){this.#instruction(r.actor,r.id,r.instruction,e.id,e.at);if(!e.causes.includes(r.instruction)||r.previous!==null&&r.previous>=r.instruction)throw Error("Invalid learning chronology")}
     const map=this.#overrides.get(r.actor)??new Map();map.set(r.kind+":"+r.id,{known:r.known,event:e.id});this.#overrides.set(r.actor,map);
    }
    this.#cursor=e.id;
   }
   return {cursor:this.#cursor,complete:this.#cursor===through,work:rows.length};
  }
- change({actor,kind,id,known,expectedRevision}){
+ #instruction(actor,id,source,before,at){
+  const w=this.#world;
+  if(!Number.isSafeInteger(source)||source<1||source>=before||source>w.eventCount)throw Error("Invalid instructional source");
+  const e=w.events(source-1,1)[0],r=e?.evidence?.semanticInstruction;
+  if(e?.id!==source||e.at!==at||e.kind!=="activity"||e.activityId!=="shared.semantic-instruction.v1"||!e.assessment||e.template!=="human"||e.count!==1n||e.ranges?.length!==1||e.ranges[0].start!==actor||e.ranges[0].end!==actor+1n||r?.version!==1||r.actor!==actor||r.concept!==id||r.knowledgeProfile!==this.#profile.id||r.corpusRevision!==this.#profile.source.revision)throw Error("Invalid actor-owned instructional source");
+  return e;
+ }
+ learnFromInstruction({actor,id,instruction,expectedRevision}){
+  this.#ready();if(this.#world.revision!==expectedRevision)throw Error("Stale semantic knowledge change");
+  this.#instruction(actor,id,instruction,this.#world.eventCount+1,this.#world.time);
+  return this.#change({actor,kind:"concept",id,known:true,expectedRevision,instruction});
+ }
+ change(request){return this.#change(request)}
+ #change({actor,kind,id,known,expectedRevision,instruction=null}){
   this.#ready();const w=this.#world;if(w.revision!==expectedRevision)throw Error("Stale semantic knowledge change");
   const p=this.#actor(actor);if(!living.has(p.state)||!this.#valid(kind,id)||typeof known!=="boolean")throw Error("Invalid semantic knowledge change");
   const prior=this.#value(actor,kind,id);if(prior.known===known)return null;
-  const semanticKnowledge={version:1,profile:this.#profile.id,actor,kind,id,known,previous:prior.sourceEvent};
-  const e=w.recordAssessment({expectedRevision,region:p.region,activityId:mechanism,template:p.template,state:p.state,ranges:[{start:actor,end:actor+1n}],reason:"Explicit modeled semantic recognition state change",causes:prior.sourceEvent===null?[]:[prior.sourceEvent],evidence:{semanticKnowledge}});
+  if(instruction!==null){this.#instruction(actor,id,instruction,w.eventCount+1,w.time);if(kind!=="concept"||known!==true||prior.sourceEvent!==null&&prior.sourceEvent>=instruction)throw Error("Invalid learning chronology")}
+  const semanticKnowledge={version:instruction===null?1:2,profile:this.#profile.id,actor,kind,id,known,previous:prior.sourceEvent,...(instruction===null?{}:{instruction})};
+  const e=w.recordAssessment({expectedRevision,region:p.region,activityId:mechanism,template:p.template,state:p.state,ranges:[{start:actor,end:actor+1n}],reason:instruction===null?"Explicit modeled semantic recognition state change":"Modeled instructional concept acquisition",causes:[prior.sourceEvent,instruction].filter(x=>x!==null).sort((a,b)=>a-b),evidence:{semanticKnowledge}});
   this.sync({budget:1});return e;
  }
  inspect(actor,kind,id){this.#ready();this.#actor(actor);if(!this.#valid(kind,id))throw Error("Unknown semantic knowledge identity");return this.#value(actor,kind,id)}
