@@ -25,7 +25,7 @@ function createSemanticOpportunityGate({runtime,observe,measure=false}){
   const evidence=observe({...scope,phase,descriptor:structuredClone(descriptor)});
   checkBoundary(scope);
   if(!plain(evidence)||Object.keys(evidence).some(k=>!["knowledge","capabilities","perceived","available","permission"].includes(k)))throw Error("Invalid actor-local opportunity evidence");
-  const request={...structuredClone(descriptor),...evidence,actor:scope.actor};
+  const request={...structuredClone(descriptor),...evidence,actor:scope.actor,projectionTicks:scope.projectionTicks};
   const assessment=phase==="plan"?runtime.recognize(request):runtime.inspect(request);
   return {request,assessment};
  }
