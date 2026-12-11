@@ -181,6 +181,7 @@ test("repeated reports of one original observation contribute only one lineage; 
  assert.throws(()=>admit(f,a,reportedNavigationBelief,2n),/not actor-owned/);
  const evaluation=evalBelief(f),source=beliefSource(f,evaluation);assert.equal(source.kind,"reported");assert.equal(source.observation.sourceEvent,evaluation.id);assert.equal(source.observation.observedAt,seen.at);
  assert.throws(()=>beliefSource(f,evaluation,2n),/Invalid or stale/);
+ const before=f.world.checkpoint(),inventory=buildCoverageInventory({corpus,actionRuntime:f.runtime,beliefProfiles:[f.beliefs]});assert.equal(inventory.summary.beliefPredicates,1);assert.equal(inventory.summary.beliefSources,2);assert.equal(inventory.beliefs[0].predicates[0].id,navigationBeliefPredicate);assert.equal(inventory.beliefs[0].policy.halfLife,"20");assert.equal(inventory.beliefs[0].sources[0].witnessed,null);assert.ok(JSON.stringify(inventory));assert.deepEqual(f.world.checkpoint(),before);
 });
 test("conflicting firsthand and reported evidence contest a route; explicit revision changes the real planner",()=>{
  const f=beliefFixture(),seen=survey(f),p=prepare(f),e=speak(f,p);deliver(f,e);const a=admit(f,appraise(f,e)).event;
