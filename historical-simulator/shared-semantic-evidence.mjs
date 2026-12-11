@@ -28,4 +28,26 @@ function validateSharedAction(world,raw,{action,binding,actor,parameters}){
  if(raw.recognition!==null&&!raw.recognition.some(r=>r.kind==="concept"&&r.id===action))throw Error("Missing action recognition evidence");
  return {evidence:structuredClone(raw),causes};
 }
-export {validateSharedAction,validateRecognitionEvidence};
+// Explicit single-occurrence inspection; never reinterpret foreign attachments
+// or infer recognition from participation. Historical grants are checked at
+// their recorded causal frontier, not against the actor's present knowledge.
+function projectSharedAction(world,eventId){
+ if(!eid(eventId)||eventId>world.eventCount)throw Error("Invalid shared action query");
+ const e=world.events(eventId-1,1)[0],raw=e?.evidence?.sharedAction;
+ if(raw===undefined)return null;
+ if(e.id!==eventId)throw Error("Invalid shared action event");
+ let expected;
+ if(e.kind==="interaction"&&e.interactionId==="reference.semantic-contact"){
+  const c=e.evidence.semanticContact,u=e.evidence.semanticUtterance;
+  if(!c||!u||c.received!==null||u.actor!==c.sender||u.frame.meaning!==c.intention||u.frame.other!==c.recipient||u.frame.stance!=="intention"||!["request","refusal","accept","acknowledge"].includes(c.intention)||!["sender","recipient"].every((role,i)=>e.participants?.some(p=>p.id===role&&p.count===1n&&p.ranges?.length===1&&p.ranges[0].start===(i?c.recipient:c.sender)&&p.ranges[0].end===p.ranges[0].start+1n)))throw Error("Invalid shared expression history");
+  expected={action:"cogr.common-person/concept/speak-action",binding:{id:"he.semantic.local-expression",version:1},actor:c.sender,parameters:{actor:c.sender,recipient:c.recipient,meaning:"cogr.common-communication/concept/"+c.intention}};
+ }else if(e.kind==="activity"&&e.activityId==="reference.navigation-discovery.v1"){
+  const d=e.evidence.discovery,actor=e.ranges?.[0]?.start;
+  if(!d||e.assessment||e.template!=="human"||e.count!==1n||e.ranges?.length!==1||e.ranges[0].end!==actor+1n)throw Error("Invalid shared observation history");
+  expected={action:"cogr.common-person/concept/observe-action",binding:{id:"he.navigation.observe-local-connection",version:1},actor,parameters:{actor,node:d.node,edge:d.edge,mode:d.mode}};
+ }else throw Error("Unsupported shared action authority");
+ const checked=validateSharedAction(world,raw,expected);
+ if(checked.causes.some(id=>id>=e.id||!e.causes.includes(id)))throw Error("Invalid historical recognition chronology");
+ return {classification:"recorded-shared-action-admission",eventId:e.id,at:e.at,recognitionVerification:raw.recognition===null?"not-recorded":"grant-links-and-cohort-claims",evidence:checked.evidence};
+}
+export {validateSharedAction,validateRecognitionEvidence,projectSharedAction};
