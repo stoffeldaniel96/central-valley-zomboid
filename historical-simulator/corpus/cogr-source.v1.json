@@ -1,0 +1,3869 @@
+{
+  "kind": "he-cogr-source-snapshot",
+  "version": 1,
+  "repository": "stoffeldaniel96/COGR",
+  "revision": "758d81cb04f83ab2a4e3b4f80a04679d453d2673",
+  "registry": {
+    "path": "corpus/registry.v1.json",
+    "blob": "27a9289f872d5238b2ee69307e528a912399fb45",
+    "document": {
+      "documentVersion": 1,
+      "packages": [
+        {
+          "packageId": "cogr.basic-english-communication",
+          "packageVersion": "0.1.0",
+          "document": "packages/cogr.basic-english-communication.v1.json"
+        },
+        {
+          "packageId": "cogr.basic-english-exploration",
+          "packageVersion": "0.1.0",
+          "document": "packages/cogr.basic-english-exploration.v1.json"
+        },
+        {
+          "packageId": "cogr.basic-english-inbound",
+          "packageVersion": "0.1.0",
+          "document": "packages/cogr.basic-english-inbound.v1.json"
+        },
+        {
+          "packageId": "cogr.basic-english-navigation",
+          "packageVersion": "0.1.0",
+          "document": "packages/cogr.basic-english-navigation.v1.json"
+        },
+        {
+          "packageId": "cogr.basic-english",
+          "packageVersion": "0.1.0",
+          "document": "packages/cogr.basic-english.v1.json"
+        },
+        {
+          "packageId": "cogr.common-actuation",
+          "packageVersion": "0.1.0",
+          "document": "packages/cogr.common-actuation.v1.json"
+        },
+        {
+          "packageId": "cogr.common-communication",
+          "packageVersion": "0.1.0",
+          "document": "packages/cogr.common-communication.v1.json"
+        },
+        {
+          "packageId": "cogr.common-exploration",
+          "packageVersion": "0.1.0",
+          "document": "packages/cogr.common-exploration.v1.json"
+        },
+        {
+          "packageId": "cogr.common-local-movement",
+          "packageVersion": "0.1.0",
+          "document": "packages/cogr.common-local-movement.v1.json"
+        },
+        {
+          "packageId": "cogr.common-memory-policy",
+          "packageVersion": "0.1.0",
+          "document": "packages/cogr.common-memory-policy.v1.json"
+        },
+        {
+          "packageId": "cogr.common-navigation",
+          "packageVersion": "0.1.0",
+          "document": "packages/cogr.common-navigation.v1.json"
+        },
+        {
+          "packageId": "cogr.common-objects",
+          "packageVersion": "0.1.0",
+          "document": "packages/cogr.common-objects.v1.json"
+        },
+        {
+          "packageId": "cogr.common-perception",
+          "packageVersion": "0.1.0",
+          "document": "packages/cogr.common-perception.v1.json"
+        },
+        {
+          "packageId": "cogr.common-person",
+          "packageVersion": "0.1.0",
+          "document": "packages/cogr.common-person.v1.json"
+        },
+        {
+          "packageId": "cogr.common-spatial",
+          "packageVersion": "0.1.0",
+          "document": "packages/cogr.common-spatial.v1.json"
+        },
+        {
+          "packageId": "cogr.common-spatial-disposition",
+          "packageVersion": "0.1.0",
+          "document": "packages/cogr.common-spatial-disposition.v1.json"
+        },
+        {
+          "packageId": "cogr.common-temporal-control",
+          "packageVersion": "0.1.0",
+          "document": "packages/cogr.common-temporal-control.v1.json"
+        },
+        {
+          "packageId": "cogr.f4-live-smoke",
+          "packageVersion": "1.0.0",
+          "document": "packages/cogr.f4-live-smoke.v1.json"
+        },
+        {
+          "packageId": "cogr.general-handheld-ingestion",
+          "packageVersion": "0.1.0",
+          "document": "packages/cogr.general-handheld-ingestion.v1.json"
+        },
+        {
+          "packageId": "cogr.general-perception",
+          "packageVersion": "0.1.0",
+          "document": "packages/cogr.general-perception.v1.json"
+        },
+        {
+          "packageId": "cogr.general-person",
+          "packageVersion": "0.1.0",
+          "document": "packages/cogr.general-person.v1.json"
+        },
+        {
+          "packageId": "cogr.general-resource-acquisition",
+          "packageVersion": "0.1.0",
+          "document": "packages/cogr.general-resource-acquisition.v1.json"
+        },
+        {
+          "packageId": "cogr.p11-birthday-harness",
+          "packageVersion": "0.1.0",
+          "document": "packages/cogr.p11-birthday-harness.v1.json"
+        }
+      ]
+    }
+  },
+  "packages": [
+    {
+      "path": "corpus/packages/cogr.common-actuation.v1.json",
+      "blob": "b9d3805a453fcc0aeb9574054762efe2b455bccf",
+      "document": {
+        "documentVersion": 1,
+        "packageId": "cogr.common-actuation",
+        "packageVersion": "0.1.0",
+        "manifestSchemaVersion": 1,
+        "canonicalizationVersion": 1,
+        "packageKind": "procedure",
+        "dependencies": [
+          {
+            "packageId": "cogr.common-person",
+            "minimumVersion": "0.1.0",
+            "maximumExclusive": "1.0.0",
+            "requirement": "required",
+            "requiredFeatures": [
+              "general-person",
+              "basic-agency",
+              "basic-communication"
+            ]
+          },
+          {
+            "packageId": "cogr.common-local-movement",
+            "minimumVersion": "0.1.0",
+            "maximumExclusive": "1.0.0",
+            "requirement": "required",
+            "requiredFeatures": [
+              "bounded-local-movement",
+              "relative-spatial-intent",
+              "approach-preparation"
+            ]
+          }
+        ],
+        "features": [
+          "basic-open-actuation",
+          "basic-speech-actuation",
+          "generic-desired-state-composition",
+          "bounded-local-preparation",
+          "general-manipulation-vocabulary",
+          "basic-acquisition-actuation",
+          "graph-native-open-target",
+          "action-outcome-recovery"
+        ],
+        "description": "Environment-neutral actuator correspondences and reusable desired-state/manipulation vocabulary for common semantic actions. Tier-B action concepts remain corpus/memory knowledge; actuator mappings express learned executable competence, not action selection or environment authority.",
+        "provenanceMetadata": "cogr-vs1f-common-actuation",
+        "artifacts": [
+          {
+            "id": "cogr.common-actuation/concept/acquisition",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "specializes": [
+              "cogr.common-person/concept/physical-action"
+            ],
+            "displayName": "acquisition"
+          },
+          {
+            "id": "cogr.common-actuation/concept/release",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "specializes": [
+              "cogr.common-person/concept/physical-action"
+            ],
+            "displayName": "release"
+          },
+          {
+            "id": "cogr.common-actuation/concept/transfer",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "specializes": [
+              "cogr.common-person/concept/physical-action"
+            ],
+            "displayName": "transfer"
+          },
+          {
+            "id": "cogr.common-actuation/concept/coupling",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "specializes": [
+              "cogr.common-person/concept/physical-action"
+            ],
+            "displayName": "coupling"
+          },
+          {
+            "id": "cogr.common-actuation/concept/decoupling",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "specializes": [
+              "cogr.common-person/concept/physical-action"
+            ],
+            "displayName": "decoupling"
+          },
+          {
+            "id": "cogr.common-actuation/concept/exertion",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "specializes": [
+              "cogr.common-person/concept/physical-action"
+            ],
+            "displayName": "exertion"
+          },
+          {
+            "id": "cogr.common-actuation/concept/actuation",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "specializes": [
+              "cogr.common-person/concept/physical-action"
+            ],
+            "displayName": "actuation"
+          },
+          {
+            "id": "cogr.common-actuation/concept/application",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "specializes": [
+              "cogr.common-person/concept/physical-action"
+            ],
+            "displayName": "application"
+          },
+          {
+            "id": "cogr.common-actuation/concept/continue",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "displayName": "continue"
+          },
+          {
+            "id": "cogr.common-actuation/semantic-fact/person-can-attempt-acquisition",
+            "kind": "semantic-fact",
+            "schemaVersion": 1,
+            "payload": "{\"predicate\":\"cogr.common-person/concept/can-attempt\",\"arguments\":[{\"role\":\"agent-type\",\"concept\":\"cogr.common-person/concept/person\"},{\"role\":\"action\",\"concept\":\"cogr.common-actuation/concept/acquisition\"}]}",
+            "dependencies": [
+              "cogr.common-person/concept/can-attempt",
+              "cogr.common-person/concept/person",
+              "cogr.common-actuation/concept/acquisition"
+            ],
+            "displayName": "persons can ordinarily attempt acquisition"
+          },
+          {
+            "id": "cogr.common-actuation/action-capability-map/acquisition",
+            "kind": "action-capability-map",
+            "schemaVersion": 1,
+            "payload": "{\"actionType\":\"manipulation.acquire\"}",
+            "dependencies": [
+              "cogr.common-actuation/concept/acquisition"
+            ],
+            "displayName": "acquisition actuator mapping"
+          },
+          {
+            "id": "cogr.common-actuation/action-capability-map/open-action",
+            "kind": "action-capability-map",
+            "schemaVersion": 1,
+            "payload": "{\"actionType\":\"interaction.open\"}",
+            "dependencies": [
+              "cogr.common-person/concept/open-action"
+            ],
+            "displayName": "open action actuator mapping"
+          },
+          {
+            "id": "cogr.common-actuation/action-capability-map/speak-action",
+            "kind": "action-capability-map",
+            "schemaVersion": 1,
+            "payload": "{\"actionType\":\"communication.speak_local\"}",
+            "dependencies": [
+              "cogr.common-person/concept/speak-action"
+            ],
+            "displayName": "local speech actuator mapping"
+          },
+          {
+            "id": "cogr.common-actuation/procedure/emit-bound-action",
+            "kind": "procedure",
+            "schemaVersion": 1,
+            "payload": "{\"programVersion\":1,\"instructions\":[{\"op\":\"intent.candidate\",\"candidateBinding\":\"candidate\"},{\"op\":\"control.succeed\"}]}",
+            "displayName": "emit one supplied bounded intended action"
+          },
+          {
+            "id": "cogr.common-actuation/procedure/open-target",
+            "kind": "procedure",
+            "schemaVersion": 1,
+            "payload": "{\"programVersion\":1,\"instructions\":[{\"op\":\"intent.candidate\",\"candidateBinding\":\"open-candidate\"},{\"op\":\"control.succeed\"}]}",
+            "displayName": "attempt one grounded open action"
+          },
+          {
+            "id": "cogr.common-actuation/intended-action/open",
+            "kind": "intended-action",
+            "schemaVersion": 1,
+            "payload": "{\"actionConcept\":\"cogr.common-person/concept/open-action\",\"invocationBinding\":\"open-candidate\"}",
+            "dependencies": [
+              "cogr.common-person/concept/open-action"
+            ],
+            "displayName": "open the selected current target"
+          },
+          {
+            "id": "cogr.common-actuation/memory-relation/open-target-to-open",
+            "kind": "memory-relation",
+            "schemaVersion": 1,
+            "payload": "{\"relationConcept\":\"cogr.common-actuation/concept/continue\",\"source\":\"cogr.common-actuation/procedure/open-target\",\"target\":\"cogr.common-actuation/intended-action/open\"}",
+            "dependencies": [
+              "cogr.common-actuation/concept/continue",
+              "cogr.common-actuation/procedure/open-target",
+              "cogr.common-actuation/intended-action/open"
+            ],
+            "displayName": "open-target procedure continues through its open action"
+          },
+          {
+            "id": "cogr.common-actuation/action-outcome-recovery-profile/open-obstructing-door",
+            "kind": "action-outcome-recovery-profile",
+            "schemaVersion": 1,
+            "payload": "{\"triggerCapability\":\"movement.step\",\"triggerReason\":\"obstructed\",\"targetConcept\":\"cogr.common-person/concept/door\",\"requiredTargetConcepts\":[\"cogr.common-person/concept/closed\",\"cogr.common-person/concept/openable-apparent\"],\"recoveryCapability\":\"interaction.open\",\"recoveryActionConcept\":\"cogr.common-person/concept/open-action\",\"procedure\":\"cogr.common-actuation/procedure/open-target\",\"candidateBinding\":\"open-candidate\",\"continuationRelationConcept\":\"cogr.common-actuation/concept/continue\",\"resumeMode\":\"retry-request\"}",
+            "dependencies": [
+              "cogr.common-person/concept/door",
+              "cogr.common-person/concept/closed",
+              "cogr.common-person/concept/openable-apparent",
+              "cogr.common-person/concept/open-action",
+              "cogr.common-actuation/procedure/open-target",
+              "cogr.common-actuation/concept/continue"
+            ],
+            "displayName": "recover an obstructed bounded motor step by attempting to open an aligned apparent closed door"
+          },
+          {
+            "id": "cogr.common-actuation/action-outcome-recovery-profile/open-obstructing-steering",
+            "kind": "action-outcome-recovery-profile",
+            "schemaVersion": 1,
+            "payload": "{\"triggerCapability\":\"movement.steer_relative\",\"triggerReason\":\"obstructed\",\"targetConcept\":\"cogr.common-person/concept/door\",\"requiredTargetConcepts\":[\"cogr.common-person/concept/closed\",\"cogr.common-person/concept/openable-apparent\"],\"recoveryCapability\":\"interaction.open\",\"recoveryActionConcept\":\"cogr.common-person/concept/open-action\",\"procedure\":\"cogr.common-actuation/procedure/open-target\",\"candidateBinding\":\"open-candidate\",\"continuationRelationConcept\":\"cogr.common-actuation/concept/continue\",\"resumeMode\":\"retry-request\"}",
+            "dependencies": [
+              "cogr.common-person/concept/door",
+              "cogr.common-person/concept/closed",
+              "cogr.common-person/concept/openable-apparent",
+              "cogr.common-person/concept/open-action",
+              "cogr.common-actuation/procedure/open-target",
+              "cogr.common-actuation/concept/continue"
+            ],
+            "displayName": "recover obstructed steering by attempting to open an aligned apparent closed door"
+          },
+          {
+            "id": "cogr.common-actuation/desired-state-profile/general-person",
+            "kind": "desired-state-profile",
+            "schemaVersion": 1,
+            "payload": "{\"instanceOfPredicate\":\"cogr.common-person/concept/instance-of\",\"personConcept\":\"cogr.common-person/concept/person\",\"transitionsStatePredicate\":\"cogr.common-person/concept/transitions-state\",\"transitionTargetRole\":\"target-type\",\"transitionFromRole\":\"from-state\",\"transitionToRole\":\"to-state\",\"transitionActionRole\":\"action\",\"canAttemptPredicate\":\"cogr.common-person/concept/can-attempt\",\"abilityAgentRole\":\"agent-type\",\"abilityActionRole\":\"action\",\"abilityTargetRole\":\"target-type\",\"verifiesPredicate\":\"cogr.common-person/concept/verifies\",\"verificationConcept\":\"cogr.common-person/concept/verification\",\"reportConcept\":\"cogr.common-person/concept/report\",\"verificationProcessRole\":\"evidence-process\",\"verificationReportRole\":\"report-kind\",\"speakActionConcept\":\"cogr.common-person/concept/speak-action\",\"emitActionProcedure\":\"cogr.common-actuation/procedure/emit-bound-action\"}",
+            "dependencies": [
+              "cogr.common-person/concept/instance-of",
+              "cogr.common-person/concept/person",
+              "cogr.common-person/concept/transitions-state",
+              "cogr.common-person/concept/can-attempt",
+              "cogr.common-person/concept/verifies",
+              "cogr.common-person/concept/verification",
+              "cogr.common-person/concept/report",
+              "cogr.common-person/concept/speak-action",
+              "cogr.common-actuation/procedure/emit-bound-action"
+            ],
+            "displayName": "generic desired-state cognition vocabulary"
+          }
+        ]
+      }
+    },
+    {
+      "path": "corpus/packages/cogr.common-communication.v1.json",
+      "blob": "d514a90df6e7e0a56ba572dbae7056059003121b",
+      "document": {
+        "documentVersion": 1,
+        "packageId": "cogr.common-communication",
+        "packageVersion": "0.1.0",
+        "manifestSchemaVersion": 1,
+        "canonicalizationVersion": 1,
+        "packageKind": "seed",
+        "dependencies": [
+          {
+            "packageId": "cogr.common-person",
+            "minimumVersion": "0.1.0",
+            "maximumExclusive": "1.0.0",
+            "requirement": "required",
+            "requiredFeatures": [
+              "basic-communication"
+            ]
+          }
+        ],
+        "features": [
+          "generic-communication-responses",
+          "generic-designation-semantics",
+          "generic-social-response-semantics",
+          "graph-native-communicative-request",
+          "graph-native-response-expectation",
+          "graph-native-language-topology",
+          "graph-native-social-response",
+          "memory-defined-request-patience",
+          "memory-defined-attempt-disposition"
+        ],
+        "description": "Language-independent semantic concepts and graph-native procedure/language relationship vocabulary for ordinary communicative acts and responses. Surface forms remain agent-local language knowledge.",
+        "provenanceMetadata": "cogr-common-communication-v1",
+        "artifacts": [
+          {
+            "id": "cogr.common-communication/concept/request",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "specializes": [
+              "cogr.common-person/concept/communication-action"
+            ],
+            "displayName": "request"
+          },
+          {
+            "id": "cogr.common-communication/concept/refusal",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "specializes": [
+              "cogr.common-person/concept/communication"
+            ],
+            "displayName": "refusal"
+          },
+          {
+            "id": "cogr.common-communication/concept/acknowledge",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "specializes": [
+              "cogr.common-person/concept/communication"
+            ],
+            "displayName": "acknowledge"
+          },
+          {
+            "id": "cogr.common-communication/concept/accept",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "specializes": [
+              "cogr.common-person/concept/communication"
+            ],
+            "displayName": "accept"
+          },
+          {
+            "id": "cogr.common-communication/concept/nonresponse",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "specializes": [
+              "cogr.common-person/concept/communication"
+            ],
+            "displayName": "nonresponse"
+          },
+          {
+            "id": "cogr.common-communication/concept/designation",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "specializes": [
+              "cogr.common-person/concept/communication"
+            ],
+            "displayName": "designation"
+          },
+          {
+            "id": "cogr.common-communication/concept/designation-surface",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "displayName": "designation surface role"
+          },
+          {
+            "id": "cogr.common-communication/concept/language-lexeme-class",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "displayName": "language lexeme to structural class relation"
+          },
+          {
+            "id": "cogr.common-communication/concept/language-class-concept",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "displayName": "language structural class to semantic concept relation"
+          },
+          {
+            "id": "cogr.common-communication/concept/language-slot-class",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "displayName": "language structural slot to required class relation"
+          },
+          {
+            "id": "cogr.common-communication/concept/language-rule-slot",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "displayName": "language structural rule to slot relation"
+          },
+          {
+            "id": "cogr.common-communication/concept/language-rule-result",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "displayName": "language structural rule to result class relation"
+          },
+          {
+            "id": "cogr.common-communication/concept/language-frame-rule",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "displayName": "language raw-surface frame to structural rule relation"
+          },
+          {
+            "id": "cogr.common-communication/concept/request-refused",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "specializes": [
+              "cogr.common-communication/concept/refusal"
+            ],
+            "displayName": "request refused"
+          },
+          {
+            "id": "cogr.common-communication/concept/request-nonresponse",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "specializes": [
+              "cogr.common-communication/concept/nonresponse"
+            ],
+            "displayName": "request received no response"
+          },
+          {
+            "id": "cogr.common-communication/concept/continue-request",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "displayName": "continue communicative request"
+          },
+          {
+            "id": "cogr.common-communication/concept/continue-response",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "displayName": "continue communicative response"
+          },
+          {
+            "id": "cogr.common-communication/concept/attempt-outcome-disposition",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "displayName": "attempt outcome disposition"
+          },
+          {
+            "id": "cogr.common-communication/procedure/perform-request",
+            "kind": "procedure",
+            "schemaVersion": 1,
+            "payload": "{\"programVersion\":1,\"instructions\":[{\"op\":\"intent.candidate\",\"candidateBinding\":\"request-speech-candidate\"},{\"op\":\"control.succeed\"}]}",
+            "displayName": "perform a selected communicative request"
+          },
+          {
+            "id": "cogr.common-communication/procedure/perform-response",
+            "kind": "procedure",
+            "schemaVersion": 1,
+            "payload": "{\"programVersion\":1,\"instructions\":[{\"op\":\"intent.candidate\",\"candidateBinding\":\"response-speech-candidate\"},{\"op\":\"control.succeed\"}]}",
+            "displayName": "perform a selected communicative response"
+          },
+          {
+            "id": "cogr.common-communication/intended-action/speak-request",
+            "kind": "intended-action",
+            "schemaVersion": 1,
+            "payload": "{\"actionConcept\":\"cogr.common-person/concept/speak-action\",\"invocationBinding\":\"request-speech-candidate\"}",
+            "dependencies": [
+              "cogr.common-person/concept/speak-action"
+            ],
+            "displayName": "speak the selected request realization"
+          },
+          {
+            "id": "cogr.common-communication/intended-action/speak-response",
+            "kind": "intended-action",
+            "schemaVersion": 1,
+            "payload": "{\"actionConcept\":\"cogr.common-person/concept/speak-action\",\"invocationBinding\":\"response-speech-candidate\"}",
+            "dependencies": [
+              "cogr.common-person/concept/speak-action"
+            ],
+            "displayName": "speak the selected response realization"
+          },
+          {
+            "id": "cogr.common-communication/cognitive-expectation/request-response",
+            "kind": "cognitive-expectation",
+            "schemaVersion": 2,
+            "payload": "{\"maximumWaitDurationMilliseconds\":4000,\"maximumWaitDurationBinding\":\"request-response-wait-duration-ms\",\"resultBinding\":\"request-response\",\"deadlineContinuationRelationConcept\":\"cogr.common-communication/concept/nonresponse\"}",
+            "displayName": "expect a bounded response to the request"
+          },
+          {
+            "id": "cogr.common-communication/unsigned-integer-response/request-patience-by-pressure",
+            "kind": "unsigned-integer-response",
+            "schemaVersion": 1,
+            "payload": "{\"outputBinding\":\"request-response-wait-duration-ms\",\"steps\":[{\"minimumInput\":0,\"output\":6000},{\"minimumInput\":700000,\"output\":1500}]}",
+            "displayName": "request response patience by current cognitive pressure"
+          },
+          {
+            "id": "cogr.common-communication/cognitive-attempt-disposition/request-unsuccessful",
+            "kind": "cognitive-attempt-disposition",
+            "schemaVersion": 1,
+            "payload": "{\"disposition\":\"suppress-equivalent-attempt\",\"equivalenceBindings\":[\"request-listener\",\"request-resource\"]}",
+            "displayName": "suppress the same grounded request attempt after an unsuccessful outcome"
+          },
+          {
+            "id": "cogr.common-communication/memory-relation/request-to-speech",
+            "kind": "memory-relation",
+            "schemaVersion": 1,
+            "payload": "{\"relationConcept\":\"cogr.common-communication/concept/continue-request\",\"source\":\"cogr.common-communication/procedure/perform-request\",\"target\":\"cogr.common-communication/intended-action/speak-request\"}",
+            "dependencies": [
+              "cogr.common-communication/concept/continue-request",
+              "cogr.common-communication/procedure/perform-request",
+              "cogr.common-communication/intended-action/speak-request"
+            ],
+            "displayName": "communicative request continues by speech"
+          },
+          {
+            "id": "cogr.common-communication/memory-relation/response-to-speech",
+            "kind": "memory-relation",
+            "schemaVersion": 1,
+            "payload": "{\"relationConcept\":\"cogr.common-communication/concept/continue-response\",\"source\":\"cogr.common-communication/procedure/perform-response\",\"target\":\"cogr.common-communication/intended-action/speak-response\"}",
+            "dependencies": [
+              "cogr.common-communication/concept/continue-response",
+              "cogr.common-communication/procedure/perform-response",
+              "cogr.common-communication/intended-action/speak-response"
+            ],
+            "displayName": "communicative response continues by speech"
+          },
+          {
+            "id": "cogr.common-communication/memory-relation/speech-to-response-expectation",
+            "kind": "memory-relation",
+            "schemaVersion": 1,
+            "payload": "{\"relationConcept\":\"cogr.common-communication/concept/continue-request\",\"source\":\"cogr.common-communication/intended-action/speak-request\",\"target\":\"cogr.common-communication/cognitive-expectation/request-response\"}",
+            "dependencies": [
+              "cogr.common-communication/concept/continue-request",
+              "cogr.common-communication/intended-action/speak-request",
+              "cogr.common-communication/cognitive-expectation/request-response"
+            ],
+            "displayName": "spoken request continues by expecting a response"
+          },
+          {
+            "id": "cogr.common-communication/memory-relation/response-refusal",
+            "kind": "memory-relation",
+            "schemaVersion": 1,
+            "payload": "{\"relationConcept\":\"cogr.common-communication/concept/refusal\",\"source\":\"cogr.common-communication/cognitive-expectation/request-response\",\"target\":\"cogr.common-communication/concept/request-refused\"}",
+            "dependencies": [
+              "cogr.common-communication/concept/refusal",
+              "cogr.common-communication/cognitive-expectation/request-response",
+              "cogr.common-communication/concept/request-refused"
+            ],
+            "displayName": "request response interpreted as refusal"
+          },
+          {
+            "id": "cogr.common-communication/memory-relation/response-nonresponse",
+            "kind": "memory-relation",
+            "schemaVersion": 1,
+            "payload": "{\"relationConcept\":\"cogr.common-communication/concept/nonresponse\",\"source\":\"cogr.common-communication/cognitive-expectation/request-response\",\"target\":\"cogr.common-communication/concept/request-nonresponse\"}",
+            "dependencies": [
+              "cogr.common-communication/concept/nonresponse",
+              "cogr.common-communication/cognitive-expectation/request-response",
+              "cogr.common-communication/concept/request-nonresponse"
+            ],
+            "displayName": "request response window ends without response"
+          },
+          {
+            "id": "cogr.common-communication/memory-relation/refused-request-to-attempt-disposition",
+            "kind": "memory-relation",
+            "schemaVersion": 1,
+            "payload": "{\"relationConcept\":\"cogr.common-communication/concept/attempt-outcome-disposition\",\"source\":\"cogr.common-communication/concept/request-refused\",\"target\":\"cogr.common-communication/cognitive-attempt-disposition/request-unsuccessful\"}",
+            "dependencies": [
+              "cogr.common-communication/concept/attempt-outcome-disposition",
+              "cogr.common-communication/concept/request-refused",
+              "cogr.common-communication/cognitive-attempt-disposition/request-unsuccessful"
+            ],
+            "displayName": "refused request declares its generic attempt disposition"
+          },
+          {
+            "id": "cogr.common-communication/memory-relation/nonresponse-request-to-attempt-disposition",
+            "kind": "memory-relation",
+            "schemaVersion": 1,
+            "payload": "{\"relationConcept\":\"cogr.common-communication/concept/attempt-outcome-disposition\",\"source\":\"cogr.common-communication/concept/request-nonresponse\",\"target\":\"cogr.common-communication/cognitive-attempt-disposition/request-unsuccessful\"}",
+            "dependencies": [
+              "cogr.common-communication/concept/attempt-outcome-disposition",
+              "cogr.common-communication/concept/request-nonresponse",
+              "cogr.common-communication/cognitive-attempt-disposition/request-unsuccessful"
+            ],
+            "displayName": "unanswered request declares its generic attempt disposition"
+          }
+        ]
+      }
+    },
+    {
+      "path": "corpus/packages/cogr.common-exploration.v1.json",
+      "blob": "b47c7266c4e729e37b2b2b9abd9e1e5d01f7bcd8",
+      "document": {
+        "documentVersion": 1,
+        "packageId": "cogr.common-exploration",
+        "packageVersion": "0.1.0",
+        "manifestSchemaVersion": 1,
+        "canonicalizationVersion": 1,
+        "packageKind": "procedure",
+        "dependencies": [
+          {
+            "packageId": "cogr.common-person",
+            "minimumVersion": "0.1.0",
+            "maximumExclusive": "1.0.0",
+            "requirement": "required",
+            "requiredFeatures": [
+              "general-person",
+              "basic-agency",
+              "basic-communication",
+              "basic-perception"
+            ]
+          }
+        ],
+        "features": [
+          "bounded-missing-target-search",
+          "think-out-loud"
+        ],
+        "description": "Reusable bounded exploration and sparse cognitive-commentary material for a person who temporarily lacks evidence for a desired-state target. Probe ordering is corpus data; environment authority remains external.",
+        "provenanceMetadata": "cogr-vs1g-common-exploration",
+        "artifacts": [
+          {
+            "id": "cogr.common-exploration/concept/find-action",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "specializes": [
+              "cogr.common-person/concept/perception-action"
+            ],
+            "displayName": "find action"
+          },
+          {
+            "id": "cogr.common-exploration/concept/cannot-find-action",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "specializes": [
+              "cogr.common-person/concept/perception-action"
+            ],
+            "displayName": "cannot find action"
+          },
+          {
+            "id": "cogr.common-exploration/concept/look-around-action",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "specializes": [
+              "cogr.common-person/concept/physical-action"
+            ],
+            "displayName": "look around action"
+          },
+          {
+            "id": "cogr.common-exploration/concept/search-step-action",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "specializes": [
+              "cogr.common-person/concept/physical-action"
+            ],
+            "displayName": "short search step action"
+          },
+          {
+            "id": "cogr.common-exploration/semantic-fact/person-can-look-around",
+            "kind": "semantic-fact",
+            "schemaVersion": 1,
+            "payload": "{\"predicate\":\"cogr.common-person/concept/can-attempt\",\"arguments\":[{\"role\":\"agent-type\",\"concept\":\"cogr.common-person/concept/person\"},{\"role\":\"action\",\"concept\":\"cogr.common-exploration/concept/look-around-action\"}]}",
+            "dependencies": [
+              "cogr.common-person/concept/can-attempt",
+              "cogr.common-person/concept/person",
+              "cogr.common-exploration/concept/look-around-action"
+            ],
+            "displayName": "persons can ordinarily look around"
+          },
+          {
+            "id": "cogr.common-exploration/semantic-fact/person-can-search-step",
+            "kind": "semantic-fact",
+            "schemaVersion": 1,
+            "payload": "{\"predicate\":\"cogr.common-person/concept/can-attempt\",\"arguments\":[{\"role\":\"agent-type\",\"concept\":\"cogr.common-person/concept/person\"},{\"role\":\"action\",\"concept\":\"cogr.common-exploration/concept/search-step-action\"}]}",
+            "dependencies": [
+              "cogr.common-person/concept/can-attempt",
+              "cogr.common-person/concept/person",
+              "cogr.common-exploration/concept/search-step-action"
+            ],
+            "displayName": "persons can ordinarily take a short search step"
+          },
+          {
+            "id": "cogr.common-exploration/action-capability-map/look-around-action",
+            "kind": "action-capability-map",
+            "schemaVersion": 1,
+            "payload": "{\"actionType\":\"movement.turn\"}",
+            "dependencies": [
+              "cogr.common-exploration/concept/look-around-action"
+            ],
+            "displayName": "look around actuator mapping"
+          },
+          {
+            "id": "cogr.common-exploration/action-capability-map/search-step-action",
+            "kind": "action-capability-map",
+            "schemaVersion": 1,
+            "payload": "{\"actionType\":\"movement.step\"}",
+            "dependencies": [
+              "cogr.common-exploration/concept/search-step-action"
+            ],
+            "displayName": "short search step actuator mapping"
+          },
+          {
+            "id": "cogr.common-exploration/procedure/think-out-loud",
+            "kind": "procedure",
+            "schemaVersion": 1,
+            "payload": "{\"programVersion\":1,\"instructions\":[{\"op\":\"intent.candidate\",\"candidateBinding\":\"candidate\"},{\"op\":\"control.succeed\"}]}",
+            "displayName": "externalize one salient structured thought"
+          },
+          {
+            "id": "cogr.common-exploration/procedure/search-for-missing",
+            "kind": "procedure",
+            "schemaVersion": 1,
+            "payload": "{\"programVersion\":1,\"instructions\":[{\"op\":\"intent.candidate\",\"candidateBinding\":\"candidate\"},{\"op\":\"control.succeed\"}]}",
+            "displayName": "emit one bounded missing-target search probe"
+          },
+          {
+            "id": "cogr.common-exploration/desired-state-exploration-profile/general-person",
+            "kind": "desired-state-exploration-profile",
+            "schemaVersion": 1,
+            "payload": "{\"missingCommentaryActionConcept\":\"cogr.common-exploration/concept/cannot-find-action\",\"foundCommentaryActionConcept\":\"cogr.common-exploration/concept/find-action\",\"thinkOutLoudProcedure\":\"cogr.common-exploration/procedure/think-out-loud\",\"searchProcedure\":\"cogr.common-exploration/procedure/search-for-missing\",\"probes\":[{\"actionConcept\":\"cogr.common-exploration/concept/look-around-action\",\"direction\":\"west\",\"distance\":0,\"requiresFreshEvidence\":false},{\"actionConcept\":\"cogr.common-exploration/concept/search-step-action\",\"direction\":\"west\",\"distance\":0.75,\"requiresFreshEvidence\":true},{\"actionConcept\":\"cogr.common-exploration/concept/look-around-action\",\"direction\":\"east\",\"distance\":0,\"requiresFreshEvidence\":false},{\"actionConcept\":\"cogr.common-exploration/concept/search-step-action\",\"direction\":\"east\",\"distance\":0.75,\"requiresFreshEvidence\":true}]}",
+            "dependencies": [
+              "cogr.common-exploration/concept/cannot-find-action",
+              "cogr.common-exploration/concept/find-action",
+              "cogr.common-exploration/concept/look-around-action",
+              "cogr.common-exploration/concept/search-step-action",
+              "cogr.common-exploration/procedure/think-out-loud",
+              "cogr.common-exploration/procedure/search-for-missing"
+            ],
+            "displayName": "general-person bounded missing-target exploration profile"
+          }
+        ]
+      }
+    },
+    {
+      "path": "corpus/packages/cogr.common-local-movement.v1.json",
+      "blob": "91931ba3b6a61d085464e730e24e5eaf6749f67d",
+      "document": {
+        "documentVersion": 1,
+        "packageId": "cogr.common-local-movement",
+        "packageVersion": "0.1.0",
+        "manifestSchemaVersion": 1,
+        "canonicalizationVersion": 1,
+        "packageKind": "procedure",
+        "dependencies": [
+          {
+            "packageId": "cogr.common-person",
+            "minimumVersion": "0.1.0",
+            "maximumExclusive": "1.0.0",
+            "requirement": "required",
+            "requiredFeatures": [
+              "general-person",
+              "basic-agency"
+            ]
+          }
+        ],
+        "features": [
+          "bounded-local-movement",
+          "relative-spatial-intent",
+          "approach-preparation",
+          "graph-native-approach-preparation",
+          "graph-native-spatial-experience-memory"
+        ],
+        "description": "Compositional semantic and procedural knowledge for establishing short-range actor-relative spatial relations. This package does not grant destination-scale navigation or environment topology knowledge.",
+        "provenanceMetadata": "cogr-vs1g-bounded-local-movement",
+        "artifacts": [
+          {
+            "id": "cogr.common-local-movement/concept/spatial-relation",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "displayName": "spatial relation"
+          },
+          {
+            "id": "cogr.common-local-movement/concept/within-reach",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "specializes": [
+              "cogr.common-local-movement/concept/spatial-relation"
+            ],
+            "displayName": "within reach"
+          },
+          {
+            "id": "cogr.common-local-movement/concept/spatial-experience",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "displayName": "experienced spatial action outcome"
+          },
+          {
+            "id": "cogr.common-local-movement/concept/experience-action",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "displayName": "spatial experience action relation"
+          },
+          {
+            "id": "cogr.common-local-movement/concept/experience-target",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "displayName": "spatial experience target relation"
+          },
+          {
+            "id": "cogr.common-local-movement/concept/experience-spatial-relation",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "displayName": "spatial experience achieved relation"
+          },
+          {
+            "id": "cogr.common-local-movement/concept/approach-action",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "specializes": [
+              "cogr.common-person/concept/physical-action"
+            ],
+            "displayName": "approach action"
+          },
+          {
+            "id": "cogr.common-local-movement/concept/preparation-continue",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "displayName": "continue spatial preparation"
+          },
+          {
+            "id": "cogr.common-local-movement/concept/requires-preparation",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "displayName": "requires preparation"
+          },
+          {
+            "id": "cogr.common-local-movement/concept/establishes-relation",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "displayName": "establishes spatial relation"
+          },
+          {
+            "id": "cogr.common-local-movement/concept/direct-route",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "displayName": "direct route preference"
+          },
+          {
+            "id": "cogr.common-local-movement/concept/face-target",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "displayName": "face target terminal orientation"
+          },
+          {
+            "id": "cogr.common-local-movement/procedure/approach-step",
+            "kind": "procedure",
+            "schemaVersion": 1,
+            "payload": "{\"programVersion\":1,\"instructions\":[{\"op\":\"intent.candidate\",\"candidateBinding\":\"approach-candidate\"},{\"op\":\"control.succeed\"}]}",
+            "displayName": "establish one selected local spatial preparation"
+          },
+          {
+            "id": "cogr.common-local-movement/intended-action/approach",
+            "kind": "intended-action",
+            "schemaVersion": 1,
+            "payload": "{\"actionConcept\":\"cogr.common-local-movement/concept/approach-action\",\"invocationBinding\":\"approach-candidate\"}",
+            "dependencies": [
+              "cogr.common-local-movement/concept/approach-action"
+            ],
+            "displayName": "approach the selected perceptual target"
+          },
+          {
+            "id": "cogr.common-local-movement/memory-relation/approach-step-to-approach",
+            "kind": "memory-relation",
+            "schemaVersion": 1,
+            "payload": "{\"relationConcept\":\"cogr.common-local-movement/concept/preparation-continue\",\"source\":\"cogr.common-local-movement/procedure/approach-step\",\"target\":\"cogr.common-local-movement/intended-action/approach\"}",
+            "dependencies": [
+              "cogr.common-local-movement/concept/preparation-continue",
+              "cogr.common-local-movement/procedure/approach-step",
+              "cogr.common-local-movement/intended-action/approach"
+            ],
+            "displayName": "spatial preparation continues by approaching the target"
+          },
+          {
+            "id": "cogr.common-local-movement/semantic-fact/open-requires-within-reach",
+            "kind": "semantic-fact",
+            "schemaVersion": 1,
+            "payload": "{\"predicate\":\"cogr.common-local-movement/concept/requires-preparation\",\"arguments\":[{\"role\":\"action\",\"concept\":\"cogr.common-person/concept/open-action\"},{\"role\":\"preparation-action\",\"concept\":\"cogr.common-local-movement/concept/approach-action\"},{\"role\":\"relation\",\"concept\":\"cogr.common-local-movement/concept/within-reach\"}]}",
+            "dependencies": [
+              "cogr.common-local-movement/concept/requires-preparation",
+              "cogr.common-person/concept/open-action",
+              "cogr.common-local-movement/concept/approach-action",
+              "cogr.common-local-movement/concept/within-reach"
+            ],
+            "displayName": "opening requires a within-reach preparation"
+          },
+          {
+            "id": "cogr.common-local-movement/semantic-fact/person-can-attempt-approach",
+            "kind": "semantic-fact",
+            "schemaVersion": 1,
+            "payload": "{\"predicate\":\"cogr.common-person/concept/can-attempt\",\"arguments\":[{\"role\":\"agent-type\",\"concept\":\"cogr.common-person/concept/person\"},{\"role\":\"action\",\"concept\":\"cogr.common-local-movement/concept/approach-action\"}]}",
+            "dependencies": [
+              "cogr.common-person/concept/can-attempt",
+              "cogr.common-person/concept/person",
+              "cogr.common-local-movement/concept/approach-action"
+            ],
+            "displayName": "persons can ordinarily attempt a local approach"
+          },
+          {
+            "id": "cogr.common-local-movement/semantic-fact/approach-establishes-within-reach",
+            "kind": "semantic-fact",
+            "schemaVersion": 1,
+            "payload": "{\"predicate\":\"cogr.common-local-movement/concept/establishes-relation\",\"arguments\":[{\"role\":\"action\",\"concept\":\"cogr.common-local-movement/concept/approach-action\"},{\"role\":\"relation\",\"concept\":\"cogr.common-local-movement/concept/within-reach\"}]}",
+            "dependencies": [
+              "cogr.common-local-movement/concept/establishes-relation",
+              "cogr.common-local-movement/concept/approach-action",
+              "cogr.common-local-movement/concept/within-reach"
+            ],
+            "displayName": "approaching can establish a within-reach relation"
+          },
+          {
+            "id": "cogr.common-local-movement/action-capability-map/approach-action",
+            "kind": "action-capability-map",
+            "schemaVersion": 1,
+            "payload": "{\"actionType\":\"movement.establish_spatial_relation\"}",
+            "dependencies": [
+              "cogr.common-local-movement/concept/approach-action"
+            ],
+            "displayName": "relative spatial movement actuator mapping"
+          },
+          {
+            "id": "cogr.common-local-movement/relative-spatial-actuation-profile/approach-within-reach",
+            "kind": "relative-spatial-actuation-profile",
+            "schemaVersion": 1,
+            "payload": "{\"actionConcept\":\"cogr.common-local-movement/concept/approach-action\",\"relationConcept\":\"cogr.common-local-movement/concept/within-reach\",\"relationContract\":\"within_reach\",\"routePreference\":\"direct\",\"terminalOrientation\":\"face_target\",\"run\":false}",
+            "dependencies": [
+              "cogr.common-local-movement/concept/approach-action",
+              "cogr.common-local-movement/concept/within-reach"
+            ],
+            "displayName": "direct within-reach approach with terminal facing"
+          },
+          {
+            "id": "cogr.common-local-movement/action-preparation-profile/general",
+            "kind": "action-preparation-profile",
+            "schemaVersion": 2,
+            "payload": "{\"requiresPreparationPredicate\":\"cogr.common-local-movement/concept/requires-preparation\",\"parentActionRole\":\"action\",\"preparationActionRole\":\"preparation-action\",\"relationRole\":\"relation\",\"continuationRelationConcept\":\"cogr.common-local-movement/concept/preparation-continue\"}",
+            "dependencies": [
+              "cogr.common-local-movement/concept/requires-preparation",
+              "cogr.common-local-movement/concept/preparation-continue"
+            ],
+            "displayName": "generic semantic action preparation vocabulary"
+          }
+        ]
+      }
+    },
+    {
+      "path": "corpus/packages/cogr.common-memory-policy.v1.json",
+      "blob": "859d73acb3e4ddca8505c0a484fadcefe1dda3be",
+      "document": {
+        "documentVersion": 1,
+        "packageId": "cogr.common-memory-policy",
+        "packageVersion": "0.1.0",
+        "manifestSchemaVersion": 1,
+        "canonicalizationVersion": 1,
+        "packageKind": "policy",
+        "features": [
+          "generic-memory-retrieval-policy"
+        ],
+        "description": "Environment-neutral baseline source policies for bounded memory accessibility and retention assessment. These are configuration authority, not cognitive memory content.",
+        "artifacts": [
+          {
+            "id": "cogr.common-memory-policy/accessibility-policy/default",
+            "kind": "accessibility-policy",
+            "schemaVersion": 1,
+            "payload": "{\"schemaVersion\":1,\"policyKind\":\"accessibility-policy\",\"contractVersion\":1,\"modelVersion\":1,\"fields\":[{\"key\":\"search.max-seeds\",\"unit\":\"count\",\"value\":8},{\"key\":\"search.max-expanded-holders\",\"unit\":\"count\",\"value\":100},{\"key\":\"search.max-frontier-entries\",\"unit\":\"count\",\"value\":200},{\"key\":\"search.max-path-depth\",\"unit\":\"count\",\"value\":12},{\"key\":\"search.minimum-seed-strength\",\"unit\":\"basis-points\",\"value\":2500},{\"key\":\"budget.max-effective-work\",\"unit\":\"cognitive-work-units\",\"value\":10000},{\"key\":\"work.fragment-entry\",\"unit\":\"cognitive-work-units\",\"value\":10},{\"key\":\"work.relationship-entry\",\"unit\":\"cognitive-work-units\",\"value\":5},{\"key\":\"work.adjacency-transition\",\"unit\":\"cognitive-work-units\",\"value\":2},{\"key\":\"work.cue-seed-base\",\"unit\":\"cognitive-work-units\",\"value\":20},{\"key\":\"work.context-seed-base\",\"unit\":\"cognitive-work-units\",\"value\":30},{\"key\":\"credit.cue-seed-at-full\",\"unit\":\"cognitive-work-units\",\"value\":5},{\"key\":\"credit.context-seed-at-full\",\"unit\":\"cognitive-work-units\",\"value\":7},{\"key\":\"retention.reconstruction-threshold\",\"unit\":\"basis-points\",\"value\":8000},{\"key\":\"work.retention-reconstruction-at-zero\",\"unit\":\"cognitive-work-units\",\"value\":100},{\"key\":\"work.target-inhibition-at-full\",\"unit\":\"cognitive-work-units\",\"value\":50},{\"key\":\"work.target-contradicted\",\"unit\":\"cognitive-work-units\",\"value\":25}]}"
+          },
+          {
+            "id": "cogr.common-memory-policy/prune-policy/default",
+            "kind": "prune-policy",
+            "schemaVersion": 1,
+            "payload": "{\"schemaVersion\":1,\"policyKind\":\"prune-policy\",\"contractVersion\":1,\"modelVersion\":1,\"fields\":[]}"
+          }
+        ]
+      }
+    },
+    {
+      "path": "corpus/packages/cogr.common-navigation.v1.json",
+      "blob": "f653f7f5143c947f17c25cedc6ba7027c43c4aad",
+      "document": {
+        "documentVersion": 1,
+        "packageId": "cogr.common-navigation",
+        "packageVersion": "0.1.0",
+        "manifestSchemaVersion": 1,
+        "canonicalizationVersion": 1,
+        "packageKind": "procedure",
+        "dependencies": [
+          {
+            "packageId": "cogr.common-person",
+            "minimumVersion": "0.1.0",
+            "maximumExclusive": "1.0.0",
+            "requirement": "required",
+            "requiredFeatures": [
+              "general-person",
+              "basic-agency"
+            ]
+          },
+          {
+            "packageId": "cogr.common-communication",
+            "minimumVersion": "0.1.0",
+            "maximumExclusive": "1.0.0",
+            "requirement": "required",
+            "requiredFeatures": [
+              "generic-social-response-semantics",
+              "graph-native-language-topology"
+            ]
+          },
+          {
+            "packageId": "cogr.common-local-movement",
+            "minimumVersion": "0.1.0",
+            "maximumExclusive": "1.0.0",
+            "requirement": "required",
+            "requiredFeatures": [
+              "bounded-local-movement"
+            ]
+          },
+          {
+            "packageId": "cogr.common-spatial",
+            "minimumVersion": "0.1.0",
+            "maximumExclusive": "1.0.0",
+            "requirement": "required",
+            "requiredFeatures": [
+              "spatial-ontology",
+              "place-semantics",
+              "structural-scene-semantics"
+            ]
+          }
+        ],
+        "features": [
+          "communicated-navigation-requests",
+          "follow-semantics",
+          "graph-native-navigation",
+          "remembered-destination-steering-composition",
+          "prospective-transition-affordance-cognition"
+        ],
+        "description": "Generic graph-native movement, navigation, and follow semantics. Communicated requests declare their target source and graph procedure in memory; remembered navigation composes bounded steering objectives from durable spatial experience without route, waypoint, or gait authority.",
+        "provenanceMetadata": "cogr-common-navigation-v1",
+        "artifacts": [
+          {
+            "id": "cogr.common-navigation/concept/move",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "specializes": [
+              "cogr.common-person/concept/physical-action"
+            ],
+            "displayName": "move"
+          },
+          {
+            "id": "cogr.common-navigation/concept/navigate",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "specializes": [
+              "cogr.common-navigation/concept/move"
+            ],
+            "displayName": "navigate"
+          },
+          {
+            "id": "cogr.common-navigation/concept/follow",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "specializes": [
+              "cogr.common-navigation/concept/move"
+            ],
+            "displayName": "follow"
+          },
+          {
+            "id": "cogr.common-navigation/concept/target",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "displayName": "target"
+          },
+          {
+            "id": "cogr.common-navigation/concept/continue",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "displayName": "continue"
+          },
+          {
+            "id": "cogr.common-navigation/navigation-transition-cue-profile/default",
+            "kind": "navigation-transition-cue-profile",
+            "schemaVersion": 1,
+            "payload": "{\"portalLikeConcept\":\"cogr.common-spatial/concept/portal\",\"traversableConcept\":\"cogr.common-person/concept/traversable-apparent\",\"openableConcept\":\"cogr.common-person/concept/openable-apparent\",\"closedConcept\":\"cogr.common-person/concept/closed\"}",
+            "dependencies": [
+              "cogr.common-spatial/concept/portal",
+              "cogr.common-person/concept/traversable-apparent",
+              "cogr.common-person/concept/openable-apparent",
+              "cogr.common-person/concept/closed"
+            ],
+            "displayName": "apparent transition-surface cues for bounded navigation"
+          },
+          {
+            "id": "cogr.common-navigation/procedure/step",
+            "kind": "procedure",
+            "schemaVersion": 1,
+            "payload": "{\"programVersion\":1,\"instructions\":[{\"op\":\"intent.candidate\",\"candidateBinding\":\"move-candidate\"},{\"op\":\"control.succeed\"}]}",
+            "displayName": "perform one selected bounded navigation steering attempt"
+          },
+          {
+            "id": "cogr.common-navigation/intended-action/move",
+            "kind": "intended-action",
+            "schemaVersion": 1,
+            "payload": "{\"actionConcept\":\"cogr.common-navigation/concept/move\",\"invocationBinding\":\"move-candidate\"}",
+            "dependencies": [
+              "cogr.common-navigation/concept/move"
+            ],
+            "displayName": "perform one selected navigation movement"
+          },
+          {
+            "id": "cogr.common-navigation/memory-relation/step-to-move",
+            "kind": "memory-relation",
+            "schemaVersion": 1,
+            "payload": "{\"relationConcept\":\"cogr.common-navigation/concept/continue\",\"source\":\"cogr.common-navigation/procedure/step\",\"target\":\"cogr.common-navigation/intended-action/move\"}",
+            "dependencies": [
+              "cogr.common-navigation/concept/continue",
+              "cogr.common-navigation/procedure/step",
+              "cogr.common-navigation/intended-action/move"
+            ],
+            "displayName": "bounded navigation steering continues by movement"
+          },
+          {
+            "id": "cogr.common-navigation/procedure/follow-step",
+            "kind": "procedure",
+            "schemaVersion": 1,
+            "payload": "{\"programVersion\":1,\"instructions\":[{\"op\":\"intent.candidate\",\"candidateBinding\":\"follow-candidate\"},{\"op\":\"control.succeed\"}]}",
+            "displayName": "take one bounded follow step"
+          },
+          {
+            "id": "cogr.common-navigation/intended-action/follow",
+            "kind": "intended-action",
+            "schemaVersion": 1,
+            "payload": "{\"actionConcept\":\"cogr.common-navigation/concept/follow\",\"invocationBinding\":\"follow-candidate\"}",
+            "dependencies": [
+              "cogr.common-navigation/concept/follow"
+            ],
+            "displayName": "establish the selected local follow relation"
+          },
+          {
+            "id": "cogr.common-navigation/memory-relation/follow-step-to-follow",
+            "kind": "memory-relation",
+            "schemaVersion": 1,
+            "payload": "{\"relationConcept\":\"cogr.common-navigation/concept/continue\",\"source\":\"cogr.common-navigation/procedure/follow-step\",\"target\":\"cogr.common-navigation/intended-action/follow\"}",
+            "dependencies": [
+              "cogr.common-navigation/concept/continue",
+              "cogr.common-navigation/procedure/follow-step",
+              "cogr.common-navigation/intended-action/follow"
+            ],
+            "displayName": "bounded follow step continues by following"
+          },
+          {
+            "id": "cogr.common-navigation/communicated-action-request-profile/navigate",
+            "kind": "communicated-action-request-profile",
+            "schemaVersion": 1,
+            "payload": "{\"predicateConcept\":\"cogr.common-navigation/concept/navigate\",\"surfaceRoleConcept\":\"cogr.common-spatial/concept/destination\",\"targetMode\":\"captured-surface-concept\",\"groundingMode\":\"remembered-destination-steering\",\"maintenanceMode\":\"reconsider-on-target-grounding-change\",\"procedure\":\"cogr.common-navigation/procedure/step\",\"candidateBinding\":\"move-candidate\",\"continuationRelationConcept\":\"cogr.common-navigation/concept/continue\"}",
+            "dependencies": [
+              "cogr.common-navigation/concept/navigate",
+              "cogr.common-spatial/concept/destination",
+              "cogr.common-navigation/procedure/step",
+              "cogr.common-navigation/concept/continue"
+            ],
+            "displayName": "navigate to a remembered destination through a bounded steering objective"
+          },
+          {
+            "id": "cogr.common-navigation/communicated-action-request-profile/follow-source",
+            "kind": "communicated-action-request-profile",
+            "schemaVersion": 1,
+            "payload": "{\"predicateConcept\":\"cogr.common-navigation/concept/follow\",\"communicationSourceConcept\":\"cogr.common-person/concept/person\",\"targetMode\":\"communication-source\",\"groundingMode\":\"current-target-within-reach\",\"maintenanceMode\":\"reconsider-on-target-grounding-change\",\"procedure\":\"cogr.common-navigation/procedure/follow-step\",\"candidateBinding\":\"follow-candidate\",\"continuationRelationConcept\":\"cogr.common-navigation/concept/continue\"}",
+            "dependencies": [
+              "cogr.common-navigation/concept/follow",
+              "cogr.common-person/concept/person",
+              "cogr.common-navigation/procedure/follow-step",
+              "cogr.common-navigation/concept/continue",
+              "cogr.common-local-movement/concept/within-reach"
+            ],
+            "displayName": "follow the current communication source through bounded local movement"
+          }
+        ]
+      }
+    },
+    {
+      "path": "corpus/packages/cogr.common-objects.v1.json",
+      "blob": "f109c8947ec8841284eb6465219254589609090c",
+      "document": {
+        "documentVersion": 1,
+        "packageId": "cogr.common-objects",
+        "packageVersion": "0.1.0",
+        "manifestSchemaVersion": 1,
+        "canonicalizationVersion": 1,
+        "packageKind": "seed",
+        "dependencies": [
+          {
+            "packageId": "cogr.common-person",
+            "minimumVersion": "0.1.0",
+            "maximumExclusive": "1.0.0",
+            "requirement": "required",
+            "requiredFeatures": [
+              "general-person"
+            ]
+          },
+          {
+            "packageId": "cogr.common-spatial",
+            "minimumVersion": "0.1.0",
+            "maximumExclusive": "1.0.0",
+            "requirement": "required",
+            "requiredFeatures": [
+              "structural-scene-semantics"
+            ]
+          }
+        ],
+        "features": [
+          "object-ontology",
+          "object-perception-semantics"
+        ],
+        "description": "Environment-neutral object concepts and explicit mappings for category identity, directly observed state, appearance, and affordance evidence. Adapter *_like and *_apparent tokens remain translation evidence: similarity stays relational, while apparent affordances support atomic Tier-B properties without making the epistemic qualifier part of concept identity. Handheld capability is not a directly observed size judgment; it remains available for learned or inferred use rather than being asserted from an adapter size token.",
+        "provenanceMetadata": "cogr-common-objects-v1",
+        "artifacts": [
+          {
+            "id": "cogr.common-objects/concept/item",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "specializes": [
+              "cogr.common-person/concept/physical-object"
+            ],
+            "displayName": "item"
+          },
+          {
+            "id": "cogr.common-objects/concept/tool",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "specializes": [
+              "cogr.common-objects/concept/item"
+            ],
+            "displayName": "tool"
+          },
+          {
+            "id": "cogr.common-objects/concept/machine",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "specializes": [
+              "cogr.common-person/concept/physical-object"
+            ],
+            "displayName": "machine"
+          },
+          {
+            "id": "cogr.common-objects/concept/control",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "specializes": [
+              "cogr.common-person/concept/physical-object"
+            ],
+            "displayName": "control"
+          },
+          {
+            "id": "cogr.common-objects/concept/wall",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "specializes": [
+              "cogr.common-spatial/concept/barrier"
+            ],
+            "displayName": "wall"
+          },
+          {
+            "id": "cogr.common-objects/concept/window",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "specializes": [
+              "cogr.common-spatial/concept/barrier"
+            ],
+            "displayName": "window"
+          },
+          {
+            "id": "cogr.common-objects/concept/anchored",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "specializes": [
+              "cogr.common-person/concept/state"
+            ],
+            "displayName": "anchored"
+          },
+          {
+            "id": "cogr.common-objects/concept/mobile",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "specializes": [
+              "cogr.common-person/concept/state"
+            ],
+            "displayName": "mobile"
+          },
+          {
+            "id": "cogr.common-objects/concept/moving",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "specializes": [
+              "cogr.common-person/concept/state"
+            ],
+            "displayName": "moving"
+          },
+          {
+            "id": "cogr.common-objects/concept/stationary",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "specializes": [
+              "cogr.common-person/concept/state"
+            ],
+            "displayName": "stationary"
+          },
+          {
+            "id": "cogr.common-objects/concept/active",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "specializes": [
+              "cogr.common-person/concept/state"
+            ],
+            "displayName": "active"
+          },
+          {
+            "id": "cogr.common-objects/concept/inactive",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "specializes": [
+              "cogr.common-person/concept/state"
+            ],
+            "displayName": "inactive"
+          },
+          {
+            "id": "cogr.common-objects/concept/transparent",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "displayName": "transparent"
+          },
+          {
+            "id": "cogr.common-objects/concept/opaque",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "displayName": "opaque"
+          },
+          {
+            "id": "cogr.common-objects/concept/handheld",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "displayName": "handheld"
+          },
+          {
+            "id": "cogr.common-objects/concept/pickupable",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "displayName": "pickupable"
+          },
+          {
+            "id": "cogr.common-objects/concept/pressable",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "displayName": "pressable"
+          },
+          {
+            "id": "cogr.common-objects/concept/toggleable",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "displayName": "toggleable"
+          },
+          {
+            "id": "cogr.common-objects/concept/blocked",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "specializes": [
+              "cogr.common-person/concept/state"
+            ],
+            "displayName": "blocked"
+          },
+          {
+            "id": "cogr.common-objects/concept/closable",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "displayName": "closable"
+          },
+          {
+            "id": "cogr.common-objects/perception-concept-map/category-control",
+            "kind": "perception-concept-map",
+            "schemaVersion": 1,
+            "payload": "{\"source\":\"category\",\"key\":\"control\"}",
+            "dependencies": [
+              "cogr.common-objects/concept/control"
+            ],
+            "displayName": "map visible control category as control evidence"
+          },
+          {
+            "id": "cogr.common-objects/perception-concept-map/category-machine",
+            "kind": "perception-concept-map",
+            "schemaVersion": 1,
+            "payload": "{\"source\":\"category\",\"key\":\"machine\"}",
+            "dependencies": [
+              "cogr.common-objects/concept/machine"
+            ],
+            "displayName": "map visible machine category as machine evidence"
+          },
+          {
+            "id": "cogr.common-objects/perception-concept-map/category-tool",
+            "kind": "perception-concept-map",
+            "schemaVersion": 1,
+            "payload": "{\"source\":\"category\",\"key\":\"tool\"}",
+            "dependencies": [
+              "cogr.common-objects/concept/tool"
+            ],
+            "displayName": "map visible tool category as tool evidence"
+          },
+          {
+            "id": "cogr.common-objects/perception-concept-map/category-handheld-tool",
+            "kind": "perception-concept-map",
+            "schemaVersion": 1,
+            "payload": "{\"source\":\"category\",\"key\":\"handheld_tool\"}",
+            "dependencies": [
+              "cogr.common-objects/concept/tool"
+            ],
+            "displayName": "map visible handheld tool category as tool evidence"
+          },
+          {
+            "id": "cogr.common-objects/perception-concept-map/category-handheld-item",
+            "kind": "perception-concept-map",
+            "schemaVersion": 1,
+            "payload": "{\"source\":\"category\",\"key\":\"handheld_item\"}",
+            "dependencies": [
+              "cogr.common-objects/concept/item"
+            ],
+            "displayName": "map visible handheld item category as item evidence"
+          },
+          {
+            "id": "cogr.common-objects/perception-concept-map/category-item",
+            "kind": "perception-concept-map",
+            "schemaVersion": 1,
+            "payload": "{\"source\":\"category\",\"key\":\"item\"}",
+            "dependencies": [
+              "cogr.common-objects/concept/item"
+            ],
+            "displayName": "map visible item category as item evidence"
+          },
+          {
+            "id": "cogr.common-objects/perception-concept-map/category-generic-object",
+            "kind": "perception-concept-map",
+            "schemaVersion": 1,
+            "payload": "{\"source\":\"category\",\"key\":\"generic_object\"}",
+            "dependencies": [
+              "cogr.common-person/concept/physical-object"
+            ],
+            "displayName": "map visible generic object category as physical-object evidence"
+          },
+          {
+            "id": "cogr.common-objects/perception-concept-map/state-anchored",
+            "kind": "perception-concept-map",
+            "schemaVersion": 1,
+            "payload": "{\"source\":\"feature\",\"key\":\"state.anchored\"}",
+            "dependencies": [
+              "cogr.common-objects/concept/anchored"
+            ],
+            "displayName": "map directly observed anchored state"
+          },
+          {
+            "id": "cogr.common-objects/perception-concept-map/state-mobile",
+            "kind": "perception-concept-map",
+            "schemaVersion": 1,
+            "payload": "{\"source\":\"feature\",\"key\":\"state.mobile\"}",
+            "dependencies": [
+              "cogr.common-objects/concept/mobile"
+            ],
+            "displayName": "map directly observed mobile state"
+          },
+          {
+            "id": "cogr.common-objects/perception-concept-map/state-moving",
+            "kind": "perception-concept-map",
+            "schemaVersion": 1,
+            "payload": "{\"source\":\"feature\",\"key\":\"state.moving\"}",
+            "dependencies": [
+              "cogr.common-objects/concept/moving"
+            ],
+            "displayName": "map directly observed motion state"
+          },
+          {
+            "id": "cogr.common-objects/perception-concept-map/state-stationary",
+            "kind": "perception-concept-map",
+            "schemaVersion": 1,
+            "payload": "{\"source\":\"feature\",\"key\":\"state.stationary\"}",
+            "dependencies": [
+              "cogr.common-objects/concept/stationary"
+            ],
+            "displayName": "map directly observed stationary state"
+          },
+          {
+            "id": "cogr.common-objects/perception-concept-map/state-active",
+            "kind": "perception-concept-map",
+            "schemaVersion": 1,
+            "payload": "{\"source\":\"feature\",\"key\":\"state.active\"}",
+            "dependencies": [
+              "cogr.common-objects/concept/active"
+            ],
+            "displayName": "map directly observed active state"
+          },
+          {
+            "id": "cogr.common-objects/perception-concept-map/state-inactive",
+            "kind": "perception-concept-map",
+            "schemaVersion": 1,
+            "payload": "{\"source\":\"feature\",\"key\":\"state.inactive\"}",
+            "dependencies": [
+              "cogr.common-objects/concept/inactive"
+            ],
+            "displayName": "map directly observed inactive state"
+          },
+          {
+            "id": "cogr.common-objects/perception-concept-map/appearance-transparent",
+            "kind": "perception-concept-map",
+            "schemaVersion": 1,
+            "payload": "{\"source\":\"feature\",\"key\":\"appearance.transparent\"}",
+            "dependencies": [
+              "cogr.common-objects/concept/transparent"
+            ],
+            "displayName": "map directly observed transparency"
+          },
+          {
+            "id": "cogr.common-objects/perception-concept-map/appearance-opaque",
+            "kind": "perception-concept-map",
+            "schemaVersion": 1,
+            "payload": "{\"source\":\"feature\",\"key\":\"appearance.opaque\"}",
+            "dependencies": [
+              "cogr.common-objects/concept/opaque"
+            ],
+            "displayName": "map directly observed opacity"
+          },
+          {
+            "id": "cogr.common-objects/perception-concept-map/affordance-pickup-apparent",
+            "kind": "perception-concept-map",
+            "schemaVersion": 1,
+            "payload": "{\"source\":\"feature\",\"key\":\"affordance.pickup_apparent\"}",
+            "dependencies": [
+              "cogr.common-objects/concept/pickupable"
+            ],
+            "displayName": "map apparent pickup affordance to pickupable property"
+          },
+          {
+            "id": "cogr.common-objects/perception-concept-map/affordance-interact-apparent",
+            "kind": "perception-concept-map",
+            "schemaVersion": 1,
+            "payload": "{\"source\":\"feature\",\"key\":\"affordance.interact_apparent\"}",
+            "dependencies": [
+              "cogr.common-person/concept/interactable"
+            ],
+            "displayName": "map apparent interaction affordance"
+          },
+          {
+            "id": "cogr.common-objects/perception-concept-map/affordance-press-apparent",
+            "kind": "perception-concept-map",
+            "schemaVersion": 1,
+            "payload": "{\"source\":\"feature\",\"key\":\"affordance.press_apparent\"}",
+            "dependencies": [
+              "cogr.common-objects/concept/pressable"
+            ],
+            "displayName": "map apparent press affordance to pressable property"
+          },
+          {
+            "id": "cogr.common-objects/perception-concept-map/affordance-toggle-apparent",
+            "kind": "perception-concept-map",
+            "schemaVersion": 1,
+            "payload": "{\"source\":\"feature\",\"key\":\"affordance.toggle_apparent\"}",
+            "dependencies": [
+              "cogr.common-objects/concept/toggleable"
+            ],
+            "displayName": "map apparent toggle affordance to toggleable property"
+          },
+          {
+            "id": "cogr.common-objects/perception-concept-map/affordance-blocked-apparent",
+            "kind": "perception-concept-map",
+            "schemaVersion": 1,
+            "payload": "{\"source\":\"feature\",\"key\":\"affordance.blocked_apparent\"}",
+            "dependencies": [
+              "cogr.common-objects/concept/blocked"
+            ],
+            "displayName": "map apparent blockage to blocked state"
+          },
+          {
+            "id": "cogr.common-objects/perception-concept-map/affordance-close-apparent",
+            "kind": "perception-concept-map",
+            "schemaVersion": 1,
+            "payload": "{\"source\":\"feature\",\"key\":\"affordance.close_apparent\"}",
+            "dependencies": [
+              "cogr.common-objects/concept/closable"
+            ],
+            "displayName": "map apparent close affordance to closable property"
+          }
+        ]
+      }
+    },
+    {
+      "path": "corpus/packages/cogr.common-perception.v1.json",
+      "blob": "8eaf8db129cfa632c9989c633d400656e396ce5a",
+      "document": {
+        "documentVersion": 1,
+        "packageId": "cogr.common-perception",
+        "packageVersion": "0.1.0",
+        "manifestSchemaVersion": 1,
+        "canonicalizationVersion": 1,
+        "packageKind": "seed",
+        "dependencies": [
+          {
+            "packageId": "cogr.common-person",
+            "minimumVersion": "0.1.0",
+            "maximumExclusive": "1.0.0",
+            "requirement": "required",
+            "requiredFeatures": [
+              "general-person"
+            ]
+          },
+          {
+            "packageId": "cogr.common-spatial",
+            "minimumVersion": "0.1.0",
+            "maximumExclusive": "1.0.0",
+            "requirement": "required",
+            "requiredFeatures": [
+              "structural-scene-semantics"
+            ]
+          },
+          {
+            "packageId": "cogr.common-objects",
+            "minimumVersion": "0.1.0",
+            "maximumExclusive": "1.0.0",
+            "requirement": "required",
+            "requiredFeatures": [
+              "object-ontology"
+            ]
+          }
+        ],
+        "features": [
+          "relational-perception",
+          "compositional-animate-semantics"
+        ],
+        "description": "Environment-neutral structured perceptual relations and explicit atomic perceptual semantics. Adapter compound/category labels remain translation-only evidence: cognition does not force person, actor, or animate evidence into one inheritance chain and does not manufacture compound Tier-B variants from transport vocabulary.",
+        "provenanceMetadata": "cogr-common-perception-v1",
+        "artifacts": [
+          {
+            "id": "cogr.common-perception/concept/resemble",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "specializes": [
+              "cogr.common-spatial/concept/relation"
+            ],
+            "displayName": "resemble"
+          },
+          {
+            "id": "cogr.common-perception/concept/shape",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "displayName": "shape"
+          },
+          {
+            "id": "cogr.common-perception/perception-concept-map/appearance-animate",
+            "kind": "perception-concept-map",
+            "schemaVersion": 1,
+            "payload": "{\"source\":\"feature\",\"key\":\"appearance.animate\"}",
+            "dependencies": [
+              "cogr.common-person/concept/animate"
+            ],
+            "displayName": "map visible animation as animate evidence"
+          },
+          {
+            "id": "cogr.common-perception/perception-relation-map/humanoid-shape-resemblance",
+            "kind": "perception-relation-map",
+            "schemaVersion": 1,
+            "payload": "{\"source\":\"feature\",\"key\":\"shape.humanoid\",\"relation\":\"cogr.common-perception/concept/resemble\",\"target\":\"cogr.common-person/concept/person\",\"aspect\":\"cogr.common-perception/concept/shape\"}",
+            "dependencies": [
+              "cogr.common-perception/concept/resemble",
+              "cogr.common-person/concept/person",
+              "cogr.common-perception/concept/shape"
+            ],
+            "displayName": "humanoid shape resemblance"
+          },
+          {
+            "id": "cogr.common-perception/perception-relation-map/control-shape-resemblance",
+            "kind": "perception-relation-map",
+            "schemaVersion": 1,
+            "payload": "{\"source\":\"feature\",\"key\":\"shape.control_like\",\"relation\":\"cogr.common-perception/concept/resemble\",\"target\":\"cogr.common-objects/concept/control\",\"aspect\":\"cogr.common-perception/concept/shape\"}",
+            "dependencies": [
+              "cogr.common-perception/concept/resemble",
+              "cogr.common-objects/concept/control",
+              "cogr.common-perception/concept/shape"
+            ],
+            "displayName": "control shape resemblance"
+          },
+          {
+            "id": "cogr.common-perception/perception-relation-map/container-shape-resemblance",
+            "kind": "perception-relation-map",
+            "schemaVersion": 1,
+            "payload": "{\"source\":\"feature\",\"key\":\"shape.container_like\",\"relation\":\"cogr.common-perception/concept/resemble\",\"target\":\"cogr.common-person/concept/container\",\"aspect\":\"cogr.common-perception/concept/shape\"}",
+            "dependencies": [
+              "cogr.common-perception/concept/resemble",
+              "cogr.common-person/concept/container",
+              "cogr.common-perception/concept/shape"
+            ],
+            "displayName": "container shape resemblance"
+          },
+          {
+            "id": "cogr.common-perception/perception-relation-map/machine-shape-resemblance",
+            "kind": "perception-relation-map",
+            "schemaVersion": 1,
+            "payload": "{\"source\":\"feature\",\"key\":\"shape.machine_like\",\"relation\":\"cogr.common-perception/concept/resemble\",\"target\":\"cogr.common-objects/concept/machine\",\"aspect\":\"cogr.common-perception/concept/shape\"}",
+            "dependencies": [
+              "cogr.common-perception/concept/resemble",
+              "cogr.common-objects/concept/machine",
+              "cogr.common-perception/concept/shape"
+            ],
+            "displayName": "machine shape resemblance"
+          },
+          {
+            "id": "cogr.common-perception/perception-relation-map/window-shape-resemblance",
+            "kind": "perception-relation-map",
+            "schemaVersion": 1,
+            "payload": "{\"source\":\"feature\",\"key\":\"shape.window_like\",\"relation\":\"cogr.common-perception/concept/resemble\",\"target\":\"cogr.common-objects/concept/window\",\"aspect\":\"cogr.common-perception/concept/shape\"}",
+            "dependencies": [
+              "cogr.common-perception/concept/resemble",
+              "cogr.common-objects/concept/window",
+              "cogr.common-perception/concept/shape"
+            ],
+            "displayName": "window shape resemblance"
+          },
+          {
+            "id": "cogr.common-perception/perception-relation-map/wall-shape-resemblance",
+            "kind": "perception-relation-map",
+            "schemaVersion": 1,
+            "payload": "{\"source\":\"feature\",\"key\":\"shape.wall_like\",\"relation\":\"cogr.common-perception/concept/resemble\",\"target\":\"cogr.common-objects/concept/wall\",\"aspect\":\"cogr.common-perception/concept/shape\"}",
+            "dependencies": [
+              "cogr.common-perception/concept/resemble",
+              "cogr.common-objects/concept/wall",
+              "cogr.common-perception/concept/shape"
+            ],
+            "displayName": "wall shape resemblance"
+          },
+          {
+            "id": "cogr.common-perception/perception-relation-map/tool-shape-resemblance",
+            "kind": "perception-relation-map",
+            "schemaVersion": 1,
+            "payload": "{\"source\":\"feature\",\"key\":\"shape.tool_like\",\"relation\":\"cogr.common-perception/concept/resemble\",\"target\":\"cogr.common-objects/concept/tool\",\"aspect\":\"cogr.common-perception/concept/shape\"}",
+            "dependencies": [
+              "cogr.common-perception/concept/resemble",
+              "cogr.common-objects/concept/tool",
+              "cogr.common-perception/concept/shape"
+            ],
+            "displayName": "tool shape resemblance"
+          },
+          {
+            "id": "cogr.common-perception/perception-relation-map/item-shape-resemblance",
+            "kind": "perception-relation-map",
+            "schemaVersion": 1,
+            "payload": "{\"source\":\"feature\",\"key\":\"shape.item_like\",\"relation\":\"cogr.common-perception/concept/resemble\",\"target\":\"cogr.common-objects/concept/item\",\"aspect\":\"cogr.common-perception/concept/shape\"}",
+            "dependencies": [
+              "cogr.common-perception/concept/resemble",
+              "cogr.common-objects/concept/item",
+              "cogr.common-perception/concept/shape"
+            ],
+            "displayName": "item shape resemblance"
+          },
+          {
+            "id": "cogr.common-perception/perception-relation-map/structure-shape-resemblance",
+            "kind": "perception-relation-map",
+            "schemaVersion": 1,
+            "payload": "{\"source\":\"feature\",\"key\":\"shape.structure_like\",\"relation\":\"cogr.common-perception/concept/resemble\",\"target\":\"cogr.common-spatial/concept/structure\",\"aspect\":\"cogr.common-perception/concept/shape\"}",
+            "dependencies": [
+              "cogr.common-perception/concept/resemble",
+              "cogr.common-spatial/concept/structure",
+              "cogr.common-perception/concept/shape"
+            ],
+            "displayName": "structure shape resemblance"
+          },
+          {
+            "id": "cogr.common-perception/perception-relation-map/object-shape-resemblance",
+            "kind": "perception-relation-map",
+            "schemaVersion": 1,
+            "payload": "{\"source\":\"feature\",\"key\":\"shape.object_like\",\"relation\":\"cogr.common-perception/concept/resemble\",\"target\":\"cogr.common-person/concept/physical-object\",\"aspect\":\"cogr.common-perception/concept/shape\"}",
+            "dependencies": [
+              "cogr.common-perception/concept/resemble",
+              "cogr.common-person/concept/physical-object",
+              "cogr.common-perception/concept/shape"
+            ],
+            "displayName": "object shape resemblance"
+          }
+        ]
+      }
+    },
+    {
+      "path": "corpus/packages/cogr.common-person.v1.json",
+      "blob": "1c4b862b4d79a5deceb1124ee87d9d6b02246752",
+      "document": {
+        "documentVersion": 1,
+        "packageId": "cogr.common-person",
+        "packageVersion": "0.1.0",
+        "manifestSchemaVersion": 1,
+        "canonicalizationVersion": 1,
+        "packageKind": "seed",
+        "features": [
+          "general-person",
+          "basic-agency",
+          "basic-communication",
+          "basic-perception",
+          "basic-state-change"
+        ],
+        "description": "Initial compositional general-person seed knowledge for COGR vertical integration. This is cognitive source material, not a scenario script.",
+        "provenanceMetadata": "cogr-vs1f-initial-general-person-seed",
+        "artifacts": [
+          {
+            "id": "cogr.common-person/concept/entity",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "displayName": "entity"
+          },
+          {
+            "id": "cogr.common-person/concept/physical-object",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "specializes": [
+              "cogr.common-person/concept/entity"
+            ],
+            "displayName": "physical object"
+          },
+          {
+            "id": "cogr.common-person/concept/person",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "specializes": [
+              "cogr.common-person/concept/entity"
+            ],
+            "displayName": "person"
+          },
+          {
+            "id": "cogr.common-person/concept/actor",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "specializes": [
+              "cogr.common-person/concept/entity"
+            ],
+            "displayName": "actor"
+          },
+          {
+            "id": "cogr.common-person/concept/quality",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "displayName": "quality"
+          },
+          {
+            "id": "cogr.common-person/concept/animate",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "specializes": [
+              "cogr.common-person/concept/quality"
+            ],
+            "displayName": "animate"
+          },
+          {
+            "id": "cogr.common-person/concept/door",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "specializes": [
+              "cogr.common-person/concept/physical-object"
+            ],
+            "displayName": "door"
+          },
+          {
+            "id": "cogr.common-person/concept/body-part",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "specializes": [
+              "cogr.common-person/concept/physical-object"
+            ],
+            "displayName": "body part"
+          },
+          {
+            "id": "cogr.common-person/concept/container",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "specializes": [
+              "cogr.common-person/concept/physical-object"
+            ],
+            "displayName": "container"
+          },
+          {
+            "id": "cogr.common-person/concept/hand",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "specializes": [
+              "cogr.common-person/concept/body-part",
+              "cogr.common-person/concept/container"
+            ],
+            "displayName": "hand"
+          },
+          {
+            "id": "cogr.common-person/concept/hold",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "displayName": "hold"
+          },
+          {
+            "id": "cogr.common-person/concept/part",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "displayName": "part"
+          },
+          {
+            "id": "cogr.common-person/concept/contain",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "displayName": "contain"
+          },
+          {
+            "id": "cogr.common-person/concept/state",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "displayName": "state"
+          },
+          {
+            "id": "cogr.common-person/concept/open",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "specializes": [
+              "cogr.common-person/concept/state"
+            ],
+            "displayName": "open"
+          },
+          {
+            "id": "cogr.common-person/concept/closed",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "specializes": [
+              "cogr.common-person/concept/state"
+            ],
+            "displayName": "closed"
+          },
+          {
+            "id": "cogr.common-person/concept/transitioning",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "specializes": [
+              "cogr.common-person/concept/state"
+            ],
+            "displayName": "transitioning"
+          },
+          {
+            "id": "cogr.common-person/concept/change",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "displayName": "change"
+          },
+          {
+            "id": "cogr.common-person/concept/cause",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "displayName": "cause"
+          },
+          {
+            "id": "cogr.common-person/concept/action",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "displayName": "action"
+          },
+          {
+            "id": "cogr.common-person/concept/physical-action",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "specializes": [
+              "cogr.common-person/concept/action"
+            ],
+            "displayName": "physical action"
+          },
+          {
+            "id": "cogr.common-person/concept/communication-action",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "specializes": [
+              "cogr.common-person/concept/action"
+            ],
+            "displayName": "communication action"
+          },
+          {
+            "id": "cogr.common-person/concept/perception-action",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "specializes": [
+              "cogr.common-person/concept/action"
+            ],
+            "displayName": "perception action"
+          },
+          {
+            "id": "cogr.common-person/concept/open-action",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "specializes": [
+              "cogr.common-person/concept/physical-action"
+            ],
+            "displayName": "open action"
+          },
+          {
+            "id": "cogr.common-person/concept/speak-action",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "specializes": [
+              "cogr.common-person/concept/communication-action"
+            ],
+            "displayName": "speak action"
+          },
+          {
+            "id": "cogr.common-person/concept/observe-action",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "specializes": [
+              "cogr.common-person/concept/perception-action"
+            ],
+            "displayName": "observe action"
+          },
+          {
+            "id": "cogr.common-person/concept/attempt",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "displayName": "attempt"
+          },
+          {
+            "id": "cogr.common-person/concept/completion",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "displayName": "completion"
+          },
+          {
+            "id": "cogr.common-person/concept/success",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "displayName": "success"
+          },
+          {
+            "id": "cogr.common-person/concept/failure",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "displayName": "failure"
+          },
+          {
+            "id": "cogr.common-person/concept/ability",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "displayName": "ability"
+          },
+          {
+            "id": "cogr.common-person/concept/perception",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "displayName": "perception"
+          },
+          {
+            "id": "cogr.common-person/concept/visual-perception",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "specializes": [
+              "cogr.common-person/concept/perception"
+            ],
+            "displayName": "visual perception"
+          },
+          {
+            "id": "cogr.common-person/concept/evidence",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "displayName": "evidence"
+          },
+          {
+            "id": "cogr.common-person/concept/verification",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "displayName": "verification"
+          },
+          {
+            "id": "cogr.common-person/concept/same-referent",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "displayName": "same referent"
+          },
+          {
+            "id": "cogr.common-person/concept/goal",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "displayName": "goal"
+          },
+          {
+            "id": "cogr.common-person/concept/desired-state",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "displayName": "desired state"
+          },
+          {
+            "id": "cogr.common-person/concept/satisfied",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "displayName": "satisfied"
+          },
+          {
+            "id": "cogr.common-person/concept/communication",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "displayName": "communication"
+          },
+          {
+            "id": "cogr.common-person/concept/speech",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "specializes": [
+              "cogr.common-person/concept/communication"
+            ],
+            "displayName": "speech"
+          },
+          {
+            "id": "cogr.common-person/concept/utterance",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "displayName": "utterance"
+          },
+          {
+            "id": "cogr.common-person/concept/statement",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "specializes": [
+              "cogr.common-person/concept/utterance"
+            ],
+            "displayName": "statement"
+          },
+          {
+            "id": "cogr.common-person/concept/report",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "specializes": [
+              "cogr.common-person/concept/statement"
+            ],
+            "displayName": "report"
+          },
+          {
+            "id": "cogr.common-person/concept/speaker",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "displayName": "speaker"
+          },
+          {
+            "id": "cogr.common-person/concept/listener",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "displayName": "listener"
+          },
+          {
+            "id": "cogr.common-person/concept/past",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "displayName": "past"
+          },
+          {
+            "id": "cogr.common-person/concept/present",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "displayName": "present"
+          },
+          {
+            "id": "cogr.common-person/concept/openable-apparent",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "displayName": "apparently openable"
+          },
+          {
+            "id": "cogr.common-person/concept/traversable-apparent",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "displayName": "apparently traversable"
+          },
+          {
+            "id": "cogr.common-person/concept/interactable",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "displayName": "interactable"
+          },
+          {
+            "id": "cogr.common-person/concept/instance-of",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "displayName": "instance of"
+          },
+          {
+            "id": "cogr.common-person/concept/supports-state",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "displayName": "supports state"
+          },
+          {
+            "id": "cogr.common-person/concept/transitions-state",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "displayName": "transitions state"
+          },
+          {
+            "id": "cogr.common-person/concept/can-attempt",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "displayName": "can attempt"
+          },
+          {
+            "id": "cogr.common-person/concept/produces",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "displayName": "produces"
+          },
+          {
+            "id": "cogr.common-person/concept/verifies",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "displayName": "verifies"
+          },
+          {
+            "id": "cogr.common-person/concept/reports",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "displayName": "reports"
+          },
+          {
+            "id": "cogr.common-person/concept/self-attribution",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "displayName": "self attribution"
+          },
+          {
+            "id": "cogr.common-person/semantic-fact/door-supports-open",
+            "kind": "semantic-fact",
+            "schemaVersion": 1,
+            "payload": "{\"predicate\":\"cogr.common-person/concept/supports-state\",\"arguments\":[{\"role\":\"subject-type\",\"concept\":\"cogr.common-person/concept/door\"},{\"role\":\"state\",\"concept\":\"cogr.common-person/concept/open\"}]}",
+            "dependencies": [
+              "cogr.common-person/concept/supports-state",
+              "cogr.common-person/concept/door",
+              "cogr.common-person/concept/open"
+            ],
+            "displayName": "doors can be open"
+          },
+          {
+            "id": "cogr.common-person/semantic-fact/door-supports-closed",
+            "kind": "semantic-fact",
+            "schemaVersion": 1,
+            "payload": "{\"predicate\":\"cogr.common-person/concept/supports-state\",\"arguments\":[{\"role\":\"subject-type\",\"concept\":\"cogr.common-person/concept/door\"},{\"role\":\"state\",\"concept\":\"cogr.common-person/concept/closed\"}]}",
+            "dependencies": [
+              "cogr.common-person/concept/supports-state",
+              "cogr.common-person/concept/door",
+              "cogr.common-person/concept/closed"
+            ],
+            "displayName": "doors can be closed"
+          },
+          {
+            "id": "cogr.common-person/semantic-fact/open-action-transition",
+            "kind": "semantic-fact",
+            "schemaVersion": 1,
+            "payload": "{\"predicate\":\"cogr.common-person/concept/transitions-state\",\"arguments\":[{\"role\":\"target-type\",\"concept\":\"cogr.common-person/concept/door\"},{\"role\":\"from-state\",\"concept\":\"cogr.common-person/concept/closed\"},{\"role\":\"to-state\",\"concept\":\"cogr.common-person/concept/open\"},{\"role\":\"action\",\"concept\":\"cogr.common-person/concept/open-action\"}]}",
+            "dependencies": [
+              "cogr.common-person/concept/transitions-state",
+              "cogr.common-person/concept/door",
+              "cogr.common-person/concept/closed",
+              "cogr.common-person/concept/open",
+              "cogr.common-person/concept/open-action"
+            ],
+            "displayName": "opening can transition a closed door toward open"
+          },
+          {
+            "id": "cogr.common-person/semantic-fact/person-can-attempt-open",
+            "kind": "semantic-fact",
+            "schemaVersion": 1,
+            "payload": "{\"predicate\":\"cogr.common-person/concept/can-attempt\",\"arguments\":[{\"role\":\"agent-type\",\"concept\":\"cogr.common-person/concept/person\"},{\"role\":\"action\",\"concept\":\"cogr.common-person/concept/open-action\"},{\"role\":\"target-type\",\"concept\":\"cogr.common-person/concept/door\"}]}",
+            "dependencies": [
+              "cogr.common-person/concept/can-attempt",
+              "cogr.common-person/concept/person",
+              "cogr.common-person/concept/open-action",
+              "cogr.common-person/concept/door"
+            ],
+            "displayName": "persons can ordinarily attempt to open doors"
+          },
+          {
+            "id": "cogr.common-person/semantic-fact/person-can-attempt-speech",
+            "kind": "semantic-fact",
+            "schemaVersion": 1,
+            "payload": "{\"predicate\":\"cogr.common-person/concept/can-attempt\",\"arguments\":[{\"role\":\"agent-type\",\"concept\":\"cogr.common-person/concept/person\"},{\"role\":\"action\",\"concept\":\"cogr.common-person/concept/speak-action\"}]}",
+            "dependencies": [
+              "cogr.common-person/concept/can-attempt",
+              "cogr.common-person/concept/person",
+              "cogr.common-person/concept/speak-action"
+            ],
+            "displayName": "persons can ordinarily attempt speech"
+          },
+          {
+            "id": "cogr.common-person/semantic-fact/speech-produces-utterance",
+            "kind": "semantic-fact",
+            "schemaVersion": 1,
+            "payload": "{\"predicate\":\"cogr.common-person/concept/produces\",\"arguments\":[{\"role\":\"action\",\"concept\":\"cogr.common-person/concept/speak-action\"},{\"role\":\"result\",\"concept\":\"cogr.common-person/concept/utterance\"}]}",
+            "dependencies": [
+              "cogr.common-person/concept/produces",
+              "cogr.common-person/concept/speak-action",
+              "cogr.common-person/concept/utterance"
+            ],
+            "displayName": "speaking produces an utterance"
+          },
+          {
+            "id": "cogr.common-person/semantic-fact/report-requires-verification",
+            "kind": "semantic-fact",
+            "schemaVersion": 1,
+            "payload": "{\"predicate\":\"cogr.common-person/concept/verifies\",\"arguments\":[{\"role\":\"evidence-process\",\"concept\":\"cogr.common-person/concept/verification\"},{\"role\":\"report-kind\",\"concept\":\"cogr.common-person/concept/report\"}]}",
+            "dependencies": [
+              "cogr.common-person/concept/verifies",
+              "cogr.common-person/concept/verification",
+              "cogr.common-person/concept/report"
+            ],
+            "displayName": "reports of achieved state should be supported by verification"
+          },
+          {
+            "id": "cogr.common-person/semantic-fact/openable-supports-open-attempt",
+            "kind": "semantic-fact",
+            "schemaVersion": 1,
+            "payload": "{\"predicate\":\"cogr.common-person/concept/evidence\",\"arguments\":[{\"role\":\"observed-cue\",\"concept\":\"cogr.common-person/concept/openable-apparent\"},{\"role\":\"supports-attempt\",\"concept\":\"cogr.common-person/concept/open-action\"}]}",
+            "dependencies": [
+              "cogr.common-person/concept/evidence",
+              "cogr.common-person/concept/openable-apparent",
+              "cogr.common-person/concept/open-action"
+            ],
+            "displayName": "apparent openability is evidence relevant to an open attempt"
+          },
+          {
+            "id": "cogr.common-person/situated-seed/self-person",
+            "kind": "situated-seed",
+            "schemaVersion": 1,
+            "payload": "{\"subject\":\"self\",\"predicate\":\"cogr.common-person/concept/instance-of\",\"object\":\"cogr.common-person/concept/person\"}",
+            "dependencies": [
+              "cogr.common-person/concept/instance-of",
+              "cogr.common-person/concept/person"
+            ],
+            "displayName": "seed self as a person"
+          },
+          {
+            "id": "cogr.common-person/perception-concept-map/category-entity",
+            "kind": "perception-concept-map",
+            "schemaVersion": 1,
+            "payload": "{\"source\":\"category\",\"key\":\"entity\"}",
+            "dependencies": [
+              "cogr.common-person/concept/entity"
+            ]
+          },
+          {
+            "id": "cogr.common-person/perception-concept-map/category-door",
+            "kind": "perception-concept-map",
+            "schemaVersion": 1,
+            "payload": "{\"source\":\"category\",\"key\":\"door\"}",
+            "dependencies": [
+              "cogr.common-person/concept/door"
+            ]
+          },
+          {
+            "id": "cogr.common-person/perception-concept-map/category-person",
+            "kind": "perception-concept-map",
+            "schemaVersion": 1,
+            "payload": "{\"source\":\"category\",\"key\":\"person\"}",
+            "dependencies": [
+              "cogr.common-person/concept/person"
+            ]
+          },
+          {
+            "id": "cogr.common-person/perception-concept-map/category-actor",
+            "kind": "perception-concept-map",
+            "schemaVersion": 1,
+            "payload": "{\"source\":\"category\",\"key\":\"actor\"}",
+            "dependencies": [
+              "cogr.common-person/concept/actor"
+            ]
+          },
+          {
+            "id": "cogr.common-person/perception-concept-map/category-container",
+            "kind": "perception-concept-map",
+            "schemaVersion": 1,
+            "payload": "{\"source\":\"category\",\"key\":\"container\"}",
+            "dependencies": [
+              "cogr.common-person/concept/container"
+            ]
+          },
+          {
+            "id": "cogr.common-person/perception-concept-map/category-hand",
+            "kind": "perception-concept-map",
+            "schemaVersion": 1,
+            "payload": "{\"source\":\"category\",\"key\":\"hand\"}",
+            "dependencies": [
+              "cogr.common-person/concept/hand"
+            ]
+          },
+          {
+            "id": "cogr.common-person/perception-concept-map/relation-hold",
+            "kind": "perception-concept-map",
+            "schemaVersion": 1,
+            "payload": "{\"source\":\"feature\",\"key\":\"relation.hold\"}",
+            "dependencies": [
+              "cogr.common-person/concept/hold"
+            ]
+          },
+          {
+            "id": "cogr.common-person/perception-concept-map/relation-part",
+            "kind": "perception-concept-map",
+            "schemaVersion": 1,
+            "payload": "{\"source\":\"feature\",\"key\":\"relation.part\"}",
+            "dependencies": [
+              "cogr.common-person/concept/part"
+            ]
+          },
+          {
+            "id": "cogr.common-person/perception-concept-map/relation-contain",
+            "kind": "perception-concept-map",
+            "schemaVersion": 1,
+            "payload": "{\"source\":\"feature\",\"key\":\"relation.contain\"}",
+            "dependencies": [
+              "cogr.common-person/concept/contain"
+            ]
+          },
+          {
+            "id": "cogr.common-person/perception-concept-map/state-open",
+            "kind": "perception-concept-map",
+            "schemaVersion": 1,
+            "payload": "{\"source\":\"feature\",\"key\":\"state.open\"}",
+            "dependencies": [
+              "cogr.common-person/concept/open"
+            ]
+          },
+          {
+            "id": "cogr.common-person/perception-concept-map/state-closed",
+            "kind": "perception-concept-map",
+            "schemaVersion": 1,
+            "payload": "{\"source\":\"feature\",\"key\":\"state.closed\"}",
+            "dependencies": [
+              "cogr.common-person/concept/closed"
+            ]
+          },
+          {
+            "id": "cogr.common-person/perception-concept-map/state-transitioning",
+            "kind": "perception-concept-map",
+            "schemaVersion": 1,
+            "payload": "{\"source\":\"feature\",\"key\":\"state.transitioning\"}",
+            "dependencies": [
+              "cogr.common-person/concept/transitioning"
+            ]
+          },
+          {
+            "id": "cogr.common-person/perception-concept-map/affordance-openable",
+            "kind": "perception-concept-map",
+            "schemaVersion": 1,
+            "payload": "{\"source\":\"feature\",\"key\":\"affordance.open_apparent\"}",
+            "dependencies": [
+              "cogr.common-person/concept/openable-apparent"
+            ]
+          },
+          {
+            "id": "cogr.common-person/perception-concept-map/affordance-traversable",
+            "kind": "perception-concept-map",
+            "schemaVersion": 1,
+            "payload": "{\"source\":\"feature\",\"key\":\"affordance.traverse_apparent\"}",
+            "dependencies": [
+              "cogr.common-person/concept/traversable-apparent"
+            ]
+          },
+          {
+            "id": "cogr.common-person/lexeme/i",
+            "kind": "lexeme",
+            "schemaVersion": 1,
+            "payload": "I",
+            "displayName": "I"
+          },
+          {
+            "id": "cogr.common-person/lexeme/the",
+            "kind": "lexeme",
+            "schemaVersion": 1,
+            "payload": "the",
+            "displayName": "the"
+          },
+          {
+            "id": "cogr.common-person/lexeme/person",
+            "kind": "lexeme",
+            "schemaVersion": 1,
+            "payload": "person",
+            "displayName": "person"
+          },
+          {
+            "id": "cogr.common-person/lexeme/door",
+            "kind": "lexeme",
+            "schemaVersion": 1,
+            "payload": "door",
+            "displayName": "door"
+          },
+          {
+            "id": "cogr.common-person/lexeme/open",
+            "kind": "lexeme",
+            "schemaVersion": 1,
+            "payload": "open",
+            "displayName": "open"
+          },
+          {
+            "id": "cogr.common-person/lexeme/opened",
+            "kind": "lexeme",
+            "schemaVersion": 1,
+            "payload": "opened",
+            "displayName": "opened"
+          },
+          {
+            "id": "cogr.common-person/lexeme/closed",
+            "kind": "lexeme",
+            "schemaVersion": 1,
+            "payload": "closed",
+            "displayName": "closed"
+          },
+          {
+            "id": "cogr.common-person/lexeme/speak",
+            "kind": "lexeme",
+            "schemaVersion": 1,
+            "payload": "speak",
+            "displayName": "speak"
+          },
+          {
+            "id": "cogr.common-person/language-class/first-person-subject",
+            "kind": "language-class",
+            "schemaVersion": 1,
+            "payload": "",
+            "displayName": "first-person singular subject pronoun"
+          },
+          {
+            "id": "cogr.common-person/language-class/definite-determiner",
+            "kind": "language-class",
+            "schemaVersion": 1,
+            "payload": "",
+            "displayName": "definite determiner"
+          },
+          {
+            "id": "cogr.common-person/language-class/noun-person",
+            "kind": "language-class",
+            "schemaVersion": 1,
+            "payload": "",
+            "displayName": "person noun"
+          },
+          {
+            "id": "cogr.common-person/language-class/noun-door",
+            "kind": "language-class",
+            "schemaVersion": 1,
+            "payload": "",
+            "displayName": "door noun"
+          },
+          {
+            "id": "cogr.common-person/language-class/verb-open-base",
+            "kind": "language-class",
+            "schemaVersion": 1,
+            "payload": "",
+            "displayName": "open base verb"
+          },
+          {
+            "id": "cogr.common-person/language-class/verb-open-past",
+            "kind": "language-class",
+            "schemaVersion": 1,
+            "payload": "",
+            "displayName": "open past verb"
+          },
+          {
+            "id": "cogr.common-person/language-class/state-open",
+            "kind": "language-class",
+            "schemaVersion": 1,
+            "payload": "",
+            "displayName": "open state expression"
+          },
+          {
+            "id": "cogr.common-person/language-class/state-closed",
+            "kind": "language-class",
+            "schemaVersion": 1,
+            "payload": "",
+            "displayName": "closed state expression"
+          },
+          {
+            "id": "cogr.common-person/language-class/verb-speak-base",
+            "kind": "language-class",
+            "schemaVersion": 1,
+            "payload": "",
+            "displayName": "speak base verb"
+          },
+          {
+            "id": "cogr.common-person/lexeme-class-link/i-subject",
+            "kind": "lexeme-class-link",
+            "schemaVersion": 1,
+            "payload": "",
+            "dependencies": [
+              "cogr.common-person/lexeme/i",
+              "cogr.common-person/language-class/first-person-subject"
+            ]
+          },
+          {
+            "id": "cogr.common-person/lexeme-class-link/the-definite",
+            "kind": "lexeme-class-link",
+            "schemaVersion": 1,
+            "payload": "",
+            "dependencies": [
+              "cogr.common-person/lexeme/the",
+              "cogr.common-person/language-class/definite-determiner"
+            ]
+          },
+          {
+            "id": "cogr.common-person/lexeme-class-link/person-noun",
+            "kind": "lexeme-class-link",
+            "schemaVersion": 1,
+            "payload": "",
+            "dependencies": [
+              "cogr.common-person/lexeme/person",
+              "cogr.common-person/language-class/noun-person"
+            ]
+          },
+          {
+            "id": "cogr.common-person/lexeme-class-link/door-noun",
+            "kind": "lexeme-class-link",
+            "schemaVersion": 1,
+            "payload": "",
+            "dependencies": [
+              "cogr.common-person/lexeme/door",
+              "cogr.common-person/language-class/noun-door"
+            ]
+          },
+          {
+            "id": "cogr.common-person/lexeme-class-link/open-base",
+            "kind": "lexeme-class-link",
+            "schemaVersion": 1,
+            "payload": "",
+            "dependencies": [
+              "cogr.common-person/lexeme/open",
+              "cogr.common-person/language-class/verb-open-base"
+            ]
+          },
+          {
+            "id": "cogr.common-person/lexeme-class-link/open-past",
+            "kind": "lexeme-class-link",
+            "schemaVersion": 1,
+            "payload": "",
+            "dependencies": [
+              "cogr.common-person/lexeme/opened",
+              "cogr.common-person/language-class/verb-open-past"
+            ]
+          },
+          {
+            "id": "cogr.common-person/lexeme-class-link/open-state",
+            "kind": "lexeme-class-link",
+            "schemaVersion": 1,
+            "payload": "",
+            "dependencies": [
+              "cogr.common-person/lexeme/open",
+              "cogr.common-person/language-class/state-open"
+            ]
+          },
+          {
+            "id": "cogr.common-person/lexeme-class-link/closed-state",
+            "kind": "lexeme-class-link",
+            "schemaVersion": 1,
+            "payload": "",
+            "dependencies": [
+              "cogr.common-person/lexeme/closed",
+              "cogr.common-person/language-class/state-closed"
+            ]
+          },
+          {
+            "id": "cogr.common-person/lexeme-class-link/speak-base",
+            "kind": "lexeme-class-link",
+            "schemaVersion": 1,
+            "payload": "",
+            "dependencies": [
+              "cogr.common-person/lexeme/speak",
+              "cogr.common-person/language-class/verb-speak-base"
+            ]
+          },
+          {
+            "id": "cogr.common-person/language-concept-link/person",
+            "kind": "language-concept-link",
+            "schemaVersion": 1,
+            "payload": "",
+            "dependencies": [
+              "cogr.common-person/language-class/noun-person",
+              "cogr.common-person/concept/person"
+            ]
+          },
+          {
+            "id": "cogr.common-person/language-concept-link/door",
+            "kind": "language-concept-link",
+            "schemaVersion": 1,
+            "payload": "",
+            "dependencies": [
+              "cogr.common-person/language-class/noun-door",
+              "cogr.common-person/concept/door"
+            ]
+          },
+          {
+            "id": "cogr.common-person/language-concept-link/open-action-base",
+            "kind": "language-concept-link",
+            "schemaVersion": 1,
+            "payload": "",
+            "dependencies": [
+              "cogr.common-person/language-class/verb-open-base",
+              "cogr.common-person/concept/open-action"
+            ]
+          },
+          {
+            "id": "cogr.common-person/language-concept-link/open-action-past",
+            "kind": "language-concept-link",
+            "schemaVersion": 1,
+            "payload": "",
+            "dependencies": [
+              "cogr.common-person/language-class/verb-open-past",
+              "cogr.common-person/concept/open-action"
+            ]
+          },
+          {
+            "id": "cogr.common-person/language-concept-link/open-state",
+            "kind": "language-concept-link",
+            "schemaVersion": 1,
+            "payload": "",
+            "dependencies": [
+              "cogr.common-person/language-class/state-open",
+              "cogr.common-person/concept/open"
+            ]
+          },
+          {
+            "id": "cogr.common-person/language-concept-link/closed-state",
+            "kind": "language-concept-link",
+            "schemaVersion": 1,
+            "payload": "",
+            "dependencies": [
+              "cogr.common-person/language-class/state-closed",
+              "cogr.common-person/concept/closed"
+            ]
+          },
+          {
+            "id": "cogr.common-person/language-concept-link/speak-action",
+            "kind": "language-concept-link",
+            "schemaVersion": 1,
+            "payload": "",
+            "dependencies": [
+              "cogr.common-person/language-class/verb-speak-base",
+              "cogr.common-person/concept/speak-action"
+            ]
+          },
+          {
+            "id": "cogr.common-person/utterance-template/self-past-action-definite-object",
+            "kind": "utterance-template",
+            "schemaVersion": 1,
+            "payload": "{\"slots\":[\"self-subject\",\"past-action\",\"definite-object\"],\"separator\":\" \",\"terminal\":\"\"}",
+            "dependencies": [
+              "cogr.common-person/lexeme/i",
+              "cogr.common-person/lexeme/the"
+            ],
+            "displayName": "first-person past-action report template"
+          },
+          {
+            "id": "cogr.common-person/lexical-form/open-action-past",
+            "kind": "lexical-form",
+            "schemaVersion": 1,
+            "payload": "{\"form\":\"past\"}",
+            "dependencies": [
+              "cogr.common-person/concept/open-action",
+              "cogr.common-person/lexeme/opened"
+            ]
+          },
+          {
+            "id": "cogr.common-person/lexical-form/door-singular",
+            "kind": "lexical-form",
+            "schemaVersion": 1,
+            "payload": "{\"form\":\"singular\"}",
+            "dependencies": [
+              "cogr.common-person/concept/door",
+              "cogr.common-person/lexeme/door"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "path": "corpus/packages/cogr.common-spatial.v1.json",
+      "blob": "988adb84b6773c4440e464a9b0ffe2cb6846c7d4",
+      "document": {
+        "documentVersion": 1,
+        "packageId": "cogr.common-spatial",
+        "packageVersion": "0.1.0",
+        "manifestSchemaVersion": 1,
+        "canonicalizationVersion": 1,
+        "packageKind": "seed",
+        "dependencies": [
+          {
+            "packageId": "cogr.common-person",
+            "minimumVersion": "0.1.0",
+            "maximumExclusive": "1.0.0",
+            "requirement": "required",
+            "requiredFeatures": [
+              "general-person"
+            ]
+          }
+        ],
+        "features": [
+          "spatial-ontology",
+          "place-semantics",
+          "relative-spatial-semantics",
+          "structural-scene-semantics"
+        ],
+        "description": "Common Tier B spatial ontology for place, location, relative direction, distance, topology, deictic spatial concepts, and coarse visible structural landmarks. Concept identities use lexical root forms only; relational phrases belong to language or relation rendering rather than ontology roots.",
+        "provenanceMetadata": "cogr-tier-b-common-spatial-v1",
+        "artifacts": [
+          {
+            "id": "cogr.common-spatial/concept/relation",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "displayName": "relation"
+          },
+          {
+            "id": "cogr.common-spatial/concept/place",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "specializes": [
+              "cogr.common-person/concept/entity"
+            ],
+            "displayName": "place"
+          },
+          {
+            "id": "cogr.common-spatial/concept/location",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "specializes": [
+              "cogr.common-spatial/concept/place"
+            ],
+            "displayName": "location"
+          },
+          {
+            "id": "cogr.common-spatial/concept/area",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "specializes": [
+              "cogr.common-spatial/concept/place"
+            ],
+            "displayName": "area"
+          },
+          {
+            "id": "cogr.common-spatial/concept/destination",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "specializes": [
+              "cogr.common-spatial/concept/location"
+            ],
+            "displayName": "destination"
+          },
+          {
+            "id": "cogr.common-spatial/concept/position",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "specializes": [
+              "cogr.common-spatial/concept/location"
+            ],
+            "displayName": "position"
+          },
+          {
+            "id": "cogr.common-spatial/concept/direction",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "specializes": [
+              "cogr.common-spatial/concept/relation"
+            ],
+            "displayName": "direction"
+          },
+          {
+            "id": "cogr.common-spatial/concept/distance",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "specializes": [
+              "cogr.common-spatial/concept/relation"
+            ],
+            "displayName": "distance"
+          },
+          {
+            "id": "cogr.common-spatial/concept/topology",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "specializes": [
+              "cogr.common-spatial/concept/relation"
+            ],
+            "displayName": "topology"
+          },
+          {
+            "id": "cogr.common-spatial/concept/structure",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "specializes": [
+              "cogr.common-person/concept/physical-object"
+            ],
+            "displayName": "structure"
+          },
+          {
+            "id": "cogr.common-spatial/concept/barrier",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "specializes": [
+              "cogr.common-person/concept/physical-object"
+            ],
+            "displayName": "barrier"
+          },
+          {
+            "id": "cogr.common-spatial/concept/portal",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "specializes": [
+              "cogr.common-spatial/concept/structure"
+            ],
+            "displayName": "portal"
+          },
+          {
+            "id": "cogr.common-spatial/concept/left",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "specializes": [
+              "cogr.common-spatial/concept/direction"
+            ],
+            "displayName": "left"
+          },
+          {
+            "id": "cogr.common-spatial/concept/right",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "specializes": [
+              "cogr.common-spatial/concept/direction"
+            ],
+            "displayName": "right"
+          },
+          {
+            "id": "cogr.common-spatial/concept/up",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "specializes": [
+              "cogr.common-spatial/concept/direction"
+            ],
+            "displayName": "up"
+          },
+          {
+            "id": "cogr.common-spatial/concept/down",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "specializes": [
+              "cogr.common-spatial/concept/direction"
+            ],
+            "displayName": "down"
+          },
+          {
+            "id": "cogr.common-spatial/concept/above",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "specializes": [
+              "cogr.common-spatial/concept/direction"
+            ],
+            "displayName": "above"
+          },
+          {
+            "id": "cogr.common-spatial/concept/below",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "specializes": [
+              "cogr.common-spatial/concept/direction"
+            ],
+            "displayName": "below"
+          },
+          {
+            "id": "cogr.common-spatial/concept/front",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "specializes": [
+              "cogr.common-spatial/concept/direction"
+            ],
+            "displayName": "front"
+          },
+          {
+            "id": "cogr.common-spatial/concept/back",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "specializes": [
+              "cogr.common-spatial/concept/direction"
+            ],
+            "displayName": "back"
+          },
+          {
+            "id": "cogr.common-spatial/concept/near",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "specializes": [
+              "cogr.common-spatial/concept/distance"
+            ],
+            "displayName": "near"
+          },
+          {
+            "id": "cogr.common-spatial/concept/far",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "specializes": [
+              "cogr.common-spatial/concept/distance"
+            ],
+            "displayName": "far"
+          },
+          {
+            "id": "cogr.common-spatial/concept/inside",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "specializes": [
+              "cogr.common-spatial/concept/topology"
+            ],
+            "displayName": "inside"
+          },
+          {
+            "id": "cogr.common-spatial/concept/outside",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "specializes": [
+              "cogr.common-spatial/concept/topology"
+            ],
+            "displayName": "outside"
+          },
+          {
+            "id": "cogr.common-spatial/concept/adjacent",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "specializes": [
+              "cogr.common-spatial/concept/topology"
+            ],
+            "displayName": "adjacent"
+          },
+          {
+            "id": "cogr.common-spatial/concept/contain",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "specializes": [
+              "cogr.common-spatial/concept/topology"
+            ],
+            "displayName": "contain"
+          },
+          {
+            "id": "cogr.common-spatial/concept/connect",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "specializes": [
+              "cogr.common-spatial/concept/topology"
+            ],
+            "displayName": "connect"
+          },
+          {
+            "id": "cogr.common-spatial/concept/lead",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "specializes": [
+              "cogr.common-spatial/concept/topology"
+            ],
+            "displayName": "lead"
+          },
+          {
+            "id": "cogr.common-spatial/concept/between",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "specializes": [
+              "cogr.common-spatial/concept/topology"
+            ],
+            "displayName": "between"
+          },
+          {
+            "id": "cogr.common-spatial/concept/here",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "specializes": [
+              "cogr.common-spatial/concept/location"
+            ],
+            "displayName": "here"
+          },
+          {
+            "id": "cogr.common-spatial/concept/there",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "specializes": [
+              "cogr.common-spatial/concept/location"
+            ],
+            "displayName": "there"
+          },
+          {
+            "id": "cogr.common-spatial/concept/entrance",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "specializes": [
+              "cogr.common-spatial/concept/location"
+            ],
+            "displayName": "entrance"
+          },
+          {
+            "id": "cogr.common-spatial/concept/exit",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "specializes": [
+              "cogr.common-spatial/concept/location"
+            ],
+            "displayName": "exit"
+          },
+          {
+            "id": "cogr.common-spatial/perception-concept-map/category-structure",
+            "kind": "perception-concept-map",
+            "schemaVersion": 1,
+            "payload": "{\"source\":\"category\",\"key\":\"structure\"}",
+            "dependencies": [
+              "cogr.common-spatial/concept/structure"
+            ],
+            "displayName": "map visible structure category as structure evidence"
+          },
+          {
+            "id": "cogr.common-spatial/perception-concept-map/category-barrier",
+            "kind": "perception-concept-map",
+            "schemaVersion": 1,
+            "payload": "{\"source\":\"category\",\"key\":\"barrier\"}",
+            "dependencies": [
+              "cogr.common-spatial/concept/barrier"
+            ],
+            "displayName": "map visible barrier category as barrier evidence"
+          },
+          {
+            "id": "cogr.common-spatial/perception-concept-map/shape-portal-like",
+            "kind": "perception-concept-map",
+            "schemaVersion": 1,
+            "payload": "{\"source\":\"feature\",\"key\":\"shape.portal_like\"}",
+            "dependencies": [
+              "cogr.common-spatial/concept/portal"
+            ],
+            "displayName": "map portal-like visible shape as structural portal evidence"
+          }
+        ]
+      }
+    },
+    {
+      "path": "corpus/packages/cogr.common-spatial-disposition.v1.json",
+      "blob": "92b33e3fa45dadad4e058db86c0ec7c4774b01a1",
+      "document": {
+        "documentVersion": 1,
+        "packageId": "cogr.common-spatial-disposition",
+        "packageVersion": "0.1.0",
+        "manifestSchemaVersion": 1,
+        "canonicalizationVersion": 1,
+        "packageKind": "seed",
+        "dependencies": [
+          {
+            "packageId": "cogr.common-person",
+            "minimumVersion": "0.1.0",
+            "maximumExclusive": "1.0.0",
+            "requirement": "required",
+            "requiredFeatures": [
+              "general-person"
+            ]
+          },
+          {
+            "packageId": "cogr.common-spatial",
+            "minimumVersion": "0.1.0",
+            "maximumExclusive": "1.0.0",
+            "requirement": "required",
+            "requiredFeatures": [
+              "spatial-ontology"
+            ]
+          },
+          {
+            "packageId": "cogr.common-objects",
+            "minimumVersion": "0.1.0",
+            "maximumExclusive": "1.0.0",
+            "requirement": "required",
+            "requiredFeatures": [
+              "object-ontology"
+            ]
+          }
+        ],
+        "features": [
+          "spatial-disposition-priors"
+        ],
+        "description": "Generic revisable source knowledge for expected independent mobility and place persistence. Regularity is represented by semantic concepts; MemoryRelationship confidence remains a separate epistemic dimension.",
+        "provenanceMetadata": "cogr-common-spatial-disposition-v1",
+        "artifacts": [
+          {
+            "id": "cogr.common-spatial-disposition/concept/mobility",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "specializes": [
+              "cogr.common-spatial/concept/relation"
+            ],
+            "displayName": "expected independent mobility"
+          },
+          {
+            "id": "cogr.common-spatial-disposition/concept/persistence",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "specializes": [
+              "cogr.common-spatial/concept/relation"
+            ],
+            "displayName": "expected place persistence"
+          },
+          {
+            "id": "cogr.common-spatial-disposition/concept/frequency",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "displayName": "expected regularity"
+          },
+          {
+            "id": "cogr.common-spatial-disposition/concept/rare",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "specializes": [
+              "cogr.common-spatial-disposition/concept/frequency"
+            ],
+            "displayName": "rare"
+          },
+          {
+            "id": "cogr.common-spatial-disposition/concept/uncommon",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "specializes": [
+              "cogr.common-spatial-disposition/concept/frequency"
+            ],
+            "displayName": "uncommon"
+          },
+          {
+            "id": "cogr.common-spatial-disposition/concept/variable",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "specializes": [
+              "cogr.common-spatial-disposition/concept/frequency"
+            ],
+            "displayName": "variable"
+          },
+          {
+            "id": "cogr.common-spatial-disposition/concept/common",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "specializes": [
+              "cogr.common-spatial-disposition/concept/frequency"
+            ],
+            "displayName": "common"
+          },
+          {
+            "id": "cogr.common-spatial-disposition/concept/usual",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "specializes": [
+              "cogr.common-spatial-disposition/concept/frequency"
+            ],
+            "displayName": "usual"
+          },
+          {
+            "id": "cogr.common-spatial-disposition/memory-relation/person-mobility",
+            "kind": "memory-relation",
+            "schemaVersion": 1,
+            "payload": "{\"relationConcept\":\"cogr.common-spatial-disposition/concept/mobility\",\"source\":\"cogr.common-person/concept/person\",\"target\":\"cogr.common-spatial-disposition/concept/usual\"}",
+            "dependencies": [
+              "cogr.common-spatial-disposition/concept/mobility",
+              "cogr.common-person/concept/person",
+              "cogr.common-spatial-disposition/concept/usual"
+            ],
+            "displayName": "person expected independent mobility is usual"
+          },
+          {
+            "id": "cogr.common-spatial-disposition/memory-relation/person-persistence",
+            "kind": "memory-relation",
+            "schemaVersion": 1,
+            "payload": "{\"relationConcept\":\"cogr.common-spatial-disposition/concept/persistence\",\"source\":\"cogr.common-person/concept/person\",\"target\":\"cogr.common-spatial-disposition/concept/uncommon\"}",
+            "dependencies": [
+              "cogr.common-spatial-disposition/concept/persistence",
+              "cogr.common-person/concept/person",
+              "cogr.common-spatial-disposition/concept/uncommon"
+            ],
+            "displayName": "person expected place persistence is uncommon"
+          },
+          {
+            "id": "cogr.common-spatial-disposition/memory-relation/item-mobility",
+            "kind": "memory-relation",
+            "schemaVersion": 1,
+            "payload": "{\"relationConcept\":\"cogr.common-spatial-disposition/concept/mobility\",\"source\":\"cogr.common-objects/concept/item\",\"target\":\"cogr.common-spatial-disposition/concept/common\"}",
+            "dependencies": [
+              "cogr.common-spatial-disposition/concept/mobility",
+              "cogr.common-objects/concept/item",
+              "cogr.common-spatial-disposition/concept/common"
+            ],
+            "displayName": "item expected independent mobility is common"
+          },
+          {
+            "id": "cogr.common-spatial-disposition/memory-relation/item-persistence",
+            "kind": "memory-relation",
+            "schemaVersion": 1,
+            "payload": "{\"relationConcept\":\"cogr.common-spatial-disposition/concept/persistence\",\"source\":\"cogr.common-objects/concept/item\",\"target\":\"cogr.common-spatial-disposition/concept/uncommon\"}",
+            "dependencies": [
+              "cogr.common-spatial-disposition/concept/persistence",
+              "cogr.common-objects/concept/item",
+              "cogr.common-spatial-disposition/concept/uncommon"
+            ],
+            "displayName": "item expected place persistence is uncommon"
+          },
+          {
+            "id": "cogr.common-spatial-disposition/memory-relation/tool-mobility",
+            "kind": "memory-relation",
+            "schemaVersion": 1,
+            "payload": "{\"relationConcept\":\"cogr.common-spatial-disposition/concept/mobility\",\"source\":\"cogr.common-objects/concept/tool\",\"target\":\"cogr.common-spatial-disposition/concept/common\"}",
+            "dependencies": [
+              "cogr.common-spatial-disposition/concept/mobility",
+              "cogr.common-objects/concept/tool",
+              "cogr.common-spatial-disposition/concept/common"
+            ],
+            "displayName": "tool expected independent mobility is common"
+          },
+          {
+            "id": "cogr.common-spatial-disposition/memory-relation/tool-persistence",
+            "kind": "memory-relation",
+            "schemaVersion": 1,
+            "payload": "{\"relationConcept\":\"cogr.common-spatial-disposition/concept/persistence\",\"source\":\"cogr.common-objects/concept/tool\",\"target\":\"cogr.common-spatial-disposition/concept/uncommon\"}",
+            "dependencies": [
+              "cogr.common-spatial-disposition/concept/persistence",
+              "cogr.common-objects/concept/tool",
+              "cogr.common-spatial-disposition/concept/uncommon"
+            ],
+            "displayName": "tool expected place persistence is uncommon"
+          },
+          {
+            "id": "cogr.common-spatial-disposition/memory-relation/container-mobility",
+            "kind": "memory-relation",
+            "schemaVersion": 1,
+            "payload": "{\"relationConcept\":\"cogr.common-spatial-disposition/concept/mobility\",\"source\":\"cogr.common-person/concept/container\",\"target\":\"cogr.common-spatial-disposition/concept/variable\"}",
+            "dependencies": [
+              "cogr.common-spatial-disposition/concept/mobility",
+              "cogr.common-person/concept/container",
+              "cogr.common-spatial-disposition/concept/variable"
+            ],
+            "displayName": "container expected independent mobility is variable"
+          },
+          {
+            "id": "cogr.common-spatial-disposition/memory-relation/container-persistence",
+            "kind": "memory-relation",
+            "schemaVersion": 1,
+            "payload": "{\"relationConcept\":\"cogr.common-spatial-disposition/concept/persistence\",\"source\":\"cogr.common-person/concept/container\",\"target\":\"cogr.common-spatial-disposition/concept/variable\"}",
+            "dependencies": [
+              "cogr.common-spatial-disposition/concept/persistence",
+              "cogr.common-person/concept/container",
+              "cogr.common-spatial-disposition/concept/variable"
+            ],
+            "displayName": "container expected place persistence is variable"
+          },
+          {
+            "id": "cogr.common-spatial-disposition/memory-relation/door-mobility",
+            "kind": "memory-relation",
+            "schemaVersion": 1,
+            "payload": "{\"relationConcept\":\"cogr.common-spatial-disposition/concept/mobility\",\"source\":\"cogr.common-person/concept/door\",\"target\":\"cogr.common-spatial-disposition/concept/rare\"}",
+            "dependencies": [
+              "cogr.common-spatial-disposition/concept/mobility",
+              "cogr.common-person/concept/door",
+              "cogr.common-spatial-disposition/concept/rare"
+            ],
+            "displayName": "door expected independent mobility is rare"
+          },
+          {
+            "id": "cogr.common-spatial-disposition/memory-relation/door-persistence",
+            "kind": "memory-relation",
+            "schemaVersion": 1,
+            "payload": "{\"relationConcept\":\"cogr.common-spatial-disposition/concept/persistence\",\"source\":\"cogr.common-person/concept/door\",\"target\":\"cogr.common-spatial-disposition/concept/common\"}",
+            "dependencies": [
+              "cogr.common-spatial-disposition/concept/persistence",
+              "cogr.common-person/concept/door",
+              "cogr.common-spatial-disposition/concept/common"
+            ],
+            "displayName": "door expected place persistence is common"
+          },
+          {
+            "id": "cogr.common-spatial-disposition/memory-relation/machine-mobility",
+            "kind": "memory-relation",
+            "schemaVersion": 1,
+            "payload": "{\"relationConcept\":\"cogr.common-spatial-disposition/concept/mobility\",\"source\":\"cogr.common-objects/concept/machine\",\"target\":\"cogr.common-spatial-disposition/concept/variable\"}",
+            "dependencies": [
+              "cogr.common-spatial-disposition/concept/mobility",
+              "cogr.common-objects/concept/machine",
+              "cogr.common-spatial-disposition/concept/variable"
+            ],
+            "displayName": "machine expected independent mobility is variable"
+          },
+          {
+            "id": "cogr.common-spatial-disposition/memory-relation/machine-persistence",
+            "kind": "memory-relation",
+            "schemaVersion": 1,
+            "payload": "{\"relationConcept\":\"cogr.common-spatial-disposition/concept/persistence\",\"source\":\"cogr.common-objects/concept/machine\",\"target\":\"cogr.common-spatial-disposition/concept/variable\"}",
+            "dependencies": [
+              "cogr.common-spatial-disposition/concept/persistence",
+              "cogr.common-objects/concept/machine",
+              "cogr.common-spatial-disposition/concept/variable"
+            ],
+            "displayName": "machine expected place persistence is variable"
+          },
+          {
+            "id": "cogr.common-spatial-disposition/memory-relation/control-mobility",
+            "kind": "memory-relation",
+            "schemaVersion": 1,
+            "payload": "{\"relationConcept\":\"cogr.common-spatial-disposition/concept/mobility\",\"source\":\"cogr.common-objects/concept/control\",\"target\":\"cogr.common-spatial-disposition/concept/uncommon\"}",
+            "dependencies": [
+              "cogr.common-spatial-disposition/concept/mobility",
+              "cogr.common-objects/concept/control",
+              "cogr.common-spatial-disposition/concept/uncommon"
+            ],
+            "displayName": "control expected independent mobility is uncommon"
+          },
+          {
+            "id": "cogr.common-spatial-disposition/memory-relation/control-persistence",
+            "kind": "memory-relation",
+            "schemaVersion": 1,
+            "payload": "{\"relationConcept\":\"cogr.common-spatial-disposition/concept/persistence\",\"source\":\"cogr.common-objects/concept/control\",\"target\":\"cogr.common-spatial-disposition/concept/common\"}",
+            "dependencies": [
+              "cogr.common-spatial-disposition/concept/persistence",
+              "cogr.common-objects/concept/control",
+              "cogr.common-spatial-disposition/concept/common"
+            ],
+            "displayName": "control expected place persistence is common"
+          },
+          {
+            "id": "cogr.common-spatial-disposition/memory-relation/barrier-mobility",
+            "kind": "memory-relation",
+            "schemaVersion": 1,
+            "payload": "{\"relationConcept\":\"cogr.common-spatial-disposition/concept/mobility\",\"source\":\"cogr.common-spatial/concept/barrier\",\"target\":\"cogr.common-spatial-disposition/concept/rare\"}",
+            "dependencies": [
+              "cogr.common-spatial-disposition/concept/mobility",
+              "cogr.common-spatial/concept/barrier",
+              "cogr.common-spatial-disposition/concept/rare"
+            ],
+            "displayName": "barrier expected independent mobility is rare"
+          },
+          {
+            "id": "cogr.common-spatial-disposition/memory-relation/barrier-persistence",
+            "kind": "memory-relation",
+            "schemaVersion": 1,
+            "payload": "{\"relationConcept\":\"cogr.common-spatial-disposition/concept/persistence\",\"source\":\"cogr.common-spatial/concept/barrier\",\"target\":\"cogr.common-spatial-disposition/concept/usual\"}",
+            "dependencies": [
+              "cogr.common-spatial-disposition/concept/persistence",
+              "cogr.common-spatial/concept/barrier",
+              "cogr.common-spatial-disposition/concept/usual"
+            ],
+            "displayName": "barrier expected place persistence is usual"
+          },
+          {
+            "id": "cogr.common-spatial-disposition/memory-relation/structure-mobility",
+            "kind": "memory-relation",
+            "schemaVersion": 1,
+            "payload": "{\"relationConcept\":\"cogr.common-spatial-disposition/concept/mobility\",\"source\":\"cogr.common-spatial/concept/structure\",\"target\":\"cogr.common-spatial-disposition/concept/rare\"}",
+            "dependencies": [
+              "cogr.common-spatial-disposition/concept/mobility",
+              "cogr.common-spatial/concept/structure",
+              "cogr.common-spatial-disposition/concept/rare"
+            ],
+            "displayName": "structure expected independent mobility is rare"
+          },
+          {
+            "id": "cogr.common-spatial-disposition/memory-relation/structure-persistence",
+            "kind": "memory-relation",
+            "schemaVersion": 1,
+            "payload": "{\"relationConcept\":\"cogr.common-spatial-disposition/concept/persistence\",\"source\":\"cogr.common-spatial/concept/structure\",\"target\":\"cogr.common-spatial-disposition/concept/usual\"}",
+            "dependencies": [
+              "cogr.common-spatial-disposition/concept/persistence",
+              "cogr.common-spatial/concept/structure",
+              "cogr.common-spatial-disposition/concept/usual"
+            ],
+            "displayName": "structure expected place persistence is usual"
+          },
+          {
+            "id": "cogr.common-spatial-disposition/memory-relation/wall-mobility",
+            "kind": "memory-relation",
+            "schemaVersion": 1,
+            "payload": "{\"relationConcept\":\"cogr.common-spatial-disposition/concept/mobility\",\"source\":\"cogr.common-objects/concept/wall\",\"target\":\"cogr.common-spatial-disposition/concept/rare\"}",
+            "dependencies": [
+              "cogr.common-spatial-disposition/concept/mobility",
+              "cogr.common-objects/concept/wall",
+              "cogr.common-spatial-disposition/concept/rare"
+            ],
+            "displayName": "wall expected independent mobility is rare"
+          },
+          {
+            "id": "cogr.common-spatial-disposition/memory-relation/wall-persistence",
+            "kind": "memory-relation",
+            "schemaVersion": 1,
+            "payload": "{\"relationConcept\":\"cogr.common-spatial-disposition/concept/persistence\",\"source\":\"cogr.common-objects/concept/wall\",\"target\":\"cogr.common-spatial-disposition/concept/usual\"}",
+            "dependencies": [
+              "cogr.common-spatial-disposition/concept/persistence",
+              "cogr.common-objects/concept/wall",
+              "cogr.common-spatial-disposition/concept/usual"
+            ],
+            "displayName": "wall expected place persistence is usual"
+          },
+          {
+            "id": "cogr.common-spatial-disposition/memory-relation/window-mobility",
+            "kind": "memory-relation",
+            "schemaVersion": 1,
+            "payload": "{\"relationConcept\":\"cogr.common-spatial-disposition/concept/mobility\",\"source\":\"cogr.common-objects/concept/window\",\"target\":\"cogr.common-spatial-disposition/concept/rare\"}",
+            "dependencies": [
+              "cogr.common-spatial-disposition/concept/mobility",
+              "cogr.common-objects/concept/window",
+              "cogr.common-spatial-disposition/concept/rare"
+            ],
+            "displayName": "window expected independent mobility is rare"
+          },
+          {
+            "id": "cogr.common-spatial-disposition/memory-relation/window-persistence",
+            "kind": "memory-relation",
+            "schemaVersion": 1,
+            "payload": "{\"relationConcept\":\"cogr.common-spatial-disposition/concept/persistence\",\"source\":\"cogr.common-objects/concept/window\",\"target\":\"cogr.common-spatial-disposition/concept/usual\"}",
+            "dependencies": [
+              "cogr.common-spatial-disposition/concept/persistence",
+              "cogr.common-objects/concept/window",
+              "cogr.common-spatial-disposition/concept/usual"
+            ],
+            "displayName": "window expected place persistence is usual"
+          }
+        ]
+      }
+    },
+    {
+      "path": "corpus/packages/cogr.common-temporal-control.v1.json",
+      "blob": "57d670f35b02a973bbf57bda8cef01e91eeb2fd1",
+      "document": {
+        "documentVersion": 1,
+        "packageId": "cogr.common-temporal-control",
+        "packageVersion": "0.1.0",
+        "manifestSchemaVersion": 1,
+        "canonicalizationVersion": 1,
+        "packageKind": "procedure",
+        "dependencies": [],
+        "features": [
+          "cognitive-suspension",
+          "wait-for-change",
+          "bounded-wait",
+          "reevaluation"
+        ],
+        "description": "Generic cognition-native temporal control vocabulary. Waiting suspends Procedure work without emitting an environment action; host cognition decides when fresh evidence or a bounded deadline justifies resume.",
+        "provenanceMetadata": "cogr-vs1g-temporal-control",
+        "artifacts": [
+          {
+            "id": "cogr.common-temporal-control/concept/temporal-control",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "displayName": "temporal control"
+          },
+          {
+            "id": "cogr.common-temporal-control/concept/wait-for-change",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "specializes": [
+              "cogr.common-temporal-control/concept/temporal-control"
+            ],
+            "displayName": "wait for change"
+          },
+          {
+            "id": "cogr.common-temporal-control/concept/wait-duration",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "specializes": [
+              "cogr.common-temporal-control/concept/temporal-control"
+            ],
+            "displayName": "wait for bounded duration"
+          },
+          {
+            "id": "cogr.common-temporal-control/concept/pause-and-reevaluate",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "specializes": [
+              "cogr.common-temporal-control/concept/temporal-control"
+            ],
+            "displayName": "pause and reevaluate"
+          },
+          {
+            "id": "cogr.common-temporal-control/procedure/wait-for-change",
+            "kind": "procedure",
+            "schemaVersion": 1,
+            "payload": "{\"programVersion\":1,\"instructions\":[{\"op\":\"control.suspend\"},{\"op\":\"control.succeed\"}]}",
+            "dependencies": [
+              "cogr.common-temporal-control/concept/wait-for-change"
+            ],
+            "displayName": "wait for change"
+          },
+          {
+            "id": "cogr.common-temporal-control/procedure/wait-duration",
+            "kind": "procedure",
+            "schemaVersion": 1,
+            "payload": "{\"programVersion\":1,\"instructions\":[{\"op\":\"control.suspend\"},{\"op\":\"control.succeed\"}]}",
+            "dependencies": [
+              "cogr.common-temporal-control/concept/wait-duration"
+            ],
+            "displayName": "wait for bounded duration"
+          },
+          {
+            "id": "cogr.common-temporal-control/procedure/pause-and-reevaluate",
+            "kind": "procedure",
+            "schemaVersion": 1,
+            "payload": "{\"programVersion\":1,\"instructions\":[{\"op\":\"control.suspend\"},{\"op\":\"control.succeed\"}]}",
+            "dependencies": [
+              "cogr.common-temporal-control/concept/pause-and-reevaluate"
+            ],
+            "displayName": "pause and reevaluate"
+          }
+        ]
+      }
+    }
+  ]
+}
