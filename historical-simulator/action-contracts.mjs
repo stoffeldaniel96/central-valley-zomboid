@@ -74,8 +74,8 @@ function compileActionContracts({corpus,registry,world=null,actorKnowledge=null,
    knowledge=observed.knowledge;capabilities=observed.capabilities;recognitionEvidence=observed.rows;
   }
   if(!(knowledge instanceof Set)||!(capabilities instanceof Set))return base;
-  if(!knowledge.has(action)||c.conceptParameters.some(k=>!knowledge.has(inputs[k])))return {...base,status:"unknown-to-actor"};
-  if(c.capabilities.some(x=>!capabilities.has(x)))return {...base,status:"missing-capability"};
+  if(!knowledge.has(action)||c.conceptParameters.some(k=>!knowledge.has(inputs[k])))return {...base,status:"unknown-to-actor",...(recognitionEvidence?{recognitionEvidence}:{})};
+  if(c.capabilities.some(x=>!capabilities.has(x)))return {...base,status:"missing-capability",...(recognitionEvidence?{recognitionEvidence}:{})};
   return {...base,status:"recognized-action",authority:c.authority,...(recognitionEvidence?{recognitionEvidence}:{})};
  }
  function inspectBase(request={}){
