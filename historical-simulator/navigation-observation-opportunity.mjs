@@ -3,8 +3,8 @@
 // is a scenario-selected metric, not a promised route or authoritative effect.
 import {observeAction} from "./reference-navigation-action.mjs";
 const token=x=>typeof x==="string"&&/^[a-zA-Z][a-zA-Z0-9._:-]{0,95}$/.test(x)&&!["constructor","prototype","__proto__"].includes(x);
-function createNavigationObservationProvider({id="navigation.survey",discovery,quantity="information",limit=32}){
- if(!token(id)||!token(quantity)||!discovery||typeof discovery.knownObservation!=="function"||!Number.isSafeInteger(limit)||limit<1||limit>64)throw Error("Invalid navigation observation provider");
+function createNavigationObservationProvider({id="navigation.survey",discovery,quantity="information",limit=32,projectionTicks=1}){
+ if(!token(id)||!token(quantity)||!discovery||typeof discovery.knownObservation!=="function"||!Number.isSafeInteger(limit)||limit<1||limit>64||!Number.isSafeInteger(projectionTicks)||projectionTicks<1||projectionTicks>1000000)throw Error("Invalid navigation observation provider");
  return {id,discover({world,actor,revision,initial,context}){
   if(!discovery.boundTo(world))throw Error("Foreign navigation observation provider");
   const nav=context?.navigation;
@@ -16,7 +16,7 @@ function createNavigationObservationProvider({id="navigation.survey",discovery,q
    if(discovery.knownObservation(actor,{edge:c.edge,mode:nav.mode}))continue;
    const key=id+"."+i;
    choices.push({id:key,costs:{}});roots[key]=key;
-   actions.push({id:key,ticks:1,requires:[],minimum:{},delta:{[quantity]:1n}});
+   actions.push({id:key,ticks:projectionTicks,requires:[],minimum:{},delta:{[quantity]:1n}});
    semanticActions[key]={action:observeAction,inputs:{actor,node:nav.node,edge:c.edge,mode:nav.mode},fidelity:"reference-exact-person"};
   }
   return {choices,actions,roots,semanticActions};
