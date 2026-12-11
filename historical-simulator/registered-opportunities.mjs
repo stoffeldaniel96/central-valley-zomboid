@@ -57,7 +57,7 @@ function createOpportunityRegistry({semanticGate=null}={}){
   if(semanticGate){
    const assessed=new Map(),retained=new Map();
    for(const a of [...actions].sort((a,b)=>cmp(a.id,b.id))){
-    const phase=rootIds.has(a.id)?"root":"plan",assessment=semanticGate.assess(semanticScope,descriptors.get(a.id),phase);
+    const phase=rootIds.has(a.id)?"root":"plan",assessment=semanticGate.assess({...semanticScope,projectionTicks:a.ticks},descriptors.get(a.id),phase);
     fresh();assessed.set(a.id,{id:a.id,phase,provider:actionOwners.get(a.id),assessment});
    }
    function keep(id){
@@ -79,7 +79,7 @@ function createOpportunityRegistry({semanticGate=null}={}){
   function dispatch({decision,expectedRevision}){
    fresh();if(dispatched||expectedRevision!==revision||decision?.actor!==actor||decision.complete!==true||!owners.has(decision.selected)||!decision.candidates?.some(c=>c.id===decision.selected&&c.eligible===true))throw Error("Invalid selected opportunity dispatch");
    dispatched=true;const x=owners.get(decision.selected);
-   if(semanticGate)return semanticGate.commit(semanticScope,descriptors.get(roots[decision.selected]));
+   if(semanticGate)return semanticGate.commit({...semanticScope,projectionTicks:byId.get(roots[decision.selected]).ticks},descriptors.get(roots[decision.selected]));
    return providers.get(x.provider).execute({world,actor,time,expectedRevision:revision,choice:structuredClone(x.choice),decision:structuredClone(decision)});
   }
   return {choices:retainedChoices,graph:retainedChoices.length?{initial:opening,metrics:bindings,roots:{...retainedRoots},actions:retainedActions}:null,dispatch,...(semanticGate?{semanticAssessments}:{})};
