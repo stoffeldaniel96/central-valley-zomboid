@@ -32,7 +32,7 @@ function compileActionContracts({corpus,registry,world=null,contracts=[],enabled
   const contract={version:1,action:raw.action,binding:copy(raw.binding),parameters:params,roles:copy(raw.roles),conceptParameters,conceptValues,capabilities,fidelities,limitations,authority:effect.definition.authority};
   byId.set(raw.action,{contract,effect});
  }
- function inspect({action,inputs,fidelity,knowledge,capabilities,perceived,available,permission}={}){
+ function recognize({action,inputs,fidelity,knowledge,capabilities,actor}={}){
   const known=corpus.recognizes(action),declared=!!corpus.action(action),enabled=enabledIds.has(action),row=byId.get(action);
   const base={recognized:known,declared,enabled,bound:!!row,action};
   if(!declared)return {...base,status:known?"not-action":"unknown-action"};
@@ -41,15 +41,22 @@ function compileActionContracts({corpus,registry,world=null,contracts=[],enabled
   const c=row.contract;
   if(!c.fidelities.includes(fidelity))return {...base,status:"unsupported-fidelity"};
   if(!keys(inputs,Object.keys(c.parameters))||Object.entries(c.parameters).some(([k,t])=>!typed(inputs[k],t)))return {...base,status:"invalid-parameters"};
+  if(actor!==undefined&&(typeof actor!=="bigint"||actor<0n||inputs[c.roles.actor]!==actor))return {...base,status:"actor-mismatch"};
   if(c.conceptParameters.some(k=>!corpus.recognizes(inputs[k])))return {...base,status:"unknown-concept"};
   if(Object.entries(c.conceptValues).some(([k,vs])=>!vs.includes(inputs[k])))return {...base,status:"unsupported-concept"};
   if(!(knowledge instanceof Set)||!(capabilities instanceof Set))return {...base,status:"actor-context-required"};
   if(!knowledge.has(action)||c.conceptParameters.some(k=>!knowledge.has(inputs[k])))return {...base,status:"unknown-to-actor"};
   if(c.capabilities.some(x=>!capabilities.has(x)))return {...base,status:"missing-capability"};
+  return {...base,status:"recognized-action",authority:c.authority};
+ }
+ function inspect(request={}){
+  const base=recognize(request);
+  if(base.status!=="recognized-action")return base;
+  const {perceived,available,permission}=request;
   if(perceived!==true)return {...base,status:perceived===false?"not-perceived":"perception-unexamined"};
   if(available!==true)return {...base,status:available===false?"unavailable":"availability-unexamined"};
   if(permission!==true)return {...base,status:permission===false?"not-permitted":"permission-unexamined"};
-  return {...base,status:"eligible",authority:c.authority};
+  return {...base,status:"eligible"};
  }
  // This is an opt-in, synchronous trusted boundary. The world/domain effect
  // still validates actual conditions, ownership and revision at commitment.
@@ -62,6 +69,6 @@ function compileActionContracts({corpus,registry,world=null,contracts=[],enabled
   if(result&&typeof result.then==="function")throw Error("Action effect must be synchronous");
   return result;
  }
- return Object.freeze({inspect,dispatch,definitions:()=>[...byId.keys()].sort(cmp).map(id=>copy(byId.get(id).contract)),enabled:()=>[...enabledIds].sort(cmp)});
+ return Object.freeze({recognize,inspect,dispatch,definitions:()=>[...byId.keys()].sort(cmp).map(id=>copy(byId.get(id).contract)),enabled:()=>[...enabledIds].sort(cmp)});
 }
 export {compileActionContracts};
