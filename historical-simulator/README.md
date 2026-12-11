@@ -6,6 +6,17 @@ An independent, headless simulation engine. Central Valley and Project Zomboid a
 
 The [reality and shared-semantics roadmap](reality-roadmap.md) is the governing forward plan. HE pursues high-fidelity deterministic contextual reality, not narrative generation. Reuse COGR semantic tiers and shared action/affordance contracts without importing its runtime; prioritize causal density, ordinary-life observation, semantic/context interactions and measurable emergence. H1–H8 remain accepted reference scopes; H9A continues. The new R1–R6 reality expansion lane starts in parallel with host integration and does not depend on Zomboid. Older delivery notes below are historical where superseded by this plan. No runtime behavior or acceptance status changes merely from this update.
 
+## R1 shared semantic foundation (initial implementation)
+
+See [R1 source audit, compatibility and verification](r1-shared-semantics.md). The engine can resolve a pinned offline snapshot of 21 actual COGR packages, validate dependencies and semantic digest, recognize 200 concepts and index 26 action concepts, compile typed shared contracts against sealed HE effect bindings, and pin the opt-in action configuration in scheduler checkpoints. The first mapping is a bounded local semantic expression via existing subjective-history authority, without fabricated reception. A standalone coverage runner emits actual configured semantic/model registry coverage. H9E/H10 remain parked. R1 acceptance, Tier A identity, broader mappings, affordance and run instrumentation remain outstanding. No default legacy provider migration.
+
+```powershell
+node --test historical-simulator/shared-corpus.test.mjs
+node historical-simulator/run-semantic-coverage.mjs > build/semantic-coverage.json
+```
+
+Seven focused cases passed in adapted source execution across isolated, authority, compiler and scheduler checks; native Node test execution is pending.
+
 ## Design commitments
 
 - **World first:** Simulation De Jure supplies a frozen authored baseline, free of Knox, native tableaux and randomized scenario variance. De Facto is the realized historical/live state. Native De Jure remains separately playable under native assumptions.
