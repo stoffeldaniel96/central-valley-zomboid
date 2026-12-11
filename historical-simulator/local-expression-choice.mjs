@@ -2,6 +2,7 @@
 // are model hypotheses, not grants, effects, or predicted recipient awareness.
 import {createOpportunityRegistry} from "./registered-opportunities.mjs";
 import {createSemanticOpportunityGate} from "./semantic-opportunities.mjs";
+import {validateActionContext} from "./shared-semantic-evidence.mjs";
 import {rankIndividualChoices} from "./individual-decision.mjs";
 const speech="cogr.common-person/concept/speak-action";
 const token=x=>typeof x==="string"&&/^[a-zA-Z][a-zA-Z0-9._:-]{0,127}$/.test(x)&&!["constructor","prototype","__proto__"].includes(x);
@@ -30,7 +31,8 @@ function createLocalExpressionChoice({world,runtime,observe,measure=false}){
    ids.add(c.id);
   }
   const time=world.time,opening={actor,at:time,revision:expectedRevision,quantities:clone(initial)},subject={template:person.template,state:person.state,tags:["scope:individual-choice"]};
-  const composed=registry.compose({world,actor,initial,metrics,context:{candidates}});
+  const contextEvents=validateActionContext(world,actor,causes);
+  const composed=registry.compose({world,actor,initial,metrics,context:{candidates},...(contextEvents.length?{contextEvents}:{})});
   const decision=rankIndividualChoices({...composed,actor,subject,opening,resources,motivation,limits,explain:false});
   composed.reportSemanticDecision(decision);
   if(world.revision!==expectedRevision||world.time!==time)throw Error("Expression decision mutated world");
@@ -39,7 +41,7 @@ function createLocalExpressionChoice({world,runtime,observe,measure=false}){
   if(effect!==null&&effect!==undefined&&!eid(effect)||start!==null&&start!==undefined&&!eid(start))throw Error("Invalid expression result provenance");
   // Record actual selected assessment after dispatch, with causal links to
   // input observations and the returned start/effect. Not a second effect.
-  const evidence={version:1,topic,phase,actor,at:time,opening,subject,resources:clone(resources),motivation:clone(motivation),limits:clone(limits),graph:clone(composed.graph),choices:clone(composed.choices),semanticAssessments:clone(composed.semanticAssessments),decision:clone(decision),dispatchStatus:result?.status??"not-selected",expression:effect??null,startEvent:start??null};
+  const evidence={version:1,topic,phase,actor,at:time,contextEvents,opening,subject,resources:clone(resources),motivation:clone(motivation),limits:clone(limits),graph:clone(composed.graph),choices:clone(composed.choices),semanticAssessments:clone(composed.semanticAssessments),decision:clone(decision),dispatchStatus:result?.status??"not-selected",expression:effect??null,startEvent:start??null};
   const p=world.locate(actor),record=world.recordAssessment({expectedRevision:world.revision,region:p.region,activityId:"shared.local-expression-decision.v1",template:p.template,state:p.state,ranges:[{start:actor,end:actor+1n}],reason:"Modeled local expression choice",causes:[...new Set([...causes,...[effect,start].filter(eid)])].sort((a,b)=>a-b),evidence:{localExpressionDecision:evidence}});
   return {decision,record,result,expression:effect??null,startEvent:start??null};
  }
