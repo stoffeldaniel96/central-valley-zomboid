@@ -112,7 +112,7 @@ function compileActionContracts({corpus,registry,world=null,actorKnowledge=null,
   if(assessment.status!=="eligible")throw Error("Action not eligible: "+assessment.status);
   if(selected!==true||admitted!==true)throw Error("Action not selected and admitted");
   const lifecycle=lifecycleRoutes.get(request.action);
-  if(lifecycle&&!complete)return lifecycle.start(request,{world,expectedRevision,time,selected,admitted});
+  if(lifecycle&&!complete)return lifecycle.start(request,{world,expectedRevision,time,selected,admitted},assessment);
   const row=byId.get(request.action),c=row.contract;
   const sharedAction={version:1,corpusRevision,semanticSha256,action:request.action,binding:copy(c.binding),actor:request.inputs[c.roles.actor],parameters:structuredClone(request.inputs),fidelity:request.fidelity,recognition:assessment.recognitionEvidence??null};
   const result=row.effect.run(Object.freeze({...request.inputs}),Object.freeze({expectedRevision,time,sharedAction}));
