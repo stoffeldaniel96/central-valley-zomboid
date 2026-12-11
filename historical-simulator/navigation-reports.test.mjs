@@ -197,5 +197,5 @@ test("conflicting firsthand and reported evidence contest a route; explicit revi
 test("accepted report belief decays independently of original appraisal and cannot be used via stale evaluation",()=>{
  const f=beliefFixture({beliefPolicy:{halfLife:2n,maximumAge:5n,minimumSupport:400000n}});survey(f);const e=speak(f,prepare(f));deliver(f,e);admit(f,appraise(f,e));const atZero=evalBelief(f);
  f.world.advanceLifecycle(4n);assert.equal(inspectBelief(f).status,"unknown");assert.throws(()=>beliefSource(f,atZero),/Invalid or stale/);assert.equal(beliefSource(f,evalBelief(f)),null);
- assert.equal(f.reports.inspect(1n,e.id).status,"accepted");
+ sync(f);assert.equal(f.reports.inspect(1n,e.id).status,"accepted");
 });
