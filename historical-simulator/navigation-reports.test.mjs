@@ -123,8 +123,9 @@ test("typed questions identify perceived subjects without inventing observations
  tx(f,e);sync(f);f.exchange.expose({expression:e.id,actor:0n,...current(f)});sync(f);f.exchange.perceive({expression:e.id,actor:0n,attentive:true,...current(f)});sync(f);f.exchange.interpret({expression:e.id,actor:0n,...current(f)});sync(f);
  const view=f.exchange.read(0n,e.id);assert.equal(view.information.status,"understood");assert.equal(view.information.question.values.edge,"ab");assert.equal(view.information.question.asker,1n);assert.equal(view.information.question.values.available,undefined);assert.equal(f.exchange.read(2n,e.id),null);
 });
-function inquiryFixture({world,seed=true,observed=true,policy="willing",attention=true,perceived=true,understands=true}={}){
+function inquiryFixture({world,seed=true,observed=true,policy="willing",attention=true,perceived=true,understands=true,beliefPolicy=null}={}){
  const f=fixture({...(world?{world}:{}),understands}),scheduler=new ActivationScheduler({world:f.world});
+ if(beliefPolicy!==null)f.beliefs=installNavigationBeliefs(scheduler,{discovery:f.discovery,reports:f.reports,...beliefPolicy});
  if(!world&&observed)survey(f);
  const motivation={version:1,id:"inquiry-motive",forces:[{id:"information",metric:"information",unit:"ratio",channel:"information",lower:1,scale:1}],activation:[{force:"information",above:0}],tradeoff:{channelWeights:{information:1}}},limits={horizonTicks:4,discountTicks:4,maxDepth:2,maxNodes:64},metrics={information:{quantity:"information",unit:"ratio",scale:2n}};
  const inquiry=installNavigationInquiry(scheduler,{...f,id:"route-inquiry",asker:1n,respondent:0n,node:"a",edge:"ab",mode:"walk",firstAt:0n,seed,appraisalProfile:policy,syncBudget:1,measure:true,observe:()=>({perceived:true,permission:true}),attend:()=>attention,perceiveSubject:()=>perceived,appraise:({phase,candidates,context})=>{
@@ -198,4 +199,14 @@ test("accepted report belief decays independently of original appraisal and cann
  const f=beliefFixture({beliefPolicy:{halfLife:2n,maximumAge:5n,minimumSupport:400000n}});survey(f);const e=speak(f,prepare(f));deliver(f,e);admit(f,appraise(f,e));const atZero=evalBelief(f);
  f.world.advanceLifecycle(4n);assert.equal(inspectBelief(f).status,"unknown");assert.throws(()=>beliefSource(f,atZero),/Invalid or stale/);assert.equal(beliefSource(f,evalBelief(f)),null);
  sync(f);assert.equal(f.reports.inspect(1n,e.id).status,"accepted");
+});
+
+test("opt-in inquiry retains actual accepted report and evaluates belief without compelling agreement",()=>{
+ const f=inquiryFixture({beliefPolicy:{}}),s=runInquiry(f);
+ assert.equal(s.reason,"accepted");assert.equal(s.beliefAdmission.status,"ingested");assert.ok(s.beliefEvaluation>s.appraisal);
+ const result=beliefSource(f,{id:s.beliefEvaluation});assert.equal(result.observation.available,true);
+ const plan=new PerceivedNavigation({knownGraph:graph}).choose({actor:1n,at:f.world.time,revision:f.world.revision,from:"a",to:"b",mode:"walk",observations:[result.observation]});assert.equal(plan.status,"found");
+ const g=inquiryFixture({beliefPolicy:{}});g.world.setCondition({region:"a",id:"open",value:false,reason:"Road closes"});const own=survey(g,"ab",1n);admit(g,own,firsthandNavigationBelief);
+ const t=runInquiry(g);assert.equal(t.reason,"accepted");assert.equal(t.beliefAdmission.status,"ingested");assert.equal(inspectBelief(g).status,"contested");assert.equal(beliefSource(g,{id:t.beliefEvaluation}),null);
+ const a=inquiryFixture({beliefPolicy:{}});runInquiry(a,0n);const sp=a.scheduler.checkpoint(),wp=a.world.checkpoint(),b=inquiryFixture({world:MacroWorld.fromCheckpoint(wp),seed:false,beliefPolicy:{}});b.scheduler.restoreCheckpoint(sp);runInquiry(a);runInquiry(b,2n,1);assert.deepEqual(b.world.checkpoint(),a.world.checkpoint());assert.deepEqual(b.inquiry.state(),a.inquiry.state());assert.deepEqual(b.scheduler.checkpoint(),a.scheduler.checkpoint());assert.deepEqual(inspectBelief(b),inspectBelief(a));
 });
