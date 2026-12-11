@@ -43,7 +43,7 @@ function createSemanticOpportunityGate({runtime,observe,measure=false}){
   count("selected",assessment);count("commit",assessment);
   if(assessment.status!=="eligible")return {status:"blocked",assessment};
   try{
-   const result=runtime.dispatch(request,{world:scope.world,expectedRevision:scope.revision,time:scope.time,selected:true,admitted:true});
+   const result=runtime.dispatch(request,{world:scope.world,expectedRevision:scope.revision,time:scope.time,selected:true,admitted:true,...(scope.contextEvents===undefined?{}:{contextEvents:scope.contextEvents})});
    if(result?.status==="started"){count("lifecycle",{...assessment,status:"started"});return {status:"started",assessment,result}}
    if(result?.status==="blocked"){count("lifecycle",{...assessment,status:"blocked"});return {status:"blocked",assessment,result}}
    count("effect",{...assessment,status:"returned"});
