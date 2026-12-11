@@ -54,6 +54,6 @@ function createOpportunityRegistry(){
   }
   return {choices,graph:choices.length?{initial:opening,metrics:bindings,roots:{...roots},actions}:null,dispatch};
  }
- return {register,compose};
+ return {register,compose,definitions:()=>[...providers.keys()].sort(cmp).map(id=>({id,kind:"registered-opportunity-provider"}))};
 }
 export {createOpportunityRegistry};
