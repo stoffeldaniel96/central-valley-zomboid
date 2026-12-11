@@ -69,7 +69,7 @@ function createOpportunityRegistry({semanticGate=null}={}){
     return allowed;
    }
    for(const a of actions)keep(a.id);
-   retainedActions=actions.filter(a=>retained.get(a.id));
+   retainedActions=actions.filter(a=>retained.get(a.id)).map(a=>structuredClone(a));
    retainedChoices=choices.filter(c=>retained.get(roots[c.id]));
    retainedRoots=Object.fromEntries(retainedChoices.map(c=>[c.id,roots[c.id]]));
    for(const c of choices)if(!Object.hasOwn(retainedRoots,c.id))owners.delete(c.id);
@@ -77,7 +77,7 @@ function createOpportunityRegistry({semanticGate=null}={}){
   }
   let dispatched=false,reported=false;
   function reportSemanticDecision(decision){
-   if(!semanticGate||reported||decision?.actor!==actor||!Array.isArray(decision.candidates)||typeof decision.complete!=="boolean")return;
+   if(!semanticGate||!semanticGate.measurementEnabled||reported||world.revision!==revision||world.time!==time||decision?.actor!==actor||!Array.isArray(decision.candidates)||typeof decision.complete!=="boolean")return;
    // Count only actual returned evaluation rows, never absent candidates.
    const seen=new Set(),rootAssessments=new Map(semanticAssessments.map(row=>[row.id,row.assessment]));
    for(const c of decision.candidates){
@@ -94,7 +94,7 @@ function createOpportunityRegistry({semanticGate=null}={}){
    if(semanticGate){reportSemanticDecision(decision);return semanticGate.commit({...semanticScope,projectionTicks:byId.get(roots[decision.selected]).ticks},descriptors.get(roots[decision.selected]));}
    return providers.get(x.provider).execute({world,actor,time,expectedRevision:revision,choice:structuredClone(x.choice),decision:structuredClone(decision)});
   }
-  return {choices:retainedChoices,graph:retainedChoices.length?{initial:opening,metrics:bindings,roots:{...retainedRoots},actions:retainedActions}:null,dispatch,...(semanticGate?{semanticAssessments,reportSemanticDecision}:{})};
+  return {choices:retainedChoices,graph:retainedChoices.length?{initial:opening,metrics:bindings,roots:{...retainedRoots},actions:retainedActions}:null,dispatch,...(semanticGate?{semanticAssessments:structuredClone(semanticAssessments),reportSemanticDecision}:{})};
  }
  return {register,compose,...(semanticGate?{semanticCoverage:()=>semanticGate.coverage()}:{}),definitions:()=>[...providers.keys()].sort(cmp).map(id=>({id,kind:"registered-opportunity-provider"}))};
 }
