@@ -50,4 +50,16 @@ function projectSharedAction(world,eventId){
  if(checked.causes.some(id=>id>=e.id||!e.causes.includes(id)))throw Error("Invalid historical recognition chronology");
  return {classification:"recorded-shared-action-admission",eventId:e.id,at:e.at,recognitionVerification:raw.recognition===null?"not-recorded":"grant-links-and-cohort-claims",evidence:checked.evidence};
 }
-export {validateSharedAction,validateRecognitionEvidence,projectSharedAction};
+function verifySharedActionRecognition(world,eventId,actorKnowledge){
+ const projected=projectSharedAction(world,eventId);if(!projected)return null;
+ const raw=projected.evidence;
+ if(raw.recognition===null)return {...projected,recognitionVerification:"not-recorded"};
+ if(!actorKnowledge?.boundTo(world)||actorKnowledge.configuration().source.revision!==raw.corpusRevision)throw Error("Incompatible historical recognition profile");
+ const requirements=raw.action==="cogr.common-person/concept/speak-action"?{knowledge:[raw.action,raw.parameters.meaning],capabilities:["communication.speak_local"]}:{knowledge:[raw.action],capabilities:["he.navigation.local-observation"]};
+ const reconstructed=actorKnowledge.evidenceBefore(raw.actor,eventId,requirements);
+ const sorted=rows=>[...rows].sort((a,b)=>a.kind+":"+a.id<b.kind+":"+b.id?-1:a.kind+":"+a.id>b.kind+":"+b.id?1:0);
+ const a=sorted(raw.recognition),b=sorted(reconstructed.rows);
+ if(a.length!==b.length||a.some((r,i)=>!same(r,b[i])||!b[i].known))throw Error("Historical recognition evidence differs from reconstructed state");
+ return {...projected,recognitionVerification:"reconstructed-against-configured-profile"};
+}
+export {validateSharedAction,validateRecognitionEvidence,projectSharedAction,verifySharedActionRecognition};
