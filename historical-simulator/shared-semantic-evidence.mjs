@@ -21,16 +21,23 @@ function validateRecognitionEvidence(world,actor,rows){
  }
  return [...causes].sort((a,b)=>a-b);
 }
-function validateSharedAction(world,raw,{action,binding,actor,parameters}){
+function validateSharedAction(world,raw,{action,binding,actor,parameters,at=world.time}){
  if(raw===null)return {evidence:null,causes:[]};
- if(!exact(raw,["version","corpusRevision","semanticSha256","action","binding","actor","parameters","fidelity","recognition"])||raw.version!==1||! /^[a-f0-9]{40}$/.test(raw.corpusRevision)||!(raw.semanticSha256===null||typeof raw.semanticSha256==="string"&&/^[a-f0-9]{64}$/.test(raw.semanticSha256))||!concept(raw.action)||raw.action!==action||!exact(raw.binding,["id","version"])||raw.binding.id!==binding.id||raw.binding.version!==binding.version||!nat(raw.actor)||raw.actor!==actor||!exact(raw.parameters,Object.keys(parameters))||!same(raw.parameters,parameters)||raw.fidelity!=="reference-exact-person")throw Error("Invalid shared action provenance");
+ if(!exact(raw,["version","corpusRevision","semanticSha256","action","binding","actor","parameters","fidelity","recognition",...(raw?.lifecycleStart===undefined?[]:["lifecycleStart"])])||raw.version!==1||! /^[a-f0-9]{40}$/.test(raw.corpusRevision)||!(raw.semanticSha256===null||typeof raw.semanticSha256==="string"&&/^[a-f0-9]{64}$/.test(raw.semanticSha256))||!concept(raw.action)||raw.action!==action||!exact(raw.binding,["id","version"])||raw.binding.id!==binding.id||raw.binding.version!==binding.version||!nat(raw.actor)||raw.actor!==actor||!exact(raw.parameters,Object.keys(parameters))||!same(raw.parameters,parameters)||raw.fidelity!=="reference-exact-person")throw Error("Invalid shared action provenance");
  const causes=validateRecognitionEvidence(world,actor,raw.recognition);
+ if(raw.lifecycleStart!==undefined){
+  const id=raw.lifecycleStart;
+  if(!eid(id)||id>world.eventCount)throw Error("Invalid sustained action cause");
+  const e=world.events(id-1,1)[0],l=e?.evidence?.actionLifecycle;
+  if(e?.id!==id||e.kind!=="activity"||e.activityId!=="shared.action-lifecycle.v1"||!e.assessment||e.template!=="human"||e.count!==1n||e.ranges?.length!==1||e.ranges[0].start!==actor||e.ranges[0].end!==actor+1n||l?.version!==1||l.phase!=="started"||l.actor!==actor||l.action!==action||l.fidelity!==raw.fidelity||l.due!==at||!l.parameters||!same(l.parameters,parameters))throw Error("Invalid sustained action start provenance");
+  causes.push(id);
+ }
  if(raw.recognition!==null){
   const required=action==="cogr.common-person/concept/speak-action"?["concept:"+action,"concept:"+parameters.meaning,"capability:communication.speak_local"]:["concept:"+action,"capability:he.navigation.local-observation"];
   const actual=new Set(raw.recognition.map(r=>r.kind+":"+r.id));
   if(actual.size!==required.length||required.some(id=>!actual.has(id)))throw Error("Missing or incompatible action recognition evidence");
  }
- return {evidence:structuredClone(raw),causes};
+ return {evidence:structuredClone(raw),causes:[...new Set(causes)].sort((a,b)=>a-b)};
 }
 // Explicit single-occurrence inspection; never reinterpret foreign attachments
 // or infer recognition from participation. Historical grants are checked at
@@ -50,7 +57,7 @@ function projectSharedAction(world,eventId){
   if(!d||e.assessment||e.template!=="human"||e.count!==1n||e.ranges?.length!==1||e.ranges[0].end!==actor+1n)throw Error("Invalid shared observation history");
   expected={action:"cogr.common-person/concept/observe-action",binding:{id:"he.navigation.observe-local-connection",version:1},actor,parameters:{actor,node:d.node,edge:d.edge,mode:d.mode}};
  }else throw Error("Unsupported shared action authority");
- const checked=validateSharedAction(world,raw,expected);
+ const checked=validateSharedAction(world,raw,{...expected,at:e.at});
  if(checked.causes.some(id=>id>=e.id||!e.causes.includes(id)))throw Error("Invalid historical recognition chronology");
  return {classification:"recorded-shared-action-admission",eventId:e.id,at:e.at,recognitionVerification:raw.recognition===null?"not-recorded":"grant-links-and-cohort-claims",evidence:checked.evidence};
 }
