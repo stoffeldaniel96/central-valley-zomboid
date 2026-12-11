@@ -6,16 +6,18 @@ An independent, headless simulation engine. Central Valley and Project Zomboid a
 
 The [reality and shared-semantics roadmap](reality-roadmap.md) is the governing forward plan. HE pursues high-fidelity deterministic contextual reality, not narrative generation. Reuse COGR semantic tiers and shared action/affordance contracts without importing its runtime; prioritize causal density, ordinary-life observation, semantic/context interactions and measurable emergence. H1–H8 remain accepted reference scopes; H9A continues. The new R1–R6 reality expansion lane starts in parallel with host integration and does not depend on Zomboid. Older delivery notes below are historical where superseded by this plan. No runtime behavior or acceptance status changes merely from this update.
 
-## R1 shared semantic foundation (initial implementation)
+## R1 shared semantic foundation (in progress)
 
-See [R1 source audit, compatibility and verification](r1-shared-semantics.md). The engine can resolve a pinned offline snapshot of 21 actual COGR packages, validate dependencies and semantic digest, recognize 200 concepts and index 26 action concepts, compile typed shared contracts against sealed HE effect bindings, and pin the opt-in action configuration in scheduler checkpoints. The first mapping is a bounded local semantic expression via existing subjective-history authority, without fabricated reception. A standalone coverage runner emits actual configured semantic/model registry coverage. H9E/H10 remain parked. R1 acceptance, Tier A identity, broader mappings, affordance and run instrumentation remain outstanding. No default legacy provider migration.
+See [R1 source audit, compatibility and verification](r1-shared-semantics.md). The engine resolves a pinned offline snapshot of 21 actual COGR packages, recognizes 200 concepts and 26 action concepts, compiles shared contracts against sealed HE effect/affordance bindings, and pins opt-in action configurations in scheduler checkpoints. Strict registered opportunity composition separates conditional plan recognition from present availability, removes unsupported dependent projections and revalidates the selected root before authority admission. The two reference mappings are bounded local semantic expression and local navigation observation; the latter has a real candidate discovery provider. The generated inventory includes scoped optional opportunity assessment/evaluation/commit counters and explicit unknowns. Local Git source audit/candidate export does not silently adopt upstream changes. Tier A portable identity remains unresolved. No default legacy migration or game integration.
 
 ```powershell
-node --test historical-simulator/shared-corpus.test.mjs
+node --test historical-simulator/shared-corpus.test.mjs historical-simulator/semantic-opportunities.test.mjs historical-simulator/cogr-corpus-sync.node.test.mjs
 node historical-simulator/run-semantic-coverage.mjs > build/semantic-coverage.json
+# Optional, against a local COGR clone with the pinned commit:
+node historical-simulator/run-cogr-corpus-sync.mjs C:\path\to\COGR master
 ```
 
-Seven focused cases passed in adapted source execution across isolated, authority, compiler and scheduler checks; native Node test execution is pending.
+Initial seven focused native cases were reported passing; nine additional focused tests await native execution. Adapted ranker, strict graph, actual local navigation authority and restore, telemetry parity and corpus diff checks passed within documented scope. R1 acceptance and H9E/H10 resumption are not implied.
 
 ## Design commitments
 
