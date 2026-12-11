@@ -78,7 +78,7 @@ function compileActionContracts({corpus,registry,world=null,actorKnowledge=null,
   if(c.capabilities.some(x=>!capabilities.has(x)))return {...base,status:"missing-capability"};
   return {...base,status:"recognized-action",authority:c.authority,...(recognitionEvidence?{recognitionEvidence}:{})};
  }
- function inspect(request={}){
+ function inspectBase(request={}){
   const base=recognize(request);
   if(base.status!=="recognized-action")return base;
   const {perceived,available,permission}=request;
@@ -96,11 +96,19 @@ function compileActionContracts({corpus,registry,world=null,actorKnowledge=null,
   if(permission!==true)return {...base,status:permission===false?"not-permitted":"permission-unexamined"};
   return {...base,status:"eligible",...(row.availability?{availabilitySource:row.contract.affordance.id}:{})};
  }
+ function inspect(request={}){
+  const assessment=inspectBase(request),route=lifecycleRoutes.get(request.action);
+  if(assessment.status!=="eligible"||!route)return assessment;
+  const expectedRevision=world.revision,time=world.time,reason=route.admission(request);
+  if(world.revision!==expectedRevision||world.time!==time)throw Error("Lifecycle admission mutated world");
+  if(reason!==null&&!string(reason))throw Error("Invalid lifecycle admission result");
+  return reason===null?assessment:{...assessment,status:reason};
+ }
  // This is an opt-in, synchronous trusted boundary. The world/domain effect
  // still validates actual conditions, ownership and revision at commitment.
  function dispatchInternal(request,{world:actualWorld,expectedRevision,time,selected,admitted}={},complete=false){
   if(!world||actualWorld!==world||world.revision!==expectedRevision||world.time!==time)throw Error("Stale action boundary");
-  const assessment=inspect(request);
+  const assessment=complete?inspectBase(request):inspect(request);
   if(assessment.status!=="eligible")throw Error("Action not eligible: "+assessment.status);
   if(selected!==true||admitted!==true)throw Error("Action not selected and admitted");
   const lifecycle=lifecycleRoutes.get(request.action);
@@ -114,16 +122,16 @@ function compileActionContracts({corpus,registry,world=null,actorKnowledge=null,
  function dispatch(request,boundary){return dispatchInternal(request,boundary)}
  // Trusted configuration-time routing. The completion capability is handed
  // only to the lifecycle installer; ordinary dispatch can only start work.
- function bindLifecycle({profiles,start}){
-  if(!Array.isArray(profiles)||!profiles.length||typeof start!=="function")throw Error("Invalid action lifecycle");
+ function bindLifecycle({profiles,start,admission}){
+  if(!Array.isArray(profiles)||!profiles.length||(typeof start!=="function"||typeof admission!=="function"))throw Error("Invalid action lifecycle");
   const local=new Map();
   for(const p of profiles){
    const row=byId.get(p?.action),d=p?.duration;
    if(!row||!enabledIds.has(p.action)||lifecycleRoutes.has(p.action)||local.has(p.action)||!Number.isSafeInteger(d)||d<1||d>1000000||row.contract.timing&&(d<row.contract.timing.projectionMinTicks||d>row.contract.timing.projectionMaxTicks))throw Error("Incompatible action lifecycle");
-   local.set(p.action,{duration:d,start});
+   local.set(p.action,{duration:d,start,admission});
   }
   for(const [id,route] of local)lifecycleRoutes.set(id,route);
-  return (request,boundary)=>{if(!local.has(request.action))throw Error("Unbound lifecycle completion");return dispatchInternal(request,boundary,true)};
+  return Object.freeze({inspect:request=>{if(!local.has(request.action))throw Error("Unbound lifecycle continuation");return inspectBase(request)},complete:(request,boundary)=>{if(!local.has(request.action))throw Error("Unbound lifecycle completion");return dispatchInternal(request,boundary,true)}});
  }
  return Object.freeze({preflight,recognize,inspect,dispatch,bindLifecycle,boundTo:actual=>world!==null&&actual===world,definitions:()=>[...byId.keys()].sort(cmp).map(id=>copy(byId.get(id).contract)),enabled:()=>[...enabledIds].sort(cmp)});
 }
