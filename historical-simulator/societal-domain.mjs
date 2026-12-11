@@ -15,7 +15,7 @@ function projection(p){
 }
 function compileSocietalDomains({domains,operators}){
  if(!Array.isArray(domains)||!domains.length||domains.length>32||!Array.isArray(operators)||!operators.length||operators.length>32)throw Error("Invalid societal domains");
- const registered=new Map(),used=new Set(),ids=new Set(),domainIds=new Set(),templates=[];
+ const registered=new Map(),used=new Set(),ids=new Set(),domainIds=new Set(),templates=[],offerDomains=Object.create(null);
  for(const op of operators){
   if(!token(op?.id)||registered.has(op.id)||typeof op.normalizePayload!=="function"||typeof op.configuration!=="function"||typeof op.capability!=="function"||typeof op.fulfill!=="function")throw Error("Invalid societal operator");
   registered.set(op.id,op);
@@ -32,13 +32,14 @@ function compileSocietalDomains({domains,operators}){
    if(a.minimum!==undefined)throw Error("Requester minimum belongs to opportunity admission");
    const payload=op.normalizePayload(structuredClone(o.payload));
    if(!payload||typeof payload!=="object"||Array.isArray(payload))throw Error("Invalid normalized societal payload");
-   ids.add(id);used.add(op.id);
+   ids.add(id);used.add(op.id);offerDomains[id]=d.id;
    templates.push({id,provider:op.id,need:a.need,expectedRelief:a.relief,responseNeed:b.need,responseRelief:b.relief,payload:structuredClone(payload),...(a.burdens?{requestBurdens:a.burdens}:{}),...(b.burdens?{responseBurdens:b.burdens}:{}),...(b.minimum?{responseMinimum:b.minimum}:{}),...(o.rolePairs===undefined?{}:{rolePairs:structuredClone(o.rolePairs)})});
   }
  }
- return {templates:templates.sort((a,b)=>cmp(a.id,b.id)),providers:[...used].sort(cmp).map(id=>registered.get(id))};
+ return {domainIds:[...domainIds].sort(cmp),offerDomains:Object.fromEntries(Object.entries(offerDomains).sort(([a],[b])=>cmp(a,b))),templates:templates.sort((a,b)=>cmp(a.id,b.id)),providers:[...used].sort(cmp).map(id=>registered.get(id))};
 }
 function installSocietalDomains(scheduler,{domains,operators,...options}){
- return installEncounterExchange(scheduler,{...options,...compileSocietalDomains({domains,operators})});
+ const {templates,providers}=compileSocietalDomains({domains,operators});
+ return installEncounterExchange(scheduler,{...options,templates,providers});
 }
 export {compileSocietalDomains,installSocietalDomains};
