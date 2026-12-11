@@ -793,3 +793,17 @@ projection without valid lease must be quarantined, never counted
 as another citizen. Native threading, persistent tags, load/save
 order, virtual zombie pooling, corpse conversion and online identity
 reuse need evidence from local native audit and runtime probes.
+
+H9E transport foundation: runtime/historical_host/src/cvhistorical/host/
+LineBridge.java supplies bounded non-I/O admission/poll with a single
+ordered JSON-lines child process worker. Queue admission is not a
+durable receipt; raw response correlation/codec remains the adapter's
+responsibility. On exit or abort classify dispatched input as uncertain
+and undispatched input as not sent, never silently retry. Capacity
+includes pending, in-flight and unpolled completions; byte bounds
+and UTF-8 validation prevent unbounded line retention. Process startup
+and shutdown are off the frame path. Native JVM fixture passed on
+Linux JDK 21 using Java 17 release target, with exact source blob
+verification; test output encoding made explicit after a locale
+negative control. This is a standalone transport, not a native PZ
+integration or frame latency acceptance.

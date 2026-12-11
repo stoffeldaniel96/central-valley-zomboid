@@ -48,3 +48,10 @@ python runtime/historical_host/build_and_test.py
 The Java fixtures run independent child JVMs for exact UTF-8/large-ID
 payload preservation, bounded queue, ordered responses, abrupt exit,
 oversize response and explicit abort. This validates transport only.
+
+Local Linux JDK 21.0.12.1 native transport fixture passed using
+--release 17. Production LineBridge source blob matched repository
+525bc05b2a6d514112e09f470a63dd58f4f5a65d. The test child's stdout
+was made explicitly UTF-8 after an ASCII-locale negative result;
+passing fixture blob 27716cd6e934ac402d746dfd5b412220a0c434e5.
+No installed PZ or Windows JVM acceptance yet.

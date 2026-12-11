@@ -22,11 +22,12 @@ public final class Run {
     }
     private static void fixture(String mode) throws Exception {
         BufferedReader r = new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8));
+        BufferedWriter w = new BufferedWriter(new OutputStreamWriter(System.out, StandardCharsets.UTF_8));
         for (String line; (line = r.readLine()) != null;) {
             if (mode.equals("exit")) { Thread.sleep(200); return; }
-            if (mode.equals("oversize")) { System.out.println("x".repeat(512)); System.out.flush(); continue; }
+            if (mode.equals("oversize")) { w.write("x".repeat(512)); w.newLine(); w.flush(); continue; }
             if (mode.equals("stall")) { Thread.sleep(60_000); continue; }
-            System.out.println(line); System.out.flush();
+            w.write(line); w.newLine(); w.flush();
         }
     }
     public static void main(String[] args) throws Exception {
