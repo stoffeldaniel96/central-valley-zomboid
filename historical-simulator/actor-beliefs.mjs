@@ -47,7 +47,7 @@ class ActorBeliefs{
   this.#ready(expectedRevision);this.#actor(actor,true);
   const c=this.#source(actor,binding,sourceEvent,this.#world.eventCount+1),rows=this.#topic(actor,c.key),old=rows?.get(c.lineage);
   if([...rows?.values()??[]].some(r=>r.claim.origin===c.origin&&r.claim.lineage!==c.lineage))throw Error("Belief origin cannot change lineage");
-  if(old&&c.origin===old.claim.origin)return {status:"duplicate-origin",event:null,previous:old.eventId};
+  if(old&&c.origin===old.claim.origin)return {status:c.value===old.claim.value?"duplicate-origin":"conflicting-origin",event:null,previous:old.eventId};
   if(old&&(c.observedAt<old.claim.observedAt||c.observedAt===old.claim.observedAt&&c.origin<old.claim.origin))return {status:"superseded-observation",event:null,previous:old.eventId};
   if(!old&&(rows?.size??0)>=this.#profile.maxLineages)return {status:"lineage-limit",event:null,previous:null};
   const record={version:1,profile:this.#profile.id,kind:"ingest",actor,binding,sourceEvent,claim:c,confidence:c.confidence,retained:true,previous:old?.eventId??null,reason:"source-admitted",contextEvents:[]};
