@@ -9,6 +9,8 @@ import {buildCoverageInventory} from "./semantic-coverage.mjs";
 import {createReferenceActionRuntime,referenceSpeechContract,installPinnedReferenceActions} from "./reference-shared-actions.mjs";
 import {MacroWorld} from "./macro-world.mjs";
 import {ActivationScheduler} from "./activation.mjs";
+import {compileModels} from "./model-execution.mjs";
+import {compileSocietalDomains} from "./societal-domain.mjs";
 import {projectSubjectiveFact,subjectiveSource} from "./subjective-history.mjs";
 
 const read=()=>JSON.parse(readFileSync(new URL("./corpus/cogr-source.v1.json",import.meta.url),"utf8"));
@@ -89,4 +91,16 @@ test("opt-in semantic scenario pin survives scheduler checkpoint and refuses alt
  const dScheduler=new ActivationScheduler({world:world()});
  await assert.rejects(()=>installPinnedReferenceActions({scheduler:dScheduler,source,lock:{...lock,semanticSha256:"0".repeat(64)}}),/Incompatible corpus pin/);
  assert.equal(dScheduler.checkpoint().rules.length,0);
+});
+
+test("coverage consumes real model compiler and exact societal domain identities without invoking effects",()=>{
+ const c=resolveCorpus(read()),model=compileModels(JSON.parse(readFileSync(new URL("./model-execution.example.json",import.meta.url),"utf8")));
+ const never=()=>{throw Error("Inventory must not execute an effect")};
+ const operator={id:"reference.provider",normalizePayload:x=>x,configuration:()=>({version:1}),capability:never,fulfill:never};
+ const domain=compileSocietalDomains({domains:[{id:"example.domain",version:1,offers:[{id:"nested.offer",operator:operator.id,request:{need:"water",relief:1000000n},response:{need:"income",relief:1000000n},payload:{}}]}],operators:[operator]});
+ const i=buildCoverageInventory({corpus:c,modelProfiles:[model],societalProfiles:[domain]});
+ assert.deepEqual(i.models.map(x=>x.id),["economy","health"]);assert.equal(i.capabilities.length,4);
+ assert.deepEqual(i.domains.map(x=>x.id),["example.domain"]);assert.equal(i.offers[0].domain,"example.domain");
+ assert.equal(i.offers[0].id,"example.domain.nested.offer");assert.equal(i.operators[0].id,operator.id);assert.equal(i.summary.executableActions,0);
+ assert.equal(i.scope.modelProfiles,1);assert.equal(i.scope.societalProfiles,1);assert.equal(i.models[0].witnessed,null);
 });
