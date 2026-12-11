@@ -1,3 +1,4 @@
+import {validateRecognitionEvidence} from "./shared-semantic-evidence.mjs";
 // Sparse event-backed subjective records. No global mind allocation, and no
 // interpretation of arbitrary participation or engine attribution as memory.
 import {projectOccurrence} from "./history-model.mjs";
@@ -46,12 +47,17 @@ function projectSubjectiveFact(w,e,actor){
  }
  return null;
 }
-function commitSubjectiveRecord(w,{expectedRevision,actor,kind,frame,confidence,source=null}){
+function commitSubjectiveRecord(w,{expectedRevision,actor,kind,frame,confidence,source=null,sharedThought=null}){
  if(w.revision!==expectedRevision)throw Error("Stale subjective record");
  const p=human(w,actor);if(!living.has(p.state))throw Error("Subjective record requires living actor");
  const prior=lookup(w,actor,source);
  const record=validateSubjectiveSource({version:1,actor,kind,frame:frameFor(w,frame===undefined&&kind==="memory-encoding"?prior?.frame:frame),confidence,source},prior);
- return w.recordParticipation({expectedRevision,region:p.region,activityId:mechanism,template:p.template,state:p.state,ranges:[{start:actor,end:actor+1n}],reason:"Explicit modeled subjective record",causes:source===null?[]:[source],evidence:{subjectiveRecord:record}});
+ let causes=source===null?[]:[source];
+ if(sharedThought!==null){
+  if(kind!=="thought"||sharedThought.version!==1||sharedThought.actor!==actor||sharedThought.meaning!==record.frame.meaning||! /^[a-f0-9]{40}$/.test(sharedThought.corpusRevision)||!(sharedThought.semanticSha256===null||typeof sharedThought.semanticSha256==="string"&&/^[a-f0-9]{64}$/.test(sharedThought.semanticSha256))||!Array.isArray(sharedThought.recognition)||sharedThought.recognition.length!==1||sharedThought.recognition[0].kind!=="concept"||sharedThought.recognition[0].id!==record.frame.meaning)throw Error("Invalid shared thought evidence");
+  causes=[...new Set([...causes,...validateRecognitionEvidence(w,actor,sharedThought.recognition)])].sort((a,b)=>a-b);
+ }
+ return w.recordParticipation({expectedRevision,region:p.region,activityId:mechanism,template:p.template,state:p.state,ranges:[{start:actor,end:actor+1n}],reason:"Explicit modeled subjective record",causes,evidence:{subjectiveRecord:record,...(sharedThought===null?{}:{sharedThought:structuredClone(sharedThought)})}});
 }
 function commitSemanticUtterance(w,{expectedRevision,actor,recipient,frame,received,source=null,sharedAction=null}){
  if(w.revision!==expectedRevision)throw Error("Stale semantic utterance");
