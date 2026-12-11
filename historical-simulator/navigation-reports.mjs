@@ -9,6 +9,23 @@ const token=x=>typeof x==="string"&&/^[a-zA-Z][a-zA-Z0-9._:-]{0,127}$/.test(x)&&
 const exact=(x,ks)=>x&&typeof x==="object"&&!Array.isArray(x)&&Object.keys(x).length===ks.length&&ks.every(k=>Object.hasOwn(x,k));
 const clone=x=>structuredClone(x),cmp=(a,b)=>a<b?-1:a>b?1:0,canonical=x=>Array.isArray(x)?x.map(canonical):x&&typeof x==="object"?Object.fromEntries(Object.keys(x).sort(cmp).map(k=>[k,canonical(x[k])])):x;
 const key=(actor,expression)=>JSON.stringify([String(actor),expression]);
+function reportEvent(world,id){if(!eid(id)||id>world.eventCount)throw Error("Invalid navigation report evidence");const e=world.events(id-1,1)[0];if(e?.id!==id)throw Error("Missing navigation report evidence");return e}
+function understoodNavigationReport(world,profile,actor,expression,interpretation){
+  const w=world,p=projectSharedAction(w,expression),i=reportEvent(w,interpretation),l=i.evidence?.localSignal;
+  if(p?.evidence.parameters.meaning!==reportMeaning||p.evidence.parameters.recipient!==actor||p.eventId>=i.id||i.kind!=="activity"||i.activityId!=="shared.local-signal.v1"||i.assessment||i.template!=="human"||i.count!==1n||i.ranges?.length!==1||i.ranges[0].start!==actor||i.ranges[0].end!==actor+1n||l?.profile!==profile.exchange.id||l.phase!=="interpretation"||l.expression!==expression||l.recipient!==actor||l.interpretation?.status!=="recognized"||l.information?.status!=="understood")throw Error("Report requires recipient-owned understood interpretation");
+  const payload=reportContext(w,p.evidence.actor,p.evidence.contextEvents,p.evidence.corpusRevision);
+  if(payload.schema!==navigationReportSchema||payload.schemaVersion!==1||payload.eventId!==l.information.payload||!i.causes.includes(payload.eventId)||payload.values.topologyVersion!==profile.topologyVersion)throw Error("Incompatible navigation report payload");
+  return {payload,reporter:p.evidence.actor,interpretedAt:i.at};
+ }
+
+// Historical source projection is independent of the current report cache.
+function projectAcceptedNavigationReport(world,profile,eventId,actor){
+ const e=reportEvent(world,eventId),r=e.evidence?.navigationReport;
+ if(e.kind!=="activity"||e.activityId!==mechanism||!e.assessment||e.template!=="human"||e.count!==1n||e.ranges?.length!==1||e.ranges[0].start!==actor||e.ranges[0].end!==actor+1n||r?.version!==1||r.profile!==profile.id||r.actor!==actor||r.status!=="accepted"||r.selected!==true||!ratio(r.trust)||!eid(r.interpretation)||r.interpretation>=eventId||!e.causes.includes(r.interpretation))throw Error("Not an actor-owned accepted navigation report");
+ const {payload,reporter,interpretedAt}=understoodNavigationReport(world,profile,actor,r.expression,r.interpretation),confidence=payload.values.confidence*r.trust/1000000n,age=e.at-payload.values.observedAt;
+ if(interpretedAt>e.at||payload.eventId!==r.payload||reporter!==r.reporter||age<0n||age>profile.maximumAge||confidence<profile.minimumConfidence||confidence!==r.confidence||age!==r.age)throw Error("Invalid accepted report witness");
+ return {eventId,reporter,origin:payload.sourceEvent,confidence,values:clone(payload.values)};
+}
 class NavigationReports{
  #world;#exchange;#profile;#cursor=0;#rows=new Map();#actors=new Map();
  constructor({world,knowledge,exchange,topologyVersion,id="reference.navigation-reports",minimumConfidence=500000n,maximumAge=100n}){
@@ -19,13 +36,7 @@ class NavigationReports{
  configuration(){return clone(this.#profile)}
  #event(id){if(!eid(id)||id>this.#world.eventCount)throw Error("Invalid navigation report evidence");const e=this.#world.events(id-1,1)[0];if(e?.id!==id)throw Error("Missing navigation report evidence");return e}
  #ready(revision){if(this.#world.revision!==revision)throw Error("Stale navigation report appraisal");if(this.#cursor!==this.#world.eventCount)throw Error("Navigation report projection requires synchronization")}
- #understood(actor,expression,interpretation){
-  const w=this.#world,p=projectSharedAction(w,expression),i=this.#event(interpretation),l=i.evidence?.localSignal;
-  if(p?.evidence.parameters.meaning!==reportMeaning||p.evidence.parameters.recipient!==actor||p.eventId>=i.id||i.kind!=="activity"||i.activityId!=="shared.local-signal.v1"||i.assessment||i.template!=="human"||i.count!==1n||i.ranges?.length!==1||i.ranges[0].start!==actor||i.ranges[0].end!==actor+1n||l?.profile!==this.#profile.exchange.id||l.phase!=="interpretation"||l.expression!==expression||l.recipient!==actor||l.interpretation?.status!=="recognized"||l.information?.status!=="understood")throw Error("Report requires recipient-owned understood interpretation");
-  const payload=reportContext(w,p.evidence.actor,p.evidence.contextEvents,p.evidence.corpusRevision);
-  if(payload.schema!==navigationReportSchema||payload.schemaVersion!==1||payload.eventId!==l.information.payload||!i.causes.includes(payload.eventId)||payload.values.topologyVersion!==this.#profile.topologyVersion)throw Error("Incompatible navigation report payload");
-  return {payload,reporter:p.evidence.actor,interpretedAt:i.at};
- }
+ #understood(actor,expression,interpretation){return understoodNavigationReport(this.#world,this.#profile,actor,expression,interpretation)}
  #classify(values,at,trust,selected){
   const confidence=values.confidence*trust/1000000n,age=at-values.observedAt;
   if(age<0n)throw Error("Future observation");
@@ -82,4 +93,4 @@ function installNavigationReports(scheduler,config){
  scheduler.register({id:"shared.navigation-reports."+reports.configuration().id,execute(){throw Error("Navigation report profile has no activation")},saveState:()=>({profile}),loadState:s=>{if(s?.profile!==profile)throw Error("Incompatible navigation report profile")}});
  return reports;
 }
-export {NavigationReports,installNavigationReports};
+export {NavigationReports,installNavigationReports,projectAcceptedNavigationReport};
