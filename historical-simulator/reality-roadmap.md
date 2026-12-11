@@ -2,6 +2,10 @@
 
 Status: governing architectural direction and prospective delivery plan, 2026-12-10. H1–H8 reference acceptance remains closed; H9A–D reference implementation and focused native evidence are retained. H9E is explicitly parked by project owner direction at fdabceee0409e74494f55ff072e05d4a27de747f. Standalone HE development takes priority until the engine is self-sustaining. This is not a claim of implemented reality-track capabilities.
 
+## Active R1 implementation status
+
+Initial R1A–E slice is implemented and committed; not accepted yet. See [R1 shared semantics audit and implementation](r1-shared-semantics.md) for exact source pin, mapping limits and adapted checks. COGR master was unchanged at 758d81c; 21 non-harness packages, 480 artifacts, 200 concepts, 26 action concepts and seven upstream actuator mappings are resolved. The first executable HE binding is a narrowly scoped semantic expression through the existing utterance authority. Strict recognition and scheduler profile checkpoint pins are opt-in. Generated coverage reads actual corpus and compiled/configured registries; 25 action concepts remain unbound in the reference configuration. Tier A export/identity, complete shared affordance contracts, legacy migration, run coverage and native acceptance remain open. H9E/H10 stay deferred. Next work extends the actual R1 implementation, not native game integration.
+
 ## 1. Purpose and priorities
 
 HE is a deterministic, configurable, multi-fidelity simulator and predictor of virtual reality, independent of any game. Its aspiration is reality, not a convincing account of reality. Human civilization is the primary reference domain, not a hard-coded boundary of the kernel. AFoBS is the eventual self-contained experience integrating COGR (simulation and physics of mind), HE (evolving context), PHYS.IO, detailed world systems, a physical medium and other required systems. HE may substitute inexpensive behavioral/cognitive/physical models for richer implementations. It does not require continuously executing minds, COGR runtime, LLM inference, physical realization or rendering.
