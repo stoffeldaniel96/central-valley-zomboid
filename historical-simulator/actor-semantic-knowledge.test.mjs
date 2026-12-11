@@ -8,7 +8,7 @@ import {ActorSemanticKnowledge} from "./actor-semantic-knowledge.mjs";
 import {createReferenceActionRuntime,installPinnedReferenceActions} from "./reference-shared-actions.mjs";
 import {createSemanticOpportunityGate} from "./semantic-opportunities.mjs";
 import {createOpportunityRegistry} from "./registered-opportunities.mjs";
-import {projectSharedAction} from "./shared-semantic-evidence.mjs";
+import {projectSharedAction,verifySharedActionRecognition} from "./shared-semantic-evidence.mjs";
 import {createSharedThoughtWriter} from "./shared-thought.mjs";
 import {commitSubjectiveRecord,projectSubjectiveFact,subjectiveSource} from "./subjective-history.mjs";
 import {attachForeignSemanticRecord,projectForeignSemanticRecord} from "./foreign-semantic-record.mjs";
@@ -61,6 +61,9 @@ test("strict runtime ignores injected knowledge sets and preserves shared action
  const restored=MacroWorld.fromCheckpoint(w.checkpoint()),copy=setup(restored);sync(copy);
  assert.deepEqual(restored.events(e.id-1,1)[0].evidence.sharedAction,e.evidence.sharedAction);assert.deepEqual(projectSharedAction(restored,e.id),projectSharedAction(w,e.id));
  assert.equal(createReferenceActionRuntime({world:restored,corpus,actorKnowledge:copy}).runtime.inspect(request()).status,"missing-capability");
+ const historical=setup(restored);assert.throws(()=>verifySharedActionRecognition(restored,e.id,historical),/pre-event frontier/);historical.sync({through:e.id-1,budget:32});
+ assert.equal(verifySharedActionRecognition(restored,e.id,historical).recognitionVerification,"reconstructed-against-configured-profile");
+ assert.throws(()=>verifySharedActionRecognition(restored,e.id,copy),/pre-event frontier/);
 });
 
 test("strict registered opportunity uses persistent knowledge even when observer claims all concepts",()=>{
