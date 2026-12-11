@@ -15,14 +15,17 @@ const fingerprint=x=>encodeCheckpoint(canonical(x));
 const phases=["request","response","demonstration","use","done"];
 function installInstructionalDialogue(scheduler,{runtime,knowledge,exchange,topic,learner,instructor,concept,firstAt,every=1n,appraisalProfile,appraise,observe,attend,syncBudget=2048,priority=4,seed=true,measure=false}){
  const w=scheduler.world;
- if(!runtime?.boundTo(w)||!knowledge?.boundTo(w)||!token(topic)||!nat(learner)||!nat(instructor)||learner===instructor||learner>=w.total||instructor>=w.total||[learner,instructor].some(a=>w.locate(a).template!=="human")||!nat(firstAt)||!nat(every)||every===0n||seed&&firstAt<w.time||!token(appraisalProfile)||typeof appraise!=="function"||typeof observe!=="function"||typeof attend!=="function"||!Number.isSafeInteger(syncBudget)||syncBudget<1||syncBudget>100000||!Number.isSafeInteger(priority)||typeof seed!=="boolean")throw Error("Invalid instructional dialogue configuration");
+ if(!runtime?.boundTo(w)||!knowledge?.boundTo(w)||!exchange?.boundTo(w,knowledge)||!token(topic)||!nat(learner)||!nat(instructor)||learner===instructor||learner>=w.total||instructor>=w.total||[learner,instructor].some(a=>w.locate(a).template!=="human")||!nat(firstAt)||!nat(every)||every===0n||seed&&firstAt<w.time||!token(appraisalProfile)||typeof appraise!=="function"||typeof observe!=="function"||typeof attend!=="function"||!Number.isSafeInteger(syncBudget)||syncBudget<1||syncBudget>100000||!Number.isSafeInteger(priority)||typeof seed!=="boolean")throw Error("Invalid instructional dialogue configuration");
  const contract=runtime.definitions().find(c=>c.action===speech),lesson=exchange?.configuration().lessons.find(l=>l.learner===learner&&l.instructor===instructor&&l.concept===concept);
  if(!contract||!runtime.enabled().includes(speech)||runtime.lifecycleDefinitions().some(c=>c.action===speech)||!lesson||![request,accept,refusal,concept].every(m=>contract.conceptValues.meaning.includes(m))||[request,accept,refusal].includes(concept)||contract.timing&&(contract.timing.projectionMinTicks>1||contract.timing.projectionMaxTicks<1))throw Error("Incompatible instructional dialogue contract");
  const config={version:1,topic,learner,instructor,concept,firstAt,every,appraisalProfile,syncBudget,priority,lesson,contract,knowledge:knowledge.configuration(),exchange:exchange.configuration()},pinned=fingerprint(config),rule="shared.instruction."+topic;
  const choice=createLocalExpressionChoice({world:w,runtime,observe,measure});
  let state={phase:"request",nextAt:firstAt,request:null,response:null,examples:[],grant:null,lastDecision:null,reason:null};
  const task=()=>({key:topic,at:state.nextAt,priority,payload:{topic}});
- const synchronize=()=>knowledge.sync({budget:syncBudget}).complete&&exchange.sync({budget:syncBudget}).complete;
+ const synchronize=(budget=syncBudget)=>knowledge.sync({budget}).complete&&exchange.sync({budget}).complete;
+ // After a fully synchronized admission, only this bounded atomic stage's
+ // new events remain. Independent of the configurable backlog work budget.
+ const settleStage=()=>{if(!synchronize(16))throw Error("Unexpected dialogue stage synchronization backlog")};
  const local=()=>{const a=w.locate(learner),b=w.locate(instructor);return a.region===b.region&&[a,b].every(p=>p.template==="human"&&living.has(p.state))};
  function finish(reason){state.phase="done";state.nextAt=null;state.reason=reason}
  function evidence(id){if(!eid(id)||id>w.eventCount)throw Error("Invalid instructional dialogue source");const e=w.events(id-1,1)[0];if(e?.id!==id)throw Error("Missing instructional dialogue source");return e}
@@ -35,7 +38,7 @@ function installInstructionalDialogue(scheduler,{runtime,knowledge,exchange,topi
   const a=appraise({world:w,actor,phase,topic,concept,at:time,revision:rev,causes:[...causes],candidates:clone(allowed),known:actor===learner?knowledge.inspect(learner,"concept",concept).known:knowledge.inspect(instructor,"concept",concept).known});
   if(w.revision!==rev||w.time!==time)throw Error("Instructional appraisal mutated world");
   if(a===null)return null;
-  if(!a||!Array.isArray(a.candidates)||a.candidates.length>allowed.length||new Set(a.candidates.map(c=>c.id)).size!==a.candidates.length||a.candidates.some(c=>!allowed.some(x=>x.id===c.id)||Object.keys(c).some(k=>!["id","costs","delta","successBps"].includes(k))))throw Error("Invalid instructional appraisal");
+  if(!a||Object.keys(a).length!==6||!["initial","metrics","resources","motivation","limits","candidates"].every(k=>Object.hasOwn(a,k))||!Array.isArray(a.candidates)||a.candidates.length>allowed.length||new Set(a.candidates.map(c=>c.id)).size!==a.candidates.length||a.candidates.some(c=>!allowed.some(x=>x.id===c.id)||Object.keys(c).some(k=>!["id","costs","delta","successBps"].includes(k))))throw Error("Invalid instructional appraisal");
   return {...a,candidates:a.candidates.map(c=>({...c,...allowed.find(x=>x.id===c.id),ticks:1}))};
  }
  function expression(actor,allowed,causes){
@@ -46,20 +49,20 @@ function installInstructionalDialogue(scheduler,{runtime,knowledge,exchange,topi
   return result.expression;
  }
  function deliver(id,recipient){
-  if(!synchronize())throw Error("Local expression synchronization must complete within the atomic dialogue stage");
+  settleStage();
   const t=exchange.transmit({expression:id,expectedRevision:w.revision});
   exchange.expose({expression:id,actor:recipient,expectedRevision:w.revision});
-  if(!synchronize())throw Error("Local exposure synchronization incomplete");
+  settleStage();
   const rev=w.revision,time=w.time,attentive=attend({world:w,actor:recipient,topic,phase:state.phase,expression:id,time,revision:rev});
   if(w.revision!==rev||w.time!==time||typeof attentive!=="boolean")throw Error("Invalid instructional attention");
   const p=exchange.perceive({expression:id,actor:recipient,attentive,expectedRevision:rev});
   if(!p)return {status:"not-perceived",source:t.id,meaning:null};
-  if(!synchronize())throw Error("Local perception synchronization incomplete");
+  settleStage();
   const i=exchange.interpret({expression:id,actor:recipient,expectedRevision:w.revision});
   return {status:i.evidence.localSignal.interpretation.status,meaning:i.evidence.localSignal.interpretation.meaning,source:i.id};
  }
  function acquire(){
-  if(!synchronize())throw Error("Instructional acquisition synchronization incomplete");
+  settleStage();
   const causes=state.examples.map(x=>x.interpretation),a=appraisal(learner,"acquisition",[{id:"acquire"}],causes);
   if(a===null||!a.candidates.length){state.lastDecision=record(learner,"declined","acquisition-declined",causes).id;finish("acquisition-declined");return}
   const p=w.locate(learner),opening={actor:learner,at:w.time,revision:w.revision,quantities:clone(a.initial)},subject={template:p.template,state:p.state,tags:["scope:individual-choice"]},c=a.candidates[0],choices=[{id:c.id,costs:clone(c.costs)}],graph={initial:clone(a.initial),metrics:clone(a.metrics),roots:{[c.id]:c.id},actions:[{id:c.id,ticks:1,requires:[],minimum:clone(c.costs),delta:clone(c.delta),...(c.successBps===undefined?{}:{successBps:c.successBps})}]};
@@ -101,7 +104,7 @@ function installInstructionalDialogue(scheduler,{runtime,knowledge,exchange,topi
   }else throw Error("Invalid instructional dialogue phase");
  }
  function validateRestored(s){
-  if(!s||!phases.includes(s.phase)||!Array.isArray(s.examples)||s.examples.length>lesson.minExamples||s.phase==="done"?(s?.phase!=="done"||s?.nextAt!==null||typeof s?.reason!=="string"):(!nat(s.nextAt)||s.nextAt<w.time||s.nextAt<firstAt||(s.nextAt-firstAt)%every!==0n||s.reason!==null))throw Error("Invalid instructional dialogue checkpoint");
+  if(!s||!phases.includes(s.phase)||!Array.isArray(s.examples)||s.examples.length>lesson.minExamples||(s.phase==="done"?(s.nextAt!==null||typeof s.reason!=="string"):(!nat(s.nextAt)||s.nextAt<w.time||s.nextAt<firstAt||(s.nextAt-firstAt)%every!==0n||s.reason!==null)))throw Error("Invalid instructional dialogue checkpoint");
   const validate=(x,sender,recipient,meaning,recognized)=>{
    if(!x||!eid(x.expression)||!eid(x.interpretation)||x.interpretation<=x.expression)throw Error("Invalid instructional dialogue signal checkpoint");
    const e=evidence(x.expression),a=e.evidence?.sharedAction,i=evidence(x.interpretation),l=i.evidence?.localSignal;
