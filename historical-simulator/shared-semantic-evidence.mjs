@@ -21,10 +21,25 @@ function validateRecognitionEvidence(world,actor,rows){
  }
  return [...causes].sort((a,b)=>a-b);
 }
+// Bounded actor-owned context references for explicit expression decisions.
+// Participation alone is not evidence of what another actor understood.
+function validateActionContext(world,actor,ids){
+ if(!Array.isArray(ids)||ids.length>64||new Set(ids).size!==ids.length||ids.some(id=>!eid(id)||id>world.eventCount))throw Error("Invalid shared action context");
+ for(const id of ids){
+  const e=world.events(id-1,1)[0],owned=e?.kind==="activity"&&e.template==="human"&&e.count===1n&&e.ranges?.length===1&&e.ranges[0].start===actor&&e.ranges[0].end===actor+1n;
+  const l=e?.evidence?.localSignal,k=e?.evidence?.semanticKnowledge,a=e?.evidence?.sharedAction;
+  const interpretation=owned&&!e.assessment&&e.activityId==="shared.local-signal.v1"&&l?.phase==="interpretation"&&l.recipient===actor;
+  const grant=owned&&e.assessment&&e.activityId==="shared.semantic-knowledge.v1"&&k?.actor===actor;
+  const expression=e?.kind==="interaction"&&e.interactionId==="reference.semantic-contact"&&a?.action==="cogr.common-person/concept/speak-action"&&a.actor===actor&&e.evidence.semanticContact?.sender===actor&&e.participants?.some(p=>p.id==="sender"&&p.count===1n&&p.ranges?.length===1&&p.ranges[0].start===actor&&p.ranges[0].end===actor+1n);
+  if(e?.id!==id||!(interpretation||grant||expression))throw Error("Shared action context is not actor-owned");
+ }
+ return [...ids].sort((a,b)=>a-b);
+}
 function validateSharedAction(world,raw,{action,binding,actor,parameters,at=world.time}){
  if(raw===null)return {evidence:null,causes:[]};
- if(!exact(raw,["version","corpusRevision","semanticSha256","action","binding","actor","parameters","fidelity","recognition",...(raw?.lifecycleStart===undefined?[]:["lifecycleStart"])])||raw.version!==1||! /^[a-f0-9]{40}$/.test(raw.corpusRevision)||!(raw.semanticSha256===null||typeof raw.semanticSha256==="string"&&/^[a-f0-9]{64}$/.test(raw.semanticSha256))||!concept(raw.action)||raw.action!==action||!exact(raw.binding,["id","version"])||raw.binding.id!==binding.id||raw.binding.version!==binding.version||!nat(raw.actor)||raw.actor!==actor||!exact(raw.parameters,Object.keys(parameters))||!same(raw.parameters,parameters)||raw.fidelity!=="reference-exact-person")throw Error("Invalid shared action provenance");
+ if(!exact(raw,["version","corpusRevision","semanticSha256","action","binding","actor","parameters","fidelity","recognition",...(raw?.lifecycleStart===undefined?[]:["lifecycleStart"]),...(raw?.contextEvents===undefined?[]:["contextEvents"])])||raw.version!==1||! /^[a-f0-9]{40}$/.test(raw.corpusRevision)||!(raw.semanticSha256===null||typeof raw.semanticSha256==="string"&&/^[a-f0-9]{64}$/.test(raw.semanticSha256))||!concept(raw.action)||raw.action!==action||!exact(raw.binding,["id","version"])||raw.binding.id!==binding.id||raw.binding.version!==binding.version||!nat(raw.actor)||raw.actor!==actor||!exact(raw.parameters,Object.keys(parameters))||!same(raw.parameters,parameters)||raw.fidelity!=="reference-exact-person")throw Error("Invalid shared action provenance");
  const causes=validateRecognitionEvidence(world,actor,raw.recognition);
+ if(raw.contextEvents!==undefined)causes.push(...validateActionContext(world,actor,raw.contextEvents));
  if(raw.lifecycleStart!==undefined){
   const id=raw.lifecycleStart;
   if(!eid(id)||id>world.eventCount)throw Error("Invalid sustained action cause");
@@ -73,4 +88,4 @@ function verifySharedActionRecognition(world,eventId,actorKnowledge){
  if(a.length!==b.length||a.some((r,i)=>!same(r,b[i])||!b[i].known))throw Error("Historical recognition evidence differs from reconstructed state");
  return {...projected,recognitionVerification:"reconstructed-against-configured-profile"};
 }
-export {validateSharedAction,validateRecognitionEvidence,projectSharedAction,verifySharedActionRecognition};
+export {validateActionContext,validateSharedAction,validateRecognitionEvidence,projectSharedAction,verifySharedActionRecognition};
