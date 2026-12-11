@@ -33,6 +33,7 @@ class NavigationDiscovery{
   for(const list of this.#out.values())list.sort(cmp);
  }
  boundTo(world){return world===this.#world}
+ topologyVersion(){return this.#version}
  configuration(){return {version:1,topologyVersion:this.#version,globalGraph:this.#graph.definition(),nodes:[...this.#nodes].sort(([a],[b])=>cmp(a,b)).map(([id,region])=>({id,region})),candidates:[...this.#candidates.values()].sort((a,b)=>cmp(a.edge,b.edge)).map(clone)}}
  #actor(actor,node){
   const w=this.#world;
