@@ -67,13 +67,21 @@ class ActorBeliefs{
   if(!Array.isArray(ids)||ids.length>16||new Set(ids).size!==ids.length||ids.some(id=>id===previous||this.#entries.get(id)?.actor!==actor))throw Error("Belief revision context must be current actor-owned evidence");
   return [...ids].sort(cmp);
  }
- #resolve(actor,predicate,subject,at){
-  const key=this.#subject(predicate,subject),rows=[...(this.#topic(actor,key)?.values()??[])].sort((a,b)=>cmp(a.claim.lineage,b.claim.lineage));
+ #resolve(actor,predicate,subject,at,replacement=null){
+  const key=this.#subject(predicate,subject),rows=[...(this.#topic(actor,key)?.values()??[])].map(r=>replacement?.eventId===r.eventId?replacement:r).sort((a,b)=>cmp(a.claim.lineage,b.claim.lineage));
   const evidence=rows.map(r=>{const age=at-r.claim.observedAt;if(age<0n)throw Error("Future belief observation");const weight=r.retained&&age<=this.#profile.maximumAge?r.confidence*this.#profile.halfLife/(this.#profile.halfLife+age):0n;return {eventId:r.eventId,sourceEvent:r.sourceEvent,origin:r.claim.origin,lineage:r.claim.lineage,value:r.claim.value,observedAt:r.claim.observedAt,confidence:r.confidence,retained:r.retained,age,weight,details:clone(r.claim.details)}});
   const scores=this.#predicates.get(predicate).values.map(value=>{let residual=U;for(const e of evidence)if(e.value===value)residual=this.#profile.combination==="strongest"?(residual<U-e.weight?residual:U-e.weight):residual*(U-e.weight)/U;return {value,support:U-residual}}).sort((a,b)=>cmp(b.support,a.support)||cmp(String(a.value),String(b.value)));
   const best=scores[0],next=scores[1],status=best.support<this.#profile.minimumSupport?"unknown":best.support===next.support||best.support-next.support<this.#profile.minimumMargin?"contested":"supported";
   const witness=status==="supported"?evidence.filter(e=>e.value===best.value&&e.weight>0n).sort((a,b)=>cmp(b.weight,a.weight)||cmp(b.observedAt,a.observedAt)||cmp(b.eventId,a.eventId))[0]?.eventId??null:null;
   return {classification:"modeled-categorical-belief",actor,predicate,subject:clone(subject),at,status,value:status==="supported"?best.value:null,scores,evidence,witness};
+ }
+ // Compute a counterfactual reappraisal without writing history, advancing
+ // the clock, or accessing objective domain state.
+ previewRevision({actor,evidence,confidence,retained,reason,contextEvents=[],expectedRevision}){
+  this.#ready(expectedRevision);this.#actor(actor,true);const old=this.#entries.get(evidence);
+  if(!old||old.actor!==actor||!ratio(confidence)||confidence>old.claim.confidence||typeof retained!=="boolean"||!token(reason))throw Error("Invalid belief revision preview");
+  const context=this.#revisionContext(actor,evidence,contextEvents),at=this.#world.time;
+  return {classification:"hypothetical-belief-revision",actor,evidence,confidence,retained,reason,contextEvents:context,changed:old.confidence!==confidence||old.retained!==retained,before:this.#resolve(actor,old.claim.predicate,old.claim.subject,at),after:this.#resolve(actor,old.claim.predicate,old.claim.subject,at,{...old,confidence,retained})};
  }
  inspect({actor,predicate,subject,expectedRevision}){this.#ready(expectedRevision);this.#actor(actor);return this.#resolve(actor,predicate,subject,this.#world.time)}
  evaluate({actor,predicate,subject,expectedRevision}){
