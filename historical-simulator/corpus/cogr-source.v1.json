@@ -129,6 +129,897 @@
   },
   "packages": [
     {
+      "path": "corpus/packages/cogr.basic-english-communication.v1.json",
+      "blob": "26f09ef744cbddcfa1cbc182d2a89b98aff87bd4",
+      "document": {
+        "documentVersion": 1,
+        "packageId": "cogr.basic-english-communication",
+        "packageVersion": "0.1.0",
+        "manifestSchemaVersion": 1,
+        "canonicalizationVersion": 1,
+        "packageKind": "language",
+        "dependencies": [
+          {
+            "packageId": "cogr.basic-english",
+            "minimumVersion": "0.1.0",
+            "maximumExclusive": "1.0.0",
+            "requirement": "required",
+            "requiredFeatures": [
+              "basic-english-action-report"
+            ]
+          },
+          {
+            "packageId": "cogr.common-communication",
+            "minimumVersion": "0.1.0",
+            "maximumExclusive": "1.0.0",
+            "requirement": "required",
+            "requiredFeatures": [
+              "generic-communication-responses",
+              "generic-social-response-semantics"
+            ]
+          }
+        ],
+        "features": [
+          "basic-english-communicative-forms",
+          "basic-english-social-responses"
+        ],
+        "description": "English surface realization memory for language-independent communicative acts, including acknowledgement, acceptance, and refusal.",
+        "provenanceMetadata": "cogr-basic-english-communication-v1",
+        "artifacts": [
+          {
+            "id": "cogr.basic-english-communication/language-communicative-form/request-deictic-neutral",
+            "kind": "language-communicative-form",
+            "schemaVersion": 1,
+            "payload": "{\"language\":\"en\",\"semanticAct\":\"cogr.common-communication/concept/request\",\"text\":\"Could I have that?\"}",
+            "dependencies": [
+              "cogr.common-communication/concept/request"
+            ],
+            "displayName": "neutral deictic request"
+          },
+          {
+            "id": "cogr.basic-english-communication/language-communicative-form/request-deictic-alternate",
+            "kind": "language-communicative-form",
+            "schemaVersion": 1,
+            "payload": "{\"language\":\"en\",\"semanticAct\":\"cogr.common-communication/concept/request\",\"text\":\"May I have that?\"}",
+            "dependencies": [
+              "cogr.common-communication/concept/request"
+            ],
+            "displayName": "alternate deictic request"
+          },
+          {
+            "id": "cogr.basic-english-communication/language-communicative-form/acknowledge-neutral",
+            "kind": "language-communicative-form",
+            "schemaVersion": 1,
+            "payload": "{\"language\":\"en\",\"semanticAct\":\"cogr.common-communication/concept/acknowledge\",\"text\":\"Okay.\"}",
+            "dependencies": [
+              "cogr.common-communication/concept/acknowledge"
+            ],
+            "displayName": "neutral acknowledgement"
+          },
+          {
+            "id": "cogr.basic-english-communication/language-communicative-form/accept-neutral",
+            "kind": "language-communicative-form",
+            "schemaVersion": 1,
+            "payload": "{\"language\":\"en\",\"semanticAct\":\"cogr.common-communication/concept/accept\",\"text\":\"Yes.\"}",
+            "dependencies": [
+              "cogr.common-communication/concept/accept"
+            ],
+            "displayName": "neutral acceptance"
+          },
+          {
+            "id": "cogr.basic-english-communication/language-communicative-form/refusal-neutral",
+            "kind": "language-communicative-form",
+            "schemaVersion": 1,
+            "payload": "{\"language\":\"en\",\"semanticAct\":\"cogr.common-communication/concept/refusal\",\"text\":\"No.\"}",
+            "dependencies": [
+              "cogr.common-communication/concept/refusal"
+            ],
+            "displayName": "neutral refusal"
+          }
+        ]
+      }
+    },
+    {
+      "path": "corpus/packages/cogr.basic-english-exploration.v1.json",
+      "blob": "43113a7ea6ab034e6ca6b9f5d55b105cb47ae808",
+      "document": {
+        "documentVersion": 1,
+        "packageId": "cogr.basic-english-exploration",
+        "packageVersion": "0.1.0",
+        "manifestSchemaVersion": 1,
+        "canonicalizationVersion": 1,
+        "packageKind": "language",
+        "dependencies": [
+          {
+            "packageId": "cogr.basic-english",
+            "minimumVersion": "0.1.0",
+            "maximumExclusive": "1.0.0",
+            "requirement": "required",
+            "requiredFeatures": [
+              "basic-english-action-report"
+            ]
+          },
+          {
+            "packageId": "cogr.common-exploration",
+            "minimumVersion": "0.1.0",
+            "maximumExclusive": "1.0.0",
+            "requirement": "required",
+            "requiredFeatures": [
+              "bounded-missing-target-search",
+              "think-out-loud"
+            ]
+          }
+        ],
+        "features": [
+          "basic-english-exploration-commentary"
+        ],
+        "description": "Deterministic English surface forms for sparse high-salience exploration commentary. The reusable action-report template remains owned by cogr.basic-english.",
+        "provenanceMetadata": "cogr-vs1g-basic-english-exploration",
+        "artifacts": [
+          {
+            "id": "cogr.basic-english-exploration/lexeme/found",
+            "kind": "lexeme",
+            "schemaVersion": 1,
+            "payload": "found",
+            "displayName": "found"
+          },
+          {
+            "id": "cogr.basic-english-exploration/lexeme/cant-find",
+            "kind": "lexeme",
+            "schemaVersion": 1,
+            "payload": "can't find",
+            "displayName": "can't find"
+          },
+          {
+            "id": "cogr.basic-english-exploration/language-surface-form/find-action-past",
+            "kind": "language-surface-form",
+            "schemaVersion": 1,
+            "payload": "{\"form\":\"past\"}",
+            "dependencies": [
+              "cogr.common-exploration/concept/find-action",
+              "cogr.basic-english-exploration/lexeme/found"
+            ],
+            "displayName": "found"
+          },
+          {
+            "id": "cogr.basic-english-exploration/language-surface-form/cannot-find-action-past",
+            "kind": "language-surface-form",
+            "schemaVersion": 1,
+            "payload": "{\"form\":\"past\"}",
+            "dependencies": [
+              "cogr.common-exploration/concept/cannot-find-action",
+              "cogr.basic-english-exploration/lexeme/cant-find"
+            ],
+            "displayName": "can't find"
+          }
+        ]
+      }
+    },
+    {
+      "path": "corpus/packages/cogr.basic-english-inbound.v1.json",
+      "blob": "ed39d2fab2578f8fbf7b45910be97335632bad6e",
+      "document": {
+        "documentVersion": 1,
+        "packageId": "cogr.basic-english-inbound",
+        "packageVersion": "0.1.0",
+        "manifestSchemaVersion": 1,
+        "canonicalizationVersion": 1,
+        "packageKind": "language",
+        "dependencies": [
+          {
+            "packageId": "cogr.basic-english",
+            "minimumVersion": "0.1.0",
+            "maximumExclusive": "1.0.0",
+            "requirement": "required",
+            "requiredFeatures": [
+              "basic-english-action-report"
+            ]
+          },
+          {
+            "packageId": "cogr.common-communication",
+            "minimumVersion": "0.1.0",
+            "maximumExclusive": "1.0.0",
+            "requirement": "required",
+            "requiredFeatures": [
+              "generic-communication-responses",
+              "generic-designation-semantics",
+              "graph-native-language-topology"
+            ]
+          }
+        ],
+        "features": [
+          "basic-english-inbound-responses",
+          "graph-native-textual-surface-analysis",
+          "memory-native-language-topology",
+          "memory-native-language-recognition",
+          "runtime-surface-role-capture"
+        ],
+        "description": "Minimal deterministic English inbound vocabulary, graph-native invocation of intrinsic textual surface analysis, durable memory-native language topology and recognition policy, and corpus-defined capture of arbitrary runtime surfaces. Surface forms propose candidates; they do not assert sender intent or truth.",
+        "provenanceMetadata": "cogr-basic-english-inbound-v1",
+        "artifacts": [
+          {
+            "id": "cogr.basic-english-inbound/language-recognition-profile/default",
+            "kind": "language-recognition-profile",
+            "schemaVersion": 1,
+            "payload": "{\"languageTag\":\"en\",\"surfaceComparison\":\"ordinal-ignore-case\"}",
+            "displayName": "default English lexical recognition"
+          },
+          {
+            "id": "cogr.basic-english-inbound/concept/continue-surface-analysis",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "displayName": "continue textual surface analysis"
+          },
+          {
+            "id": "cogr.basic-english-inbound/procedure/analyze-textual-surface",
+            "kind": "procedure",
+            "schemaVersion": 1,
+            "payload": "{\"programVersion\":1,\"instructions\":[{\"op\":\"control.succeed\"}]}",
+            "displayName": "analyze one delivered textual surface"
+          },
+          {
+            "id": "cogr.basic-english-inbound/faculty-invocation/segment-textual-surface",
+            "kind": "faculty-invocation",
+            "schemaVersion": 1,
+            "payload": "{\"faculty\":\"language.textual-surface-segmentation/v1\",\"inputs\":{\"surface\":\"surface\"},\"resultBinding\":\"surface-segmentation\"}",
+            "displayName": "invoke intrinsic textual surface segmentation"
+          },
+          {
+            "id": "cogr.basic-english-inbound/memory-relation/analyze-to-segment",
+            "kind": "memory-relation",
+            "schemaVersion": 1,
+            "payload": "{\"relationConcept\":\"cogr.basic-english-inbound/concept/continue-surface-analysis\",\"source\":\"cogr.basic-english-inbound/procedure/analyze-textual-surface\",\"target\":\"cogr.basic-english-inbound/faculty-invocation/segment-textual-surface\"}",
+            "dependencies": [
+              "cogr.basic-english-inbound/concept/continue-surface-analysis",
+              "cogr.basic-english-inbound/procedure/analyze-textual-surface",
+              "cogr.basic-english-inbound/faculty-invocation/segment-textual-surface"
+            ],
+            "displayName": "textual surface analysis continues by intrinsic segmentation"
+          },
+          {
+            "id": "cogr.basic-english-inbound/lexeme/no-lower",
+            "kind": "lexeme",
+            "schemaVersion": 1,
+            "payload": "no",
+            "displayName": "no"
+          },
+          {
+            "id": "cogr.basic-english-inbound/lexeme/no-capitalized",
+            "kind": "lexeme",
+            "schemaVersion": 1,
+            "payload": "No",
+            "displayName": "No"
+          },
+          {
+            "id": "cogr.basic-english-inbound/language-class/refusal-response",
+            "kind": "language-class",
+            "schemaVersion": 1,
+            "payload": "",
+            "displayName": "refusal response expression"
+          },
+          {
+            "id": "cogr.basic-english-inbound/lexeme-class-link/no-lower-refusal",
+            "kind": "lexeme-class-link",
+            "schemaVersion": 1,
+            "payload": "",
+            "dependencies": [
+              "cogr.basic-english-inbound/lexeme/no-lower",
+              "cogr.basic-english-inbound/language-class/refusal-response"
+            ]
+          },
+          {
+            "id": "cogr.basic-english-inbound/lexeme-class-link/no-capitalized-refusal",
+            "kind": "lexeme-class-link",
+            "schemaVersion": 1,
+            "payload": "",
+            "dependencies": [
+              "cogr.basic-english-inbound/lexeme/no-capitalized",
+              "cogr.basic-english-inbound/language-class/refusal-response"
+            ]
+          },
+          {
+            "id": "cogr.basic-english-inbound/language-concept-link/refusal",
+            "kind": "language-concept-link",
+            "schemaVersion": 1,
+            "payload": "",
+            "dependencies": [
+              "cogr.basic-english-inbound/language-class/refusal-response",
+              "cogr.common-communication/concept/refusal"
+            ]
+          },
+          {
+            "id": "cogr.basic-english-inbound/memory-relation/no-lower-to-refusal-class",
+            "kind": "memory-relation",
+            "schemaVersion": 1,
+            "payload": "{\"relationConcept\":\"cogr.common-communication/concept/language-lexeme-class\",\"source\":\"cogr.basic-english-inbound/lexeme/no-lower\",\"target\":\"cogr.basic-english-inbound/language-class/refusal-response\"}",
+            "dependencies": [
+              "cogr.common-communication/concept/language-lexeme-class",
+              "cogr.basic-english-inbound/lexeme/no-lower",
+              "cogr.basic-english-inbound/language-class/refusal-response"
+            ]
+          },
+          {
+            "id": "cogr.basic-english-inbound/memory-relation/no-capitalized-to-refusal-class",
+            "kind": "memory-relation",
+            "schemaVersion": 1,
+            "payload": "{\"relationConcept\":\"cogr.common-communication/concept/language-lexeme-class\",\"source\":\"cogr.basic-english-inbound/lexeme/no-capitalized\",\"target\":\"cogr.basic-english-inbound/language-class/refusal-response\"}",
+            "dependencies": [
+              "cogr.common-communication/concept/language-lexeme-class",
+              "cogr.basic-english-inbound/lexeme/no-capitalized",
+              "cogr.basic-english-inbound/language-class/refusal-response"
+            ]
+          },
+          {
+            "id": "cogr.basic-english-inbound/memory-relation/refusal-class-to-concept",
+            "kind": "memory-relation",
+            "schemaVersion": 1,
+            "payload": "{\"relationConcept\":\"cogr.common-communication/concept/language-class-concept\",\"source\":\"cogr.basic-english-inbound/language-class/refusal-response\",\"target\":\"cogr.common-communication/concept/refusal\"}",
+            "dependencies": [
+              "cogr.common-communication/concept/language-class-concept",
+              "cogr.basic-english-inbound/language-class/refusal-response",
+              "cogr.common-communication/concept/refusal"
+            ]
+          },
+          {
+            "id": "cogr.basic-english-inbound/lexeme/this-lower",
+            "kind": "lexeme",
+            "schemaVersion": 1,
+            "payload": "this",
+            "displayName": "this"
+          },
+          {
+            "id": "cogr.basic-english-inbound/lexeme/this-capitalized",
+            "kind": "lexeme",
+            "schemaVersion": 1,
+            "payload": "This",
+            "displayName": "This"
+          },
+          {
+            "id": "cogr.basic-english-inbound/lexeme/is-lower",
+            "kind": "lexeme",
+            "schemaVersion": 1,
+            "payload": "is",
+            "displayName": "is"
+          },
+          {
+            "id": "cogr.basic-english-inbound/language-class/deictic-this",
+            "kind": "language-class",
+            "schemaVersion": 1,
+            "payload": "",
+            "displayName": "deictic this expression"
+          },
+          {
+            "id": "cogr.basic-english-inbound/language-class/copula-is",
+            "kind": "language-class",
+            "schemaVersion": 1,
+            "payload": "",
+            "displayName": "copular is expression"
+          },
+          {
+            "id": "cogr.basic-english-inbound/language-class/deictic-designation-prefix",
+            "kind": "language-class",
+            "schemaVersion": 1,
+            "payload": "",
+            "displayName": "deictic designation prefix"
+          },
+          {
+            "id": "cogr.basic-english-inbound/lexeme-class-link/this-lower-deictic",
+            "kind": "lexeme-class-link",
+            "schemaVersion": 1,
+            "payload": "",
+            "dependencies": [
+              "cogr.basic-english-inbound/lexeme/this-lower",
+              "cogr.basic-english-inbound/language-class/deictic-this"
+            ]
+          },
+          {
+            "id": "cogr.basic-english-inbound/lexeme-class-link/this-capitalized-deictic",
+            "kind": "lexeme-class-link",
+            "schemaVersion": 1,
+            "payload": "",
+            "dependencies": [
+              "cogr.basic-english-inbound/lexeme/this-capitalized",
+              "cogr.basic-english-inbound/language-class/deictic-this"
+            ]
+          },
+          {
+            "id": "cogr.basic-english-inbound/lexeme-class-link/is-copula",
+            "kind": "lexeme-class-link",
+            "schemaVersion": 1,
+            "payload": "",
+            "dependencies": [
+              "cogr.basic-english-inbound/lexeme/is-lower",
+              "cogr.basic-english-inbound/language-class/copula-is"
+            ]
+          },
+          {
+            "id": "cogr.basic-english-inbound/memory-relation/this-lower-to-deictic-class",
+            "kind": "memory-relation",
+            "schemaVersion": 1,
+            "payload": "{\"relationConcept\":\"cogr.common-communication/concept/language-lexeme-class\",\"source\":\"cogr.basic-english-inbound/lexeme/this-lower\",\"target\":\"cogr.basic-english-inbound/language-class/deictic-this\"}",
+            "dependencies": [
+              "cogr.common-communication/concept/language-lexeme-class",
+              "cogr.basic-english-inbound/lexeme/this-lower",
+              "cogr.basic-english-inbound/language-class/deictic-this"
+            ]
+          },
+          {
+            "id": "cogr.basic-english-inbound/memory-relation/this-capitalized-to-deictic-class",
+            "kind": "memory-relation",
+            "schemaVersion": 1,
+            "payload": "{\"relationConcept\":\"cogr.common-communication/concept/language-lexeme-class\",\"source\":\"cogr.basic-english-inbound/lexeme/this-capitalized\",\"target\":\"cogr.basic-english-inbound/language-class/deictic-this\"}",
+            "dependencies": [
+              "cogr.common-communication/concept/language-lexeme-class",
+              "cogr.basic-english-inbound/lexeme/this-capitalized",
+              "cogr.basic-english-inbound/language-class/deictic-this"
+            ]
+          },
+          {
+            "id": "cogr.basic-english-inbound/memory-relation/is-to-copula-class",
+            "kind": "memory-relation",
+            "schemaVersion": 1,
+            "payload": "{\"relationConcept\":\"cogr.common-communication/concept/language-lexeme-class\",\"source\":\"cogr.basic-english-inbound/lexeme/is-lower\",\"target\":\"cogr.basic-english-inbound/language-class/copula-is\"}",
+            "dependencies": [
+              "cogr.common-communication/concept/language-lexeme-class",
+              "cogr.basic-english-inbound/lexeme/is-lower",
+              "cogr.basic-english-inbound/language-class/copula-is"
+            ]
+          },
+          {
+            "id": "cogr.basic-english-inbound/language-structural-rule-slot/deictic-this",
+            "kind": "language-structural-rule-slot",
+            "schemaVersion": 1,
+            "payload": "0:0",
+            "dependencies": [
+              "cogr.basic-english-inbound/language-class/deictic-this"
+            ]
+          },
+          {
+            "id": "cogr.basic-english-inbound/language-structural-rule-slot/copula-is",
+            "kind": "language-structural-rule-slot",
+            "schemaVersion": 1,
+            "payload": "1:1",
+            "dependencies": [
+              "cogr.basic-english-inbound/language-class/copula-is"
+            ]
+          },
+          {
+            "id": "cogr.basic-english-inbound/memory-relation/deictic-slot-to-class",
+            "kind": "memory-relation",
+            "schemaVersion": 1,
+            "payload": "{\"relationConcept\":\"cogr.common-communication/concept/language-slot-class\",\"source\":\"cogr.basic-english-inbound/language-structural-rule-slot/deictic-this\",\"target\":\"cogr.basic-english-inbound/language-class/deictic-this\"}",
+            "dependencies": [
+              "cogr.common-communication/concept/language-slot-class",
+              "cogr.basic-english-inbound/language-structural-rule-slot/deictic-this",
+              "cogr.basic-english-inbound/language-class/deictic-this"
+            ]
+          },
+          {
+            "id": "cogr.basic-english-inbound/memory-relation/copula-slot-to-class",
+            "kind": "memory-relation",
+            "schemaVersion": 1,
+            "payload": "{\"relationConcept\":\"cogr.common-communication/concept/language-slot-class\",\"source\":\"cogr.basic-english-inbound/language-structural-rule-slot/copula-is\",\"target\":\"cogr.basic-english-inbound/language-class/copula-is\"}",
+            "dependencies": [
+              "cogr.common-communication/concept/language-slot-class",
+              "cogr.basic-english-inbound/language-structural-rule-slot/copula-is",
+              "cogr.basic-english-inbound/language-class/copula-is"
+            ]
+          },
+          {
+            "id": "cogr.basic-english-inbound/language-structural-rule/deictic-designation-prefix",
+            "kind": "language-structural-rule",
+            "schemaVersion": 1,
+            "payload": "",
+            "dependencies": [
+              "cogr.basic-english-inbound/language-class/deictic-designation-prefix",
+              "cogr.basic-english-inbound/language-structural-rule-slot/deictic-this",
+              "cogr.basic-english-inbound/language-structural-rule-slot/copula-is"
+            ],
+            "displayName": "deictic designation prefix"
+          },
+          {
+            "id": "cogr.basic-english-inbound/memory-relation/designation-rule-to-result-class",
+            "kind": "memory-relation",
+            "schemaVersion": 1,
+            "payload": "{\"relationConcept\":\"cogr.common-communication/concept/language-rule-result\",\"source\":\"cogr.basic-english-inbound/language-structural-rule/deictic-designation-prefix\",\"target\":\"cogr.basic-english-inbound/language-class/deictic-designation-prefix\"}",
+            "dependencies": [
+              "cogr.common-communication/concept/language-rule-result",
+              "cogr.basic-english-inbound/language-structural-rule/deictic-designation-prefix",
+              "cogr.basic-english-inbound/language-class/deictic-designation-prefix"
+            ]
+          },
+          {
+            "id": "cogr.basic-english-inbound/memory-relation/designation-rule-to-deictic-slot",
+            "kind": "memory-relation",
+            "schemaVersion": 1,
+            "payload": "{\"relationConcept\":\"cogr.common-communication/concept/language-rule-slot\",\"source\":\"cogr.basic-english-inbound/language-structural-rule/deictic-designation-prefix\",\"target\":\"cogr.basic-english-inbound/language-structural-rule-slot/deictic-this\"}",
+            "dependencies": [
+              "cogr.common-communication/concept/language-rule-slot",
+              "cogr.basic-english-inbound/language-structural-rule/deictic-designation-prefix",
+              "cogr.basic-english-inbound/language-structural-rule-slot/deictic-this"
+            ]
+          },
+          {
+            "id": "cogr.basic-english-inbound/memory-relation/designation-rule-to-copula-slot",
+            "kind": "memory-relation",
+            "schemaVersion": 1,
+            "payload": "{\"relationConcept\":\"cogr.common-communication/concept/language-rule-slot\",\"source\":\"cogr.basic-english-inbound/language-structural-rule/deictic-designation-prefix\",\"target\":\"cogr.basic-english-inbound/language-structural-rule-slot/copula-is\"}",
+            "dependencies": [
+              "cogr.common-communication/concept/language-rule-slot",
+              "cogr.basic-english-inbound/language-structural-rule/deictic-designation-prefix",
+              "cogr.basic-english-inbound/language-structural-rule-slot/copula-is"
+            ]
+          },
+          {
+            "id": "cogr.basic-english-inbound/language-raw-surface-frame/deictic-designation",
+            "kind": "language-raw-surface-frame",
+            "schemaVersion": 1,
+            "payload": "{\"StructuralRule\":\"cogr.basic-english-inbound/language-structural-rule/deictic-designation-prefix\",\"PredicateConcept\":\"cogr.common-communication/concept/designation\",\"SurfaceRoleConcept\":\"cogr.common-communication/concept/designation-surface\",\"SituatedContextRelationConcept\":\"cogr.common-communication/concept/designation\",\"Capture\":\"trailing\",\"TrimBoundaryWhitespace\":true}",
+            "dependencies": [
+              "cogr.basic-english-inbound/language-structural-rule/deictic-designation-prefix",
+              "cogr.common-communication/concept/designation",
+              "cogr.common-communication/concept/designation-surface"
+            ],
+            "displayName": "capture arbitrary runtime designation surface"
+          },
+          {
+            "id": "cogr.basic-english-inbound/memory-relation/designation-frame-to-rule",
+            "kind": "memory-relation",
+            "schemaVersion": 1,
+            "payload": "{\"relationConcept\":\"cogr.common-communication/concept/language-frame-rule\",\"source\":\"cogr.basic-english-inbound/language-raw-surface-frame/deictic-designation\",\"target\":\"cogr.basic-english-inbound/language-structural-rule/deictic-designation-prefix\"}",
+            "dependencies": [
+              "cogr.common-communication/concept/language-frame-rule",
+              "cogr.basic-english-inbound/language-raw-surface-frame/deictic-designation",
+              "cogr.basic-english-inbound/language-structural-rule/deictic-designation-prefix"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "path": "corpus/packages/cogr.basic-english-navigation.v1.json",
+      "blob": "0d4d2f46491ce78f06242a3156c7d5d217709f0b",
+      "document": {
+        "documentVersion": 1,
+        "packageId": "cogr.basic-english-navigation",
+        "packageVersion": "0.1.0",
+        "manifestSchemaVersion": 1,
+        "canonicalizationVersion": 1,
+        "packageKind": "language",
+        "dependencies": [
+          {
+            "packageId": "cogr.basic-english-inbound",
+            "minimumVersion": "0.1.0",
+            "maximumExclusive": "1.0.0",
+            "requirement": "required",
+            "requiredFeatures": [
+              "memory-native-language-topology",
+              "runtime-surface-role-capture"
+            ]
+          },
+          {
+            "packageId": "cogr.common-navigation",
+            "minimumVersion": "0.1.0",
+            "maximumExclusive": "1.0.0",
+            "requirement": "required",
+            "requiredFeatures": [
+              "communicated-navigation-requests",
+              "follow-semantics"
+            ]
+          }
+        ],
+        "features": [
+          "basic-english-navigation-requests"
+        ],
+        "description": "Minimal English memory for navigation requests. English forms map into generic navigation semantics and never own destination or follow behavior.",
+        "provenanceMetadata": "cogr-basic-english-navigation-v1",
+        "artifacts": [
+          {
+            "id": "cogr.basic-english-navigation/lexeme/go-lower",
+            "kind": "lexeme",
+            "schemaVersion": 1,
+            "payload": "go",
+            "displayName": "go"
+          },
+          {
+            "id": "cogr.basic-english-navigation/lexeme/go-capitalized",
+            "kind": "lexeme",
+            "schemaVersion": 1,
+            "payload": "Go",
+            "displayName": "Go"
+          },
+          {
+            "id": "cogr.basic-english-navigation/lexeme/to-lower",
+            "kind": "lexeme",
+            "schemaVersion": 1,
+            "payload": "to",
+            "displayName": "to"
+          },
+          {
+            "id": "cogr.basic-english-navigation/lexeme/follow-me-lower",
+            "kind": "lexeme",
+            "schemaVersion": 1,
+            "payload": "follow me",
+            "displayName": "follow me"
+          },
+          {
+            "id": "cogr.basic-english-navigation/lexeme/follow-me-capitalized",
+            "kind": "lexeme",
+            "schemaVersion": 1,
+            "payload": "Follow me",
+            "displayName": "Follow me"
+          },
+          {
+            "id": "cogr.basic-english-navigation/language-class/go",
+            "kind": "language-class",
+            "schemaVersion": 1,
+            "payload": "",
+            "displayName": "go expression"
+          },
+          {
+            "id": "cogr.basic-english-navigation/language-class/to",
+            "kind": "language-class",
+            "schemaVersion": 1,
+            "payload": "",
+            "displayName": "destination preposition"
+          },
+          {
+            "id": "cogr.basic-english-navigation/language-class/navigate-prefix",
+            "kind": "language-class",
+            "schemaVersion": 1,
+            "payload": "",
+            "displayName": "navigate request prefix"
+          },
+          {
+            "id": "cogr.basic-english-navigation/language-class/follow-source-request",
+            "kind": "language-class",
+            "schemaVersion": 1,
+            "payload": "",
+            "displayName": "follow communication source request"
+          },
+          {
+            "id": "cogr.basic-english-navigation/memory-relation/go-lower-to-class",
+            "kind": "memory-relation",
+            "schemaVersion": 1,
+            "payload": "{\"relationConcept\":\"cogr.common-communication/concept/language-lexeme-class\",\"source\":\"cogr.basic-english-navigation/lexeme/go-lower\",\"target\":\"cogr.basic-english-navigation/language-class/go\"}",
+            "dependencies": [
+              "cogr.common-communication/concept/language-lexeme-class",
+              "cogr.basic-english-navigation/lexeme/go-lower",
+              "cogr.basic-english-navigation/language-class/go"
+            ]
+          },
+          {
+            "id": "cogr.basic-english-navigation/memory-relation/go-capitalized-to-class",
+            "kind": "memory-relation",
+            "schemaVersion": 1,
+            "payload": "{\"relationConcept\":\"cogr.common-communication/concept/language-lexeme-class\",\"source\":\"cogr.basic-english-navigation/lexeme/go-capitalized\",\"target\":\"cogr.basic-english-navigation/language-class/go\"}",
+            "dependencies": [
+              "cogr.common-communication/concept/language-lexeme-class",
+              "cogr.basic-english-navigation/lexeme/go-capitalized",
+              "cogr.basic-english-navigation/language-class/go"
+            ]
+          },
+          {
+            "id": "cogr.basic-english-navigation/memory-relation/to-lower-to-class",
+            "kind": "memory-relation",
+            "schemaVersion": 1,
+            "payload": "{\"relationConcept\":\"cogr.common-communication/concept/language-lexeme-class\",\"source\":\"cogr.basic-english-navigation/lexeme/to-lower\",\"target\":\"cogr.basic-english-navigation/language-class/to\"}",
+            "dependencies": [
+              "cogr.common-communication/concept/language-lexeme-class",
+              "cogr.basic-english-navigation/lexeme/to-lower",
+              "cogr.basic-english-navigation/language-class/to"
+            ]
+          },
+          {
+            "id": "cogr.basic-english-navigation/memory-relation/follow-me-lower-to-class",
+            "kind": "memory-relation",
+            "schemaVersion": 1,
+            "payload": "{\"relationConcept\":\"cogr.common-communication/concept/language-lexeme-class\",\"source\":\"cogr.basic-english-navigation/lexeme/follow-me-lower\",\"target\":\"cogr.basic-english-navigation/language-class/follow-source-request\"}",
+            "dependencies": [
+              "cogr.common-communication/concept/language-lexeme-class",
+              "cogr.basic-english-navigation/lexeme/follow-me-lower",
+              "cogr.basic-english-navigation/language-class/follow-source-request"
+            ]
+          },
+          {
+            "id": "cogr.basic-english-navigation/memory-relation/follow-me-capitalized-to-class",
+            "kind": "memory-relation",
+            "schemaVersion": 1,
+            "payload": "{\"relationConcept\":\"cogr.common-communication/concept/language-lexeme-class\",\"source\":\"cogr.basic-english-navigation/lexeme/follow-me-capitalized\",\"target\":\"cogr.basic-english-navigation/language-class/follow-source-request\"}",
+            "dependencies": [
+              "cogr.common-communication/concept/language-lexeme-class",
+              "cogr.basic-english-navigation/lexeme/follow-me-capitalized",
+              "cogr.basic-english-navigation/language-class/follow-source-request"
+            ]
+          },
+          {
+            "id": "cogr.basic-english-navigation/memory-relation/follow-class-to-concept",
+            "kind": "memory-relation",
+            "schemaVersion": 1,
+            "payload": "{\"relationConcept\":\"cogr.common-communication/concept/language-class-concept\",\"source\":\"cogr.basic-english-navigation/language-class/follow-source-request\",\"target\":\"cogr.common-navigation/concept/follow\"}",
+            "dependencies": [
+              "cogr.common-communication/concept/language-class-concept",
+              "cogr.basic-english-navigation/language-class/follow-source-request",
+              "cogr.common-navigation/concept/follow"
+            ]
+          },
+          {
+            "id": "cogr.basic-english-navigation/language-structural-rule-slot/go",
+            "kind": "language-structural-rule-slot",
+            "schemaVersion": 1,
+            "payload": "0:0",
+            "dependencies": [
+              "cogr.basic-english-navigation/language-class/go"
+            ]
+          },
+          {
+            "id": "cogr.basic-english-navigation/language-structural-rule-slot/to",
+            "kind": "language-structural-rule-slot",
+            "schemaVersion": 1,
+            "payload": "1:1",
+            "dependencies": [
+              "cogr.basic-english-navigation/language-class/to"
+            ]
+          },
+          {
+            "id": "cogr.basic-english-navigation/memory-relation/go-slot-to-class",
+            "kind": "memory-relation",
+            "schemaVersion": 1,
+            "payload": "{\"relationConcept\":\"cogr.common-communication/concept/language-slot-class\",\"source\":\"cogr.basic-english-navigation/language-structural-rule-slot/go\",\"target\":\"cogr.basic-english-navigation/language-class/go\"}",
+            "dependencies": [
+              "cogr.common-communication/concept/language-slot-class",
+              "cogr.basic-english-navigation/language-structural-rule-slot/go",
+              "cogr.basic-english-navigation/language-class/go"
+            ]
+          },
+          {
+            "id": "cogr.basic-english-navigation/memory-relation/to-slot-to-class",
+            "kind": "memory-relation",
+            "schemaVersion": 1,
+            "payload": "{\"relationConcept\":\"cogr.common-communication/concept/language-slot-class\",\"source\":\"cogr.basic-english-navigation/language-structural-rule-slot/to\",\"target\":\"cogr.basic-english-navigation/language-class/to\"}",
+            "dependencies": [
+              "cogr.common-communication/concept/language-slot-class",
+              "cogr.basic-english-navigation/language-structural-rule-slot/to",
+              "cogr.basic-english-navigation/language-class/to"
+            ]
+          },
+          {
+            "id": "cogr.basic-english-navigation/language-structural-rule/navigate-prefix",
+            "kind": "language-structural-rule",
+            "schemaVersion": 1,
+            "payload": "",
+            "dependencies": [
+              "cogr.basic-english-navigation/language-class/navigate-prefix",
+              "cogr.basic-english-navigation/language-structural-rule-slot/go",
+              "cogr.basic-english-navigation/language-structural-rule-slot/to"
+            ],
+            "displayName": "go to prefix"
+          },
+          {
+            "id": "cogr.basic-english-navigation/memory-relation/navigate-rule-to-result-class",
+            "kind": "memory-relation",
+            "schemaVersion": 1,
+            "payload": "{\"relationConcept\":\"cogr.common-communication/concept/language-rule-result\",\"source\":\"cogr.basic-english-navigation/language-structural-rule/navigate-prefix\",\"target\":\"cogr.basic-english-navigation/language-class/navigate-prefix\"}",
+            "dependencies": [
+              "cogr.common-communication/concept/language-rule-result",
+              "cogr.basic-english-navigation/language-structural-rule/navigate-prefix",
+              "cogr.basic-english-navigation/language-class/navigate-prefix"
+            ]
+          },
+          {
+            "id": "cogr.basic-english-navigation/memory-relation/navigate-rule-to-go-slot",
+            "kind": "memory-relation",
+            "schemaVersion": 1,
+            "payload": "{\"relationConcept\":\"cogr.common-communication/concept/language-rule-slot\",\"source\":\"cogr.basic-english-navigation/language-structural-rule/navigate-prefix\",\"target\":\"cogr.basic-english-navigation/language-structural-rule-slot/go\"}",
+            "dependencies": [
+              "cogr.common-communication/concept/language-rule-slot",
+              "cogr.basic-english-navigation/language-structural-rule/navigate-prefix",
+              "cogr.basic-english-navigation/language-structural-rule-slot/go"
+            ]
+          },
+          {
+            "id": "cogr.basic-english-navigation/memory-relation/navigate-rule-to-to-slot",
+            "kind": "memory-relation",
+            "schemaVersion": 1,
+            "payload": "{\"relationConcept\":\"cogr.common-communication/concept/language-rule-slot\",\"source\":\"cogr.basic-english-navigation/language-structural-rule/navigate-prefix\",\"target\":\"cogr.basic-english-navigation/language-structural-rule-slot/to\"}",
+            "dependencies": [
+              "cogr.common-communication/concept/language-rule-slot",
+              "cogr.basic-english-navigation/language-structural-rule/navigate-prefix",
+              "cogr.basic-english-navigation/language-structural-rule-slot/to"
+            ]
+          },
+          {
+            "id": "cogr.basic-english-navigation/language-raw-surface-frame/navigate-destination",
+            "kind": "language-raw-surface-frame",
+            "schemaVersion": 1,
+            "payload": "{\"StructuralRule\":\"cogr.basic-english-navigation/language-structural-rule/navigate-prefix\",\"PredicateConcept\":\"cogr.common-navigation/concept/navigate\",\"SurfaceRoleConcept\":\"cogr.common-spatial/concept/destination\",\"Capture\":\"trailing\",\"TrimBoundaryWhitespace\":true}",
+            "dependencies": [
+              "cogr.basic-english-navigation/language-structural-rule/navigate-prefix",
+              "cogr.common-navigation/concept/navigate",
+              "cogr.common-spatial/concept/destination"
+            ],
+            "displayName": "capture remembered navigation destination surface"
+          },
+          {
+            "id": "cogr.basic-english-navigation/memory-relation/navigate-frame-to-rule",
+            "kind": "memory-relation",
+            "schemaVersion": 1,
+            "payload": "{\"relationConcept\":\"cogr.common-communication/concept/language-frame-rule\",\"source\":\"cogr.basic-english-navigation/language-raw-surface-frame/navigate-destination\",\"target\":\"cogr.basic-english-navigation/language-structural-rule/navigate-prefix\"}",
+            "dependencies": [
+              "cogr.common-communication/concept/language-frame-rule",
+              "cogr.basic-english-navigation/language-raw-surface-frame/navigate-destination",
+              "cogr.basic-english-navigation/language-structural-rule/navigate-prefix"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "path": "corpus/packages/cogr.basic-english.v1.json",
+      "blob": "317dead3503b5a33bfc7203ac27298c7485c6139",
+      "document": {
+        "documentVersion": 1,
+        "packageId": "cogr.basic-english",
+        "packageVersion": "0.1.0",
+        "manifestSchemaVersion": 1,
+        "canonicalizationVersion": 1,
+        "packageKind": "language",
+        "dependencies": [
+          {
+            "packageId": "cogr.common-person",
+            "minimumVersion": "0.1.0",
+            "maximumExclusive": "1.0.0",
+            "requirement": "required",
+            "requiredFeatures": [
+              "general-person",
+              "basic-communication"
+            ]
+          }
+        ],
+        "features": [
+          "basic-english-action-report"
+        ],
+        "description": "Initial deterministic English Delivery Unit realization material for structured first-person action reports.",
+        "provenanceMetadata": "cogr-vs1f-basic-english-output",
+        "artifacts": [
+          {
+            "id": "cogr.basic-english/language-delivery-template/self-past-action-definite-singular-target",
+            "kind": "language-delivery-template",
+            "schemaVersion": 1,
+            "payload": "{\"intent\":\"report-action\",\"speaker\":\"self\",\"tense\":\"past\",\"determiner\":\"definite\",\"targetNumber\":\"singular\",\"slots\":[{\"source\":\"static\",\"lexeme\":\"cogr.common-person/lexeme/i\"},{\"source\":\"action\",\"form\":\"past\"},{\"source\":\"static\",\"lexeme\":\"cogr.common-person/lexeme/the\"},{\"source\":\"target\",\"form\":\"singular\"}],\"separator\":\" \",\"terminal\":\"\"}",
+            "dependencies": [
+              "cogr.common-person/lexeme/i",
+              "cogr.common-person/lexeme/the"
+            ],
+            "displayName": "self past-action definite singular-target report"
+          },
+          {
+            "id": "cogr.basic-english/language-surface-form/open-action-past",
+            "kind": "language-surface-form",
+            "schemaVersion": 1,
+            "payload": "{\"form\":\"past\"}",
+            "dependencies": [
+              "cogr.common-person/concept/open-action",
+              "cogr.common-person/lexeme/opened"
+            ],
+            "displayName": "opened"
+          },
+          {
+            "id": "cogr.basic-english/language-surface-form/door-singular",
+            "kind": "language-surface-form",
+            "schemaVersion": 1,
+            "payload": "{\"form\":\"singular\"}",
+            "dependencies": [
+              "cogr.common-person/concept/door",
+              "cogr.common-person/lexeme/door"
+            ],
+            "displayName": "door"
+          }
+        ]
+      }
+    },
+    {
       "path": "corpus/packages/cogr.common-actuation.v1.json",
       "blob": "b9d3805a453fcc0aeb9574054762efe2b455bccf",
       "document": {
@@ -2997,6 +3888,395 @@
       }
     },
     {
+      "path": "corpus/packages/cogr.common-spatial-disposition.v1.json",
+      "blob": "92b33e3fa45dadad4e058db86c0ec7c4774b01a1",
+      "document": {
+        "documentVersion": 1,
+        "packageId": "cogr.common-spatial-disposition",
+        "packageVersion": "0.1.0",
+        "manifestSchemaVersion": 1,
+        "canonicalizationVersion": 1,
+        "packageKind": "seed",
+        "dependencies": [
+          {
+            "packageId": "cogr.common-person",
+            "minimumVersion": "0.1.0",
+            "maximumExclusive": "1.0.0",
+            "requirement": "required",
+            "requiredFeatures": [
+              "general-person"
+            ]
+          },
+          {
+            "packageId": "cogr.common-spatial",
+            "minimumVersion": "0.1.0",
+            "maximumExclusive": "1.0.0",
+            "requirement": "required",
+            "requiredFeatures": [
+              "spatial-ontology"
+            ]
+          },
+          {
+            "packageId": "cogr.common-objects",
+            "minimumVersion": "0.1.0",
+            "maximumExclusive": "1.0.0",
+            "requirement": "required",
+            "requiredFeatures": [
+              "object-ontology"
+            ]
+          }
+        ],
+        "features": [
+          "spatial-disposition-priors"
+        ],
+        "description": "Generic revisable source knowledge for expected independent mobility and place persistence. Regularity is represented by semantic concepts; MemoryRelationship confidence remains a separate epistemic dimension.",
+        "provenanceMetadata": "cogr-common-spatial-disposition-v1",
+        "artifacts": [
+          {
+            "id": "cogr.common-spatial-disposition/concept/mobility",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "specializes": [
+              "cogr.common-spatial/concept/relation"
+            ],
+            "displayName": "expected independent mobility"
+          },
+          {
+            "id": "cogr.common-spatial-disposition/concept/persistence",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "specializes": [
+              "cogr.common-spatial/concept/relation"
+            ],
+            "displayName": "expected place persistence"
+          },
+          {
+            "id": "cogr.common-spatial-disposition/concept/frequency",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "displayName": "expected regularity"
+          },
+          {
+            "id": "cogr.common-spatial-disposition/concept/rare",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "specializes": [
+              "cogr.common-spatial-disposition/concept/frequency"
+            ],
+            "displayName": "rare"
+          },
+          {
+            "id": "cogr.common-spatial-disposition/concept/uncommon",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "specializes": [
+              "cogr.common-spatial-disposition/concept/frequency"
+            ],
+            "displayName": "uncommon"
+          },
+          {
+            "id": "cogr.common-spatial-disposition/concept/variable",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "specializes": [
+              "cogr.common-spatial-disposition/concept/frequency"
+            ],
+            "displayName": "variable"
+          },
+          {
+            "id": "cogr.common-spatial-disposition/concept/common",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "specializes": [
+              "cogr.common-spatial-disposition/concept/frequency"
+            ],
+            "displayName": "common"
+          },
+          {
+            "id": "cogr.common-spatial-disposition/concept/usual",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "specializes": [
+              "cogr.common-spatial-disposition/concept/frequency"
+            ],
+            "displayName": "usual"
+          },
+          {
+            "id": "cogr.common-spatial-disposition/memory-relation/person-mobility",
+            "kind": "memory-relation",
+            "schemaVersion": 1,
+            "payload": "{\"relationConcept\":\"cogr.common-spatial-disposition/concept/mobility\",\"source\":\"cogr.common-person/concept/person\",\"target\":\"cogr.common-spatial-disposition/concept/usual\"}",
+            "dependencies": [
+              "cogr.common-spatial-disposition/concept/mobility",
+              "cogr.common-person/concept/person",
+              "cogr.common-spatial-disposition/concept/usual"
+            ],
+            "displayName": "person expected independent mobility is usual"
+          },
+          {
+            "id": "cogr.common-spatial-disposition/memory-relation/person-persistence",
+            "kind": "memory-relation",
+            "schemaVersion": 1,
+            "payload": "{\"relationConcept\":\"cogr.common-spatial-disposition/concept/persistence\",\"source\":\"cogr.common-person/concept/person\",\"target\":\"cogr.common-spatial-disposition/concept/uncommon\"}",
+            "dependencies": [
+              "cogr.common-spatial-disposition/concept/persistence",
+              "cogr.common-person/concept/person",
+              "cogr.common-spatial-disposition/concept/uncommon"
+            ],
+            "displayName": "person expected place persistence is uncommon"
+          },
+          {
+            "id": "cogr.common-spatial-disposition/memory-relation/item-mobility",
+            "kind": "memory-relation",
+            "schemaVersion": 1,
+            "payload": "{\"relationConcept\":\"cogr.common-spatial-disposition/concept/mobility\",\"source\":\"cogr.common-objects/concept/item\",\"target\":\"cogr.common-spatial-disposition/concept/common\"}",
+            "dependencies": [
+              "cogr.common-spatial-disposition/concept/mobility",
+              "cogr.common-objects/concept/item",
+              "cogr.common-spatial-disposition/concept/common"
+            ],
+            "displayName": "item expected independent mobility is common"
+          },
+          {
+            "id": "cogr.common-spatial-disposition/memory-relation/item-persistence",
+            "kind": "memory-relation",
+            "schemaVersion": 1,
+            "payload": "{\"relationConcept\":\"cogr.common-spatial-disposition/concept/persistence\",\"source\":\"cogr.common-objects/concept/item\",\"target\":\"cogr.common-spatial-disposition/concept/uncommon\"}",
+            "dependencies": [
+              "cogr.common-spatial-disposition/concept/persistence",
+              "cogr.common-objects/concept/item",
+              "cogr.common-spatial-disposition/concept/uncommon"
+            ],
+            "displayName": "item expected place persistence is uncommon"
+          },
+          {
+            "id": "cogr.common-spatial-disposition/memory-relation/tool-mobility",
+            "kind": "memory-relation",
+            "schemaVersion": 1,
+            "payload": "{\"relationConcept\":\"cogr.common-spatial-disposition/concept/mobility\",\"source\":\"cogr.common-objects/concept/tool\",\"target\":\"cogr.common-spatial-disposition/concept/common\"}",
+            "dependencies": [
+              "cogr.common-spatial-disposition/concept/mobility",
+              "cogr.common-objects/concept/tool",
+              "cogr.common-spatial-disposition/concept/common"
+            ],
+            "displayName": "tool expected independent mobility is common"
+          },
+          {
+            "id": "cogr.common-spatial-disposition/memory-relation/tool-persistence",
+            "kind": "memory-relation",
+            "schemaVersion": 1,
+            "payload": "{\"relationConcept\":\"cogr.common-spatial-disposition/concept/persistence\",\"source\":\"cogr.common-objects/concept/tool\",\"target\":\"cogr.common-spatial-disposition/concept/uncommon\"}",
+            "dependencies": [
+              "cogr.common-spatial-disposition/concept/persistence",
+              "cogr.common-objects/concept/tool",
+              "cogr.common-spatial-disposition/concept/uncommon"
+            ],
+            "displayName": "tool expected place persistence is uncommon"
+          },
+          {
+            "id": "cogr.common-spatial-disposition/memory-relation/container-mobility",
+            "kind": "memory-relation",
+            "schemaVersion": 1,
+            "payload": "{\"relationConcept\":\"cogr.common-spatial-disposition/concept/mobility\",\"source\":\"cogr.common-person/concept/container\",\"target\":\"cogr.common-spatial-disposition/concept/variable\"}",
+            "dependencies": [
+              "cogr.common-spatial-disposition/concept/mobility",
+              "cogr.common-person/concept/container",
+              "cogr.common-spatial-disposition/concept/variable"
+            ],
+            "displayName": "container expected independent mobility is variable"
+          },
+          {
+            "id": "cogr.common-spatial-disposition/memory-relation/container-persistence",
+            "kind": "memory-relation",
+            "schemaVersion": 1,
+            "payload": "{\"relationConcept\":\"cogr.common-spatial-disposition/concept/persistence\",\"source\":\"cogr.common-person/concept/container\",\"target\":\"cogr.common-spatial-disposition/concept/variable\"}",
+            "dependencies": [
+              "cogr.common-spatial-disposition/concept/persistence",
+              "cogr.common-person/concept/container",
+              "cogr.common-spatial-disposition/concept/variable"
+            ],
+            "displayName": "container expected place persistence is variable"
+          },
+          {
+            "id": "cogr.common-spatial-disposition/memory-relation/door-mobility",
+            "kind": "memory-relation",
+            "schemaVersion": 1,
+            "payload": "{\"relationConcept\":\"cogr.common-spatial-disposition/concept/mobility\",\"source\":\"cogr.common-person/concept/door\",\"target\":\"cogr.common-spatial-disposition/concept/rare\"}",
+            "dependencies": [
+              "cogr.common-spatial-disposition/concept/mobility",
+              "cogr.common-person/concept/door",
+              "cogr.common-spatial-disposition/concept/rare"
+            ],
+            "displayName": "door expected independent mobility is rare"
+          },
+          {
+            "id": "cogr.common-spatial-disposition/memory-relation/door-persistence",
+            "kind": "memory-relation",
+            "schemaVersion": 1,
+            "payload": "{\"relationConcept\":\"cogr.common-spatial-disposition/concept/persistence\",\"source\":\"cogr.common-person/concept/door\",\"target\":\"cogr.common-spatial-disposition/concept/common\"}",
+            "dependencies": [
+              "cogr.common-spatial-disposition/concept/persistence",
+              "cogr.common-person/concept/door",
+              "cogr.common-spatial-disposition/concept/common"
+            ],
+            "displayName": "door expected place persistence is common"
+          },
+          {
+            "id": "cogr.common-spatial-disposition/memory-relation/machine-mobility",
+            "kind": "memory-relation",
+            "schemaVersion": 1,
+            "payload": "{\"relationConcept\":\"cogr.common-spatial-disposition/concept/mobility\",\"source\":\"cogr.common-objects/concept/machine\",\"target\":\"cogr.common-spatial-disposition/concept/variable\"}",
+            "dependencies": [
+              "cogr.common-spatial-disposition/concept/mobility",
+              "cogr.common-objects/concept/machine",
+              "cogr.common-spatial-disposition/concept/variable"
+            ],
+            "displayName": "machine expected independent mobility is variable"
+          },
+          {
+            "id": "cogr.common-spatial-disposition/memory-relation/machine-persistence",
+            "kind": "memory-relation",
+            "schemaVersion": 1,
+            "payload": "{\"relationConcept\":\"cogr.common-spatial-disposition/concept/persistence\",\"source\":\"cogr.common-objects/concept/machine\",\"target\":\"cogr.common-spatial-disposition/concept/variable\"}",
+            "dependencies": [
+              "cogr.common-spatial-disposition/concept/persistence",
+              "cogr.common-objects/concept/machine",
+              "cogr.common-spatial-disposition/concept/variable"
+            ],
+            "displayName": "machine expected place persistence is variable"
+          },
+          {
+            "id": "cogr.common-spatial-disposition/memory-relation/control-mobility",
+            "kind": "memory-relation",
+            "schemaVersion": 1,
+            "payload": "{\"relationConcept\":\"cogr.common-spatial-disposition/concept/mobility\",\"source\":\"cogr.common-objects/concept/control\",\"target\":\"cogr.common-spatial-disposition/concept/uncommon\"}",
+            "dependencies": [
+              "cogr.common-spatial-disposition/concept/mobility",
+              "cogr.common-objects/concept/control",
+              "cogr.common-spatial-disposition/concept/uncommon"
+            ],
+            "displayName": "control expected independent mobility is uncommon"
+          },
+          {
+            "id": "cogr.common-spatial-disposition/memory-relation/control-persistence",
+            "kind": "memory-relation",
+            "schemaVersion": 1,
+            "payload": "{\"relationConcept\":\"cogr.common-spatial-disposition/concept/persistence\",\"source\":\"cogr.common-objects/concept/control\",\"target\":\"cogr.common-spatial-disposition/concept/common\"}",
+            "dependencies": [
+              "cogr.common-spatial-disposition/concept/persistence",
+              "cogr.common-objects/concept/control",
+              "cogr.common-spatial-disposition/concept/common"
+            ],
+            "displayName": "control expected place persistence is common"
+          },
+          {
+            "id": "cogr.common-spatial-disposition/memory-relation/barrier-mobility",
+            "kind": "memory-relation",
+            "schemaVersion": 1,
+            "payload": "{\"relationConcept\":\"cogr.common-spatial-disposition/concept/mobility\",\"source\":\"cogr.common-spatial/concept/barrier\",\"target\":\"cogr.common-spatial-disposition/concept/rare\"}",
+            "dependencies": [
+              "cogr.common-spatial-disposition/concept/mobility",
+              "cogr.common-spatial/concept/barrier",
+              "cogr.common-spatial-disposition/concept/rare"
+            ],
+            "displayName": "barrier expected independent mobility is rare"
+          },
+          {
+            "id": "cogr.common-spatial-disposition/memory-relation/barrier-persistence",
+            "kind": "memory-relation",
+            "schemaVersion": 1,
+            "payload": "{\"relationConcept\":\"cogr.common-spatial-disposition/concept/persistence\",\"source\":\"cogr.common-spatial/concept/barrier\",\"target\":\"cogr.common-spatial-disposition/concept/usual\"}",
+            "dependencies": [
+              "cogr.common-spatial-disposition/concept/persistence",
+              "cogr.common-spatial/concept/barrier",
+              "cogr.common-spatial-disposition/concept/usual"
+            ],
+            "displayName": "barrier expected place persistence is usual"
+          },
+          {
+            "id": "cogr.common-spatial-disposition/memory-relation/structure-mobility",
+            "kind": "memory-relation",
+            "schemaVersion": 1,
+            "payload": "{\"relationConcept\":\"cogr.common-spatial-disposition/concept/mobility\",\"source\":\"cogr.common-spatial/concept/structure\",\"target\":\"cogr.common-spatial-disposition/concept/rare\"}",
+            "dependencies": [
+              "cogr.common-spatial-disposition/concept/mobility",
+              "cogr.common-spatial/concept/structure",
+              "cogr.common-spatial-disposition/concept/rare"
+            ],
+            "displayName": "structure expected independent mobility is rare"
+          },
+          {
+            "id": "cogr.common-spatial-disposition/memory-relation/structure-persistence",
+            "kind": "memory-relation",
+            "schemaVersion": 1,
+            "payload": "{\"relationConcept\":\"cogr.common-spatial-disposition/concept/persistence\",\"source\":\"cogr.common-spatial/concept/structure\",\"target\":\"cogr.common-spatial-disposition/concept/usual\"}",
+            "dependencies": [
+              "cogr.common-spatial-disposition/concept/persistence",
+              "cogr.common-spatial/concept/structure",
+              "cogr.common-spatial-disposition/concept/usual"
+            ],
+            "displayName": "structure expected place persistence is usual"
+          },
+          {
+            "id": "cogr.common-spatial-disposition/memory-relation/wall-mobility",
+            "kind": "memory-relation",
+            "schemaVersion": 1,
+            "payload": "{\"relationConcept\":\"cogr.common-spatial-disposition/concept/mobility\",\"source\":\"cogr.common-objects/concept/wall\",\"target\":\"cogr.common-spatial-disposition/concept/rare\"}",
+            "dependencies": [
+              "cogr.common-spatial-disposition/concept/mobility",
+              "cogr.common-objects/concept/wall",
+              "cogr.common-spatial-disposition/concept/rare"
+            ],
+            "displayName": "wall expected independent mobility is rare"
+          },
+          {
+            "id": "cogr.common-spatial-disposition/memory-relation/wall-persistence",
+            "kind": "memory-relation",
+            "schemaVersion": 1,
+            "payload": "{\"relationConcept\":\"cogr.common-spatial-disposition/concept/persistence\",\"source\":\"cogr.common-objects/concept/wall\",\"target\":\"cogr.common-spatial-disposition/concept/usual\"}",
+            "dependencies": [
+              "cogr.common-spatial-disposition/concept/persistence",
+              "cogr.common-objects/concept/wall",
+              "cogr.common-spatial-disposition/concept/usual"
+            ],
+            "displayName": "wall expected place persistence is usual"
+          },
+          {
+            "id": "cogr.common-spatial-disposition/memory-relation/window-mobility",
+            "kind": "memory-relation",
+            "schemaVersion": 1,
+            "payload": "{\"relationConcept\":\"cogr.common-spatial-disposition/concept/mobility\",\"source\":\"cogr.common-objects/concept/window\",\"target\":\"cogr.common-spatial-disposition/concept/rare\"}",
+            "dependencies": [
+              "cogr.common-spatial-disposition/concept/mobility",
+              "cogr.common-objects/concept/window",
+              "cogr.common-spatial-disposition/concept/rare"
+            ],
+            "displayName": "window expected independent mobility is rare"
+          },
+          {
+            "id": "cogr.common-spatial-disposition/memory-relation/window-persistence",
+            "kind": "memory-relation",
+            "schemaVersion": 1,
+            "payload": "{\"relationConcept\":\"cogr.common-spatial-disposition/concept/persistence\",\"source\":\"cogr.common-objects/concept/window\",\"target\":\"cogr.common-spatial-disposition/concept/usual\"}",
+            "dependencies": [
+              "cogr.common-spatial-disposition/concept/persistence",
+              "cogr.common-objects/concept/window",
+              "cogr.common-spatial-disposition/concept/usual"
+            ],
+            "displayName": "window expected place persistence is usual"
+          }
+        ]
+      }
+    },
+    {
       "path": "corpus/packages/cogr.common-spatial.v1.json",
       "blob": "988adb84b6773c4440e464a9b0ffe2cb6846c7d4",
       "document": {
@@ -3387,395 +4667,6 @@
       }
     },
     {
-      "path": "corpus/packages/cogr.common-spatial-disposition.v1.json",
-      "blob": "92b33e3fa45dadad4e058db86c0ec7c4774b01a1",
-      "document": {
-        "documentVersion": 1,
-        "packageId": "cogr.common-spatial-disposition",
-        "packageVersion": "0.1.0",
-        "manifestSchemaVersion": 1,
-        "canonicalizationVersion": 1,
-        "packageKind": "seed",
-        "dependencies": [
-          {
-            "packageId": "cogr.common-person",
-            "minimumVersion": "0.1.0",
-            "maximumExclusive": "1.0.0",
-            "requirement": "required",
-            "requiredFeatures": [
-              "general-person"
-            ]
-          },
-          {
-            "packageId": "cogr.common-spatial",
-            "minimumVersion": "0.1.0",
-            "maximumExclusive": "1.0.0",
-            "requirement": "required",
-            "requiredFeatures": [
-              "spatial-ontology"
-            ]
-          },
-          {
-            "packageId": "cogr.common-objects",
-            "minimumVersion": "0.1.0",
-            "maximumExclusive": "1.0.0",
-            "requirement": "required",
-            "requiredFeatures": [
-              "object-ontology"
-            ]
-          }
-        ],
-        "features": [
-          "spatial-disposition-priors"
-        ],
-        "description": "Generic revisable source knowledge for expected independent mobility and place persistence. Regularity is represented by semantic concepts; MemoryRelationship confidence remains a separate epistemic dimension.",
-        "provenanceMetadata": "cogr-common-spatial-disposition-v1",
-        "artifacts": [
-          {
-            "id": "cogr.common-spatial-disposition/concept/mobility",
-            "kind": "concept",
-            "schemaVersion": 1,
-            "payload": "",
-            "specializes": [
-              "cogr.common-spatial/concept/relation"
-            ],
-            "displayName": "expected independent mobility"
-          },
-          {
-            "id": "cogr.common-spatial-disposition/concept/persistence",
-            "kind": "concept",
-            "schemaVersion": 1,
-            "payload": "",
-            "specializes": [
-              "cogr.common-spatial/concept/relation"
-            ],
-            "displayName": "expected place persistence"
-          },
-          {
-            "id": "cogr.common-spatial-disposition/concept/frequency",
-            "kind": "concept",
-            "schemaVersion": 1,
-            "payload": "",
-            "displayName": "expected regularity"
-          },
-          {
-            "id": "cogr.common-spatial-disposition/concept/rare",
-            "kind": "concept",
-            "schemaVersion": 1,
-            "payload": "",
-            "specializes": [
-              "cogr.common-spatial-disposition/concept/frequency"
-            ],
-            "displayName": "rare"
-          },
-          {
-            "id": "cogr.common-spatial-disposition/concept/uncommon",
-            "kind": "concept",
-            "schemaVersion": 1,
-            "payload": "",
-            "specializes": [
-              "cogr.common-spatial-disposition/concept/frequency"
-            ],
-            "displayName": "uncommon"
-          },
-          {
-            "id": "cogr.common-spatial-disposition/concept/variable",
-            "kind": "concept",
-            "schemaVersion": 1,
-            "payload": "",
-            "specializes": [
-              "cogr.common-spatial-disposition/concept/frequency"
-            ],
-            "displayName": "variable"
-          },
-          {
-            "id": "cogr.common-spatial-disposition/concept/common",
-            "kind": "concept",
-            "schemaVersion": 1,
-            "payload": "",
-            "specializes": [
-              "cogr.common-spatial-disposition/concept/frequency"
-            ],
-            "displayName": "common"
-          },
-          {
-            "id": "cogr.common-spatial-disposition/concept/usual",
-            "kind": "concept",
-            "schemaVersion": 1,
-            "payload": "",
-            "specializes": [
-              "cogr.common-spatial-disposition/concept/frequency"
-            ],
-            "displayName": "usual"
-          },
-          {
-            "id": "cogr.common-spatial-disposition/memory-relation/person-mobility",
-            "kind": "memory-relation",
-            "schemaVersion": 1,
-            "payload": "{\"relationConcept\":\"cogr.common-spatial-disposition/concept/mobility\",\"source\":\"cogr.common-person/concept/person\",\"target\":\"cogr.common-spatial-disposition/concept/usual\"}",
-            "dependencies": [
-              "cogr.common-spatial-disposition/concept/mobility",
-              "cogr.common-person/concept/person",
-              "cogr.common-spatial-disposition/concept/usual"
-            ],
-            "displayName": "person expected independent mobility is usual"
-          },
-          {
-            "id": "cogr.common-spatial-disposition/memory-relation/person-persistence",
-            "kind": "memory-relation",
-            "schemaVersion": 1,
-            "payload": "{\"relationConcept\":\"cogr.common-spatial-disposition/concept/persistence\",\"source\":\"cogr.common-person/concept/person\",\"target\":\"cogr.common-spatial-disposition/concept/uncommon\"}",
-            "dependencies": [
-              "cogr.common-spatial-disposition/concept/persistence",
-              "cogr.common-person/concept/person",
-              "cogr.common-spatial-disposition/concept/uncommon"
-            ],
-            "displayName": "person expected place persistence is uncommon"
-          },
-          {
-            "id": "cogr.common-spatial-disposition/memory-relation/item-mobility",
-            "kind": "memory-relation",
-            "schemaVersion": 1,
-            "payload": "{\"relationConcept\":\"cogr.common-spatial-disposition/concept/mobility\",\"source\":\"cogr.common-objects/concept/item\",\"target\":\"cogr.common-spatial-disposition/concept/common\"}",
-            "dependencies": [
-              "cogr.common-spatial-disposition/concept/mobility",
-              "cogr.common-objects/concept/item",
-              "cogr.common-spatial-disposition/concept/common"
-            ],
-            "displayName": "item expected independent mobility is common"
-          },
-          {
-            "id": "cogr.common-spatial-disposition/memory-relation/item-persistence",
-            "kind": "memory-relation",
-            "schemaVersion": 1,
-            "payload": "{\"relationConcept\":\"cogr.common-spatial-disposition/concept/persistence\",\"source\":\"cogr.common-objects/concept/item\",\"target\":\"cogr.common-spatial-disposition/concept/uncommon\"}",
-            "dependencies": [
-              "cogr.common-spatial-disposition/concept/persistence",
-              "cogr.common-objects/concept/item",
-              "cogr.common-spatial-disposition/concept/uncommon"
-            ],
-            "displayName": "item expected place persistence is uncommon"
-          },
-          {
-            "id": "cogr.common-spatial-disposition/memory-relation/tool-mobility",
-            "kind": "memory-relation",
-            "schemaVersion": 1,
-            "payload": "{\"relationConcept\":\"cogr.common-spatial-disposition/concept/mobility\",\"source\":\"cogr.common-objects/concept/tool\",\"target\":\"cogr.common-spatial-disposition/concept/common\"}",
-            "dependencies": [
-              "cogr.common-spatial-disposition/concept/mobility",
-              "cogr.common-objects/concept/tool",
-              "cogr.common-spatial-disposition/concept/common"
-            ],
-            "displayName": "tool expected independent mobility is common"
-          },
-          {
-            "id": "cogr.common-spatial-disposition/memory-relation/tool-persistence",
-            "kind": "memory-relation",
-            "schemaVersion": 1,
-            "payload": "{\"relationConcept\":\"cogr.common-spatial-disposition/concept/persistence\",\"source\":\"cogr.common-objects/concept/tool\",\"target\":\"cogr.common-spatial-disposition/concept/uncommon\"}",
-            "dependencies": [
-              "cogr.common-spatial-disposition/concept/persistence",
-              "cogr.common-objects/concept/tool",
-              "cogr.common-spatial-disposition/concept/uncommon"
-            ],
-            "displayName": "tool expected place persistence is uncommon"
-          },
-          {
-            "id": "cogr.common-spatial-disposition/memory-relation/container-mobility",
-            "kind": "memory-relation",
-            "schemaVersion": 1,
-            "payload": "{\"relationConcept\":\"cogr.common-spatial-disposition/concept/mobility\",\"source\":\"cogr.common-person/concept/container\",\"target\":\"cogr.common-spatial-disposition/concept/variable\"}",
-            "dependencies": [
-              "cogr.common-spatial-disposition/concept/mobility",
-              "cogr.common-person/concept/container",
-              "cogr.common-spatial-disposition/concept/variable"
-            ],
-            "displayName": "container expected independent mobility is variable"
-          },
-          {
-            "id": "cogr.common-spatial-disposition/memory-relation/container-persistence",
-            "kind": "memory-relation",
-            "schemaVersion": 1,
-            "payload": "{\"relationConcept\":\"cogr.common-spatial-disposition/concept/persistence\",\"source\":\"cogr.common-person/concept/container\",\"target\":\"cogr.common-spatial-disposition/concept/variable\"}",
-            "dependencies": [
-              "cogr.common-spatial-disposition/concept/persistence",
-              "cogr.common-person/concept/container",
-              "cogr.common-spatial-disposition/concept/variable"
-            ],
-            "displayName": "container expected place persistence is variable"
-          },
-          {
-            "id": "cogr.common-spatial-disposition/memory-relation/door-mobility",
-            "kind": "memory-relation",
-            "schemaVersion": 1,
-            "payload": "{\"relationConcept\":\"cogr.common-spatial-disposition/concept/mobility\",\"source\":\"cogr.common-person/concept/door\",\"target\":\"cogr.common-spatial-disposition/concept/rare\"}",
-            "dependencies": [
-              "cogr.common-spatial-disposition/concept/mobility",
-              "cogr.common-person/concept/door",
-              "cogr.common-spatial-disposition/concept/rare"
-            ],
-            "displayName": "door expected independent mobility is rare"
-          },
-          {
-            "id": "cogr.common-spatial-disposition/memory-relation/door-persistence",
-            "kind": "memory-relation",
-            "schemaVersion": 1,
-            "payload": "{\"relationConcept\":\"cogr.common-spatial-disposition/concept/persistence\",\"source\":\"cogr.common-person/concept/door\",\"target\":\"cogr.common-spatial-disposition/concept/common\"}",
-            "dependencies": [
-              "cogr.common-spatial-disposition/concept/persistence",
-              "cogr.common-person/concept/door",
-              "cogr.common-spatial-disposition/concept/common"
-            ],
-            "displayName": "door expected place persistence is common"
-          },
-          {
-            "id": "cogr.common-spatial-disposition/memory-relation/machine-mobility",
-            "kind": "memory-relation",
-            "schemaVersion": 1,
-            "payload": "{\"relationConcept\":\"cogr.common-spatial-disposition/concept/mobility\",\"source\":\"cogr.common-objects/concept/machine\",\"target\":\"cogr.common-spatial-disposition/concept/variable\"}",
-            "dependencies": [
-              "cogr.common-spatial-disposition/concept/mobility",
-              "cogr.common-objects/concept/machine",
-              "cogr.common-spatial-disposition/concept/variable"
-            ],
-            "displayName": "machine expected independent mobility is variable"
-          },
-          {
-            "id": "cogr.common-spatial-disposition/memory-relation/machine-persistence",
-            "kind": "memory-relation",
-            "schemaVersion": 1,
-            "payload": "{\"relationConcept\":\"cogr.common-spatial-disposition/concept/persistence\",\"source\":\"cogr.common-objects/concept/machine\",\"target\":\"cogr.common-spatial-disposition/concept/variable\"}",
-            "dependencies": [
-              "cogr.common-spatial-disposition/concept/persistence",
-              "cogr.common-objects/concept/machine",
-              "cogr.common-spatial-disposition/concept/variable"
-            ],
-            "displayName": "machine expected place persistence is variable"
-          },
-          {
-            "id": "cogr.common-spatial-disposition/memory-relation/control-mobility",
-            "kind": "memory-relation",
-            "schemaVersion": 1,
-            "payload": "{\"relationConcept\":\"cogr.common-spatial-disposition/concept/mobility\",\"source\":\"cogr.common-objects/concept/control\",\"target\":\"cogr.common-spatial-disposition/concept/uncommon\"}",
-            "dependencies": [
-              "cogr.common-spatial-disposition/concept/mobility",
-              "cogr.common-objects/concept/control",
-              "cogr.common-spatial-disposition/concept/uncommon"
-            ],
-            "displayName": "control expected independent mobility is uncommon"
-          },
-          {
-            "id": "cogr.common-spatial-disposition/memory-relation/control-persistence",
-            "kind": "memory-relation",
-            "schemaVersion": 1,
-            "payload": "{\"relationConcept\":\"cogr.common-spatial-disposition/concept/persistence\",\"source\":\"cogr.common-objects/concept/control\",\"target\":\"cogr.common-spatial-disposition/concept/common\"}",
-            "dependencies": [
-              "cogr.common-spatial-disposition/concept/persistence",
-              "cogr.common-objects/concept/control",
-              "cogr.common-spatial-disposition/concept/common"
-            ],
-            "displayName": "control expected place persistence is common"
-          },
-          {
-            "id": "cogr.common-spatial-disposition/memory-relation/barrier-mobility",
-            "kind": "memory-relation",
-            "schemaVersion": 1,
-            "payload": "{\"relationConcept\":\"cogr.common-spatial-disposition/concept/mobility\",\"source\":\"cogr.common-spatial/concept/barrier\",\"target\":\"cogr.common-spatial-disposition/concept/rare\"}",
-            "dependencies": [
-              "cogr.common-spatial-disposition/concept/mobility",
-              "cogr.common-spatial/concept/barrier",
-              "cogr.common-spatial-disposition/concept/rare"
-            ],
-            "displayName": "barrier expected independent mobility is rare"
-          },
-          {
-            "id": "cogr.common-spatial-disposition/memory-relation/barrier-persistence",
-            "kind": "memory-relation",
-            "schemaVersion": 1,
-            "payload": "{\"relationConcept\":\"cogr.common-spatial-disposition/concept/persistence\",\"source\":\"cogr.common-spatial/concept/barrier\",\"target\":\"cogr.common-spatial-disposition/concept/usual\"}",
-            "dependencies": [
-              "cogr.common-spatial-disposition/concept/persistence",
-              "cogr.common-spatial/concept/barrier",
-              "cogr.common-spatial-disposition/concept/usual"
-            ],
-            "displayName": "barrier expected place persistence is usual"
-          },
-          {
-            "id": "cogr.common-spatial-disposition/memory-relation/structure-mobility",
-            "kind": "memory-relation",
-            "schemaVersion": 1,
-            "payload": "{\"relationConcept\":\"cogr.common-spatial-disposition/concept/mobility\",\"source\":\"cogr.common-spatial/concept/structure\",\"target\":\"cogr.common-spatial-disposition/concept/rare\"}",
-            "dependencies": [
-              "cogr.common-spatial-disposition/concept/mobility",
-              "cogr.common-spatial/concept/structure",
-              "cogr.common-spatial-disposition/concept/rare"
-            ],
-            "displayName": "structure expected independent mobility is rare"
-          },
-          {
-            "id": "cogr.common-spatial-disposition/memory-relation/structure-persistence",
-            "kind": "memory-relation",
-            "schemaVersion": 1,
-            "payload": "{\"relationConcept\":\"cogr.common-spatial-disposition/concept/persistence\",\"source\":\"cogr.common-spatial/concept/structure\",\"target\":\"cogr.common-spatial-disposition/concept/usual\"}",
-            "dependencies": [
-              "cogr.common-spatial-disposition/concept/persistence",
-              "cogr.common-spatial/concept/structure",
-              "cogr.common-spatial-disposition/concept/usual"
-            ],
-            "displayName": "structure expected place persistence is usual"
-          },
-          {
-            "id": "cogr.common-spatial-disposition/memory-relation/wall-mobility",
-            "kind": "memory-relation",
-            "schemaVersion": 1,
-            "payload": "{\"relationConcept\":\"cogr.common-spatial-disposition/concept/mobility\",\"source\":\"cogr.common-objects/concept/wall\",\"target\":\"cogr.common-spatial-disposition/concept/rare\"}",
-            "dependencies": [
-              "cogr.common-spatial-disposition/concept/mobility",
-              "cogr.common-objects/concept/wall",
-              "cogr.common-spatial-disposition/concept/rare"
-            ],
-            "displayName": "wall expected independent mobility is rare"
-          },
-          {
-            "id": "cogr.common-spatial-disposition/memory-relation/wall-persistence",
-            "kind": "memory-relation",
-            "schemaVersion": 1,
-            "payload": "{\"relationConcept\":\"cogr.common-spatial-disposition/concept/persistence\",\"source\":\"cogr.common-objects/concept/wall\",\"target\":\"cogr.common-spatial-disposition/concept/usual\"}",
-            "dependencies": [
-              "cogr.common-spatial-disposition/concept/persistence",
-              "cogr.common-objects/concept/wall",
-              "cogr.common-spatial-disposition/concept/usual"
-            ],
-            "displayName": "wall expected place persistence is usual"
-          },
-          {
-            "id": "cogr.common-spatial-disposition/memory-relation/window-mobility",
-            "kind": "memory-relation",
-            "schemaVersion": 1,
-            "payload": "{\"relationConcept\":\"cogr.common-spatial-disposition/concept/mobility\",\"source\":\"cogr.common-objects/concept/window\",\"target\":\"cogr.common-spatial-disposition/concept/rare\"}",
-            "dependencies": [
-              "cogr.common-spatial-disposition/concept/mobility",
-              "cogr.common-objects/concept/window",
-              "cogr.common-spatial-disposition/concept/rare"
-            ],
-            "displayName": "window expected independent mobility is rare"
-          },
-          {
-            "id": "cogr.common-spatial-disposition/memory-relation/window-persistence",
-            "kind": "memory-relation",
-            "schemaVersion": 1,
-            "payload": "{\"relationConcept\":\"cogr.common-spatial-disposition/concept/persistence\",\"source\":\"cogr.common-objects/concept/window\",\"target\":\"cogr.common-spatial-disposition/concept/usual\"}",
-            "dependencies": [
-              "cogr.common-spatial-disposition/concept/persistence",
-              "cogr.common-objects/concept/window",
-              "cogr.common-spatial-disposition/concept/usual"
-            ],
-            "displayName": "window expected place persistence is usual"
-          }
-        ]
-      }
-    },
-    {
       "path": "corpus/packages/cogr.common-temporal-control.v1.json",
       "blob": "57d670f35b02a973bbf57bda8cef01e91eeb2fd1",
       "document": {
@@ -3861,6 +4752,824 @@
               "cogr.common-temporal-control/concept/pause-and-reevaluate"
             ],
             "displayName": "pause and reevaluate"
+          }
+        ]
+      }
+    },
+    {
+      "path": "corpus/packages/cogr.general-handheld-ingestion.v1.json",
+      "blob": "cf5ef87a8abd264f8c4058263132c80c918f5302",
+      "document": {
+        "documentVersion": 1,
+        "packageId": "cogr.general-handheld-ingestion",
+        "packageVersion": "0.1.0",
+        "manifestSchemaVersion": 1,
+        "canonicalizationVersion": 1,
+        "packageKind": "procedure",
+        "dependencies": [
+          {
+            "packageId": "cogr.general-person",
+            "minimumVersion": "0.1.0",
+            "maximumExclusive": "1.0.0",
+            "requirement": "required",
+            "requiredFeatures": [
+              "general-person-baseline",
+              "basic-ingestion-actuation"
+            ]
+          },
+          {
+            "packageId": "cogr.common-local-movement",
+            "minimumVersion": "0.1.0",
+            "maximumExclusive": "1.0.0",
+            "requirement": "required",
+            "requiredFeatures": [
+              "bounded-local-movement",
+              "relative-spatial-intent",
+              "approach-preparation"
+            ]
+          },
+          {
+            "packageId": "cogr.common-actuation",
+            "minimumVersion": "0.1.0",
+            "maximumExclusive": "1.0.0",
+            "requirement": "required",
+            "requiredFeatures": [
+              "generic-desired-state-composition",
+              "general-manipulation-vocabulary",
+              "basic-acquisition-actuation"
+            ]
+          }
+        ],
+        "features": [
+          "handheld-ingestion-composition",
+          "handheld-acquisition-composition",
+          "graph-native-handheld-ingestion"
+        ],
+        "description": "Environment-neutral source material for ordinary handheld ingestion. The legacy procedure payload remains a compatibility oracle while the same action composition is also declared as graph-native semantic memory structure.",
+        "provenanceMetadata": "cogr-homeostatic-handheld-ingestion-v1",
+        "artifacts": [
+          {
+            "id": "cogr.general-handheld-ingestion/concept/continue",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "displayName": "procedural continuation"
+          },
+          {
+            "id": "cogr.general-handheld-ingestion/procedure/handheld-ingestion",
+            "kind": "procedure",
+            "schemaVersion": 1,
+            "payload": "{\"programVersion\":1,\"instructions\":[{\"op\":\"intent.candidate\",\"candidateBinding\":\"approach-candidate\"},{\"op\":\"intent.candidate\",\"candidateBinding\":\"pickup-candidate\"},{\"op\":\"intent.candidate\",\"candidateBinding\":\"ingest-candidate\"},{\"op\":\"control.succeed\"}]}",
+            "displayName": "ordinary handheld ingestion composition"
+          },
+          {
+            "id": "cogr.general-handheld-ingestion/intended-action/approach",
+            "kind": "intended-action",
+            "schemaVersion": 1,
+            "payload": "{\"actionConcept\":\"cogr.common-local-movement/concept/approach-action\",\"invocationBinding\":\"approach-candidate\"}",
+            "dependencies": [
+              "cogr.common-local-movement/concept/approach-action"
+            ],
+            "displayName": "approach the current handheld-ingestion target"
+          },
+          {
+            "id": "cogr.general-handheld-ingestion/intended-action/pickup",
+            "kind": "intended-action",
+            "schemaVersion": 1,
+            "payload": "{\"actionConcept\":\"cogr.common-actuation/concept/acquisition\",\"invocationBinding\":\"pickup-candidate\"}",
+            "dependencies": [
+              "cogr.common-actuation/concept/acquisition"
+            ],
+            "displayName": "acquire the current handheld-ingestion target"
+          },
+          {
+            "id": "cogr.general-handheld-ingestion/intended-action/ingest",
+            "kind": "intended-action",
+            "schemaVersion": 1,
+            "payload": "{\"actionConcept\":\"cogr.general-person/concept/ingest-action\",\"invocationBinding\":\"ingest-candidate\"}",
+            "dependencies": [
+              "cogr.general-person/concept/ingest-action"
+            ],
+            "displayName": "ingest the current handheld-ingestion target"
+          },
+          {
+            "id": "cogr.general-handheld-ingestion/memory-relation/handheld-ingestion-to-approach",
+            "kind": "memory-relation",
+            "schemaVersion": 1,
+            "payload": "{\"relationConcept\":\"cogr.general-handheld-ingestion/concept/continue\",\"source\":\"cogr.general-handheld-ingestion/procedure/handheld-ingestion\",\"target\":\"cogr.general-handheld-ingestion/intended-action/approach\"}",
+            "dependencies": [
+              "cogr.general-handheld-ingestion/concept/continue",
+              "cogr.general-handheld-ingestion/procedure/handheld-ingestion",
+              "cogr.general-handheld-ingestion/intended-action/approach"
+            ],
+            "displayName": "handheld ingestion continues by approach"
+          },
+          {
+            "id": "cogr.general-handheld-ingestion/memory-relation/approach-to-pickup",
+            "kind": "memory-relation",
+            "schemaVersion": 1,
+            "payload": "{\"relationConcept\":\"cogr.general-handheld-ingestion/concept/continue\",\"source\":\"cogr.general-handheld-ingestion/intended-action/approach\",\"target\":\"cogr.general-handheld-ingestion/intended-action/pickup\"}",
+            "dependencies": [
+              "cogr.general-handheld-ingestion/concept/continue",
+              "cogr.general-handheld-ingestion/intended-action/approach",
+              "cogr.general-handheld-ingestion/intended-action/pickup"
+            ],
+            "displayName": "approach continues by acquisition"
+          },
+          {
+            "id": "cogr.general-handheld-ingestion/memory-relation/pickup-to-ingest",
+            "kind": "memory-relation",
+            "schemaVersion": 1,
+            "payload": "{\"relationConcept\":\"cogr.general-handheld-ingestion/concept/continue\",\"source\":\"cogr.general-handheld-ingestion/intended-action/pickup\",\"target\":\"cogr.general-handheld-ingestion/intended-action/ingest\"}",
+            "dependencies": [
+              "cogr.general-handheld-ingestion/concept/continue",
+              "cogr.general-handheld-ingestion/intended-action/pickup",
+              "cogr.general-handheld-ingestion/intended-action/ingest"
+            ],
+            "displayName": "acquisition continues by ingestion"
+          },
+          {
+            "id": "cogr.general-handheld-ingestion/handheld-ingestion-profile/general-person",
+            "kind": "handheld-ingestion-profile",
+            "schemaVersion": 3,
+            "payload": "{\"approachActionConcept\":\"cogr.common-local-movement/concept/approach-action\",\"approachRelationConcept\":\"cogr.common-local-movement/concept/within-reach\",\"acquisitionActionConcept\":\"cogr.common-actuation/concept/acquisition\",\"ingestActionConcept\":\"cogr.general-person/concept/ingest-action\",\"procedure\":\"cogr.general-handheld-ingestion/procedure/handheld-ingestion\"}",
+            "dependencies": [
+              "cogr.common-local-movement/concept/approach-action",
+              "cogr.common-local-movement/concept/within-reach",
+              "cogr.common-actuation/concept/acquisition",
+              "cogr.general-person/concept/ingest-action",
+              "cogr.general-handheld-ingestion/procedure/handheld-ingestion"
+            ],
+            "displayName": "general person handheld ingestion composition"
+          }
+        ]
+      }
+    },
+    {
+      "path": "corpus/packages/cogr.general-perception.v1.json",
+      "blob": "966bd8e4247abcb7ee6b788e3ce1b097b9819f55",
+      "document": {
+        "documentVersion": 1,
+        "packageId": "cogr.general-perception",
+        "packageVersion": "0.1.0",
+        "manifestSchemaVersion": 1,
+        "canonicalizationVersion": 1,
+        "packageKind": "seed",
+        "dependencies": [
+          {
+            "packageId": "cogr.general-person",
+            "minimumVersion": "0.1.0",
+            "maximumExclusive": "1.0.0",
+            "requirement": "required",
+            "requiredFeatures": [
+              "basic-substance-knowledge"
+            ]
+          },
+          {
+            "packageId": "cogr.common-spatial-disposition",
+            "minimumVersion": "0.1.0",
+            "maximumExclusive": "1.0.0",
+            "requirement": "required",
+            "requiredFeatures": [
+              "spatial-disposition-priors"
+            ]
+          },
+          {
+            "packageId": "cogr.common-perception",
+            "minimumVersion": "0.1.0",
+            "maximumExclusive": "1.0.0",
+            "requirement": "required",
+            "requiredFeatures": [
+              "relational-perception",
+              "compositional-animate-semantics"
+            ]
+          }
+        ],
+        "features": [
+          "visible-substance-perception",
+          "salience-attentional-capture"
+        ],
+        "description": "Environment-neutral perceptual mappings and baseline memory-native attentional capture. Perceptual evidence and salience may recruit bounded focus attempts; neither mechanism asserts hidden composition, source identity, truth, or downstream behavioral obligation.",
+        "provenanceMetadata": "cogr-general-perception-v1",
+        "artifacts": [
+          {
+            "id": "cogr.general-perception/concept/perceptual-strain",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "displayName": "perceptual strain"
+          },
+          {
+            "id": "cogr.general-perception/concept/salient-attention-event",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "displayName": "salient event inviting attentional capture"
+          },
+          {
+            "id": "cogr.general-perception/concept/continue-attentional-capture",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "displayName": "continue attentional capture"
+          },
+          {
+            "id": "cogr.general-perception/procedure/capture-salient-attention",
+            "kind": "procedure",
+            "schemaVersion": 1,
+            "payload": "{\"programVersion\":1,\"instructions\":[{\"op\":\"control.succeed\"}]}",
+            "displayName": "capture attention toward a salient event"
+          },
+          {
+            "id": "cogr.general-perception/faculty-invocation/prepare-attentional-focus",
+            "kind": "faculty-invocation",
+            "schemaVersion": 1,
+            "payload": "{\"faculty\":\"perception.attentional-focus-preparation/v1\",\"inputs\":{\"modality\":\"modality\",\"salience-millionths\":\"salience-millionths\"},\"resultBinding\":\"attentional-focus-preparation\"}",
+            "displayName": "prepare one bounded attentional focus attempt"
+          },
+          {
+            "id": "cogr.general-perception/memory-relation/capture-to-prepare-focus",
+            "kind": "memory-relation",
+            "schemaVersion": 1,
+            "payload": "{\"relationConcept\":\"cogr.general-perception/concept/continue-attentional-capture\",\"source\":\"cogr.general-perception/procedure/capture-salient-attention\",\"target\":\"cogr.general-perception/faculty-invocation/prepare-attentional-focus\"}",
+            "dependencies": [
+              "cogr.general-perception/concept/continue-attentional-capture",
+              "cogr.general-perception/procedure/capture-salient-attention",
+              "cogr.general-perception/faculty-invocation/prepare-attentional-focus"
+            ],
+            "displayName": "attentional capture continues by bounded focus preparation"
+          },
+          {
+            "id": "cogr.general-perception/procedure-relevance/capture-salient-attention",
+            "kind": "procedure-relevance",
+            "schemaVersion": 1,
+            "payload": "{\"policyVersion\":1,\"procedure\":\"cogr.general-perception/procedure/capture-salient-attention\",\"semanticConcepts\":[\"cogr.general-perception/concept/salient-attention-event\"],\"minimumSignalMagnitude\":200000,\"minimumConcernActivation\":1000000,\"maximumSupportingSignals\":8,\"maximumSupportingConcerns\":8}",
+            "dependencies": [
+              "cogr.general-perception/procedure/capture-salient-attention",
+              "cogr.general-perception/concept/salient-attention-event"
+            ],
+            "displayName": "salience may recruit attentional capture"
+          },
+          {
+            "id": "cogr.general-perception/perception-concept-map/liquid-state",
+            "kind": "perception-concept-map",
+            "schemaVersion": 1,
+            "payload": "{\"source\":\"feature\",\"key\":\"state.liquid\"}",
+            "dependencies": [
+              "cogr.general-person/concept/liquid"
+            ],
+            "displayName": "map observed liquid state"
+          },
+          {
+            "id": "cogr.general-perception/perception-concept-map/solid-state",
+            "kind": "perception-concept-map",
+            "schemaVersion": 1,
+            "payload": "{\"source\":\"feature\",\"key\":\"state.solid\"}",
+            "dependencies": [
+              "cogr.general-person/concept/solid"
+            ],
+            "displayName": "map observed solid state"
+          }
+        ]
+      }
+    },
+    {
+      "path": "corpus/packages/cogr.general-person.v1.json",
+      "blob": "4fcf2ad76b60816b6fcd0d5f26589824543403e6",
+      "document": {
+        "documentVersion": 1,
+        "packageId": "cogr.general-person",
+        "packageVersion": "0.1.0",
+        "manifestSchemaVersion": 1,
+        "canonicalizationVersion": 1,
+        "packageKind": "baseline",
+        "dependencies": [
+          {
+            "packageId": "cogr.common-person",
+            "minimumVersion": "0.1.0",
+            "maximumExclusive": "1.0.0",
+            "requirement": "required",
+            "requiredFeatures": [
+              "general-person",
+              "basic-agency",
+              "basic-communication",
+              "basic-perception",
+              "basic-state-change"
+            ]
+          },
+          {
+            "packageId": "cogr.common-actuation",
+            "minimumVersion": "0.1.0",
+            "maximumExclusive": "1.0.0",
+            "requirement": "required",
+            "requiredFeatures": [
+              "basic-open-actuation",
+              "basic-speech-actuation",
+              "generic-desired-state-composition"
+            ]
+          },
+          {
+            "packageId": "cogr.basic-english",
+            "minimumVersion": "0.1.0",
+            "maximumExclusive": "1.0.0",
+            "requirement": "required",
+            "requiredFeatures": [
+              "basic-english-action-report"
+            ]
+          }
+        ],
+        "features": [
+          "general-person-baseline",
+          "basic-homeostasis",
+          "body-sensory-transduction",
+          "nourishment-hydration-knowledge",
+          "basic-substance-knowledge",
+          "basic-ingestion-actuation"
+        ],
+        "description": "Initial character baseline selecting common semantic knowledge, inherited homeostatic cognition, coarse substance/state priors, executable actuator competence, generic desired-state composition, and basic English realization. Bounded body measurements and environmental observations remain evidence interpreted by agent-local procedures.",
+        "provenanceMetadata": "cogr-signal-concern-general-person-homeostasis",
+        "artifacts": [
+          {
+            "id": "cogr.general-person/baseline/default",
+            "kind": "baseline",
+            "schemaVersion": 1,
+            "payload": "{\"baselineVersion\":1,\"knowledgeFeatures\":[\"general-person\",\"basic-agency\",\"basic-communication\",\"basic-perception\",\"basic-state-change\",\"basic-homeostasis\",\"body-sensory-transduction\",\"nourishment-hydration-knowledge\",\"basic-substance-knowledge\"],\"actuationFeatures\":[\"basic-open-actuation\",\"basic-speech-actuation\",\"generic-desired-state-composition\",\"basic-ingestion-actuation\"],\"languageFeatures\":[\"basic-english-action-report\"],\"situatedSeedKinds\":[\"self-personhood\"]}",
+            "displayName": "general person baseline"
+          },
+          {
+            "id": "cogr.general-person/concept/homeostatic-need",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "displayName": "homeostatic need"
+          },
+          {
+            "id": "cogr.general-person/concept/nourishment-need",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "specializes": [
+              "cogr.general-person/concept/homeostatic-need"
+            ],
+            "displayName": "nourishment need"
+          },
+          {
+            "id": "cogr.general-person/concept/hydration-need",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "specializes": [
+              "cogr.general-person/concept/homeostatic-need"
+            ],
+            "displayName": "hydration need"
+          },
+          {
+            "id": "cogr.general-person/concept/hunger-sensation",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "displayName": "hunger sensation"
+          },
+          {
+            "id": "cogr.general-person/concept/thirst-sensation",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "displayName": "thirst sensation"
+          },
+          {
+            "id": "cogr.general-person/concept/food",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "specializes": [
+              "cogr.common-person/concept/physical-object"
+            ],
+            "displayName": "food"
+          },
+          {
+            "id": "cogr.general-person/concept/drink",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "specializes": [
+              "cogr.common-person/concept/physical-object"
+            ],
+            "displayName": "drink"
+          },
+          {
+            "id": "cogr.general-person/concept/substance",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "specializes": [
+              "cogr.common-person/concept/entity"
+            ],
+            "displayName": "substance"
+          },
+          {
+            "id": "cogr.general-person/concept/water",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "specializes": [
+              "cogr.general-person/concept/substance"
+            ],
+            "displayName": "water"
+          },
+          {
+            "id": "cogr.general-person/concept/liquid",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "specializes": [
+              "cogr.common-person/concept/state"
+            ],
+            "displayName": "liquid"
+          },
+          {
+            "id": "cogr.general-person/concept/solid",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "specializes": [
+              "cogr.common-person/concept/state"
+            ],
+            "displayName": "solid"
+          },
+          {
+            "id": "cogr.general-person/concept/typically-has-state",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "displayName": "typically has state"
+          },
+          {
+            "id": "cogr.general-person/concept/ingest-action",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "specializes": [
+              "cogr.common-person/concept/physical-action"
+            ],
+            "displayName": "ingest action"
+          },
+          {
+            "id": "cogr.general-person/concept/ingestible-apparent",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "displayName": "apparently ingestible"
+          },
+          {
+            "id": "cogr.general-person/concept/body-inspection",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "specializes": [
+              "cogr.common-person/concept/perception-action"
+            ],
+            "displayName": "body inspection"
+          },
+          {
+            "id": "cogr.general-person/concept/estimated-body-state",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "displayName": "estimated body state"
+          },
+          {
+            "id": "cogr.general-person/concept/predicted-pressure",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "displayName": "predicted future pressure"
+          },
+          {
+            "id": "cogr.general-person/concept/bodily-danger",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "displayName": "bodily danger"
+          },
+          {
+            "id": "cogr.general-person/concept/satisfies-need",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "displayName": "satisfies need"
+          },
+          {
+            "id": "cogr.general-person/concept/may-worsen",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "displayName": "may worsen"
+          },
+          {
+            "id": "cogr.general-person/concept/may-threaten",
+            "kind": "concept",
+            "schemaVersion": 1,
+            "payload": "",
+            "displayName": "may threaten"
+          },
+          {
+            "id": "cogr.general-person/semantic-fact/food-satisfies-nourishment",
+            "kind": "semantic-fact",
+            "schemaVersion": 1,
+            "payload": "{\"predicate\":\"cogr.general-person/concept/satisfies-need\",\"arguments\":[{\"role\":\"resource-type\",\"concept\":\"cogr.general-person/concept/food\"},{\"role\":\"need\",\"concept\":\"cogr.general-person/concept/nourishment-need\"}]}",
+            "dependencies": [
+              "cogr.general-person/concept/satisfies-need",
+              "cogr.general-person/concept/food",
+              "cogr.general-person/concept/nourishment-need"
+            ],
+            "displayName": "food can satisfy nourishment need"
+          },
+          {
+            "id": "cogr.general-person/semantic-fact/drink-satisfies-hydration",
+            "kind": "semantic-fact",
+            "schemaVersion": 1,
+            "payload": "{\"predicate\":\"cogr.general-person/concept/satisfies-need\",\"arguments\":[{\"role\":\"resource-type\",\"concept\":\"cogr.general-person/concept/drink\"},{\"role\":\"need\",\"concept\":\"cogr.general-person/concept/hydration-need\"}]}",
+            "dependencies": [
+              "cogr.general-person/concept/satisfies-need",
+              "cogr.general-person/concept/drink",
+              "cogr.general-person/concept/hydration-need"
+            ],
+            "displayName": "drink can satisfy hydration need"
+          },
+          {
+            "id": "cogr.general-person/semantic-fact/water-satisfies-hydration",
+            "kind": "semantic-fact",
+            "schemaVersion": 1,
+            "payload": "{\"predicate\":\"cogr.general-person/concept/satisfies-need\",\"arguments\":[{\"role\":\"resource-type\",\"concept\":\"cogr.general-person/concept/water\"},{\"role\":\"need\",\"concept\":\"cogr.general-person/concept/hydration-need\"}]}",
+            "dependencies": [
+              "cogr.general-person/concept/satisfies-need",
+              "cogr.general-person/concept/water",
+              "cogr.general-person/concept/hydration-need"
+            ],
+            "displayName": "water can satisfy hydration need"
+          },
+          {
+            "id": "cogr.general-person/semantic-fact/water-typically-liquid",
+            "kind": "semantic-fact",
+            "schemaVersion": 1,
+            "payload": "{\"predicate\":\"cogr.general-person/concept/typically-has-state\",\"arguments\":[{\"role\":\"subject-type\",\"concept\":\"cogr.general-person/concept/water\"},{\"role\":\"state\",\"concept\":\"cogr.general-person/concept/liquid\"}]}",
+            "dependencies": [
+              "cogr.general-person/concept/typically-has-state",
+              "cogr.general-person/concept/water",
+              "cogr.general-person/concept/liquid"
+            ],
+            "displayName": "water is typically liquid"
+          },
+          {
+            "id": "cogr.general-person/semantic-fact/drink-typically-liquid",
+            "kind": "semantic-fact",
+            "schemaVersion": 1,
+            "payload": "{\"predicate\":\"cogr.general-person/concept/typically-has-state\",\"arguments\":[{\"role\":\"subject-type\",\"concept\":\"cogr.general-person/concept/drink\"},{\"role\":\"state\",\"concept\":\"cogr.general-person/concept/liquid\"}]}",
+            "dependencies": [
+              "cogr.general-person/concept/typically-has-state",
+              "cogr.general-person/concept/drink",
+              "cogr.general-person/concept/liquid"
+            ],
+            "displayName": "drinks are typically liquid"
+          },
+          {
+            "id": "cogr.general-person/semantic-fact/food-typically-solid",
+            "kind": "semantic-fact",
+            "schemaVersion": 1,
+            "payload": "{\"predicate\":\"cogr.general-person/concept/typically-has-state\",\"arguments\":[{\"role\":\"subject-type\",\"concept\":\"cogr.general-person/concept/food\"},{\"role\":\"state\",\"concept\":\"cogr.general-person/concept/solid\"}]}",
+            "dependencies": [
+              "cogr.general-person/concept/typically-has-state",
+              "cogr.general-person/concept/food",
+              "cogr.general-person/concept/solid"
+            ],
+            "displayName": "foods are typically solid"
+          },
+          {
+            "id": "cogr.general-person/semantic-fact/nourishment-may-worsen",
+            "kind": "semantic-fact",
+            "schemaVersion": 1,
+            "payload": "{\"predicate\":\"cogr.general-person/concept/may-worsen\",\"arguments\":[{\"role\":\"need\",\"concept\":\"cogr.general-person/concept/nourishment-need\"}]}",
+            "dependencies": [
+              "cogr.general-person/concept/may-worsen",
+              "cogr.general-person/concept/nourishment-need"
+            ],
+            "displayName": "unresolved nourishment need may worsen"
+          },
+          {
+            "id": "cogr.general-person/semantic-fact/hydration-may-worsen",
+            "kind": "semantic-fact",
+            "schemaVersion": 1,
+            "payload": "{\"predicate\":\"cogr.general-person/concept/may-worsen\",\"arguments\":[{\"role\":\"need\",\"concept\":\"cogr.general-person/concept/hydration-need\"}]}",
+            "dependencies": [
+              "cogr.general-person/concept/may-worsen",
+              "cogr.general-person/concept/hydration-need"
+            ],
+            "displayName": "unresolved hydration need may worsen"
+          },
+          {
+            "id": "cogr.general-person/semantic-fact/homeostasis-may-threaten-body",
+            "kind": "semantic-fact",
+            "schemaVersion": 1,
+            "payload": "{\"predicate\":\"cogr.general-person/concept/may-threaten\",\"arguments\":[{\"role\":\"need-type\",\"concept\":\"cogr.general-person/concept/homeostatic-need\"},{\"role\":\"threat\",\"concept\":\"cogr.general-person/concept/bodily-danger\"}]}",
+            "dependencies": [
+              "cogr.general-person/concept/may-threaten",
+              "cogr.general-person/concept/homeostatic-need",
+              "cogr.general-person/concept/bodily-danger"
+            ],
+            "displayName": "severe unresolved homeostatic need may threaten the body"
+          },
+          {
+            "id": "cogr.general-person/semantic-fact/person-can-attempt-ingestion",
+            "kind": "semantic-fact",
+            "schemaVersion": 1,
+            "payload": "{\"predicate\":\"cogr.common-person/concept/can-attempt\",\"arguments\":[{\"role\":\"agent-type\",\"concept\":\"cogr.common-person/concept/person\"},{\"role\":\"action\",\"concept\":\"cogr.general-person/concept/ingest-action\"}]}",
+            "dependencies": [
+              "cogr.common-person/concept/can-attempt",
+              "cogr.common-person/concept/person",
+              "cogr.general-person/concept/ingest-action"
+            ],
+            "displayName": "persons can ordinarily attempt ingestion"
+          },
+          {
+            "id": "cogr.general-person/semantic-fact/ingestible-supports-ingest-attempt",
+            "kind": "semantic-fact",
+            "schemaVersion": 1,
+            "payload": "{\"predicate\":\"cogr.common-person/concept/evidence\",\"arguments\":[{\"role\":\"observed-cue\",\"concept\":\"cogr.general-person/concept/ingestible-apparent\"},{\"role\":\"supports-attempt\",\"concept\":\"cogr.general-person/concept/ingest-action\"}]}",
+            "dependencies": [
+              "cogr.common-person/concept/evidence",
+              "cogr.general-person/concept/ingestible-apparent",
+              "cogr.general-person/concept/ingest-action"
+            ],
+            "displayName": "apparent ingestibility is evidence relevant to an ingest attempt"
+          },
+          {
+            "id": "cogr.general-person/perception-concept-map/affordance-ingestible",
+            "kind": "perception-concept-map",
+            "schemaVersion": 1,
+            "payload": "{\"source\":\"feature\",\"key\":\"affordance.ingest_apparent\"}",
+            "dependencies": [
+              "cogr.general-person/concept/ingestible-apparent"
+            ],
+            "displayName": "map apparent ingestion affordance"
+          },
+          {
+            "id": "cogr.general-person/action-capability-map/ingest-action",
+            "kind": "action-capability-map",
+            "schemaVersion": 1,
+            "payload": "{\"actionType\":\"interaction.ingest\"}",
+            "dependencies": [
+              "cogr.general-person/concept/ingest-action"
+            ],
+            "displayName": "ingestion actuator mapping"
+          },
+          {
+            "id": "cogr.general-person/procedure/transduce-body-need-signal",
+            "kind": "procedure",
+            "schemaVersion": 1,
+            "payload": "{\"programVersion\":1,\"instructions\":[{\"op\":\"signal.mutate\",\"mutationBinding\":\"sensory-signal\"},{\"op\":\"control.succeed\"}]}",
+            "dependencies": [
+              "cogr.general-person/concept/homeostatic-need"
+            ],
+            "displayName": "genetic body sensory transduction"
+          },
+          {
+            "id": "cogr.general-person/procedure/reinforce-body-need-signal",
+            "kind": "procedure",
+            "schemaVersion": 1,
+            "payload": "{\"programVersion\":1,\"instructions\":[{\"op\":\"signal.mutate\",\"mutationBinding\":\"maintenance-signal\"},{\"op\":\"control.succeed\"}]}",
+            "dependencies": [
+              "cogr.general-person/concept/homeostatic-need"
+            ],
+            "displayName": "genetic unresolved homeostatic pressure reinforcement"
+          },
+          {
+            "id": "cogr.general-person/procedure/create-body-need-concern",
+            "kind": "procedure",
+            "schemaVersion": 1,
+            "payload": "{\"programVersion\":1,\"instructions\":[{\"op\":\"concern.create\",\"mutationBinding\":\"concern\"},{\"op\":\"control.succeed\"}]}",
+            "dependencies": [
+              "cogr.general-person/concept/homeostatic-need"
+            ],
+            "displayName": "maintain a newly recognized homeostatic concern"
+          },
+          {
+            "id": "cogr.general-person/procedure/revise-body-need-concern",
+            "kind": "procedure",
+            "schemaVersion": 1,
+            "payload": "{\"programVersion\":1,\"instructions\":[{\"op\":\"concern.revise\",\"mutationBinding\":\"concern\"},{\"op\":\"control.succeed\"}]}",
+            "dependencies": [
+              "cogr.general-person/concept/homeostatic-need"
+            ],
+            "displayName": "revise an existing homeostatic concern"
+          },
+          {
+            "id": "cogr.general-person/procedure/satisfy-body-need-concern",
+            "kind": "procedure",
+            "schemaVersion": 1,
+            "payload": "{\"programVersion\":1,\"instructions\":[{\"op\":\"concern.mutate\",\"mutationBinding\":\"concern\"},{\"op\":\"control.succeed\"}]}",
+            "dependencies": [
+              "cogr.general-person/concept/homeostatic-need"
+            ],
+            "displayName": "satisfy a resolved homeostatic concern"
+          },
+          {
+            "id": "cogr.general-person/procedure/emit-ingest-candidate",
+            "kind": "procedure",
+            "schemaVersion": 1,
+            "payload": "{\"programVersion\":1,\"instructions\":[{\"op\":\"intent.candidate\",\"candidateBinding\":\"candidate\"},{\"op\":\"control.succeed\"}]}",
+            "dependencies": [
+              "cogr.general-person/concept/ingest-action"
+            ],
+            "displayName": "emit one considered ingestion candidate"
+          },
+          {
+            "id": "cogr.general-person/body-sensory-transduction-profile/nourishment",
+            "kind": "body-sensory-transduction-profile",
+            "schemaVersion": 1,
+            "payload": "{\"channel\":\"body.nourishment-pressure.v1\",\"signalConcept\":\"cogr.general-person/concept/hunger-sensation\",\"needConcept\":\"cogr.general-person/concept/nourishment-need\",\"transductionProcedure\":\"cogr.general-person/procedure/transduce-body-need-signal\",\"maintenanceProcedure\":\"cogr.general-person/procedure/reinforce-body-need-signal\",\"bands\":[{\"minimumInputUnits\":0,\"initialSignalMillionths\":0,\"maintenanceCeilingMillionths\":300000,\"selfPreservationEligible\":false},{\"minimumInputUnits\":250000,\"initialSignalMillionths\":250000,\"maintenanceCeilingMillionths\":650000,\"selfPreservationEligible\":false},{\"minimumInputUnits\":700000,\"initialSignalMillionths\":750000,\"maintenanceCeilingMillionths\":1000000,\"selfPreservationEligible\":true}]}",
+            "dependencies": [
+              "cogr.general-person/concept/hunger-sensation",
+              "cogr.general-person/concept/nourishment-need",
+              "cogr.general-person/procedure/transduce-body-need-signal",
+              "cogr.general-person/procedure/reinforce-body-need-signal"
+            ],
+            "displayName": "inherited nourishment-channel transduction"
+          },
+          {
+            "id": "cogr.general-person/body-sensory-transduction-profile/hydration",
+            "kind": "body-sensory-transduction-profile",
+            "schemaVersion": 1,
+            "payload": "{\"channel\":\"body.hydration-pressure.v1\",\"signalConcept\":\"cogr.general-person/concept/thirst-sensation\",\"needConcept\":\"cogr.general-person/concept/hydration-need\",\"transductionProcedure\":\"cogr.general-person/procedure/transduce-body-need-signal\",\"maintenanceProcedure\":\"cogr.general-person/procedure/reinforce-body-need-signal\",\"bands\":[{\"minimumInputUnits\":0,\"initialSignalMillionths\":0,\"maintenanceCeilingMillionths\":300000,\"selfPreservationEligible\":false},{\"minimumInputUnits\":250000,\"initialSignalMillionths\":300000,\"maintenanceCeilingMillionths\":700000,\"selfPreservationEligible\":false},{\"minimumInputUnits\":700000,\"initialSignalMillionths\":800000,\"maintenanceCeilingMillionths\":1000000,\"selfPreservationEligible\":true}]}",
+            "dependencies": [
+              "cogr.general-person/concept/thirst-sensation",
+              "cogr.general-person/concept/hydration-need",
+              "cogr.general-person/procedure/transduce-body-need-signal",
+              "cogr.general-person/procedure/reinforce-body-need-signal"
+            ],
+            "displayName": "inherited hydration-channel transduction"
+          }
+        ]
+      }
+    },
+    {
+      "path": "corpus/packages/cogr.general-resource-acquisition.v1.json",
+      "blob": "e2637a77e4fbbfe981a06454d6fded4b543c2908",
+      "document": {
+        "documentVersion": 1,
+        "packageId": "cogr.general-resource-acquisition",
+        "packageVersion": "0.1.0",
+        "manifestSchemaVersion": 1,
+        "canonicalizationVersion": 1,
+        "packageKind": "procedure",
+        "dependencies": [
+          {
+            "packageId": "cogr.general-person",
+            "minimumVersion": "0.1.0",
+            "maximumExclusive": "1.0.0",
+            "requirement": "required",
+            "requiredFeatures": [
+              "general-person-baseline",
+              "basic-homeostasis"
+            ]
+          },
+          {
+            "packageId": "cogr.common-communication",
+            "minimumVersion": "0.1.0",
+            "maximumExclusive": "1.0.0",
+            "requirement": "required",
+            "requiredFeatures": [
+              "graph-native-communicative-request"
+            ]
+          },
+          {
+            "packageId": "cogr.general-handheld-ingestion",
+            "minimumVersion": "0.1.0",
+            "maximumExclusive": "1.0.0",
+            "requirement": "required",
+            "requiredFeatures": [
+              "graph-native-handheld-ingestion"
+            ]
+          }
+        ],
+        "features": [
+          "memory-backed-resource-acquisition-alternatives",
+          "social-first-hydration-acquisition"
+        ],
+        "description": "General-person acquisition policy expressed as durable procedure alternatives. Runtime evaluates current cognitive relevance and transient attempt eligibility but does not encode hydration, social, or fallback branch meaning.",
+        "provenanceMetadata": "cogr-general-resource-acquisition-v1",
+        "artifacts": [
+          {
+            "id": "cogr.general-resource-acquisition/procedure-alternative-set/hydration-social-first",
+            "kind": "procedure-alternative-set",
+            "schemaVersion": 1,
+            "payload": "{\"alternatives\":[{\"procedure\":\"cogr.common-communication/procedure/perform-request\",\"selectionOrder\":0,\"semanticConcepts\":[\"cogr.general-person/concept/thirst-sensation\"],\"minimumSignalMagnitude\":1,\"minimumConcernActivation\":1000000,\"equivalenceBindings\":[\"request-listener\",\"request-resource\"]},{\"procedure\":\"cogr.general-handheld-ingestion/procedure/handheld-ingestion\",\"selectionOrder\":1,\"semanticConcepts\":[\"cogr.general-person/concept/thirst-sensation\"],\"minimumSignalMagnitude\":700000,\"minimumConcernActivation\":1000000,\"equivalenceBindings\":[]}]}",
+            "dependencies": [
+              "cogr.general-person/concept/thirst-sensation",
+              "cogr.common-communication/procedure/perform-request",
+              "cogr.general-handheld-ingestion/procedure/handheld-ingestion"
+            ],
+            "displayName": "social-first hydration resource acquisition alternatives"
           }
         ]
       }
