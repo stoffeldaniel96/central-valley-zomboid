@@ -22,7 +22,7 @@ function createSemanticOpportunityGate({runtime,observe,measure=false}){
   if(!plain(descriptor)||Object.keys(descriptor).length!==3||!["action","inputs","fidelity"].every(k=>Object.hasOwn(descriptor,k))||typeof descriptor.action!=="string"||typeof descriptor.fidelity!=="string"||!plain(descriptor.inputs))throw Error("Invalid semantic opportunity descriptor");
   // No provider-supplied knowledge/permission accepted. The observer receives
   // a copy, and cannot change the proposed semantic parameters.
-  const proposal={...structuredClone(descriptor),actor:scope.actor,projectionTicks:scope.projectionTicks};
+  const proposal={...structuredClone(descriptor),actor:scope.actor,projectionTicks:scope.projectionTicks,...(scope.contextEvents===undefined?{}:{contextEvents:[...scope.contextEvents]})};
   const preliminary=runtime.preflight(proposal);
   if(preliminary.status!=="actor-context-required")return {assessment:preliminary};
   const evidence=observe({...scope,phase,descriptor:structuredClone(descriptor)});
