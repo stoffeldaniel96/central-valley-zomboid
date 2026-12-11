@@ -14,6 +14,7 @@ import {buildCoverageInventory} from "./semantic-coverage.mjs";
 import {GuidedNavigation} from "./navigation-knowledge.mjs";
 import {PerceivedNavigation} from "./perceived-navigation.mjs";
 import {informationSchemas,reportMeaning,navigationReportSchema,navigationQuestionSchema,prepareNavigationQuestion,prepareNavigationReport,prepareNavigationRelay,navigationReportLineage,projectInformationPayload} from "./information-payload.mjs";
+import {installNavigationRelay} from "./navigation-relay.mjs";
 import {installNavigationInquiry} from "./navigation-inquiry.mjs";
 import {createNavigationBeliefs,installNavigationBeliefs,navigationBeliefPredicate,firsthandNavigationBelief,reportedNavigationBelief,navigationBeliefSource} from "./navigation-beliefs.mjs";
 import {NavigationReports,installNavigationReports} from "./navigation-reports.mjs";
@@ -254,4 +255,38 @@ test("alternative-specific report payloads compete through strict expression cho
  const result=chooser.choose({actor:1n,topic:"relay-choice",phase:"report",...current(f),initial,metrics,resources:[],motivation,limits,causes:[],candidates:[{id:"faithful",recipient:2n,meaning:reportMeaning,ticks:1,costs:{},delta:{goal:1n},contextEvents:[truth.id]},{id:"altered",recipient:2n,meaning:reportMeaning,ticks:1,costs:{},delta:{goal:2n},contextEvents:[altered.id]}]});
  assert.equal(result.decision.selected,"altered");assert.ok(result.decision.candidates.every(c=>c.eligible));const proof=projectSharedAction(f.world,result.expression);assert.deepEqual(proof.evidence.contextEvents,[altered.id]);assert.ok(result.record.causes.includes(truth.id));assert.equal(replayLocalExpressionDecision(f.world,result.record.id).expression,result.expression);
  const speechEvent=f.world.events(result.expression-1,1)[0];assert.ok(!speechEvent.causes.includes(truth.id));sync(f);assert.equal(f.exchange.read(2n,result.expression),null);
+});
+
+function relayFixture({world,sourceExpression,seed=true,policy="alter",attention=true,beliefPolicy={},firstAt=0n}={}){
+ const f=fixture({...(world?{world}:{}),thirdActor:true}),scheduler=new ActivationScheduler({world:f.world});
+ f.beliefs=installNavigationBeliefs(scheduler,{discovery:f.discovery,reports:f.reports,...beliefPolicy});
+ if(!world){survey(f);const ab=sendTo(f,prepare(f),0n,1n);sourceExpression=ab.e.id}
+ const metrics={goal:{quantity:"goal",unit:"ratio",scale:2n}},motivation={version:1,id:"relay-motive",forces:[{id:"goal",metric:"goal",unit:"ratio",channel:"goal",lower:1,scale:1}],activation:[{force:"goal",above:0}],tradeoff:{channelWeights:{goal:1}}},limits={horizonTicks:4,discountTicks:4,maxDepth:2,maxNodes:64};
+ const relay=installNavigationRelay(scheduler,{...f,id:"rumor-episode",sender:1n,sourceExpression,recipients:[0n,2n],variants:[{id:"faithful"},{id:"altered",available:false},{id:"anonymous",attribution:"withheld"}],firstAt,seed,appraisalProfile:policy,syncBudget:1,measure:true,observe:()=>({perceived:true,permission:true}),attend:()=>attention,appraise:({phase,actor,candidates,context})=>{
+  assert.equal(context.report.origin,undefined);assert.equal(context.report.fidelity,undefined);
+  if(phase==="forward")assert.equal(actor,1n);
+  const desired=policy==="anonymous"?"anonymous.2":policy==="faithful"?"faithful.2":"altered.2";
+  return {initial:{goal:0n},metrics,resources:[],motivation,limits,candidates:candidates.map(c=>({id:c.id,costs:{},delta:policy==="silent"||phase==="receive"&&policy==="decline"?{}:{goal:phase==="receive"||c.id===desired?2n:1n}})),...(phase==="receive"?{trust:policy==="distrust"?0n:U}:{})};
+ }});
+ return {...f,scheduler,relay,sourceExpression};
+}
+function runRelay(f,target=1n,budget=7){let i=0;while(!f.scheduler.advance(target,{budget}).complete){if(++i>10000)throw Error("Relay scheduler failed to settle")}return f.relay.state()}
+test("scheduled relay selects recipient and altered claim independently, then recipient appraises and admits actual report",()=>{
+ const f=relayFixture(),s=runRelay(f);
+ assert.equal(s.reason,"accepted");assert.equal(s.recipient,2n);assert.equal(s.beliefAdmission.status,"ingested");
+ assert.equal(projectInformationPayload(f.world,s.payload).relay.fidelity,"altered");
+ assert.equal(replayLocalExpressionDecision(f.world,s.decision).decision.selected,"altered.2");
+ const source=navigationBeliefSource(f.world,f.beliefs,{actor:2n,evaluation:s.beliefEvaluation,...current(f)});assert.equal(source.observation.available,false);assert.equal(f.world.condition("a","open").value,true);
+ sync(f);assert.equal(f.exchange.read(0n,s.expression),null);assert.equal(f.world.events(s.appraisalDecision-1,1)[0].evidence.navigationRelayAppraisal.decision.selected,"accept");
+});
+test("scheduled relay permits silence, inattention, declined or distrusted reports and explicit unattributed nonadmission",()=>{
+ for(const [options,reason] of [[{policy:"silent"},"forward-not-selected"],[{attention:false},"not-perceived"],[{policy:"decline"},"declined"],[{policy:"distrust"},"insufficient-confidence"]]){
+  const f=relayFixture(options),s=runRelay(f);assert.equal(s.reason,reason);assert.equal(s.beliefAdmission,null);assert.equal(s.beliefEvaluation,null);
+ }
+ const f=relayFixture({policy:"anonymous"}),s=runRelay(f);assert.equal(s.reason,"accepted");assert.equal(s.beliefAdmission.status,"unattributed");assert.equal(s.beliefEvaluation,null);assert.equal(projectInformationPayload(f.world,s.payload).relay.attribution,"withheld");
+});
+test("mid-relay checkpoint restores selected payload, recipient interpretation and independent acceptance",()=>{
+ const a=relayFixture();runRelay(a,0n);const sp=a.scheduler.checkpoint(),wp=a.world.checkpoint(),b=relayFixture({world:MacroWorld.fromCheckpoint(wp),sourceExpression:a.sourceExpression,seed:false});b.scheduler.restoreCheckpoint(sp);assert.deepEqual(b.relay.state(),a.relay.state());
+ runRelay(a);runRelay(b,1n,1);assert.deepEqual(b.world.checkpoint(),a.world.checkpoint());assert.deepEqual(b.scheduler.checkpoint(),a.scheduler.checkpoint());assert.deepEqual(b.relay.state(),a.relay.state());assert.equal(b.relay.state().reason,"accepted");
+ const c=relayFixture({world:MacroWorld.fromCheckpoint(wp),sourceExpression:a.sourceExpression,seed:false,policy:"faithful"});assert.throws(()=>c.scheduler.restoreCheckpoint(sp),/Incompatible relay episode profile/);
 });
