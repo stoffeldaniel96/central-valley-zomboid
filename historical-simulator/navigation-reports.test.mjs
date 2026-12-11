@@ -1,0 +1,110 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {readFileSync} from "node:fs";
+import {MacroWorld} from "./macro-world.mjs";
+import {ActivationScheduler} from "./activation.mjs";
+import {resolveCorpus} from "./shared-corpus.mjs";
+import {ActorSemanticKnowledge} from "./actor-semantic-knowledge.mjs";
+import {createReferenceActionRuntime,installPinnedReferenceActions} from "./reference-shared-actions.mjs";
+import {LocalSemanticExchange,installLocalSemanticExchange,perceptionCapability} from "./local-semantic-exchange.mjs";
+import {NavigationDiscovery} from "./navigation-discovery.mjs";
+import {NavigationGraph} from "./navigation.mjs";
+import {GuidedNavigation} from "./navigation-knowledge.mjs";
+import {PerceivedNavigation} from "./perceived-navigation.mjs";
+import {informationSchemas,reportMeaning,navigationReportSchema,prepareNavigationReport,projectInformationPayload} from "./information-payload.mjs";
+import {NavigationReports,installNavigationReports} from "./navigation-reports.mjs";
+import {projectSharedAction,verifySharedActionRecognition} from "./shared-semantic-evidence.mjs";
+import {createLocalExpressionChoice,replayLocalExpressionDecision} from "./local-expression-choice.mjs";
+const read=p=>JSON.parse(readFileSync(new URL(p,import.meta.url),"utf8")),source=read("./corpus/cogr-source.v1.json"),lock=read("./corpus/cogr-lock.v1.json"),corpus=resolveCorpus(source);
+const U=1000000n,speech="cogr.common-person/concept/speak-action",request="cogr.common-communication/concept/request",refusal="cogr.common-communication/concept/refusal",cap="communication.speak_local",concepts=informationSchemas()[0].concepts;
+const nodes=["a","b","c"].map(id=>({id,region:id})),graph={version:1,id:"report-topology",scopes:[{id:"root",parent:null,kind:"region"}],nodes:nodes.map(n=>({id:n.id,scope:"root",kind:"point"})),edges:[["ab","a","b"],["ac","a","c"]].map(([id,from,to])=>({id,from,to,kind:"link",ticks:3n,capacity:10n,modes:["walk"],requires:[]}))};
+const candidates=graph.edges.map(e=>({edge:e.id,visible:true,pathKind:"established",effort:0n,risk:0n,confidence:U,condition:e.id==="ab"?{region:"a",id:"open"}:null,engineering:null}));
+const profile=(understands=true)=>({id:"report.knowledge",capabilities:[cap,perceptionCapability],cohorts:[{id:"reporter",ranges:[{start:0n,end:1n}],knowledge:[speech,reportMeaning,request,refusal,...concepts],capabilities:[cap,perceptionCapability]},{id:"recipient",ranges:[{start:1n,end:2n}],knowledge:[speech,reportMeaning,request,refusal,...(understands?concepts:[])],capabilities:[cap,perceptionCapability]}]});
+function makeWorld(){const world=new MacroWorld({id:"navigation-reports",count:3n,initialState:"susceptible"});world.partition("world",nodes.map(n=>({id:n.id,count:n.id==="a"?3n:0n})));world.defineCondition({region:"a",id:"open",value:true});return world}
+function fixture({world=makeWorld(),understands=true,maximumAge=10n,minimumConfidence=500000n,informationReports=true}={}){
+ const knowledge=new ActorSemanticKnowledge({world,corpus,...profile(understands)}),discovery=new NavigationDiscovery({world,globalGraph:graph,topologyVersion:"v1",nodes,candidates});
+ const {runtime}=createReferenceActionRuntime({world,corpus,actorKnowledge:knowledge,speechProjectionTicks:1,informationReports});
+ const exchange=new LocalSemanticExchange({world,corpus,actorKnowledge:knowledge,informationReports:true});
+ const reports=new NavigationReports({world,knowledge,exchange,topologyVersion:"v1",maximumAge,minimumConfidence});
+ return {world,knowledge,discovery,runtime,exchange,reports};
+}
+const sync=f=>{for(const p of [f.knowledge,f.discovery,f.exchange,f.reports])while(!p.sync({budget:8}).complete){}};
+const current=f=>({expectedRevision:f.world.revision});
+const survey=(f,edge="ab",actor=0n)=>{sync(f);return f.discovery.observe({actor,node:"a",edge,mode:"walk",...current(f)})};
+const prepare=(f,edge="ab",actor=0n)=>{sync(f);return prepareNavigationReport({world:f.world,knowledge:f.knowledge,discovery:f.discovery,actor,edge,mode:"walk",...current(f)})};
+const req=(actor=0n,recipient=1n)=>({action:speech,inputs:{actor,recipient,meaning:reportMeaning},fidelity:"reference-exact-person",projectionTicks:1,perceived:true,permission:true});
+const boundary=f=>({world:f.world,time:f.world.time,...current(f),selected:true,admitted:true});
+const speak=(f,p)=>{sync(f);return f.runtime.dispatch(req(),{...boundary(f),contextEvents:[p.id]})};
+const tx=(f,e)=>{sync(f);return f.exchange.transmit({expression:e.id,...current(f)})};
+const expose=(f,e)=>{sync(f);return f.exchange.expose({expression:e.id,actor:1n,...current(f)})};
+const perceive=(f,e,attentive=true)=>{sync(f);return f.exchange.perceive({expression:e.id,actor:1n,attentive,...current(f)})};
+const interpret=(f,e)=>{sync(f);return f.exchange.interpret({expression:e.id,actor:1n,...current(f)})};
+const deliver=(f,e)=>{tx(f,e);expose(f,e);perceive(f,e);return interpret(f,e)};
+const appraise=(f,e,trust=U,selected=true,actor=1n)=>{sync(f);return f.reports.appraise({actor,expression:e.id,trust,selected,...current(f)})};
+const guidance=(f,actor=1n)=>{sync(f);return f.reports.guidanceSources({actor,mode:"walk",...current(f)}).sources};
+const choose=(f,actor=1n,known=[])=>new GuidedNavigation({navigation:new PerceivedNavigation({knownGraph:graph})}).choose({actor,at:f.world.time,revision:f.world.revision,from:"a",to:"b",mode:"walk",guidance:{seed:"report-seed",world:f.world.id,attempt:"trip",known,sources:guidance(f,actor),dependencies:[],abilities:{orientation:U,comprehension:U,localization:U,attention:U}}});
+test("typed report preparation requires sender's actual observation and schema recognition",()=>{
+ const f=fixture();assert.throws(()=>prepare(f),/No actor-owned/);const seen=survey(f);assert.throws(()=>prepare(f,"ab",1n),/No actor-owned/);
+ const payload=prepare(f),p=projectInformationPayload(f.world,payload.id);assert.equal(p.schema,navigationReportSchema);assert.equal(p.sourceEvent,seen.id);assert.equal(p.values.available,true);assert.equal(p.values.observedAt,0n);
+ assert.deepEqual(payload.causes,[seen.id]);sync(f);
+ assert.equal(f.runtime.inspect(req()).status,"invalid-report-payload");
+ assert.equal(f.runtime.inspect({...req(1n,0n),contextEvents:[payload.id]}).status,"invalid-report-payload");
+ assert.throws(()=>f.runtime.dispatch(req(),boundary(f)),/invalid-report-payload/);
+ assert.equal(f.runtime.inspect({...req(),contextEvents:[payload.id]}).status,"eligible");
+ f.knowledge.change({actor:0n,kind:"concept",id:concepts[0],known:false,...current(f)});sync(f);
+ assert.equal(f.runtime.inspect({...req(),contextEvents:[payload.id]}).status,"unknown-to-actor");assert.throws(()=>prepare(f),/Unrecognized information schema concept/);
+ const g=fixture({informationReports:false});const observation=survey(g),p2=prepare(g);sync(g);
+ assert.equal(g.runtime.inspect({...req(),contextEvents:[p2.id]}).status,"unsupported-concept");assert.ok(observation.id<p2.id);
+});
+test("report content is visible only to the successfully interpreting recipient, not to exposure or bystanders",()=>{
+ const f=fixture(),seen=survey(f),p=prepare(f),e=speak(f,p);assert.ok(e.causes.includes(p.id));assert.equal(projectSharedAction(f.world,e.id).evidence.parameters.meaning,reportMeaning);
+ sync(f);assert.equal(f.exchange.read(1n,e.id),null);tx(f,e);expose(f,e);sync(f);
+ assert.equal(f.exchange.read(1n,e.id).information,undefined);assert.throws(()=>appraise(f,e),/not understood/);assert.equal(perceive(f,e,false),null);
+ perceive(f,e);sync(f);assert.equal(f.exchange.read(1n,e.id).information,undefined);
+ const i=interpret(f,e);sync(f);const view=f.exchange.read(1n,e.id);assert.equal(view.information.status,"understood");assert.equal(view.information.report.values.observedAt,seen.at);assert.equal(view.information.report.reporter,0n);assert.ok(i.causes.includes(p.id));assert.equal(f.exchange.read(2n,e.id),null);assert.deepEqual(guidance(f),[]);
+ assert.throws(()=>appraise(f,e,U,true,2n),/not understood/);
+ const g=fixture({understands:false});survey(g);const b=speak(g,prepare(g));deliver(g,b);sync(g);const x=g.exchange.read(1n,b.id);
+ assert.equal(x.meaning,reportMeaning);assert.equal(x.information.status,"unrecognized-content");assert.equal(x.information.report,null);assert.throws(()=>appraise(g,b),/not understood/);
+});
+test("accepted report can guide a route but never creates firsthand discovery or freshens a stale observation",()=>{
+ const f=fixture();survey(f);f.world.advanceLifecycle(1n);f.world.setCondition({region:"a",id:"open",value:false,reason:"Route closed after survey"});
+ const p=prepare(f),e=speak(f,p);deliver(f,e);assert.equal(choose(f).status,"unreachable");
+ const a=appraise(f,e);assert.equal(a.evidence.navigationReport.status,"accepted");assert.equal(a.evidence.navigationReport.age,1n);
+ const route=choose(f);assert.equal(route.status,"found");assert.equal(route.knowledgeStatus,"assisted-route");assert.deepEqual(route.nodes,["a","b"]);assert.equal(route.guidance.observations[0].observedAt,0n);assert.ok(route.sourceEvents.includes(a.id));
+ assert.equal(f.discovery.knownObservation(1n,{edge:"ab",mode:"walk"}),null);assert.deepEqual(guidance(f,2n),[]);
+ const physical=new NavigationGraph(graph).plan({from:"a",to:"b",mode:"walk",snapshot:f.discovery.physicalSnapshot({expectedRevision:f.world.revision})});assert.equal(physical.status,"unreachable");
+ assert.throws(()=>appraise(f,e),/already appraised/);
+ f.world.advanceLifecycle(11n);assert.equal(choose(f).status,"unreachable");assert.equal(f.reports.inspect(1n,e.id).status,"accepted");
+});
+test("recipient can decline, discount or reject stale reports; independent observations remain distinct",()=>{
+ const f=fixture();survey(f);const e=speak(f,prepare(f));deliver(f,e);assert.equal(appraise(f,e,U,false).evidence.navigationReport.status,"declined");assert.deepEqual(guidance(f),[]);
+ const a=speak(f,prepare(f));deliver(f,a);assert.equal(appraise(f,a,100000n).evidence.navigationReport.status,"insufficient-confidence");assert.deepEqual(guidance(f),[]);
+ const b=speak(f,prepare(f));deliver(f,b);f.world.advanceLifecycle(11n);assert.equal(appraise(f,b).evidence.navigationReport.status,"stale");assert.deepEqual(guidance(f),[]);
+ const self=survey(f,"ab",1n);assert.equal(choose(f,1n,f.discovery.knowledge(1n,{mode:"walk"})).knowledgeStatus,"independently-known-route");assert.ok(self.id>b.id);
+});
+test("new conflicting observations preserve original reports and planner selects by actual observation time",()=>{
+ const f=fixture();survey(f);const e=speak(f,prepare(f));deliver(f,e);const old=appraise(f,e);
+ f.world.advanceLifecycle(1n);f.world.setCondition({region:"a",id:"open",value:false,reason:"Road closure"});survey(f);const b=speak(f,prepare(f));deliver(f,b);const newer=appraise(f,b);
+ const route=choose(f);assert.equal(route.status,"unreachable");assert.equal(route.guidance.selected[0].observation.sourceEvent,newer.id);assert.equal(route.guidance.selected[0].alternatives[0].observation.sourceEvent,old.id);assert.equal(f.reports.inspect(1n,e.id).values.available,true);
+ assert.equal(f.reports.guidanceSources({actor:1n,mode:"walk",limit:1,...current(f)}).nextOffset,1);
+ const copy=fixture({world:MacroWorld.fromCheckpoint(f.world.checkpoint())});sync(copy);assert.deepEqual(guidance(copy),guidance(f));assert.deepEqual(copy.reports.inspect(1n,e.id),f.reports.inspect(1n,e.id));assert.deepEqual(copy.world.checkpoint(),f.world.checkpoint());
+});
+test("actual expression choice can select report against refusal with causal payload and replayable appraisal",()=>{
+ const f=fixture();survey(f);const p=prepare(f);sync(f);
+ const choice=createLocalExpressionChoice({world:f.world,runtime:f.runtime,observe:()=>({perceived:true,permission:true}),measure:true}),initial={information:0n},metrics={information:{quantity:"information",unit:"ratio",scale:2n}},motivation={version:1,id:"report-motive",forces:[{id:"information",metric:"information",unit:"ratio",channel:"information",lower:1,scale:1}],activation:[{force:"information",above:0}],tradeoff:{channelWeights:{information:1}}},limits={horizonTicks:4,discountTicks:4,maxDepth:2,maxNodes:64};
+ const result=choice.choose({actor:0n,topic:"route-report",phase:"response",...current(f),initial,metrics,resources:[],motivation,limits,causes:[p.id],candidates:[{id:"report",recipient:1n,meaning:reportMeaning,ticks:1,costs:{},delta:{information:2n}},{id:"refuse",recipient:1n,meaning:refusal,ticks:1,costs:{},delta:{information:1n}}]});
+ assert.equal(result.decision.selected,"report");assert.ok(result.decision.candidates.every(c=>c.eligible));
+ assert.equal(replayLocalExpressionDecision(f.world,result.record.id).expression,result.expression);
+ const reconstruct=new ActorSemanticKnowledge({world:f.world,corpus,...profile()});while(!reconstruct.sync({budget:8,through:result.expression-1}).complete){}assert.equal(verifySharedActionRecognition(f.world,result.expression,reconstruct).recognitionVerification,"reconstructed-against-configured-profile");
+ const e=f.world.events(result.expression-1,1)[0];deliver(f,e);assert.equal(appraise(f,e).evidence.navigationReport.status,"accepted");assert.equal(choose(f).status,"found");
+});
+test("pinned report schema, medium and appraisal configuration restore and reject altered profiles",async()=>{
+ const w=makeWorld(),scheduler=new ActivationScheduler({world:w}),a=await installPinnedReferenceActions({scheduler,source,lock,knowledgeProfile:profile(),speechProjectionTicks:1,informationReports:true});
+ const x=installLocalSemanticExchange(scheduler,{corpus:a.corpus,actorKnowledge:a.actorKnowledge,informationReports:true}),r=installNavigationReports(scheduler,{knowledge:a.actorKnowledge,exchange:x,topologyVersion:"v1",maximumAge:10n});
+ assert.equal(a.profile().bindings.find(b=>b.id==="he.semantic.local-expression").configuration.informationSchemas[0].id,navigationReportSchema);
+ const cp=scheduler.checkpoint(),wp=w.checkpoint();
+ async function restore({enabled=true,age=10n}={}){const world=MacroWorld.fromCheckpoint(wp),s=new ActivationScheduler({world}),p=await installPinnedReferenceActions({scheduler:s,source,lock,knowledgeProfile:profile(),speechProjectionTicks:1,informationReports:enabled}),e=installLocalSemanticExchange(s,{corpus:p.corpus,actorKnowledge:p.actorKnowledge,informationReports:true});installNavigationReports(s,{knowledge:p.actorKnowledge,exchange:e,topologyVersion:"v1",maximumAge:age});return s}
+ const b=await restore();b.restoreCheckpoint(cp);assert.deepEqual(b.checkpoint(),cp);
+ const c=await restore({enabled:false});assert.throws(()=>c.restoreCheckpoint(cp),/Incompatible shared semantic profile/);
+ const d=await restore({age:11n});assert.throws(()=>d.restoreCheckpoint(cp),/Incompatible navigation report profile/);
+});
