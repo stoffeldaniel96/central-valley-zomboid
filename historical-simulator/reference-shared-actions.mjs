@@ -41,7 +41,7 @@ function createReferenceActionRuntime({world,corpus,discovery=null,actorKnowledg
 // scheduler checkpoint. It creates no activation and has no authority of its own.
 const pinRule="shared.semantic.profile.v1";
 const canonical=x=>Array.isArray(x)?x.map(canonical):x&&typeof x==="object"?Object.fromEntries(Object.keys(x).sort().map(k=>[k,canonical(x[k])])):x;
-async function installPinnedReferenceActions({scheduler,source,lock,discovery=null,knowledgeProfile=null,observationProjectionTicks=1,speechProjectionTicks=null,enabled=discovery===null?[speech]:[speech,observeAction]}){
+async function installPinnedReferenceActions({scheduler,source,lock,discovery=null,knowledgeProfile=null,observationProjectionTicks=1,speechProjectionTicks=null,informationReports=false,enabled=discovery===null?[speech]:[speech,observeAction]}){
  const world=scheduler?.world;if(!world)throw Error("Shared semantic profile requires scheduler world");
  const corpus=await verifyCorpusPin(resolveCorpus(source),lock);
  const actorKnowledge=knowledgeProfile===null?null:new ActorSemanticKnowledge({...knowledgeProfile,world,corpus});
