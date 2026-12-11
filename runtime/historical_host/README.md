@@ -24,3 +24,27 @@ to vary by build. No game startup or mutation is performed.
 The next step is an observation-only native probe against the actual
 classes/signatures and live save/load/pool/streaming behavior.
 Do not enable native population suppression yet.
+
+## Host process transport foundation
+
+LineBridge is a dependency-free Java 17 helper. Initialize it off the
+frame path with a command line for the opt-in durable Node service.
+One worker performs ordered request/response I/O; trySubmit and poll
+only operate on bounded in-memory queues. Pending, in-flight and
+unpolled completions share the admission cap. A local completion
+labels received raw lines, possibly executed requests (UNCERTAIN),
+and undispatched requests (NOT_SENT). No automatic resend. The caller
+must validate the exact v2 wire envelope/id and retain durable input
+intent until HE confirms the receipt; RESPONSE does not mean accepted.
+Stderr is discarded in this reference, and timeout/cancellation is
+explicit via close. Startup and shutdown are not frame-budgeted.
+No native hook, game-thread mutation, wire JSON parser, fencing,
+session restart logic or installed game integration is supplied yet.
+
+```powershell
+python runtime/historical_host/build_and_test.py
+```
+
+The Java fixtures run independent child JVMs for exact UTF-8/large-ID
+payload preservation, bounded queue, ordered responses, abrupt exit,
+oversize response and explicit abort. This validates transport only.
