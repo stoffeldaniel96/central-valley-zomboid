@@ -13,7 +13,7 @@ import {commitRouteDecision,explainRouteDecision} from "./route-decision-history
 import {buildCoverageInventory} from "./semantic-coverage.mjs";
 import {GuidedNavigation} from "./navigation-knowledge.mjs";
 import {PerceivedNavigation} from "./perceived-navigation.mjs";
-import {informationSchemas,reportMeaning,navigationReportSchema,navigationQuestionSchema,prepareNavigationQuestion,prepareNavigationReport,projectInformationPayload} from "./information-payload.mjs";
+import {informationSchemas,reportMeaning,navigationReportSchema,navigationQuestionSchema,prepareNavigationQuestion,prepareNavigationReport,prepareNavigationRelay,navigationReportLineage,projectInformationPayload} from "./information-payload.mjs";
 import {installNavigationInquiry} from "./navigation-inquiry.mjs";
 import {createNavigationBeliefs,installNavigationBeliefs,navigationBeliefPredicate,firsthandNavigationBelief,reportedNavigationBelief,navigationBeliefSource} from "./navigation-beliefs.mjs";
 import {NavigationReports,installNavigationReports} from "./navigation-reports.mjs";
@@ -25,8 +25,8 @@ const nodes=["a","b","c"].map(id=>({id,region:id})),graph={version:1,id:"report-
 const candidates=graph.edges.map(e=>({edge:e.id,visible:true,pathKind:"established",effort:0n,risk:0n,confidence:U,condition:e.id==="ab"?{region:"a",id:"open"}:null,engineering:null}));
 const profile=(understands=true)=>({id:"report.knowledge",capabilities:[cap,perceptionCapability],cohorts:[{id:"reporter",ranges:[{start:0n,end:1n}],knowledge:[speech,reportMeaning,request,refusal,...concepts],capabilities:[cap,perceptionCapability]},{id:"recipient",ranges:[{start:1n,end:2n}],knowledge:[speech,reportMeaning,request,refusal,...(understands?concepts:[])],capabilities:[cap,perceptionCapability]}]});
 function makeWorld(){const world=new MacroWorld({id:"navigation-reports",count:3n,initialState:"susceptible"});world.partition("world",nodes.map(n=>({id:n.id,count:n.id==="a"?3n:0n})));world.defineCondition({region:"a",id:"open",value:true});return world}
-function fixture({world=makeWorld(),understands=true,maximumAge=10n,minimumConfidence=500000n,informationReports=true}={}){
- const knowledge=new ActorSemanticKnowledge({world,corpus,...profile(understands)}),discovery=new NavigationDiscovery({world,globalGraph:graph,topologyVersion:"v1",nodes,candidates});
+function fixture({world=makeWorld(),understands=true,maximumAge=10n,minimumConfidence=500000n,informationReports=true,thirdActor=false}={}){
+ const knowledge=new ActorSemanticKnowledge({world,corpus,...profile(understands),...(thirdActor?{cohorts:[...profile(understands).cohorts,{id:"third",ranges:[{start:2n,end:3n}],knowledge:[speech,reportMeaning,request,refusal,...concepts],capabilities:[cap,perceptionCapability]}]}:{})}),discovery=new NavigationDiscovery({world,globalGraph:graph,topologyVersion:"v1",nodes,candidates});
  const {runtime}=createReferenceActionRuntime({world,corpus,actorKnowledge:knowledge,speechProjectionTicks:1,informationReports});
  const exchange=new LocalSemanticExchange({world,corpus,actorKnowledge:knowledge,informationReports:true});
  const reports=new NavigationReports({world,knowledge,exchange,topologyVersion:"v1",maximumAge,minimumConfidence});
@@ -210,4 +210,48 @@ test("opt-in inquiry retains actual accepted report and evaluates belief without
  const g=inquiryFixture({beliefPolicy:{}});g.world.setCondition({region:"a",id:"open",value:false,reason:"Road closes"});const own=survey(g,"ab",1n);admit(g,own,firsthandNavigationBelief);
  const t=runInquiry(g);assert.equal(t.reason,"accepted");assert.equal(t.beliefAdmission.status,"ingested");assert.equal(inspectBelief(g).status,"contested");assert.equal(beliefSource(g,{id:t.beliefEvaluation}),null);
  const a=inquiryFixture({beliefPolicy:{}});runInquiry(a,0n);const sp=a.scheduler.checkpoint(),wp=a.world.checkpoint(),b=inquiryFixture({world:MacroWorld.fromCheckpoint(wp),seed:false,beliefPolicy:{}});b.scheduler.restoreCheckpoint(sp);runInquiry(a);runInquiry(b,2n,1);assert.deepEqual(b.world.checkpoint(),a.world.checkpoint());assert.deepEqual(b.inquiry.state(),a.inquiry.state());assert.deepEqual(b.scheduler.checkpoint(),a.scheduler.checkpoint());assert.deepEqual(inspectBelief(b),inspectBelief(a));
+});
+
+const relay=(f,actor,expression,options={})=>{sync(f);return prepareNavigationRelay({world:f.world,knowledge:f.knowledge,reports:f.reports,actor,expression,...options,...current(f)})};
+function sendTo(f,p,sender,recipient,trust=U,selected=true){
+ sync(f);const e=f.runtime.dispatch(req(sender,recipient),{...boundary(f),contextEvents:[p.id]});
+ sync(f);f.exchange.transmit({expression:e.id,...current(f)});sync(f);f.exchange.expose({expression:e.id,actor:recipient,...current(f)});sync(f);f.exchange.perceive({expression:e.id,actor:recipient,attentive:true,...current(f)});sync(f);f.exchange.interpret({expression:e.id,actor:recipient,...current(f)});sync(f);
+ const a=f.reports.appraise({actor:recipient,expression:e.id,trust,selected,...current(f)});sync(f);return {e,a,view:f.exchange.read(recipient,e.id)};
+}
+test("multi-hop report preserves origin, observation time and nonincreasing confidence; loopback is not corroboration",()=>{
+ const f=beliefFixture({thirdActor:true}),seen=survey(f),p=prepare(f),ab=sendTo(f,p,0n,1n,900000n),bcPayload=relay(f,1n,ab.e.id),bc=sendTo(f,bcPayload,1n,2n,900000n),caPayload=relay(f,2n,bc.e.id),ca=sendTo(f,caPayload,2n,0n,900000n);
+ const b=projectInformationPayload(f.world,bcPayload.id),c=projectInformationPayload(f.world,caPayload.id);
+ assert.deepEqual(navigationReportLineage(c),{origin:seen.id,observer:0n,hops:2,attribution:"named",fidelity:"faithful"});assert.equal(b.values.confidence,900000n);assert.equal(c.values.confidence,810000n);assert.equal(c.values.observedAt,seen.at);assert.equal(ca.a.evidence.navigationReport.confidence,729000n);assert.equal(bc.view.information.report.attributedObserver,0n);assert.equal(bc.view.information.report.origin,undefined);assert.equal(bc.view.information.report.fidelity,undefined);
+ admit(f,seen,firsthandNavigationBelief,0n);assert.equal(admit(f,ca.a,reportedNavigationBelief,0n).status,"duplicate-origin");
+ assert.equal(admit(f,bc.a,reportedNavigationBelief,2n).status,"ingested");
+ const direct=sendTo(f,p,0n,2n);assert.equal(admit(f,direct.a,reportedNavigationBelief,2n).status,"duplicate-origin");
+ const copy=beliefFixture({world:MacroWorld.fromCheckpoint(f.world.checkpoint()),thirdActor:true});beliefSync(copy);assert.deepEqual(copy.beliefs.inspect({actor:2n,predicate:navigationBeliefPredicate,subject:beliefSubject,...current(copy)}),f.beliefs.inspect({actor:2n,predicate:navigationBeliefPredicate,subject:beliefSubject,...current(f)}));
+});
+test("altered relay changes asserted availability, not observation or physical condition; contradictory same-origin report is not independent evidence",()=>{
+ const f=beliefFixture({thirdActor:true}),seen=survey(f),p=prepare(f),ab=sendTo(f,p,0n,1n),modified=relay(f,1n,ab.e.id,{available:false,expectedTicks:9n}),bc=sendTo(f,modified,1n,2n);
+ const m=projectInformationPayload(f.world,modified.id);assert.equal(m.relay.fidelity,"altered");assert.equal(m.relay.origin,seen.id);assert.equal(bc.view.information.report.values.available,false);assert.equal(bc.view.information.report.values.expectedTicks,9n);
+ assert.equal(admit(f,bc.a,reportedNavigationBelief,2n).status,"ingested");beliefSync(f);const result=f.beliefs.inspect({actor:2n,predicate:navigationBeliefPredicate,subject:beliefSubject,...current(f)});assert.equal(result.value,false);assert.equal(f.world.condition("a","open").value,true);
+ const actual=sendTo(f,p,0n,2n);assert.equal(admit(f,actual.a,reportedNavigationBelief,2n).status,"conflicting-origin");beliefSync(f);assert.equal(f.beliefs.inspect({actor:2n,predicate:navigationBeliefPredicate,subject:beliefSubject,...current(f)}).evidence.length,1);
+});
+test("withheld attribution stays withheld across relays and never grants hidden origin knowledge to recipient belief fusion",()=>{
+ const f=beliefFixture({thirdActor:true});survey(f);const ab=sendTo(f,prepare(f),0n,1n),p=relay(f,1n,ab.e.id,{attribution:"withheld"}),bc=sendTo(f,p,1n,2n);
+ assert.equal(bc.view.information.report.attributedObserver,null);assert.equal(bc.view.information.report.reporter,1n);assert.equal(bc.view.information.report.origin,undefined);
+ assert.throws(()=>admit(f,bc.a,reportedNavigationBelief,2n),/Unattributed report/);
+ assert.throws(()=>relay(f,2n,bc.e.id,{attribution:"named"}),/Invalid relay lineage/);const next=relay(f,2n,bc.e.id);assert.equal(projectInformationPayload(f.world,next.id).relay.attribution,"withheld");
+});
+test("relay requires accepted owned source, bounds confidence, age and depth",()=>{
+ const f=beliefFixture({thirdActor:true});survey(f);const p=prepare(f),ab=sendTo(f,p,0n,1n,800000n);
+ assert.throws(()=>relay(f,2n,ab.e.id),/actor-owned accepted/);assert.throws(()=>relay(f,1n,ab.e.id,{confidence:900000n}),/Invalid relay lineage/);
+ const declined=sendTo(f,p,0n,2n,U,false);assert.throws(()=>relay(f,2n,declined.e.id),/actor-owned accepted/);
+ let currentReport=ab.e,actor=1n;
+ for(let i=1;i<=8;i++){const q=relay(f,actor,currentReport.id),recipient=(actor+1n)%3n;assert.equal(projectInformationPayload(f.world,q.id).relay.hops,i);currentReport=sendTo(f,q,actor,recipient).e;actor=recipient}
+ assert.throws(()=>relay(f,actor,currentReport.id),/Invalid relay lineage|depth limit/);
+ f.world.advanceLifecycle(11n);assert.throws(()=>relay(f,1n,ab.e.id),/expired/);
+});
+test("alternative-specific report payloads compete through strict expression choice; only selected claim is transmitted",()=>{
+ const f=beliefFixture({thirdActor:true});survey(f);const ab=sendTo(f,prepare(f),0n,1n),truth=relay(f,1n,ab.e.id),altered=relay(f,1n,ab.e.id,{available:false});sync(f);
+ const chooser=createLocalExpressionChoice({world:f.world,runtime:f.runtime,observe:()=>({perceived:true,permission:true}),measure:true}),initial={goal:0n},metrics={goal:{quantity:"goal",unit:"ratio",scale:2n}},motivation={version:1,id:"relay-choice",forces:[{id:"goal",metric:"goal",unit:"ratio",channel:"goal",lower:1,scale:1}],activation:[{force:"goal",above:0}],tradeoff:{channelWeights:{goal:1}}},limits={horizonTicks:4,discountTicks:4,maxDepth:2,maxNodes:64};
+ const result=chooser.choose({actor:1n,topic:"relay-choice",phase:"report",...current(f),initial,metrics,resources:[],motivation,limits,causes:[],candidates:[{id:"faithful",recipient:2n,meaning:reportMeaning,ticks:1,costs:{},delta:{goal:1n},contextEvents:[truth.id]},{id:"altered",recipient:2n,meaning:reportMeaning,ticks:1,costs:{},delta:{goal:2n},contextEvents:[altered.id]}]});
+ assert.equal(result.decision.selected,"altered");assert.ok(result.decision.candidates.every(c=>c.eligible));const proof=projectSharedAction(f.world,result.expression);assert.deepEqual(proof.evidence.contextEvents,[altered.id]);assert.ok(result.record.causes.includes(truth.id));assert.equal(replayLocalExpressionDecision(f.world,result.record.id).expression,result.expression);
+ const speechEvent=f.world.events(result.expression-1,1)[0];assert.ok(!speechEvent.causes.includes(truth.id));sync(f);assert.equal(f.exchange.read(2n,result.expression),null);
 });
