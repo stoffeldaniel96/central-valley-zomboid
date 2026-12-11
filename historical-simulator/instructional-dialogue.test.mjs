@@ -8,6 +8,8 @@ import {ActorSemanticKnowledge} from "./actor-semantic-knowledge.mjs";
 import {createReferenceActionRuntime} from "./reference-shared-actions.mjs";
 import {LocalSemanticExchange,perceptionCapability} from "./local-semantic-exchange.mjs";
 import {installInstructionalDialogue} from "./instructional-dialogue.mjs";
+import {replayLocalExpressionDecision} from "./local-expression-choice.mjs";
+import {buildCoverageInventory} from "./semantic-coverage.mjs";
 import {rankIndividualChoices} from "./individual-decision.mjs";
 
 const corpus=resolveCorpus(JSON.parse(readFileSync(new URL("./corpus/cogr-source.v1.json",import.meta.url),"utf8")));
@@ -45,12 +47,16 @@ test("agent-selected request, independent acceptance, actual examples, acquisiti
  const demonstrations=expressions(f).slice(3,5);assert.ok(demonstrations[0].causes.includes(s.readiness.interpretation));assert.ok(demonstrations[1].causes.includes(demonstrations[0].id));assert.ok(!demonstrations[1].causes.includes(s.examples[0].interpretation));assert.ok(response.evidence.localExpressionDecision.decision.candidates.some(c=>c.id==="refuse"&&c.eligible));
  assert.ok(decisions(f).at(-1).causes.includes(s.grant));
  for(const e of decisions(f)){const d=e.evidence.localExpressionDecision;assert.deepEqual(rankIndividualChoices({actor:d.actor,subject:d.subject,opening:d.opening,resources:d.resources,motivation:d.motivation,limits:d.limits,choices:d.choices,graph:d.graph}),d.decision)}
+ const before=f.world.checkpoint();
+ for(const e of decisions(f)){const replay=replayLocalExpressionDecision(f.world,e.id);assert.deepEqual(replay.decision,e.evidence.localExpressionDecision.decision);assert.equal(replay.expression,e.evidence.localExpressionDecision.expression)}
+ assert.deepEqual(f.world.checkpoint(),before);
+ const inventory=buildCoverageInventory({corpus,actionRuntime:f.runtime,opportunityRegistries:[f.dialogue]});assert.equal(inventory.opportunities[0].id,"local.expression");assert.equal(inventory.scope.runEvidence,"scoped-opportunity-assessments");
  assert.equal(f.dialogue.coverage().rows.find(x=>x.phase==="effect"&&x.status==="returned").count,6);
 });
 test("recipient chooses refusal or nonresponse based on its own appraisal; no invented lesson",()=>{
  const f=fixture({policy:"refuse"});assert.equal(run(f).reason,"refused");assert.deepEqual(expressions(f).map(e=>e.evidence.sharedAction.parameters.meaning),[request,refusal]);assert.equal(grants(f).length,0);
  const g=fixture({policy:"no-response"});assert.equal(run(g).reason,"response-not-selected");assert.equal(expressions(g).length,1);assert.equal(grants(g).length,0);
- const r=decisions(g).at(-1).evidence.localExpressionDecision;assert.equal(r.actor,1n);assert.equal(r.decision.selected,null);assert.equal(r.dispatchStatus,"not-selected");
+ const r=decisions(g).at(-1).evidence.localExpressionDecision;assert.equal(r.actor,1n);assert.equal(r.decision.selected,null);assert.equal(r.dispatchStatus,"not-selected");assert.equal(replayLocalExpressionDecision(g.world,decisions(g).at(-1).id).decision.selected,null);
  const h=fixture({policy:"no-request"});assert.equal(run(h).reason,"request-not-selected");assert.equal(expressions(h).length,0);
 });
 test("inattention blocks understood request; physical separation blocks later response",()=>{
