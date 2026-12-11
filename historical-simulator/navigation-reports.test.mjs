@@ -17,6 +17,7 @@ import {informationSchemas,reportMeaning,navigationReportSchema,navigationQuesti
 import {installNavigationRelay} from "./navigation-relay.mjs";
 import {installNavigationInquiry} from "./navigation-inquiry.mjs";
 import {createNavigationBeliefs,installNavigationBeliefs,navigationBeliefPredicate,firsthandNavigationBelief,reportedNavigationBelief,navigationBeliefSource} from "./navigation-beliefs.mjs";
+import {createNavigationMemory,navigationReportMemory,recalledNavigationBelief} from "./navigation-memory.mjs";
 import {NavigationReports,installNavigationReports} from "./navigation-reports.mjs";
 import {projectSharedAction,verifySharedActionRecognition} from "./shared-semantic-evidence.mjs";
 import {createLocalExpressionChoice,replayLocalExpressionDecision} from "./local-expression-choice.mjs";
@@ -289,4 +290,34 @@ test("mid-relay checkpoint restores selected payload, recipient interpretation a
  const a=relayFixture();runRelay(a,0n);const sp=a.scheduler.checkpoint(),wp=a.world.checkpoint(),b=relayFixture({world:MacroWorld.fromCheckpoint(wp),sourceExpression:a.sourceExpression,seed:false});b.scheduler.restoreCheckpoint(sp);assert.deepEqual(b.relay.state(),a.relay.state());
  runRelay(a);runRelay(b,1n,1);assert.deepEqual(b.world.checkpoint(),a.world.checkpoint());assert.deepEqual(b.scheduler.checkpoint(),a.scheduler.checkpoint());assert.deepEqual(b.relay.state(),a.relay.state());assert.equal(b.relay.state().reason,"accepted");
  const c=relayFixture({world:MacroWorld.fromCheckpoint(wp),sourceExpression:a.sourceExpression,seed:false,policy:"faithful"});assert.throws(()=>c.scheduler.restoreCheckpoint(sp),/Incompatible relay episode profile/);
+});
+
+function memoryFixture(options={}){
+ const f=fixture(options);f.memory=createNavigationMemory({...f,...options.memoryPolicy});f.beliefs=createNavigationBeliefs({...f,...options.beliefPolicy});return f;
+}
+const memorySync=f=>{while(!f.memory.sync({budget:1}).complete){}};
+const encodeReport=(f,e,actor=1n)=>{memorySync(f);return f.memory.encode({actor,binding:navigationReportMemory,sourceEvent:e.id,...current(f)})};
+const recallReport=(f,actor=1n,cue={edge:"ab",mode:"walk"})=>{memorySync(f);return f.memory.recall({actor,binding:navigationReportMemory,cue,...current(f)})};
+test("recalled accepted navigation report can enter real belief and route planning without freshening its observation or duplicating its origin",()=>{
+ const f=memoryFixture(),seen=survey(f),ab=sendTo(f,prepare(f),0n,1n,900000n),enc=encodeReport(f,ab.a);
+ f.world.advanceLifecycle(5n);f.world.setCondition({region:"a",id:"open",value:false,reason:"Road closed after memory encoding"});
+ const recalled=recallReport(f),v=f.memory.readRecall(1n,recalled.id);
+ assert.equal(v.content.available,true);assert.equal(v.content.observedAt,seen.at);assert.equal(v.content.observer,0n);assert.equal(v.confidence,720000n);
+ assert.deepEqual(recalled.causes,[enc.id]);const a=admit(f,recalled,recalledNavigationBelief).event;assert.equal(a.evidence.beliefEvidence.claim.origin,seen.id);
+ assert.equal(admit(f,ab.a).status,"duplicate-origin");assert.equal(admit(f,recalled,recalledNavigationBelief).status,"duplicate-origin");
+ assert.equal(inspectBelief(f).evidence.length,1);const source=beliefSource(f,evalBelief(f));assert.equal(source.observation.available,true);assert.equal(source.observation.observedAt,seen.at);
+ const navigation=new PerceivedNavigation({knownGraph:graph});const route=navigation.choose({actor:1n,at:f.world.time,revision:f.world.revision,from:"a",to:"b",mode:"walk",observations:[source.observation]});assert.equal(route.status,"found");assert.equal(f.world.condition("a","open").value,false);
+ sync(f);assert.equal(f.discovery.knownObservation(1n,{edge:"ab",mode:"walk"}),null);
+ const copy=memoryFixture({world:MacroWorld.fromCheckpoint(f.world.checkpoint())});memorySync(copy);assert.deepEqual(copy.memory.readRecall(1n,recalled.id),v);assert.deepEqual(inspectBelief(copy),inspectBelief(f));
+});
+test("remembered content survives attribution loss without admitting hidden correlation",()=>{
+ const f=memoryFixture({memoryPolicy:{halfLife:10n}});survey(f);const ab=sendTo(f,prepare(f),0n,1n),enc=encodeReport(f,ab.a);f.world.advanceLifecycle(10n);
+ const r=recallReport(f),v=f.memory.readRecall(1n,r.id);assert.equal(v.content.available,true);assert.equal(v.content.reporter,0n);assert.equal(v.content.observer,null);assert.equal(v.confidence,500000n);
+ assert.throws(()=>admit(f,r,recalledNavigationBelief),/lacks named source correlation/);assert.equal(inspectBelief(f).status,"unknown");assert.equal(f.world.events(enc.id-1,1)[0].evidence.typedMemory.content.observer,0n);
+});
+test("unattributed altered relay memory never recovers hidden observer or physical truth; declined and foreign reports cannot encode",()=>{
+ const f=memoryFixture({thirdActor:true});survey(f);const p=prepare(f),ab=sendTo(f,p,0n,1n),bc=sendTo(f,relay(f,1n,ab.e.id,{attribution:"withheld",available:false}),1n,2n);
+ assert.throws(()=>encodeReport(f,bc.a,1n),/actor-owned/);const declined=sendTo(f,p,0n,2n,U,false);assert.throws(()=>encodeReport(f,declined.a,2n),/accepted navigation report/);
+ encodeReport(f,bc.a,2n);const r=recallReport(f,2n),v=f.memory.readRecall(2n,r.id);
+ assert.equal(v.content.observer,null);assert.equal(v.content.reporter,1n);assert.equal(v.content.available,false);assert.equal(f.world.condition("a","open").value,true);assert.throws(()=>admit(f,r,recalledNavigationBelief,2n),/lacks named source correlation/);
 });
