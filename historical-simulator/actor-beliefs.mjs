@@ -38,7 +38,7 @@ class ActorBeliefs{
   if(w.revision!==revision||w.time!==time)throw Error("Belief source reader mutated world");
   if(!exact(claim,["subject","value","confidence","observedAt","origin","lineage","details"])||!this.#predicates.get(s.definition.predicate).values.includes(claim.value)||!ratio(claim.confidence)||!nat(claim.observedAt)||claim.observedAt>e.at||!eid(claim.origin)||claim.origin>sourceEvent||!token(claim.lineage))throw Error("Invalid belief source claim");
   const origin=this.#event(claim.origin);if(origin.at!==claim.observedAt)throw Error("Belief source observation time mismatch");
-  const key=this.#subject(s.definition.predicate,claim.subject);fingerprint(claim.details);
+  const key=this.#subject(s.definition.predicate,claim.subject);if(fingerprint(claim.details).length>8192)throw Error("Belief source detail limit");
   return {predicate:s.definition.predicate,key,...clone(claim)};
  }
  #topic(actor,key,create=false){let topics=this.#actors.get(actor);if(!topics&&create){topics=new Map();this.#actors.set(actor,topics)}let rows=topics?.get(key);if(!rows&&create){rows=new Map();topics.set(key,rows)}return rows}
@@ -50,17 +50,22 @@ class ActorBeliefs{
   if(old&&c.origin===old.claim.origin)return {status:"duplicate-origin",event:null,previous:old.eventId};
   if(old&&(c.observedAt<old.claim.observedAt||c.observedAt===old.claim.observedAt&&c.origin<old.claim.origin))return {status:"superseded-observation",event:null,previous:old.eventId};
   if(!old&&(rows?.size??0)>=this.#profile.maxLineages)return {status:"lineage-limit",event:null,previous:null};
-  const record={version:1,profile:this.#profile.id,kind:"ingest",actor,binding,sourceEvent,claim:c,confidence:c.confidence,retained:true,previous:old?.eventId??null,reason:"source-admitted"};
+  const record={version:1,profile:this.#profile.id,kind:"ingest",actor,binding,sourceEvent,claim:c,confidence:c.confidence,retained:true,previous:old?.eventId??null,reason:"source-admitted",contextEvents:[]};
   return {status:"ingested",event:this.#append(actor,record,[sourceEvent,...(old?[old.eventId]:[])]),previous:old?.eventId??null};
  }
  // Revision is a modeled actor appraisal, not new empirical evidence.
  // It may discount, withdraw, or restore up to original source confidence.
- revise({actor,evidence,confidence,retained,reason,expectedRevision}){
+ revise({actor,evidence,confidence,retained,reason,contextEvents=[],expectedRevision}){
   this.#ready(expectedRevision);this.#actor(actor,true);const old=this.#entries.get(evidence);
   if(!old||old.actor!==actor||this.#topic(actor,old.claim.key)?.get(old.claim.lineage)?.eventId!==evidence||!ratio(confidence)||confidence>old.claim.confidence||typeof retained!=="boolean"||!token(reason))throw Error("Invalid belief revision");
+  const context=this.#revisionContext(actor,evidence,contextEvents);
   if(old.confidence===confidence&&old.retained===retained)return null;
   const {eventId,...prior}=old;
-  return this.#append(actor,{...prior,kind:"revise",confidence,retained,previous:evidence,reason},[evidence]);
+  return this.#append(actor,{...prior,kind:"revise",confidence,retained,previous:evidence,reason,contextEvents:context},[evidence,...context]);
+ }
+ #revisionContext(actor,previous,ids){
+  if(!Array.isArray(ids)||ids.length>16||new Set(ids).size!==ids.length||ids.some(id=>id===previous||this.#entries.get(id)?.actor!==actor))throw Error("Belief revision context must be current actor-owned evidence");
+  return [...ids].sort(cmp);
  }
  #resolve(actor,predicate,subject,at){
   const key=this.#subject(predicate,subject),rows=[...(this.#topic(actor,key)?.values()??[])].sort((a,b)=>cmp(a.claim.lineage,b.claim.lineage));
@@ -82,13 +87,13 @@ class ActorBeliefs{
    if(e.id!==this.#cursor+1)throw Error("Belief event gap");
    const r=e.evidence?.beliefEvidence,b=e.evidence?.beliefEvaluation;
    if(e.kind==="activity"&&e.activityId===mechanism&&r?.profile===this.#profile.id){
-    if(!exact(r,["version","profile","kind","actor","binding","sourceEvent","claim","confidence","retained","previous","reason"])||r.version!==1||!e.assessment||e.template!=="human"||!living.has(e.state)||e.count!==1n||e.ranges?.length!==1||e.ranges[0].start!==r.actor||e.ranges[0].end!==r.actor+1n||!ratio(r.confidence)||typeof r.retained!=="boolean"||!token(r.reason))throw Error("Invalid belief evidence history");
+    if(!exact(r,["version","profile","kind","actor","binding","sourceEvent","claim","confidence","retained","previous","reason","contextEvents"])||r.version!==1||!e.assessment||e.template!=="human"||!living.has(e.state)||e.count!==1n||e.ranges?.length!==1||e.ranges[0].start!==r.actor||e.ranges[0].end!==r.actor+1n||!ratio(r.confidence)||typeof r.retained!=="boolean"||!token(r.reason))throw Error("Invalid belief evidence history");
     const c=this.#source(r.actor,r.binding,r.sourceEvent,e.id),rows=this.#topic(r.actor,c.key,true),old=rows.get(c.lineage);
     if([...rows.values()].some(x=>x.claim.origin===c.origin&&x.claim.lineage!==c.lineage)||!same(c,r.claim)||r.previous!==(old?.eventId??null)||old&&!e.causes.includes(old.eventId))throw Error("Invalid belief lineage chronology");
     if(r.kind==="ingest"){
-     if(!e.causes.includes(r.sourceEvent)||r.confidence!==c.confidence||!r.retained||r.reason!=="source-admitted"||old&&(c.origin===old.claim.origin||c.observedAt<old.claim.observedAt||c.observedAt===old.claim.observedAt&&c.origin<old.claim.origin)||!old&&rows.size>=this.#profile.maxLineages)throw Error("Invalid belief ingestion");
+     if(!e.causes.includes(r.sourceEvent)||r.confidence!==c.confidence||!r.retained||r.reason!=="source-admitted"||!same(r.contextEvents,[])||old&&(c.origin===old.claim.origin||c.observedAt<old.claim.observedAt||c.observedAt===old.claim.observedAt&&c.origin<old.claim.origin)||!old&&rows.size>=this.#profile.maxLineages)throw Error("Invalid belief ingestion");
     }else if(r.kind==="revise"){
-     if(!old||old.binding!==r.binding||old.sourceEvent!==r.sourceEvent||!same(old.claim,c)||r.confidence>c.confidence||old.confidence===r.confidence&&old.retained===r.retained)throw Error("Invalid belief revision history");
+     if(!old||!same(this.#revisionContext(r.actor,old.eventId,r.contextEvents),r.contextEvents)||r.contextEvents.some(id=>!e.causes.includes(id))||old.binding!==r.binding||old.sourceEvent!==r.sourceEvent||!same(old.claim,c)||r.confidence>c.confidence||old.confidence===r.confidence&&old.retained===r.retained)throw Error("Invalid belief revision history");
     }else throw Error("Unknown belief evidence kind");
     const row={...clone(r),eventId:e.id};rows.set(c.lineage,row);if(old)this.#entries.delete(old.eventId);this.#entries.set(e.id,row);
    }else if(e.kind==="activity"&&e.activityId===evaluation&&b?.profile===this.#profile.id){
