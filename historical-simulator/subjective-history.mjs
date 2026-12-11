@@ -53,12 +53,12 @@ function commitSubjectiveRecord(w,{expectedRevision,actor,kind,frame,confidence,
  const record=validateSubjectiveSource({version:1,actor,kind,frame:frameFor(w,frame===undefined&&kind==="memory-encoding"?prior?.frame:frame),confidence,source},prior);
  return w.recordParticipation({expectedRevision,region:p.region,activityId:mechanism,template:p.template,state:p.state,ranges:[{start:actor,end:actor+1n}],reason:"Explicit modeled subjective record",causes:source===null?[]:[source],evidence:{subjectiveRecord:record}});
 }
-function commitSemanticUtterance(w,{expectedRevision,actor,recipient,frame,received,source=null}){
+function commitSemanticUtterance(w,{expectedRevision,actor,recipient,frame,received,source=null,sharedAction=null}){
  if(w.revision!==expectedRevision)throw Error("Stale semantic utterance");
  const a=human(w,actor),b=human(w,recipient);
  if(!living.has(a.state)||!living.has(b.state)||a.region!==b.region||actor===recipient)throw Error("Utterance requires living co-located participants");
  const utterance=validateUtteranceSource({version:1,actor,frame:frameFor(w,frame),source},lookup(w,actor,source));
- return commitSemanticContact(w,{expectedRevision,sender:actor,recipient,intention:utterance.frame.meaning,received,causes:source===null?[]:[source],utteranceEvidence:utterance});
+ return commitSemanticContact(w,{expectedRevision,sender:actor,recipient,intention:utterance.frame.meaning,received,causes:source===null?[]:[source],utteranceEvidence:utterance,sharedAction});
 }
 function elaborateSubjectiveThought(w,{actor,eventId:id,hypotheses}={}){
  human(w,actor);const e=eventAt(w,id),o=projectOccurrence(e);
