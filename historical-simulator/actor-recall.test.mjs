@@ -57,7 +57,8 @@ test("historical successful and unsuccessful retrieval decisions replay from che
 });
 test("recall policy pin rejects a changed scheduler checkpoint profile",()=>{
  const w=new MacroWorld({id:"memory-pin",count:3n,initialState:"susceptible"}),s=new ActivationScheduler({world:w});installActorRecall(s);
- const state=s.checkpoint(),copy=new ActivationScheduler({world:MacroWorld.fromCheckpoint(w.checkpoint())});installActorRecall(copy,{maxEncodings:2});assert.throws(()=>copy.restoreCheckpoint(state),/Incompatible actor recall profile/);
+ const state=s.checkpoint(),same=new ActivationScheduler({world:MacroWorld.fromCheckpoint(w.checkpoint())});installActorRecall(same);same.restoreCheckpoint(state);assert.deepEqual(same.checkpoint(),state);
+ const copy=new ActivationScheduler({world:MacroWorld.fromCheckpoint(w.checkpoint())});installActorRecall(copy,{maxEncodings:2});assert.throws(()=>copy.restoreCheckpoint(state),/Incompatible actor recall profile/);
 });
 test("successful retrieval records all considered encodings as causes, not only the selected trace",()=>{
  const f=fixture(),a=encode(f,"grain"),b=encode(f,"water",{confidence:300000n});
@@ -68,4 +69,11 @@ test("low-level subjective authority refuses foreign or mismatched retrieval can
  const bad={...r,candidates:[...r.candidates,{...r.candidates[0],encoding:b.id}]};
  assert.throws(()=>commitSubjectiveRecord(f.world,{...cur(f),actor:0n,kind:"recall",frame:frame("grain"),confidence:U,source:a.id,retrieval:bad}),/candidate evidence/);
  assert.deepEqual(f.world.checkpoint(),before);
+});
+test("actual recalled content can causally ground later thought without changing the encoded memory",()=>{
+ const f=fixture(),a=encode(f,"grain"),r=recall(f,{meaning:"grain"});
+ const thought=commitSubjectiveRecord(f.world,{...cur(f),actor:0n,kind:"thought",source:r.id,frame:frame("seek-grain"),confidence:U});
+ assert.deepEqual(thought.causes,[r.id]);assert.deepEqual(r.causes,[a.id]);assert.equal(projectSubjectiveFact(f.world,thought,0n).sourceEvent,r.id);
+ assert.equal(projectSubjectiveFact(f.world,f.world.events(a.id-1,1)[0],0n).frame.meaning,"grain");
+ assert.throws(()=>commitSubjectiveRecord(f.world,{...cur(f),actor:2n,kind:"thought",source:r.id,frame:frame("seek-grain"),confidence:U}),/owned/);
 });
