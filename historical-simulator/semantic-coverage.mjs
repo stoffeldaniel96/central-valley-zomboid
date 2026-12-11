@@ -1,0 +1,27 @@
+// R1E: coverage derived from actual resolved source and compiled registries.
+// No per-actor scans; this is an explicit configuration-time/read-only query.
+const cmp=(a,b)=>a<b?-1:a>b?1:0;
+const sortRows=rows=>rows.sort((a,b)=>cmp(a.id,b.id));
+const evidence=()=>({reachable:null,witnessed:null,measured:null,empiricallyPlausible:null});
+const lexical=k=>k==="lexeme"||k==="lexical-form"||k==="lexeme-class-link"||k==="utterance-template"||k.startsWith("language-");
+function buildCoverageInventory({corpus,actionRuntime=null,bindingRegistry=null,modelProfiles=[],societalProfiles=[],opportunityRegistries=[]}){
+ const contracts=new Map((actionRuntime?.definitions()??[]).map(c=>[c.action,c])),enabled=new Set(actionRuntime?.enabled()??[]);
+ const artifacts=corpus.artifacts(),actionIds=new Set(corpus.actions().map(a=>a.id));
+ const actions=corpus.actions().map(a=>({...a,declared:true,contract:contracts.get(a.id)??null,executable:contracts.has(a.id),enabled:enabled.has(a.id),status:!contracts.has(a.id)?"unbound":enabled.has(a.id)?"bound-enabled":"bound-disabled",...evidence()}));
+ const concepts=artifacts.filter(a=>a.kind==="concept").map(a=>({id:a.id,specializes:a.specializes,dependencies:a.dependencies,action:actionIds.has(a.id),tier:"B",recognized:true,...evidence()}));
+ const passiveArtifacts=artifacts.filter(a=>a.kind!=="concept").map(a=>({id:a.id,kind:a.kind,schemaVersion:a.schemaVersion,dependencies:a.dependencies,status:["action-capability-map","intended-action"].includes(a.kind)?"indexed-source-metadata":"retained-passive",lexicalOrLanguage:lexical(a.kind)}));
+ const models=[],capabilities=[],domains=[],offers=[],operators=[],opportunities=[];
+ for(let i=0;i<modelProfiles.length;i++){
+  const profile=modelProfiles[i].definition();for(const c of profile.external)capabilities.push({...c,profile:i,owner:null});
+  for(const m of profile.models){models.push({id:m.id,version:m.version,profile:i,requires:m.requires,provides:m.provides.map(c=>c.id),rules:m.rules,execution:"compiled",...evidence()});for(const c of m.provides)capabilities.push({...c,profile:i,owner:m.id})}
+ }
+ for(let i=0;i<societalProfiles.length;i++){
+  const p=societalProfiles[i],names=new Set();for(const t of p.templates){offers.push({id:t.id,profile:i,operator:t.provider,domain:p.offerDomains?.[t.id]??null,...evidence()});if(p.offerDomains?.[t.id])names.add(p.offerDomains[t.id])}
+  for(const id of p.domainIds??names)domains.push({id,profile:i,execution:"compiled",...evidence()});
+  for(const op of p.providers)operators.push({id:op.id,profile:i,kind:"societal-provider",...evidence()});
+ }
+ for(let i=0;i<opportunityRegistries.length;i++)for(const p of opportunityRegistries[i].definitions())opportunities.push({...p,profile:i,...evidence()});
+ const bindings=bindingRegistry?.definitions()??[];
+ return {kind:"he-coverage-inventory",version:1,corpus:corpus.pin(),scope:{modelProfiles:modelProfiles.length,societalProfiles:societalProfiles.length,opportunityRegistries:opportunityRegistries.length,actionRuntime:actionRuntime!==null,bindingRegistry:bindingRegistry!==null,runEvidence:"not-examined",tierA:"not-resolved"},summary:{concepts:concepts.length,actions:actions.length,executableActions:actions.filter(a=>a.executable).length,enabledExecutableActions:actions.filter(a=>a.executable&&a.enabled).length,unboundActions:actions.filter(a=>!a.executable).length,passiveArtifacts:passiveArtifacts.length,bindings:bindings.length,models:models.length,domains:domains.length},concepts,actions,passiveArtifacts,bindings,models:sortRows(models),capabilities:sortRows(capabilities),domains:sortRows(domains),offers:sortRows(offers),operators:sortRows(operators),opportunities:sortRows(opportunities)};
+}
+export {buildCoverageInventory};
