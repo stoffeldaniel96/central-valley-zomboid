@@ -1,6 +1,7 @@
 // R1: configuration-time action contracts over the existing trusted effect registry.
 // Admission flags are evidence supplied by trusted model adapters, never a replacement
 // for the domain authority's final checks. No automatic COGR procedure execution.
+import {reportMeaning,reportContext,informationSchema} from "./information-payload.mjs";
 const copy=x=>JSON.parse(JSON.stringify(x));
 const cmp=(a,b)=>a<b?-1:a>b?1:0;
 const record=x=>x&&typeof x==="object"&&!Array.isArray(x)&&(Object.getPrototypeOf(x)===Object.prototype||Object.getPrototypeOf(x)===null);
@@ -69,12 +70,18 @@ function compileActionContracts({corpus,registry,world=null,actorKnowledge=null,
   if(base.status!=="actor-context-required")return base;
   const {action,inputs}=request,c=byId.get(action).contract;
   let {knowledge,capabilities}=request,recognitionEvidence;
+  let extra=[];
+  if(action==="cogr.common-person/concept/speak-action"&&inputs.meaning===reportMeaning){
+   if(!world||!actorKnowledge)return {...base,status:"information-authority-unexamined"};
+   let p;try{p=reportContext(world,inputs[c.roles.actor],request.contextEvents,corpusRevision)}catch{return {...base,status:"invalid-report-payload"}}
+   extra=informationSchema(p.schema,p.schemaVersion).concepts;
+  }
   if(actorKnowledge){
-   const observed=actorKnowledge.evidence(inputs[c.roles.actor],{knowledge:[...new Set([action,...c.conceptParameters.map(k=>inputs[k])])],capabilities:c.capabilities});
+   const observed=actorKnowledge.evidence(inputs[c.roles.actor],{knowledge:[...new Set([action,...c.conceptParameters.map(k=>inputs[k]),...extra])],capabilities:c.capabilities});
    knowledge=observed.knowledge;capabilities=observed.capabilities;recognitionEvidence=observed.rows;
   }
   if(!(knowledge instanceof Set)||!(capabilities instanceof Set))return base;
-  if(!knowledge.has(action)||c.conceptParameters.some(k=>!knowledge.has(inputs[k])))return {...base,status:"unknown-to-actor",...(recognitionEvidence?{recognitionEvidence}:{})};
+  if(!knowledge.has(action)||c.conceptParameters.some(k=>!knowledge.has(inputs[k]))||extra.some(id=>!knowledge.has(id)))return {...base,status:"unknown-to-actor",...(recognitionEvidence?{recognitionEvidence}:{})};
   if(c.capabilities.some(x=>!capabilities.has(x)))return {...base,status:"missing-capability",...(recognitionEvidence?{recognitionEvidence}:{})};
   return {...base,status:"recognized-action",authority:c.authority,...(recognitionEvidence?{recognitionEvidence}:{})};
  }
@@ -108,6 +115,7 @@ function compileActionContracts({corpus,registry,world=null,actorKnowledge=null,
  // still validates actual conditions, ownership and revision at commitment.
  function dispatchInternal(request,{world:actualWorld,expectedRevision,time,selected,admitted,lifecycleStart,contextEvents}={},complete=false){
   if(!world||actualWorld!==world||world.revision!==expectedRevision||world.time!==time)throw Error("Stale action boundary");
+  if(contextEvents!==undefined)request={...request,contextEvents};
   const assessment=complete?inspectBase(request):inspect(request);
   if(assessment.status!=="eligible")throw Error("Action not eligible: "+assessment.status);
   if(selected!==true||admitted!==true)throw Error("Action not selected and admitted");
