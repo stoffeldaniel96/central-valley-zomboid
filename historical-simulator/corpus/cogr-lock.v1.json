@@ -1,0 +1,140 @@
+{
+  "kind": "he-cogr-compatibility-lock",
+  "version": 1,
+  "normalization": "he-cogr-normalization-v1",
+  "semanticSha256": "bb8dcfd01e4ff213ac3623a84c0208bf7897ebb86fadae49708c44667bc1dcc4",
+  "source": {
+    "packages": [
+      {
+        "blob": "317dead3503b5a33bfc7203ac27298c7485c6139",
+        "id": "cogr.basic-english",
+        "path": "corpus/packages/cogr.basic-english.v1.json",
+        "version": "0.1.0"
+      },
+      {
+        "blob": "26f09ef744cbddcfa1cbc182d2a89b98aff87bd4",
+        "id": "cogr.basic-english-communication",
+        "path": "corpus/packages/cogr.basic-english-communication.v1.json",
+        "version": "0.1.0"
+      },
+      {
+        "blob": "43113a7ea6ab034e6ca6b9f5d55b105cb47ae808",
+        "id": "cogr.basic-english-exploration",
+        "path": "corpus/packages/cogr.basic-english-exploration.v1.json",
+        "version": "0.1.0"
+      },
+      {
+        "blob": "ed39d2fab2578f8fbf7b45910be97335632bad6e",
+        "id": "cogr.basic-english-inbound",
+        "path": "corpus/packages/cogr.basic-english-inbound.v1.json",
+        "version": "0.1.0"
+      },
+      {
+        "blob": "0d4d2f46491ce78f06242a3156c7d5d217709f0b",
+        "id": "cogr.basic-english-navigation",
+        "path": "corpus/packages/cogr.basic-english-navigation.v1.json",
+        "version": "0.1.0"
+      },
+      {
+        "blob": "b9d3805a453fcc0aeb9574054762efe2b455bccf",
+        "id": "cogr.common-actuation",
+        "path": "corpus/packages/cogr.common-actuation.v1.json",
+        "version": "0.1.0"
+      },
+      {
+        "blob": "d514a90df6e7e0a56ba572dbae7056059003121b",
+        "id": "cogr.common-communication",
+        "path": "corpus/packages/cogr.common-communication.v1.json",
+        "version": "0.1.0"
+      },
+      {
+        "blob": "b47c7266c4e729e37b2b2b9abd9e1e5d01f7bcd8",
+        "id": "cogr.common-exploration",
+        "path": "corpus/packages/cogr.common-exploration.v1.json",
+        "version": "0.1.0"
+      },
+      {
+        "blob": "91931ba3b6a61d085464e730e24e5eaf6749f67d",
+        "id": "cogr.common-local-movement",
+        "path": "corpus/packages/cogr.common-local-movement.v1.json",
+        "version": "0.1.0"
+      },
+      {
+        "blob": "859d73acb3e4ddca8505c0a484fadcefe1dda3be",
+        "id": "cogr.common-memory-policy",
+        "path": "corpus/packages/cogr.common-memory-policy.v1.json",
+        "version": "0.1.0"
+      },
+      {
+        "blob": "f653f7f5143c947f17c25cedc6ba7027c43c4aad",
+        "id": "cogr.common-navigation",
+        "path": "corpus/packages/cogr.common-navigation.v1.json",
+        "version": "0.1.0"
+      },
+      {
+        "blob": "f109c8947ec8841284eb6465219254589609090c",
+        "id": "cogr.common-objects",
+        "path": "corpus/packages/cogr.common-objects.v1.json",
+        "version": "0.1.0"
+      },
+      {
+        "blob": "8eaf8db129cfa632c9989c633d400656e396ce5a",
+        "id": "cogr.common-perception",
+        "path": "corpus/packages/cogr.common-perception.v1.json",
+        "version": "0.1.0"
+      },
+      {
+        "blob": "1c4b862b4d79a5deceb1124ee87d9d6b02246752",
+        "id": "cogr.common-person",
+        "path": "corpus/packages/cogr.common-person.v1.json",
+        "version": "0.1.0"
+      },
+      {
+        "blob": "988adb84b6773c4440e464a9b0ffe2cb6846c7d4",
+        "id": "cogr.common-spatial",
+        "path": "corpus/packages/cogr.common-spatial.v1.json",
+        "version": "0.1.0"
+      },
+      {
+        "blob": "92b33e3fa45dadad4e058db86c0ec7c4774b01a1",
+        "id": "cogr.common-spatial-disposition",
+        "path": "corpus/packages/cogr.common-spatial-disposition.v1.json",
+        "version": "0.1.0"
+      },
+      {
+        "blob": "57d670f35b02a973bbf57bda8cef01e91eeb2fd1",
+        "id": "cogr.common-temporal-control",
+        "path": "corpus/packages/cogr.common-temporal-control.v1.json",
+        "version": "0.1.0"
+      },
+      {
+        "blob": "cf5ef87a8abd264f8c4058263132c80c918f5302",
+        "id": "cogr.general-handheld-ingestion",
+        "path": "corpus/packages/cogr.general-handheld-ingestion.v1.json",
+        "version": "0.1.0"
+      },
+      {
+        "blob": "966bd8e4247abcb7ee6b788e3ce1b097b9819f55",
+        "id": "cogr.general-perception",
+        "path": "corpus/packages/cogr.general-perception.v1.json",
+        "version": "0.1.0"
+      },
+      {
+        "blob": "4fcf2ad76b60816b6fcd0d5f26589824543403e6",
+        "id": "cogr.general-person",
+        "path": "corpus/packages/cogr.general-person.v1.json",
+        "version": "0.1.0"
+      },
+      {
+        "blob": "e2637a77e4fbbfe981a06454d6fded4b543c2908",
+        "id": "cogr.general-resource-acquisition",
+        "path": "corpus/packages/cogr.general-resource-acquisition.v1.json",
+        "version": "0.1.0"
+      }
+    ],
+    "registryBlob": "27a9289f872d5238b2ee69307e528a912399fb45",
+    "repository": "stoffeldaniel96/COGR",
+    "revision": "758d81cb04f83ab2a4e3b4f80a04679d453d2673"
+  },
+  "tierA": "not-resolved"
+}
