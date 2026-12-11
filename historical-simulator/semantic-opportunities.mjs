@@ -4,7 +4,7 @@
 const cmp=(a,b)=>a<b?-1:a>b?1:0;
 const plain=x=>x!==null&&typeof x==="object"&&!Array.isArray(x);
 function createSemanticOpportunityGate({runtime,observe,measure=false}){
- if(!runtime||typeof runtime.recognize!=="function"||typeof runtime.inspect!=="function"||typeof runtime.dispatch!=="function"||typeof runtime.boundTo!=="function"||typeof observe!=="function"||typeof measure!=="boolean")throw Error("Invalid semantic opportunity gate");
+ if(!runtime||typeof runtime.preflight!=="function"||typeof runtime.recognize!=="function"||typeof runtime.inspect!=="function"||typeof runtime.dispatch!=="function"||typeof runtime.boundTo!=="function"||typeof observe!=="function"||typeof measure!=="boolean")throw Error("Invalid semantic opportunity gate");
  const counters=new Map();let saturated=false;
  function count(phase,assessment){
   if(!measure)return;
@@ -23,7 +23,7 @@ function createSemanticOpportunityGate({runtime,observe,measure=false}){
   // No provider-supplied knowledge/permission accepted. The observer receives
   // a copy, and cannot change the proposed semantic parameters.
   const proposal={...structuredClone(descriptor),actor:scope.actor,projectionTicks:scope.projectionTicks};
-  const preliminary=runtime.recognize(proposal);
+  const preliminary=runtime.preflight(proposal);
   if(preliminary.status!=="actor-context-required")return {assessment:preliminary};
   const evidence=observe({...scope,phase,descriptor:structuredClone(descriptor)});
   checkBoundary(scope);
