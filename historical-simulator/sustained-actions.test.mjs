@@ -13,6 +13,7 @@ import {createNavigationObservationProvider} from "./navigation-observation-oppo
 import {createSemanticOpportunityGate} from "./semantic-opportunities.mjs";
 import {createOpportunityRegistry} from "./registered-opportunities.mjs";
 import {installSustainedActions} from "./sustained-actions.mjs";
+import {buildCoverageInventory} from "./semantic-coverage.mjs";
 import {projectSharedAction} from "./shared-semantic-evidence.mjs";
 
 const corpus=resolveCorpus(JSON.parse(readFileSync(new URL("./corpus/cogr-source.v1.json",import.meta.url),"utf8")));
@@ -57,6 +58,9 @@ test("strict sustained dispatch starts work, holds stock and disjoint channels, 
  assert.equal(f.discovery.knownObservation(0n,{edge:"ab",mode:"walk"}).observation.available,true);assert.equal(f.discovery.knownObservation(1n,{edge:"ab",mode:"walk"}),null);
  assert.equal(f.service.claimed("a","instrument"),0n);assert.equal(f.commitments.owner(0n),null);assert.equal(f.world.resource("a","instrument").amount,1n);
  assert.deepEqual(lifecycleEvents(f).map(x=>x.phase),["started","started","completed","completed"]);
+ assert.equal(witnesses(f)[0].evidence.lifecycleStart,b.startEvent);assert.equal(witnesses(f)[1].evidence.lifecycleStart,a.startEvent);
+ assert.ok(f.world.events(witnesses(f)[1].eventId-1,1)[0].causes.includes(a.startEvent));
+ const coverage=buildCoverageInventory({corpus,actionRuntime:f.runtime});assert.equal(coverage.summary.sustainedActions,2);assert.equal(coverage.actions.find(x=>x.id===observeAction).executionMode,"scheduled-sustained");assert.equal(coverage.lifecycles.find(x=>x.action===observeAction).claims[0].quantity,"1");
  const completed=f.world.events().filter(e=>e.evidence?.actionLifecycle?.phase==="completed");assert.deepEqual(completed[0].causes,[b.startEvent,witnesses(f)[0].eventId]);assert.deepEqual(completed[1].causes,[a.startEvent,witnesses(f)[1].eventId]);
 });
 test("revoked recognition and externally consumed reserved stock interrupt without fabricated effects or refunds",()=>{
