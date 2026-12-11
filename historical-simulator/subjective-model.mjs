@@ -3,11 +3,12 @@ const U=1000000n;
 const nat=x=>typeof x==="bigint"&&x>=0n;
 const id=x=>typeof x==="string"&&/^[a-zA-Z][a-zA-Z0-9._:-]{0,127}$/.test(x)&&!["constructor","prototype","__proto__"].includes(x);
 const exact=(x,keys)=>x&&typeof x==="object"&&!Array.isArray(x)&&Object.keys(x).length===keys.length&&keys.every(k=>Object.hasOwn(x,k));
+const semanticId=x=>id(x)||typeof x==="string"&&x.length<=200&&/^[a-z0-9.-]+\/concept\/[a-z0-9._-]+$/.test(x);
 const eventId=x=>Number.isSafeInteger(x)&&x>0;
 const stances=new Set(["intention","evaluation","assertion","question","rationale"]);
 const kinds=new Set(["thought","memory-encoding","recall"]);
 function normalizeSemanticFrame(raw){
- if(!exact(raw,["meaning","other","stance"])||!id(raw.meaning)||raw.other!==null&&!nat(raw.other)||!stances.has(raw.stance))throw Error("Invalid semantic frame");
+ if(!exact(raw,["meaning","other","stance"])||!semanticId(raw.meaning)||raw.other!==null&&!nat(raw.other)||!stances.has(raw.stance))throw Error("Invalid semantic frame");
  return {meaning:raw.meaning,other:raw.other,stance:raw.stance};
 }
 const sameFrame=(a,b)=>a.meaning===b.meaning&&a.other===b.other&&a.stance===b.stance;
