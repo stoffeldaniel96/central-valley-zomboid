@@ -10,7 +10,7 @@ function createOpportunityRegistry({semanticGate=null}={}){
   if(sealed||!token(id)||providers.has(id)||providers.size>=32||typeof discover!=="function"||typeof execute!=="function")throw Error("Invalid opportunity provider registration");
   providers.set(id,{discover,execute});
  }
- function compose({world,actor,initial,metrics,context,contextEvents}){
+ function compose({world,actor,initial,metrics,context,contextEvents,actionContextEvents}){
   if(!world||!nat(actor)||!nat(world.time)||!initial||!metrics||!Object.keys(initial).length)throw Error("Invalid opportunity opening state");
   sealed=true;
   const revision=world.revision,time=world.time,opening=structuredClone(initial),bindings=structuredClone(metrics),shared=structuredClone(context),choices=[],actions=[],roots=Object.create(null),owners=new Map(),actionOwners=new Map(),descriptors=new Map();
@@ -42,6 +42,19 @@ function createOpportunityRegistry({semanticGate=null}={}){
     used.add(root);roots[c.id]=root;owners.set(c.id,{provider,choice:structuredClone(c)});choices.push(structuredClone(c));
    }
   }
+  // Optional action-specific context is supplied by the trusted composer,
+  // not by semantic descriptors or arbitrary hypothetical future effects.
+  const actionContexts=new Map();
+  if(actionContextEvents!==undefined){
+   if(!semanticGate||!actionContextEvents||typeof actionContextEvents!=="object"||Array.isArray(actionContextEvents)||Object.keys(actionContextEvents).length>128)throw Error("Invalid action-specific context");
+   for(const [id,ids] of Object.entries(actionContextEvents)){
+    if(!actionOwners.has(id)||!Array.isArray(ids)||ids.length>64||new Set(ids).size!==ids.length||ids.some(x=>!Number.isSafeInteger(x)||x<1||x>world.eventCount))throw Error("Invalid action-specific context");
+    const merged=[...new Set([...(causalContext??[]),...ids])].sort((a,b)=>a-b);
+    if(merged.length>64)throw Error("Action-specific context limit");
+    actionContexts.set(id,merged);
+   }
+  }
+  const scopeFor=id=>({...semanticScope,...(actionContexts.has(id)?{contextEvents:actionContexts.get(id)}:{})});
   // Explicit cross-provider follow-up dependencies are permitted. Every
   // future action must ultimately follow exactly one present root, so a
   // forecast cannot borrow an alternative that was never selected.
@@ -60,7 +73,7 @@ function createOpportunityRegistry({semanticGate=null}={}){
   if(semanticGate){
    const assessed=new Map(),retained=new Map();
    for(const a of [...actions].sort((a,b)=>cmp(a.id,b.id))){
-    const phase=rootIds.has(a.id)?"root":"plan",assessment=semanticGate.assess({...semanticScope,projectionTicks:a.ticks},descriptors.get(a.id),phase);
+    const phase=rootIds.has(a.id)?"root":"plan",assessment=semanticGate.assess({...scopeFor(a.id),projectionTicks:a.ticks},descriptors.get(a.id),phase);
     fresh();assessed.set(a.id,{id:a.id,phase,provider:actionOwners.get(a.id),assessment});
    }
    function keep(id){
@@ -94,7 +107,7 @@ function createOpportunityRegistry({semanticGate=null}={}){
   function dispatch({decision,expectedRevision}){
    fresh();if(dispatched||expectedRevision!==revision||decision?.actor!==actor||decision.complete!==true||!owners.has(decision.selected)||!decision.candidates?.some(c=>c.id===decision.selected&&c.eligible===true))throw Error("Invalid selected opportunity dispatch");
    dispatched=true;const x=owners.get(decision.selected);
-   if(semanticGate){reportSemanticDecision(decision);return semanticGate.commit({...semanticScope,projectionTicks:byId.get(roots[decision.selected]).ticks,...(causalContext===undefined?{}:{contextEvents:causalContext})},descriptors.get(roots[decision.selected]));}
+   if(semanticGate){reportSemanticDecision(decision);return semanticGate.commit({...scopeFor(roots[decision.selected]),projectionTicks:byId.get(roots[decision.selected]).ticks},descriptors.get(roots[decision.selected]));}
    return providers.get(x.provider).execute({world,actor,time,expectedRevision:revision,choice:structuredClone(x.choice),decision:structuredClone(decision)});
   }
   return {choices:retainedChoices,graph:retainedChoices.length?{initial:opening,metrics:bindings,roots:{...retainedRoots},actions:retainedActions}:null,dispatch,...(semanticGate?{semanticAssessments:structuredClone(semanticAssessments),reportSemanticDecision}:{})};
