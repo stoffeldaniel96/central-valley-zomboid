@@ -2,7 +2,7 @@
 // The underlying expression is not delivery, delivery is not awareness, and
 // perception is not comprehension. No acoustic/lexical simulation or implicit
 // broadcast. Instruction is a configured labeled-demonstration assumption.
-import {informationSchemas,informationSchema,reportMeaning,reportContext} from "./information-payload.mjs";
+import {informationSchemas,informationSchema,reportMeaning,requestMeaning,informationContext} from "./information-payload.mjs";
 import {projectSharedAction} from "./shared-semantic-evidence.mjs";
 import {encodeCheckpoint} from "./checkpoint-codec.mjs";
 const mechanism="shared.local-signal.v1",instructionMechanism="shared.semantic-instruction.v1";
@@ -24,7 +24,7 @@ class LocalSemanticExchange{
    const row=clone(l);this.#lessons.set(k,row);return row;
   }).sort((a,b)=>cmp(lessonKey(a.learner,a.instructor,a.concept),lessonKey(b.learner,b.instructor,b.concept)));
   this.#profile={version:1,id,source:corpus.pin(),knowledgeProfile:actorKnowledge.configuration().id,medium:"local-labeled-signal-zero-delay",lessons:rows,...(informationReports?{informationSchemas:informationSchemas()}:{})};
-  if(informationReports&&informationSchemas().some(d=>[reportMeaning,...d.concepts].some(c=>!corpus.recognizes(c))))throw Error("Unknown information schema concept");
+  if(informationReports&&informationSchemas().some(d=>[d.intent,...d.concepts].some(c=>!corpus.recognizes(c))))throw Error("Unknown information schema concept");
  }
  boundTo(world,knowledge){return world===this.#world&&knowledge===this.#knowledge}
  configuration(){return clone(this.#profile)}
@@ -33,7 +33,7 @@ class LocalSemanticExchange{
   const e=this.#event(id),p=projectSharedAction(this.#world,id);
   if(p?.evidence.action!==speech||!this.#corpus.recognizes(p.evidence.parameters.meaning)||p.evidence.corpusRevision!==this.#profile.source.revision)throw Error("Not a compatible shared expression");
   const {actor:sender,recipient,meaning}=p.evidence.parameters;
-  const payload=meaning===reportMeaning?reportContext(this.#world,sender,p.evidence.contextEvents,p.evidence.corpusRevision):null;
+  const payload=informationContext(this.#world,sender,p.evidence.contextEvents,p.evidence.corpusRevision,meaning);
   if(payload&&!this.#profile.informationSchemas?.some(d=>d.id===payload.schema&&d.version===payload.schemaVersion))throw Error("Information report medium not configured");
   return {expression:id,sender,recipient,meaning,at:e.at,region:e.region,events:[],payload};
  }
@@ -140,7 +140,7 @@ class LocalSemanticExchange{
  read(actor,expression){
   if(this.#cursor!==this.#world.eventCount)throw Error("Local semantic exchange requires synchronization");
   const c=this.#chains.get(expression);if(!c||c.recipient!==actor||c.events.length<2)return null;
-  return {actor,expression,exposure:c.events[1],perception:c.events[2]??null,interpretation:c.events[3]??null,meaning:c.interpretation?.meaning??null,status:c.interpretation?.status??(c.events.length===3?"perceived-not-interpreted":"exposed-not-perceived"),...(c.information===undefined?{}:{information:{status:c.information.status,report:c.information.status==="understood"?{schema:c.payload.schema,schemaVersion:c.payload.schemaVersion,reporter:c.sender,values:clone(c.payload.values)}:null}})};
+  return {actor,expression,exposure:c.events[1],perception:c.events[2]??null,interpretation:c.events[3]??null,meaning:c.interpretation?.meaning??null,status:c.interpretation?.status??(c.events.length===3?"perceived-not-interpreted":"exposed-not-perceived"),...(c.information===undefined?{}:{information:{status:c.information.status,[c.meaning===requestMeaning?"question":"report"]:c.information.status==="understood"?{schema:c.payload.schema,schemaVersion:c.payload.schemaVersion,...(c.meaning===requestMeaning?{asker:c.sender}:{reporter:c.sender}),values:clone(c.payload.values)}:null}})};
  }
  stats(){return {cursor:this.#cursor,signals:this.#chains.size}}
 }
