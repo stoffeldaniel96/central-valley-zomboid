@@ -16,7 +16,9 @@ let service,durable;
 if(args.length===2&&args[0]==="--durable-load"){
   durable=await recoverDurableHost({directory:args[1],registry});
 }else if (args.length === 2 && args[0] === "--load") {
-  service = HostService.restore({ registry, checkpoint: await readCheckpoint(args[1]) });
+  const checkpoint=await readCheckpoint(args[1]);
+  if(checkpoint?.recovery!==undefined)throw Error("Durable checkpoint requires durable recovery");
+  service = HostService.restore({ registry, checkpoint });
 } else if (!args.length||args.length===3&&args[0]==="--durable-new") {
   const run = HistoricalRun.start({
     registry, scenario: "supply", branch: "ordinary",
@@ -49,7 +51,7 @@ for await (const line of lines) {
         case "slice":result=durable.slice({...q,clock:()=>performance.now()});break;
         case "inquiry":case "previewStart":result=durable.read(q.op,q.request,{...q.options,clock:()=>performance.now()});break;
         case "previewSlice":case "selectionSlice":result=durable.read(q.op,q,{...q.options,clock:()=>performance.now()});break;
-        case "demand":case "receipt":case "physicalContracts":case "events":case "poll":case "reconcileNative":
+        case "demand":case "receipt":case "physicalContracts":case "events":case "poll":case "reconcileNative":case "reconcileMissing":
         case "inquiryBasis":case "timelineBasis":case "previewStatus":case "previewFrames":case "previewDrop":
         case "selectionStart":case "selectionDrop":result=durable.read(q.op,q);break;
         default:throw Error("Use durableSubmit or durableSave in durable mode");
@@ -66,6 +68,7 @@ for await (const line of lines) {
       case "selectionSlice": result=service.selectionSlice(q,{...q.options,clock:()=>performance.now()}); break;
       case "selectionDrop": result=service.selectionDrop(q); break;
       case "reconcileNative": result=service.reconcileNative(q); break;
+      case "reconcileMissing": result=service.reconcileMissing(q); break;
       case "inquiryBasis": result=service.inquiryBasis(); break;
       case "inquiry": result=service.inquiry(q.request,{...q.options,clock:()=>performance.now()}); break;
       case "timelineBasis": result=service.timelineBasis(); break;

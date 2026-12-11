@@ -119,3 +119,25 @@ test("host parts capture pins projection metadata and world history across later
  assert.equal(encodeCheckpoint(restored.service.checkpoint()),encodeCheckpoint(before));
  assert.equal(restored.world.total,service.checkpoint().run.simulation.world.total);
 });
+
+test("native missing-object reconciliation is read-only and requires exact generation/handle and explicit absence",async()=>{
+ const {s}=await start();await submit(s,1,request(s,1,reserve));
+ const missing=entries=>{const b=s.status().simulation;return s.read("reconcileMissing",{host:"a",entries,expectedTime:b.time,expectedRevision:b.revision,expectedProjectionRevision:b.projectionRevision})};
+ const e={ordinal:native.ordinal,token:native.token};
+ assert.equal(missing([e]).dispositions[0].action,"verify-native-absence");
+ assert.equal(missing([{...e,confirmedAbsent:true}]).dispositions[0].action,"cancel-reservation");
+ await submit(s,2,request(s,2,{kind:"beginSpawn",...e,nativeSession:native.nativeSession}));
+ const c={...e,nativeSession:native.nativeSession,confirmedAbsent:true};
+ assert.equal(missing([c]).dispositions[0].action,"ack-spawn-failure");
+ assert.equal(missing([{...c,nativeSession:"foreign"}]).dispositions[0].action,"quarantine-conflict");
+ await submit(s,3,request(s,3,{kind:"spawnAck",...native}));
+ const a={...native,confirmedAbsent:true};
+ assert.equal(missing([a]).dispositions[0].action,"begin-return");
+ await submit(s,4,request(s,4,{kind:"beginReturn",...native}));
+ assert.equal(missing([a]).dispositions[0].action,"ack-teardown");
+ assert.equal(missing([a]).absenceIndependentlyVerified,false);
+ assert.equal(s.status().simulation.leased,1);
+ await submit(s,5,request(s,5,{kind:"teardownAck",...native,confirmedAbsent:true}));
+ assert.equal(s.status().simulation.leased,0);
+ assert.equal(missing([a]).dispositions[0].action,"quarantine-conflict");
+});

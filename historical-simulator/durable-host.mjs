@@ -40,7 +40,7 @@ function savedIdentity(result){
  if(!result||!Number.isSafeInteger(result.generation)||result.generation<1||!digest(result.sha256))throw Error("Invalid saved generation identity");
  return {generation:result.generation,sha256:result.sha256};
 }
-const READS=new Set(["demand","receipt","physicalContracts","events","poll","reconcileNative","inquiryBasis","inquiry","timelineBasis","previewStart","previewStatus","previewSlice","previewFrames","previewDrop","selectionStart","selectionSlice","selectionDrop"]);
+const READS=new Set(["demand","receipt","physicalContracts","events","poll","reconcileNative","reconcileMissing","inquiryBasis","inquiry","timelineBasis","previewStart","previewStatus","previewSlice","previewFrames","previewDrop","selectionStart","selectionSlice","selectionDrop"]);
 
 // Single externally fenced writer. Successful inputs are applied to private
 // memory and published before any receipt or state is exposed. Callers keep

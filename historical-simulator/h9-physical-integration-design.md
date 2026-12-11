@@ -727,3 +727,24 @@ command} or {op:"target",target}}), slice, durableReceipt,
 durableSave, nativeSavePin, compareNativePin and read operations.
 Legacy mutations/saves refused in durable mode. Reference fixture,
 not actual game wiring.
+
+Recovery hardening: re-synchronize the input directory on catalog
+audit and generation directory after validated restore, including
+an ambiguous previous link publication (where supported). Explicit
+reconcileMissing accepts only supplied missing lease/handle claims
+at a pinned settled boundary. It reports verification/cancellation/
+spawn-failure/return/teardown or traversal-release requirements;
+it does not infer absence from omitted rows or mutate anything.
+The ordinary sequenced protocol must still confirm teardown. Legacy
+JSON-lines --load refuses a durable recovery-pinned checkpoint.
+
+Adapted source checks: 7/7 initial durable-host tests passed using
+20 actual repository modules, an in-memory fault-injecting store,
+test checksum shim, Node test/assert/structuredClone compatibility,
+empty archive/history-contract and unrelated optional-service shims.
+Additional missing-object test and two native filesystem/process
+test bodies are included in the native gate. This is not native
+filesystem or abrupt-process-exit validation. H9C native regression
+was reported all passed before H9D work. Native adapter ownership
+must transfer to DurableHostSession; do not mutate the underlying
+run/service independently or retain an unfenced concurrent writer.

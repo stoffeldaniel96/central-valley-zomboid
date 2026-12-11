@@ -35,7 +35,8 @@ class NodeDurableHostStore{
    if(!Number.isSafeInteger(i)||i<1||i>this.#maxEntries||name(i)!==e.name)throw Error("Invalid durable input entry");
    count++;latest=Math.max(latest,i);
   }
-  if(count!==latest)throw Error("Missing durable input range");return latest;
+  if(count!==latest)throw Error("Missing durable input range");
+  await syncDirectory(this.#inputs);return latest;
  }
  async read(index){
   if(!Number.isSafeInteger(index)||index<1||index>this.#maxEntries)throw Error("Invalid durable input index");
@@ -65,6 +66,7 @@ class NodeDurableHostStore{
  async load(){
   const result=await restoreCheckpointGenerationPaged(this.#generations,{...this.#settings,registry:this.#registry});
   if(result.state?.format!=="host-service")throw Error("Not a durable host generation");
+  await syncDirectory(this.#generations);await syncDirectory(this.#directory);
   return {generation:result.generation,sha256:result.sha256,state:result.state,service:result.restored};
  }
 }

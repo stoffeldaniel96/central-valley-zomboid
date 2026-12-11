@@ -358,6 +358,34 @@ class HostService{
     return {time:s.time,revision:s.revision,projectionRevision:s.projectionRevision,dispositions,
       coverage:"supplied-native-entries-only",absenceInferred:false};
   }
+  // Explicit missing-handle claims, never inferred from an incomplete
+  // inventory page. Return a plan; only existing sequenced commands
+  // may release claims or representation ownership.
+  reconcileMissing({host,entries,expectedRevision,expectedTime,expectedProjectionRevision}){
+    host=nativeText(host,"host");const s=this.#settled();
+    if(expectedRevision!==s.revision||hostInt(expectedTime,"expected time")!==s.time||
+       hostInt(expectedProjectionRevision,"projection revision")!==s.projectionRevision)throw Error("Stale native reconciliation");
+    if(!Array.isArray(entries)||entries.length>MAX_RESERVATION)throw Error("Invalid missing reconciliation page");
+    const seen=new Set(),dispositions=[];
+    for(const e of entries){
+      if(!e||typeof e!=="object"||Array.isArray(e)||Object.keys(e).some(k=>!["ordinal","token","nativeSession","nativeHandle","confirmedAbsent"].includes(k)))throw Error("Invalid missing native entry");
+      const ordinal=hostInt(e.ordinal,"ordinal"),token=nativeText(e.token,"token");
+      if(seen.has(ordinal))throw Error("Duplicate missing identity");seen.add(ordinal);
+      const l=this.#leases.get(ordinal);
+      let action;
+      if(!l||l.host!==host||l.token!==token||!l.phase)action="quarantine-conflict";
+      else if((l.nativeSession??null)!==(e.nativeSession??null)||(l.nativeHandle??null)!==(e.nativeHandle??null))action="quarantine-conflict";
+      else if(e.confirmedAbsent!==true)action="verify-native-absence";
+      else if(l.phase==="reserved")action="cancel-reservation";
+      else if(l.phase==="creating")action="ack-spawn-failure";
+      else if(l.phase==="returning")action="ack-teardown";
+      else if(traversalOwnership(this.#scheduler,ordinal).some(x=>x.grant))action="release-traversal-before-return";
+      else action="begin-return";
+      dispositions.push({ordinal,token,action});
+    }
+    return {time:s.time,revision:s.revision,projectionRevision:s.projectionRevision,dispositions,
+      coverage:"supplied-missing-claims-only",absenceIndependentlyVerified:false};
+  }
   // Each host is a single logical writer with monotonically increasing sequence.
   // Retrying its latest identical request returns the original receipt.
   command(request){

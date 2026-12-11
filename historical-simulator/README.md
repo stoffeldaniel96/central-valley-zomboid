@@ -3985,3 +3985,11 @@ pins are distinct from native publication. Reference JSON-lines
 --durable-new DIRECTORY STREAM / --durable-load DIRECTORY (wire v2).
 External single-writer fencing, bounded retained journal, no
 implicit rollback or distributed atomic commit. See H9 design.
+
+Explicit missing-object recovery planning and re-synchronization of
+recovered publication directories added. Seven initial adapted tests
+passed; native filesystem/process tests pending.
+
+```powershell
+node --test historical-simulator/durable-host.test.mjs historical-simulator/durable-host.node.test.mjs historical-simulator/checkpoint-stream.node.test.mjs
+```
