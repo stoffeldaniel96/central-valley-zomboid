@@ -153,6 +153,6 @@ function installInstructionalDialogue(scheduler,{runtime,knowledge,exchange,topi
   step();if(state.phase!=="done"){state.nextAt=time+every;schedule(rule,task())}
  }});
  if(seed)scheduler.schedule(rule,task());
- return Object.freeze({configuration:()=>clone(config),state:()=>clone(state),coverage:()=>choice.coverage()});
+ return Object.freeze({configuration:()=>clone(config),state:()=>clone(state),definitions:()=>choice.definitions(),semanticCoverage:()=>choice.semanticCoverage(),coverage:()=>choice.coverage()});
 }
 export {installInstructionalDialogue};
