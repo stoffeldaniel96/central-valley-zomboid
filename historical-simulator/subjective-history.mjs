@@ -47,17 +47,28 @@ function projectSubjectiveFact(w,e,actor){
  }
  return null;
 }
-function commitSubjectiveRecord(w,{expectedRevision,actor,kind,frame,confidence,source=null,sharedThought=null}){
+function commitSubjectiveRecord(w,{expectedRevision,actor,kind,frame,confidence,source=null,sharedThought=null,retrieval=null}){
  if(w.revision!==expectedRevision)throw Error("Stale subjective record");
  const p=human(w,actor);if(!living.has(p.state))throw Error("Subjective record requires living actor");
  const prior=lookup(w,actor,source);
  const record=validateSubjectiveSource({version:1,actor,kind,frame:frameFor(w,frame===undefined&&kind==="memory-encoding"?prior?.frame:frame),confidence,source},prior);
- let causes=source===null?[]:[source];
+ let retrievalCauses=[];
+ if(retrieval!==null){
+  if(!Array.isArray(retrieval.candidates)||!retrieval.candidates.length||retrieval.candidates.length>256||new Set(retrieval.candidates.map(x=>x?.encoding)).size!==retrieval.candidates.length)throw Error("Invalid modeled recall candidates");
+  for(const c of retrieval.candidates){
+   const witness=eventAt(w,c.encoding),f=projectSubjectiveFact(w,witness,actor);
+   if(f?.kind!=="semantic-memory-encoding"||f.confidence!==c.confidence||witness.at!==c.encodedAt||c.age!==w.time-witness.at||typeof c.score!=="bigint"||c.score<0n||c.score>f.confidence||f.frame.meaning!==c.frame?.meaning||f.frame.other!==c.frame?.other||f.frame.stance!==c.frame?.stance)throw Error("Invalid modeled recall candidate evidence");
+   retrievalCauses.push(c.encoding);
+  }
+  const selected=retrieval.candidates[0];
+  if(kind!=="recall"||retrieval.version!==1||retrieval.actor!==actor||retrieval.at!==w.time||retrieval.status!=="selected"||retrieval.selected!==source||selected.encoding!==source||selected.score!==record.confidence||selected.frame.meaning!==record.frame.meaning||selected.frame.other!==record.frame.other||selected.frame.stance!==record.frame.stance)throw Error("Invalid modeled recall selection");
+ }
+ let causes=retrieval===null?(source===null?[]:[source]):retrievalCauses.sort((a,b)=>a-b);
  if(sharedThought!==null){
   if(kind!=="thought"||sharedThought.version!==1||sharedThought.actor!==actor||sharedThought.meaning!==record.frame.meaning||! /^[a-f0-9]{40}$/.test(sharedThought.corpusRevision)||!(sharedThought.semanticSha256===null||typeof sharedThought.semanticSha256==="string"&&/^[a-f0-9]{64}$/.test(sharedThought.semanticSha256))||!Array.isArray(sharedThought.recognition)||sharedThought.recognition.length!==1||sharedThought.recognition[0].kind!=="concept"||sharedThought.recognition[0].id!==record.frame.meaning)throw Error("Invalid shared thought evidence");
   causes=[...new Set([...causes,...validateRecognitionEvidence(w,actor,sharedThought.recognition)])].sort((a,b)=>a-b);
  }
- return w.recordParticipation({expectedRevision,region:p.region,activityId:mechanism,template:p.template,state:p.state,ranges:[{start:actor,end:actor+1n}],reason:"Explicit modeled subjective record",causes,evidence:{subjectiveRecord:record,...(sharedThought===null?{}:{sharedThought:structuredClone(sharedThought)})}});
+ return w.recordParticipation({expectedRevision,region:p.region,activityId:mechanism,template:p.template,state:p.state,ranges:[{start:actor,end:actor+1n}],reason:"Explicit modeled subjective record",causes,evidence:{subjectiveRecord:record,...(sharedThought===null?{}:{sharedThought:structuredClone(sharedThought)}),...(retrieval===null?{}:{memoryRetrieval:structuredClone(retrieval)})}});
 }
 function commitSemanticUtterance(w,{expectedRevision,actor,recipient,frame,received,source=null,sharedAction=null}){
  if(w.revision!==expectedRevision)throw Error("Stale semantic utterance");
