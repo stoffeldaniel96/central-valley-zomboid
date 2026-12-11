@@ -15,7 +15,7 @@ function typed(v,t){
  return typeof v==="bigint"&&(t==="integer"||(["quantity","tick"].includes(t)&&v>=0n));
 }
 function compileActionContracts({corpus,registry,world=null,actorKnowledge=null,semanticSha256=null,contracts=[],enabled=[]}){
- if(actorKnowledge!==null&&!actorKnowledge.boundTo(world))throw Error("Foreign semantic knowledge authority");
+ if(actorKnowledge!==null&&(!actorKnowledge.boundTo(world)||!actorKnowledge.compatible(corpus)))throw Error("Foreign semantic knowledge authority");
  if(semanticSha256!==null&&!/^[a-f0-9]{64}$/.test(semanticSha256))throw Error("Invalid semantic digest");
  const corpusRevision=corpus.pin().revision;
  const byId=new Map(),enabledIds=new Set(list(enabled,"enabled actions"));
