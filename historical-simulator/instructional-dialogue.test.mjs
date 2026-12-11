@@ -19,13 +19,13 @@ function appraisal({phase,candidates,known},policy){
  const response=phase==="response",initial={goal:known&&phase==="request"?1n:0n,independence:0n},metrics={goal:{quantity:"goal",unit:"ratio",scale:1n},independence:{quantity:"independence",unit:"ratio",scale:1n}};
  const motivation={version:1,id:"dialogue-motive",forces:[{id:"goal",metric:"goal",unit:"ratio",channel:"goal",lower:1,scale:1},{id:"independence",metric:"independence",unit:"ratio",channel:"independence",lower:1,scale:1}],activation:[{force:"goal",above:0},{force:"independence",above:0}],tradeoff:{channelWeights:{goal:response&&policy==="refuse"?1:2,independence:response&&policy==="refuse"?2:1}}};
  const deny=policy==="no-request"&&phase==="request"||policy==="no-response"&&response||policy==="no-acquire"&&phase==="acquisition"||policy==="no-use"&&phase==="use";
- return {initial,metrics,motivation,resources:[],limits,candidates:candidates.map(c=>({id:c.id,costs:{},delta:deny?{}:c.id==="refuse"?{independence:1n}:{goal:1n}}))};
+ return {initial,metrics,motivation,resources:[],limits,candidates:candidates.map(c=>({id:c.id,costs:{},delta:deny?{}:c.id==="refuse"?{independence:1n}:{goal:1n},...(phase==="request"&&policy==="prefer-other"?{successBps:c.recipient===2n?10000:2500}:{})}))};
 }
-function fixture({world,seed=true,policy="willing",attention=true,syncBudget=1,measure=false,appraisalProfile=policy}={}){
+function fixture({world,seed=true,policy="willing",attention=true,syncBudget=1,measure=false,appraisalProfile=policy,multiple=false,otherKnows=true}={}){
  if(!world){world=new MacroWorld({id:"instructional-dialogue",count:3n,initialState:"susceptible"});world.partition("world",[{id:"a",count:3n},{id:"b",count:0n}])}
- const scheduler=new ActivationScheduler({world}),knowledge=new ActorSemanticKnowledge({world,corpus,...profile}),exchange=new LocalSemanticExchange({world,corpus,actorKnowledge:knowledge,lessons:[lesson]});
+ const scheduler=new ActivationScheduler({world}),knowledge=new ActorSemanticKnowledge({world,corpus,...profile,cohorts:multiple?[...profile.cohorts,{id:"other-instructor",ranges:[{start:2n,end:3n}],knowledge:[speech,request,accept,refusal,...(otherKnows?[concept]:[])],capabilities:[cap,perceptionCapability]}]:profile.cohorts}),exchange=new LocalSemanticExchange({world,corpus,actorKnowledge:knowledge,lessons:multiple?[lesson,{...lesson,instructor:2n}]:[lesson]});
  const {runtime}=createReferenceActionRuntime({world,corpus,actorKnowledge:knowledge,speechProjectionTicks:1});
- const dialogue=installInstructionalDialogue(scheduler,{runtime,knowledge,exchange,topic:"acknowledgement-lesson",learner:0n,instructor:1n,concept,firstAt:0n,every:1n,seed,appraisalProfile,appraise:x=>appraisal(x,policy),observe:()=>({perceived:true,permission:true}),attend:x=>typeof attention==="function"?attention(x):attention,syncBudget,measure});
+ const dialogue=installInstructionalDialogue(scheduler,{runtime,knowledge,exchange,topic:"acknowledgement-lesson",learner:0n,...(multiple?{instructors:[1n,2n]}:{instructor:1n}),concept,firstAt:0n,every:1n,seed,appraisalProfile,appraise:x=>appraisal(x,policy),observe:()=>({perceived:true,permission:true}),attend:x=>typeof attention==="function"?attention(x):attention,syncBudget,measure});
  return {world,scheduler,knowledge,exchange,runtime,dialogue};
 }
 const run=(f,t=5n)=>{while(!f.scheduler.advance(t,{budget:7}).complete){}return f.dialogue.state()};
@@ -87,4 +87,23 @@ test("shared expression authority refuses another actor's private interpretation
  const before=f.world.checkpoint();
  assert.throws(()=>f.runtime.dispatch({action:speech,inputs:{actor:0n,recipient:1n,meaning:request},fidelity:"reference-exact-person",projectionTicks:1,perceived:true,permission:true},{world:f.world,time:f.world.time,expectedRevision:f.world.revision,selected:true,admitted:true,contextEvents:[id]}),/not actor-owned/);
  assert.deepEqual(f.world.checkpoint(),before);
+});
+
+test("learner chooses between perceived candidate instructors using projected utility rather than private competence",()=>{
+ const f=fixture({multiple:true,policy:"prefer-other"});const s=run(f);
+ assert.equal(s.instructor,2n);assert.equal(s.reason,"learned-and-used");
+ const d=decisions(f)[0].evidence.localExpressionDecision.decision;
+ assert.equal(d.selected,"request.2");assert.ok(d.candidates.some(c=>c.id==="request.1"&&c.eligible));
+ assert.ok(expressions(f).every(e=>e.evidence.sharedAction.actor!==1n&&e.evidence.sharedAction.parameters.recipient!==1n));
+ const g=fixture({multiple:true,policy:"prefer-other",otherKnows:false});const t=run(g);
+ assert.equal(t.instructor,2n);assert.equal(t.reason,"demonstration-not-selected");assert.equal(grants(g).length,0);
+ assert.equal(decisions(g)[0].evidence.localExpressionDecision.decision.selected,"request.2");
+ assert.ok(decisions(g).at(-1).evidence.localExpressionDecision.semanticAssessments.some(x=>x.assessment.status==="unknown-to-actor"));
+});
+test("candidate with greater projected value but no actual co-location cannot be selected",()=>{
+ const f=fixture({multiple:true,policy:"prefer-other"});
+ f.world.transferRanges({expectedRevision:f.world.revision,from:"a",to:"b",template:"human",state:"susceptible",ranges:[{start:2n,end:3n}],reason:"Other instructor leaves"});
+ const s=run(f);assert.equal(s.instructor,1n);assert.equal(s.reason,"learned-and-used");
+ assert.equal(decisions(f)[0].evidence.localExpressionDecision.decision.selected,"request.1");
+ assert.ok(decisions(f)[0].evidence.localExpressionDecision.semanticAssessments.some(x=>x.id==="request.2"&&x.assessment.status==="unavailable"));
 });
