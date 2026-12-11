@@ -1,5 +1,7 @@
 # H9E — Native historical host integration
 
+**Parked:** owner direction (2026-12-10) defers game integration until standalone HE is self-sustaining and resumption is approved. Commands below are retained for future use, not current requirements.
+
 The existing terrain extensions use version/hash-guarded ZombieBuddy
 Java advice. They do not establish native population authority. This
 directory is deliberately separate from the independent Historical
@@ -55,3 +57,8 @@ Local Linux JDK 21.0.12.1 native transport fixture passed using
 was made explicitly UTF-8 after an ASCII-locale negative result;
 passing fixture blob 27716cd6e934ac402d746dfd5b412220a0c434e5.
 No installed PZ or Windows JVM acceptance yet.
+
+Windows user verification: LineBridge fixture PASS; Python audit
+unit suite OK (one passed, one JDK-dependent test skipped). Actual
+class audit unavailable because javap was not on PATH and the
+example classpath was not replaced. No need to fix that now.

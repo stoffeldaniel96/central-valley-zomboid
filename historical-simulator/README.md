@@ -4001,3 +4001,16 @@ H9D reference scope accepted; full updated regression pending.
 H9E starts with a read-only local bytecode inventory rather than
 unverified native population suppression. See runtime/historical_host/README.md
 and the H9 design. No existing Java/Lua patches changed.
+
+### Development priority change — standalone HE first
+
+Owner direction (2026-12-10): defer H9E/H10 until HE is fully
+self-sustaining. H9A–D generic reference infrastructure stays;
+the Java transport fixture passed on Windows, one audit unit
+test passed and its JDK-dependent companion skipped; actual native
+class audit not performed. No further native setup required now.
+See reality-roadmap.md §6a for proposed standalone acceptance
+criteria. Next implementation: R1 shared semantic/model registry,
+coverage inventory and strict recognition; R2–R5 and standalone
+timeline work follow. No new game dependencies or changes to
+terrain/main.

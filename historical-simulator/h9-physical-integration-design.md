@@ -807,3 +807,18 @@ Linux JDK 21 using Java 17 release target, with exact source blob
 verification; test output encoding made explicit after a locale
 negative control. This is a standalone transport, not a native PZ
 integration or frame latency acceptance.
+
+## H9E parked — standalone engine priority (owner direction, 2026-12-10)
+
+The user reported Windows LineBridge fixture PASS; audit unit run
+had one passing test and one skipped JDK-dependent integration test.
+Actual class audit did not run (javap unavailable on PATH, example
+engine path not substituted). These are recorded as limitations,
+not work to resolve now. H9E and H10 are deferred until the owner
+approves resumption after standalone self-sustaining HE acceptance.
+Retain the native audit and Java transport sources as dormant
+foundations; no game hooks, suppression, or native dependencies
+are introduced. R1–R5 and ongoing R6, plus standalone timeline
+development, are the active direction per reality-roadmap.md.
+The generic H9A–D host interfaces remain useful for an independent
+observatory and recovery. No native audit is required to proceed.
