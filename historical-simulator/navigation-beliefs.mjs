@@ -18,8 +18,10 @@ function navigationBeliefBindings({discovery,reports}){
    return {...observation(event.evidence.discovery,event.at,topologyVersion),origin:event.id,lineage:"observer."+actor,details:{...observation(event.evidence.discovery,event.at,topologyVersion).details,kind:"firsthand"}};
   }},
   {id:reported,version:1,predicate,configuration:{reportProfile},read(world,{actor,event}){
-   const r=projectAcceptedNavigationReport(world,reportProfile,event.id,actor),o=observation({version:1,...r.values},r.values.observedAt,topologyVersion);
-   return {...o,confidence:r.confidence,origin:r.origin,lineage:"observer."+r.reporter,details:{...o.details,kind:"reported"}};
+   const r=projectAcceptedNavigationReport(world,reportProfile,event.id,actor);
+   if(r.attribution!=="named")throw Error("Unattributed report requires an explicit source correlation model");
+   const o=observation({version:1,...r.values},r.values.observedAt,topologyVersion);
+   return {...o,confidence:r.confidence,origin:r.origin,lineage:"observer."+r.observer,details:{...o.details,kind:"reported"}};
   }}
  ]};
 }
