@@ -31,6 +31,7 @@ class NavigationDiscovery{
   }
   for(const list of this.#out.values())list.sort(cmp);
  }
+ boundTo(world){return world===this.#world}
  configuration(){return {version:1,topologyVersion:this.#version,globalGraph:this.#graph.definition(),nodes:[...this.#nodes].sort(([a],[b])=>cmp(a,b)).map(([id,region])=>({id,region})),candidates:[...this.#candidates.values()].sort((a,b)=>cmp(a.edge,b.edge)).map(clone)}}
  #actor(actor,node){
   const w=this.#world;
@@ -52,6 +53,15 @@ class NavigationDiscovery{
    if(c.visible)candidates.push({edge,to:this.#edges.get(edge).to,pathKind:c.pathKind,engineering:c.engineering!==null});
   }
   return {classification:"local-discovery-opportunities",actor,node,candidates,nextOffset:end<edges.length?end:null,work:Math.max(0,end-offset)};
+ }
+ // Authority-side availability of a targeted observation, not availability
+ // of traversal itself. A blocked connection can still be observed.
+ assessObservation({actor,node,edge,mode,expectedRevision}){
+  this.#ready(expectedRevision);
+  const w=this.#world,e=this.#edges.get(edge),c=this.#candidates.get(edge);
+  if(!nat(actor)||actor>=w.total||!this.#nodes.has(node)||!e||!c?.visible||e.from!==node||!token(mode))return {available:false};
+  const p=w.locate(actor);
+  return {available:p.template==="human"&&living.has(p.state)&&p.region===this.#nodes.get(node)};
  }
  observe({actor,node,edge,mode,expectedRevision}){
   this.#ready(expectedRevision);const w=this.#world,p=this.#actor(actor,node),e=this.#edges.get(edge),c=this.#candidates.get(edge);
