@@ -673,3 +673,57 @@ only). A fork-isolation case is added for the native gate. Normal
 (non-opted-in) job restore does not inspect historical handoff
 evidence. Native regression, actual host game integration and hard
 resource/latency bounds remain unverified.
+
+## H9D — Paged host generations and accepted-input recovery (initial)
+
+HostService.checkpointParts captures H7 immutable journal prefixes
+and copied host metadata in one wrapper. H7 generation writers/readers
+accept host-service v1-v4. HostService.restoreParts rebinds the
+scenario and validates leases, receipts, observation evidence and
+traversal claims. Existing wrappers remain supported.
+
+DurableHostSession is an opt-in single externally fenced writer.
+One settled logical input (command or target) per global consecutive
+index. Apply privately, publish a checksummed immutable accepted-input
+record (prior hash, stream, exact pre-input basis, input and outcome),
+then expose receipt/state. The external host MUST retain durable
+intent before submission and never act on an unacknowledged grant.
+A crash before publication discards the private attempt; ambiguity
+requires reopening the journal. This is accepted-input logging before
+acknowledgment, not an engine write-ahead intent log. Invalid commands
+that throw during application fail-stop the session too; restart
+from the accepted prefix and correct the input.
+
+Targets are journaled before slices run. New logical inputs require
+settlement. Restore the latest committed H7 generation, audit the
+retained input chain and its checkpoint cursor/hash pin, replay the
+suffix in exact order, validate every replay basis and outcome, and
+drain the accepted frontier. Recovery slice budget is explicit.
+Exact old global-index retries recover retired host receipts;
+conflicting retries are rejected. Record count/size bounded, no
+pruning, compaction or implicit rollback. An externally confirmed
+frontier can detect missing tails; otherwise a missing final
+unacknowledged record is indistinguishable from never published.
+
+Generation publication pins stream, input index and chain hash in
+the same H7 generation. Ambiguous save publication fail-stops.
+External generation identity and frontier can be pinned on recovery.
+Native save pins name a confirmed current HE generation (stream,
+host, nativeSaveId, manifest hash, input frontier and basis).
+compareNativePin classifies foreign, ahead/behind, conflicting or
+matching pins. Even a match requires native inventory reconciliation:
+not proof of native publication or distributed atomic commit.
+
+Node storage uses fsync and no-clobber hard-link publication for
+numbered input records and H7 generations. POSIX directory sync;
+Windows retains H7's caveat. External single-writer fencing is
+required; concurrent native effects are not safe. Recovery audits
+the complete retained chain; save scans catalog, not frame-budgeted.
+Trusted immutable storage, no Byzantine tamper resistance.
+
+Reference JSON-lines: --durable-new DIRECTORY STREAM or --durable-load
+DIRECTORY, exact wire v2. durableSubmit({index,input:{op:"command",
+command} or {op:"target",target}}), slice, durableReceipt,
+durableSave, nativeSavePin, compareNativePin and read operations.
+Legacy mutations/saves refused in durable mode. Reference fixture,
+not actual game wiring.

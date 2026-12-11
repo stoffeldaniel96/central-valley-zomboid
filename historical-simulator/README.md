@@ -3974,3 +3974,14 @@ node --test historical-simulator/host-traversal-handoff.test.mjs historical-simu
 Provider-handoff adapted checks: 9/9 new and 6/6 ordinary scheduled
 traversal regression bodies passed. Added a fork-isolation test;
 native regression remains pending.
+
+### H9D — Paged durable host generations and accepted-input journal
+
+HostService checkpointParts/restoreParts compose host metadata with
+H7 paged generations. DurableHostSession publishes accepted commands
+and targets before acknowledgment, then replays the hash-pinned
+suffix on restart. Ambiguous publication fail-stops. Native save
+pins are distinct from native publication. Reference JSON-lines
+--durable-new DIRECTORY STREAM / --durable-load DIRECTORY (wire v2).
+External single-writer fencing, bounded retained journal, no
+implicit rollback or distributed atomic commit. See H9 design.

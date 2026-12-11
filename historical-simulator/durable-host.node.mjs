@@ -1,6 +1,6 @@
 import {createHash,randomUUID} from "node:crypto";
 import {open,mkdir,link,unlink,opendir} from "node:fs/promises";
-import {resolve,join} from "node:path";
+import {resolve,join,dirname} from "node:path";
 import {encodeCheckpoint,decodeCheckpoint} from "./checkpoint-codec.mjs";
 import {writeCheckpointGenerationFromParts,restoreCheckpointGenerationPaged} from "./checkpoint-segments.node.mjs";
 import {DurableHostSession} from "./durable-host.mjs";
@@ -22,7 +22,7 @@ class NodeDurableHostStore{
   // Parent directory must already exist; no silent recursive location creation.
   await mkdir(this.#directory).catch(e=>{if(e.code!=="EEXIST")throw e});
   await mkdir(this.#inputs).catch(e=>{if(e.code!=="EEXIST")throw e});
-  await syncDirectory(this.#directory);
+  await syncDirectory(this.#directory);await syncDirectory(dirname(this.#directory));
  }
  async latestInput(){
   await this.#prepare();

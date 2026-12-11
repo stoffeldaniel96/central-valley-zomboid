@@ -154,6 +154,22 @@ class DurableHostSession{
    return {...result,stream:this.#stream,through:this.#through,head:this.#head};
   }catch(e){return this.#poison(e)}finally{this.#busy=false}
  }
+ // A matching pin still requires native inventory reconciliation.
+ compareNativePin(native){
+  this.#guard();
+  if(!native||native.version!==1||!Number.isSafeInteger(native.generation)||native.generation<1||!nat(native.through)||!digest(native.sha256)||!digest(native.head))
+   throw Error("Invalid native save pin");
+  text(native.host,"host");text(native.nativeSaveId,"native save id");
+  if(native.stream!==this.#stream||native.basis?.world!==this.#service.status().world||native.basis?.branch!==this.#service.status().branch)
+   return {classification:"foreign-lineage",inventoryRequired:true};
+  if(native.generation>this.#saved.generation||native.through>this.#through)return {classification:"native-ahead",inventoryRequired:true};
+  if(native.generation<this.#saved.generation||native.through<this.#through)return {classification:"native-behind",inventoryRequired:true};
+  if(native.sha256!==this.#saved.sha256||native.head!==this.#head||native.through!==this.#savedThrough)
+   return {classification:"pin-conflict",inventoryRequired:true};
+  const s=this.#service.status();
+  if(!s.settled||!exact(native.basis,basis(this.#service)))return {classification:"basis-conflict",inventoryRequired:true};
+  return {classification:"matching-he-generation",inventoryRequired:true,nativePublicationVerified:false};
+ }
  // A native save may attach this pin to its own independently durable
  // metadata. This is not evidence that native publication occurred.
  nativeSavePin({host,nativeSaveId}){

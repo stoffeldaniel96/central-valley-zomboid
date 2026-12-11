@@ -4,6 +4,7 @@ import { makeScenarioRegistry } from "./scenario.fixture.mjs";
 import { HostService, HOST_CONTRACT_VERSION } from "./host-service.mjs";
 import { encodeCheckpoint, decodeCheckpoint } from "./checkpoint.mjs";
 import { readCheckpoint, writeCheckpoint } from "./checkpoint.node.mjs";
+import { createDurableHost, recoverDurableHost } from "./durable-host.node.mjs";
 
 // Reference local-process adapter. stdin/stdout are JSON Lines, not a network
 // service. A host supplies branch, world, time, revision and sequence in commands.
@@ -11,17 +12,20 @@ import { readCheckpoint, writeCheckpoint } from "./checkpoint.node.mjs";
 // advance requests on its independent simulation cadence.
 const registry = makeScenarioRegistry();
 const args = process.argv.slice(2);
-let service;
-if (args.length === 2 && args[0] === "--load") {
+let service,durable;
+if(args.length===2&&args[0]==="--durable-load"){
+  durable=await recoverDurableHost({directory:args[1],registry});
+}else if (args.length === 2 && args[0] === "--load") {
   service = HostService.restore({ registry, checkpoint: await readCheckpoint(args[1]) });
-} else if (!args.length) {
+} else if (!args.length||args.length===3&&args[0]==="--durable-new") {
   const run = HistoricalRun.start({
     registry, scenario: "supply", branch: "ordinary",
     stages: [{ id: "historical", at: 4, playable: true }]
   });
   while (!run.status().complete) run.advance({ budget: 1000 });
   service = new HostService({ run });
-} else throw Error("Usage: node host-service.node.mjs [--load checkpoint.json]");
+  if(args.length){durable=await createDurableHost({service,directory:args[1],stream:args[2],registry});service=undefined}
+} else throw Error("Usage: node host-service.node.mjs [--load checkpoint.json | --durable-new directory stream | --durable-load directory]");
 
 const json = value => JSON.stringify(value, (_, v) => typeof v === "bigint" ? String(v) : v);
 const lines = createInterface({ input: process.stdin, crlfDelay: Infinity });
@@ -33,7 +37,24 @@ for await (const line of lines) {
     if(version!==1&&version!==HOST_CONTRACT_VERSION)throw Error("Unsupported host wire version");
     const q=version===1?envelope:decodeCheckpoint(JSON.stringify(envelope.payload));
     let result;
-    switch (q.op) {
+    if(durable){
+      if(version!==2)throw Error("Durable mode requires exact wire version 2");
+      switch(q.op){
+        case "status": result=durable.status();break;
+        case "durableSubmit":result=await durable.submit(q);break;
+        case "durableReceipt":result=await durable.receipt(q.index);break;
+        case "durableSave":result=await durable.save();break;
+        case "nativeSavePin":result=durable.nativeSavePin(q);break;
+        case "compareNativePin":result=durable.compareNativePin(q.pin);break;
+        case "slice":result=durable.slice({...q,clock:()=>performance.now()});break;
+        case "inquiry":case "previewStart":result=durable.read(q.op,q.request,{...q.options,clock:()=>performance.now()});break;
+        case "previewSlice":case "selectionSlice":result=durable.read(q.op,q,{...q.options,clock:()=>performance.now()});break;
+        case "demand":case "receipt":case "physicalContracts":case "events":case "poll":case "reconcileNative":
+        case "inquiryBasis":case "timelineBasis":case "previewStatus":case "previewFrames":case "previewDrop":
+        case "selectionStart":case "selectionDrop":result=durable.read(q.op,q);break;
+        default:throw Error("Use durableSubmit or durableSave in durable mode");
+      }
+    }else switch (q.op) {
       case "status": result = service.status(); break;
       case "demand": result=service.demand(); break;
       case "requestThrough": result=service.requestThrough(q.target); break;
