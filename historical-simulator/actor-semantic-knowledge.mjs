@@ -1,0 +1,74 @@
+// Sparse, event-backed actor recognition state. Baseline cohorts are immutable
+// scenario assumptions; administrative overrides are not claims of consciousness.
+const mechanism="shared.semantic-knowledge.v1",cmp=(a,b)=>a<b?-1:a>b?1:0;
+const nat=x=>typeof x==="bigint"&&x>=0n;
+const token=x=>typeof x==="string"&&/^[a-zA-Z][a-zA-Z0-9._:-]{0,127}$/.test(x)&&!["constructor","prototype","__proto__"].includes(x);
+const exact=(x,ks)=>x&&typeof x==="object"&&!Array.isArray(x)&&Object.keys(x).length===ks.length&&ks.every(k=>Object.hasOwn(x,k));
+const clone=x=>structuredClone(x);
+const living=new Set(["susceptible","resistant","incubating","ill"]);
+function sortedUnique(xs,valid,label){
+ if(!Array.isArray(xs)||xs.length>4096||xs.some(x=>!valid(x))||new Set(xs).size!==xs.length)throw Error("Invalid "+label);
+ return [...xs].sort(cmp);
+}
+class ActorSemanticKnowledge{
+ #world;#corpus;#profile;#ranges=[];#overrides=new Map();#cursor=0;#capabilities;
+ constructor({world,corpus,id="reference.semantic-knowledge",capabilities=[],cohorts=[]}){
+  if(!world||!corpus||!token(id)||!Array.isArray(cohorts)||cohorts.length>4096)throw Error("Invalid semantic knowledge profile");
+  this.#world=world;this.#corpus=corpus;
+  const declared=sortedUnique(capabilities,token,"declared capabilities");this.#capabilities=new Set(declared);
+  const seen=new Set(),rows=cohorts.map(c=>{
+   if(!exact(c,["id","ranges","knowledge","capabilities"])||!token(c.id)||seen.has(c.id)||!Array.isArray(c.ranges)||!c.ranges.length)throw Error("Invalid semantic cohort");
+   seen.add(c.id);const knowledge=sortedUnique(c.knowledge,x=>corpus.recognizes(x),"cohort concepts"),caps=sortedUnique(c.capabilities,x=>this.#capabilities.has(x),"cohort capabilities");
+   const row={id:c.id,ranges:c.ranges.map(r=>{
+    if(!exact(r,["start","end"])||!nat(r.start)||!nat(r.end)||r.end<=r.start||r.end>world.total)throw Error("Invalid semantic cohort range");
+    return {start:r.start,end:r.end};
+   }).sort((a,b)=>cmp(a.start,b.start)),knowledge,capabilities:caps};
+   const state={id:c.id,knowledge:new Set(knowledge),capabilities:new Set(caps)};
+   for(const r of row.ranges){if(this.#ranges.length>=100000)throw Error("Semantic cohort range limit");this.#ranges.push({...r,state})}
+   return row;
+  }).sort((a,b)=>cmp(a.id,b.id));
+  this.#ranges.sort((a,b)=>cmp(a.start,b.start));
+  for(let i=1;i<this.#ranges.length;i++)if(this.#ranges[i-1].end>this.#ranges[i].start)throw Error("Overlapping semantic cohorts");
+  this.#profile={version:1,id,source:corpus.pin(),capabilities:declared,cohorts:rows};
+ }
+ boundTo(world){return world===this.#world}
+ configuration(){return clone(this.#profile)}
+ #actor(actor){if(!nat(actor)||actor>=this.#world.total||this.#world.locate(actor).template!=="human")throw Error("Invalid semantic actor");return this.#world.locate(actor)}
+ #base(actor){let lo=0,hi=this.#ranges.length;while(lo<hi){const mid=(lo+hi)>>1;if(this.#ranges[mid].start<=actor)lo=mid+1;else hi=mid}const r=this.#ranges[lo-1];return r&&actor<r.end?r.state:null}
+ #valid(kind,id){return kind==="concept"?this.#corpus.recognizes(id):kind==="capability"&&this.#capabilities.has(id)}
+ #value(actor,kind,id){const row=this.#overrides.get(actor)?.get(kind+":"+id);if(row)return {known:row.known,sourceEvent:row.event,cohort:null};const base=this.#base(actor);return {known:(kind==="concept"?base?.knowledge:base?.capabilities)?.has(id)??false,sourceEvent:null,cohort:base?.id??null}}
+ #ready(){if(this.#cursor!==this.#world.eventCount)throw Error("Semantic knowledge projection requires synchronization")}
+ #normalize(raw){if(!exact(raw,["version","profile","actor","kind","id","known","previous"])||raw.version!==1||raw.profile!==this.#profile.id||!nat(raw.actor)||!this.#valid(raw.kind,raw.id)||typeof raw.known!=="boolean"||!(raw.previous===null||Number.isSafeInteger(raw.previous)&&raw.previous>0))throw Error("Invalid semantic knowledge change");return raw}
+ sync({budget=2048,through=this.#world.eventCount}={}){
+  if(!Number.isSafeInteger(budget)||budget<0||budget>100000||!Number.isSafeInteger(through)||through<this.#cursor||through>this.#world.eventCount)throw Error("Invalid semantic knowledge frontier");
+  const rows=this.#world.events(this.#cursor,Math.min(budget,through-this.#cursor));
+  for(const e of rows){
+   if(e.id!==this.#cursor+1)throw Error("Semantic knowledge event gap");
+   if(e.kind==="activity"&&e.activityId===mechanism&&e.evidence?.semanticKnowledge?.profile===this.#profile.id){
+    const r=this.#normalize(e.evidence.semanticKnowledge),before=this.#value(r.actor,r.kind,r.id);
+    if(!e.assessment||e.template!=="human"||e.count!==1n||e.ranges?.length!==1||e.ranges[0].start!==r.actor||e.ranges[0].end!==r.actor+1n||r.actor>=this.#world.total||!living.has(e.state)||before.known===r.known||before.sourceEvent!==r.previous||r.previous!==null&&(r.previous>=e.id||!e.causes.includes(r.previous)))throw Error("Invalid semantic knowledge history");
+    const map=this.#overrides.get(r.actor)??new Map();map.set(r.kind+":"+r.id,{known:r.known,event:e.id});this.#overrides.set(r.actor,map);
+   }
+   this.#cursor=e.id;
+  }
+  return {cursor:this.#cursor,complete:this.#cursor===through,work:rows.length};
+ }
+ change({actor,kind,id,known,expectedRevision}){
+  this.#ready();const w=this.#world;if(w.revision!==expectedRevision)throw Error("Stale semantic knowledge change");
+  const p=this.#actor(actor);if(!living.has(p.state)||!this.#valid(kind,id)||typeof known!=="boolean")throw Error("Invalid semantic knowledge change");
+  const prior=this.#value(actor,kind,id);if(prior.known===known)return null;
+  const semanticKnowledge={version:1,profile:this.#profile.id,actor,kind,id,known,previous:prior.sourceEvent};
+  const e=w.recordAssessment({expectedRevision,region:p.region,activityId:mechanism,template:p.template,state:p.state,ranges:[{start:actor,end:actor+1n}],reason:"Explicit modeled semantic recognition state change",causes:prior.sourceEvent===null?[]:[prior.sourceEvent],evidence:{semanticKnowledge}});
+  this.sync({budget:1});return e;
+ }
+ inspect(actor,kind,id){this.#ready();this.#actor(actor);if(!this.#valid(kind,id))throw Error("Unknown semantic knowledge identity");return this.#value(actor,kind,id)}
+ // Return only requested identities; cost does not scale with the entire corpus.
+ evidence(actor,{knowledge=[],capabilities=[]}={}){
+  this.#ready();this.#actor(actor);
+  const concepts=sortedUnique(knowledge,x=>this.#corpus.recognizes(x),"requested concepts"),caps=sortedUnique(capabilities,x=>this.#capabilities.has(x),"requested capabilities");
+  const rows=[...concepts.map(id=>({kind:"concept",id,...this.#value(actor,"concept",id)})),...caps.map(id=>({kind:"capability",id,...this.#value(actor,"capability",id)}))];
+  return {knowledge:new Set(rows.filter(r=>r.kind==="concept"&&r.known).map(r=>r.id)),capabilities:new Set(rows.filter(r=>r.kind==="capability"&&r.known).map(r=>r.id)),rows};
+ }
+ stats(){return {cursor:this.#cursor,cohortRanges:this.#ranges.length,overrideActors:this.#overrides.size,overrides:[...this.#overrides.values()].reduce((n,m)=>n+m.size,0)}}
+}
+export {ActorSemanticKnowledge};
