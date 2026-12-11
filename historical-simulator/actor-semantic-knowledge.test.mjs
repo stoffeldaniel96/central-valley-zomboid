@@ -8,6 +8,7 @@ import {ActorSemanticKnowledge} from "./actor-semantic-knowledge.mjs";
 import {createReferenceActionRuntime,installPinnedReferenceActions} from "./reference-shared-actions.mjs";
 import {createSemanticOpportunityGate} from "./semantic-opportunities.mjs";
 import {createOpportunityRegistry} from "./registered-opportunities.mjs";
+import {projectSharedAction} from "./shared-semantic-evidence.mjs";
 import {createSharedThoughtWriter} from "./shared-thought.mjs";
 import {commitSubjectiveRecord,projectSubjectiveFact,subjectiveSource} from "./subjective-history.mjs";
 import {attachForeignSemanticRecord,projectForeignSemanticRecord} from "./foreign-semantic-record.mjs";
@@ -53,12 +54,12 @@ test("strict runtime ignores injected knowledge sets and preserves shared action
  const grant=change(w,k,0n,"concept",refusal,true);
  const e=runtime.dispatch(request(0n,1n,refusal),scope(w));assert.deepEqual(e.causes,[grant.id]);
  assert.equal(e.evidence.sharedAction.action,speech);assert.equal(e.evidence.sharedAction.parameters.meaning,refusal);assert.equal(e.evidence.sharedAction.semanticSha256,lock.semanticSha256);
- assert.equal(e.evidence.sharedAction.recognition.find(r=>r.id===refusal).sourceEvent,grant.id);assert.equal(subjectiveSource(w,e,1n),null);
+ assert.equal(e.evidence.sharedAction.recognition.find(r=>r.id===refusal).sourceEvent,grant.id);assert.deepEqual(projectSharedAction(w,e.id).evidence,e.evidence.sharedAction);assert.equal(subjectiveSource(w,e,1n),null);
  assert.equal(projectSubjectiveFact(w,e,0n).frame.meaning,"refusal");
  assert.throws(()=>runtime.inspect(request()),/synchronization/);sync(k);change(w,k,0n,"capability",cap,false);
  assert.equal(runtime.inspect(request()).status,"missing-capability");
  const restored=MacroWorld.fromCheckpoint(w.checkpoint()),copy=setup(restored);sync(copy);
- assert.deepEqual(restored.events(e.id-1,1)[0].evidence.sharedAction,e.evidence.sharedAction);
+ assert.deepEqual(restored.events(e.id-1,1)[0].evidence.sharedAction,e.evidence.sharedAction);assert.deepEqual(projectSharedAction(restored,e.id),projectSharedAction(w,e.id));
  assert.equal(createReferenceActionRuntime({world:restored,corpus,actorKnowledge:copy}).runtime.inspect(request()).status,"missing-capability");
 });
 
@@ -79,7 +80,7 @@ test("shared thought retains exact concept through memory and opaque foreign rec
  assert.throws(thought,/unknown to actor/);
  const record={version:1,origin:{system:"COGR",schema:"future.v9",revision:"unknown-revision",record:"foreign-1"},payload:'{"unknown":"concept","action":"not executable"}'};
  const foreign=attachForeignSemanticRecord(w,{expectedRevision:w.revision,actor:0n,record});
- assert.deepEqual(projectForeignSemanticRecord(w,foreign.id,0n).record,record);assert.equal(projectForeignSemanticRecord(w,foreign.id,1n),null);assert.equal(subjectiveSource(w,foreign,0n),null);
+ assert.deepEqual(projectForeignSemanticRecord(w,foreign.id,0n).record,record);assert.equal(projectForeignSemanticRecord(w,foreign.id,1n),null);assert.equal(subjectiveSource(w,foreign,0n),null);assert.equal(projectSharedAction(w,foreign.id),null);
  sync(k);assert.throws(thought,/unknown to actor/);
  const grant=change(w,k,0n,"concept",refusal,true),t=thought();
  assert.deepEqual(t.causes,[grant.id]);assert.equal(t.evidence.sharedThought.meaning,refusal);
