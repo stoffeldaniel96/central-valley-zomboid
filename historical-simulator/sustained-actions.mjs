@@ -44,6 +44,14 @@ function installSustainedActions(scheduler,{runtime,commitments,profiles,observe
   if(!commitments.releaseChannels(row.actor,owner(row.startEvent)))throw Error("Lost sustained channel commitment");
   adjust(spec,-1n);active.delete(row.startEvent);return event;
  }
+ function admission(request){
+  const spec=specs.get(request.action),def=definitions.get(request.action),actor=request.inputs[def.roles.actor],p=person(actor);
+  if(p.template!=="human"||!living.has(p.state))return "actor-ineligible";
+  if(active.size>=maxActive)return "active-limit";
+  if(!stockOK(spec,false))return "stock-claim-unavailable";
+  if(!commitments.canAcquireChannels(actor,owner(w.eventCount+1),BigInt(spec.duration)+1n,spec.channels))return "activity-channel-unavailable";
+  return null;
+ }
  function start(request,boundary){
   if(boundary.world!==w||w.time!==boundary.time||w.revision!==boundary.expectedRevision||!boundary.selected||!boundary.admitted)throw Error("Invalid sustained action start boundary");
   const spec=specs.get(request.action),def=definitions.get(request.action),actor=request.inputs[def.roles.actor],p=person(actor);
@@ -72,7 +80,7 @@ function installSustainedActions(scheduler,{runtime,commitments,profiles,observe
   const e=w.events(row.startEvent-1,1)[0],r=e?.evidence?.actionLifecycle;
   if(e?.id!==row.startEvent||e.kind!=="activity"||e.activityId!==mechanism||!e.assessment||e.at!==row.startedAt||e.count!==1n||e.ranges?.length!==1||e.ranges[0].start!==row.actor||e.ranges[0].end!==row.actor+1n||r?.phase!=="started"||r.startEvent!==null||r.actor!==row.actor||r.action!==row.action||r.startedAt!==row.startedAt||r.due!==row.due||r.fidelity!==row.fidelity||fingerprint(r.parameters)!==fingerprint(row.inputs))throw Error("Missing sustained start provenance");
  }
- let completeEffect;
+ let lifecycle;
  scheduler.register({id:rule,saveState:()=>({profile:pinned,active:[...active.values()].sort((a,b)=>a.startEvent-b.startEvent).map(clone)}),loadState:s=>{
   if(s?.profile!==pinned||!Array.isArray(s.active)||s.active.length>maxActive||active.size)throw Error("Incompatible sustained action checkpoint");
   const staged=new Map();
@@ -87,14 +95,14 @@ function installSustainedActions(scheduler,{runtime,commitments,profiles,observe
   if(p.template!=="human"||!living.has(p.state)){terminal(row,"interrupted","actor-ineligible");return}
   if(!stockOK(spec,true)){terminal(row,"interrupted","stock-claim-lost",spec.claims.map(c=>w.resourceLastEvent(c.region,c.id)).filter(x=>x!==null));return}
   if(prepare){const rev=w.revision,ready=prepare({world:w,actor:row.actor,time});if(w.revision!==rev||w.time!==time||typeof ready!=="boolean")throw Error("Invalid sustained preparation");if(!ready){schedule(rule,task(row));return}}
-  const request=requestAt(row),assessment=runtime.inspect(request);
+  const request=requestAt(row),assessment=lifecycle.inspect(request);
   if(assessment.status!=="eligible"){terminal(row,"interrupted",assessment.status);return}
   if(time<row.due){row.nextAt=time+BigInt(spec.checkEvery);if(row.nextAt>row.due)row.nextAt=row.due;schedule(rule,task(row));return}
-  const before=w.eventCount,result=completeEffect(request,{world:w,time,expectedRevision:w.revision,selected:true,admitted:true});
+  const before=w.eventCount,result=lifecycle.complete(request,{world:w,time,expectedRevision:w.revision,selected:true,admitted:true});
   if(!result||!integer(result.id,before+1,w.eventCount)||projectSharedAction(w,result.id)?.evidence.action!==row.action)throw Error("Sustained action effect did not return its authoritative shared occurrence");
   terminal(row,"completed","effect-committed",[result.id]);
  }});
- completeEffect=runtime.bindLifecycle({profiles:[...specs.values()],start});
+ lifecycle=runtime.bindLifecycle({profiles:[...specs.values()],start,admission});
  return Object.freeze({configuration:()=>clone(config),active:()=>[...active.values()].sort((a,b)=>a.startEvent-b.startEvent).map(clone),claimed:(region,id)=>held.get(JSON.stringify([region,id]))??0n,
   interrupt({startEvent,expectedRevision,reason}){
    if(w.revision!==expectedRevision||!token(reason))throw Error("Invalid sustained interruption");
