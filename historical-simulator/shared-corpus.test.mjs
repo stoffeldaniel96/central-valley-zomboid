@@ -104,3 +104,24 @@ test("coverage consumes real model compiler and exact societal domain identities
  assert.equal(i.offers[0].id,"example.domain.nested.offer");assert.equal(i.operators[0].id,operator.id);assert.equal(i.summary.executableActions,0);
  assert.equal(i.scope.modelProfiles,1);assert.equal(i.scope.societalProfiles,1);assert.equal(i.models[0].witnessed,null);
 });
+
+
+test("pinned speech timing preserves default compatibility and rejects changed configured timing",async()=>{
+ const source=read(),lock=JSON.parse(readFileSync(new URL("./corpus/cogr-lock.v1.json",import.meta.url),"utf8"));
+ const w=world(),scheduler=new ActivationScheduler({world:w});
+ const a=await installPinnedReferenceActions({scheduler,source,lock,speechProjectionTicks:2});
+ const contract=a.runtime.definitions().find(c=>c.action===speech);
+ assert.equal(contract.version,2);
+ assert.equal(contract.timing.projectionMinTicks,2);assert.equal(contract.timing.projectionMaxTicks,2);
+ assert.equal(a.runtime.inspect(request({projectionTicks:2,available:undefined})).status,"eligible");
+ assert.equal(a.runtime.inspect(request({projectionTicks:1})).status,"unsupported-projection-timing");
+ const cp=scheduler.checkpoint(),wp=w.checkpoint();
+ const bScheduler=new ActivationScheduler({world:MacroWorld.fromCheckpoint(wp)});
+ const b=await installPinnedReferenceActions({scheduler:bScheduler,source,lock,speechProjectionTicks:2});
+ bScheduler.restoreCheckpoint(cp);assert.deepEqual(b.profile(),a.profile());assert.deepEqual(bScheduler.checkpoint(),cp);
+ for(const options of [{},{speechProjectionTicks:3}]){
+  const other=new ActivationScheduler({world:MacroWorld.fromCheckpoint(wp)});
+  await installPinnedReferenceActions({scheduler:other,source,lock,...options});
+  assert.throws(()=>other.restoreCheckpoint(cp),/Incompatible shared semantic profile/);
+ }
+});
