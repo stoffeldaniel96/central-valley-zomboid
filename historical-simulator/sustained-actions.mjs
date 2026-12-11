@@ -34,9 +34,9 @@ function installSustainedActions(scheduler,{runtime,commitments,profiles,observe
  function adjust(spec,sign){
   for(const c of spec.claims){const k=key(c),n=(held.get(k)??0n)+sign*c.quantity;if(n<0n)throw Error("Sustained stock claim underflow");if(n===0n)held.delete(k);else held.set(k,n)}
  }
- function record(actor,row,phase,reason,causes){
+ function record(actor,row,phase,reason,causes,admissionEvidence=null){
   const p=person(actor);
-  return w.recordAssessment({expectedRevision:w.revision,region:p.region,activityId:mechanism,template:p.template,state:p.state,ranges:[{start:actor,end:actor+1n}],reason:"Modeled sustained action "+phase,causes:[...new Set(causes)].sort((a,b)=>a-b),evidence:{actionLifecycle:{version:1,phase,actor,action:row.action,parameters:clone(row.inputs),fidelity:row.fidelity,startedAt:row.startedAt,due:row.due,startEvent:phase==="started"?null:row.startEvent,reason}}});
+  return w.recordAssessment({expectedRevision:w.revision,region:p.region,activityId:mechanism,template:p.template,state:p.state,ranges:[{start:actor,end:actor+1n}],reason:"Modeled sustained action "+phase,causes:[...new Set(causes)].sort((a,b)=>a-b),evidence:{actionLifecycle:{version:1,phase,actor,action:row.action,parameters:clone(row.inputs),fidelity:row.fidelity,startedAt:row.startedAt,due:row.due,startEvent:phase==="started"?null:row.startEvent,reason,channels:clone(specs.get(row.action).channels),claims:clone(specs.get(row.action).claims),...(admissionEvidence===null?{}:{admission:clone(admissionEvidence)})}}});
  }
  function terminal(row,phase,reason,extra=[]){
   const spec=specs.get(row.action);
@@ -52,7 +52,7 @@ function installSustainedActions(scheduler,{runtime,commitments,profiles,observe
   if(!commitments.canAcquireChannels(actor,owner(w.eventCount+1),BigInt(spec.duration)+1n,spec.channels))return "activity-channel-unavailable";
   return null;
  }
- function start(request,boundary){
+ function start(request,boundary,assessment){
   if(boundary.world!==w||w.time!==boundary.time||w.revision!==boundary.expectedRevision||!boundary.selected||!boundary.admitted)throw Error("Invalid sustained action start boundary");
   const spec=specs.get(request.action),def=definitions.get(request.action),actor=request.inputs[def.roles.actor],p=person(actor);
   if(p.template!=="human"||!living.has(p.state))return {status:"blocked",reason:"actor-ineligible"};
@@ -62,7 +62,8 @@ function installSustainedActions(scheduler,{runtime,commitments,profiles,observe
   if(!commitments.acquireChannels(actor,owner(startEvent),duration+1n,spec.channels))return {status:"blocked",reason:"activity-channel-unavailable"};
   const row={startEvent,actor,action:request.action,inputs:clone(request.inputs),fidelity:request.fidelity,startedAt,due,nextAt:startedAt+BigInt(spec.checkEvery)};
   let event;
-  try{event=record(actor,row,"started","admitted",[])}catch(e){commitments.releaseChannels(actor,owner(startEvent));throw e}
+  const stockCauses=spec.claims.map(c=>w.resourceLastEvent(c.region,c.id)).filter(x=>x!==null),recognition=assessment?.recognitionEvidence??null;
+  try{event=record(actor,row,"started","admitted",[...stockCauses,...(recognition??[]).map(r=>r.sourceEvent).filter(x=>x!==null)],{recognition,availabilitySource:assessment?.availabilitySource??null})}catch(e){commitments.releaseChannels(actor,owner(startEvent));throw e}
   if(event.id!==startEvent)throw Error("Unexpected sustained start event");
   adjust(spec,1n);active.set(startEvent,row);scheduler.schedule(rule,task(row));
   return {status:"started",startEvent,due};
@@ -78,7 +79,7 @@ function installSustainedActions(scheduler,{runtime,commitments,profiles,observe
   if(!spec||!exact(row,["startEvent","actor","action","inputs","fidelity","startedAt","due","nextAt"])||!integer(row.startEvent,1,w.eventCount)||!nat(row.actor)||row.actor>=w.total||!nat(row.startedAt)||!nat(row.due)||!nat(row.nextAt)||row.startedAt>w.time||row.due!==row.startedAt+BigInt(spec.duration)||row.nextAt<=row.startedAt||row.nextAt<w.time||row.nextAt>row.due||row.inputs?.[def.roles.actor]!==row.actor||runtime.preflight({action:row.action,inputs:row.inputs,fidelity:row.fidelity,actor:row.actor,projectionTicks:spec.duration}).status!=="actor-context-required")throw Error("Invalid sustained action checkpoint row");
   if(row.nextAt!==row.due&&(row.nextAt-row.startedAt)%BigInt(spec.checkEvery)!==0n)throw Error("Invalid sustained checkpoint timing");
   const e=w.events(row.startEvent-1,1)[0],r=e?.evidence?.actionLifecycle;
-  if(e?.id!==row.startEvent||e.kind!=="activity"||e.activityId!==mechanism||!e.assessment||e.at!==row.startedAt||e.count!==1n||e.ranges?.length!==1||e.ranges[0].start!==row.actor||e.ranges[0].end!==row.actor+1n||r?.phase!=="started"||r.startEvent!==null||r.actor!==row.actor||r.action!==row.action||r.startedAt!==row.startedAt||r.due!==row.due||r.fidelity!==row.fidelity||fingerprint(r.parameters)!==fingerprint(row.inputs))throw Error("Missing sustained start provenance");
+  if(e?.id!==row.startEvent||e.kind!=="activity"||e.activityId!==mechanism||!e.assessment||e.at!==row.startedAt||e.count!==1n||e.ranges?.length!==1||e.ranges[0].start!==row.actor||e.ranges[0].end!==row.actor+1n||r?.phase!=="started"||r.startEvent!==null||r.actor!==row.actor||r.action!==row.action||r.startedAt!==row.startedAt||r.due!==row.due||r.fidelity!==row.fidelity||fingerprint(r.channels)!==fingerprint(spec.channels)||fingerprint(r.claims)!==fingerprint(spec.claims)||fingerprint(r.parameters)!==fingerprint(row.inputs))throw Error("Missing sustained start provenance");
  }
  let lifecycle;
  scheduler.register({id:rule,saveState:()=>({profile:pinned,active:[...active.values()].sort((a,b)=>a.startEvent-b.startEvent).map(clone)}),loadState:s=>{
