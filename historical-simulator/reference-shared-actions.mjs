@@ -20,20 +20,20 @@ function registerReferenceSpeech(registry,world){
 function referenceSpeechContract(){
  return {version:1,action:speech,binding:{...binding},parameters:{...parameters},roles:{actor:"actor",target:"recipient"},conceptParameters:["meaning"],conceptValues:{meaning:Object.keys(meanings)},capabilities:["communication.speak_local"],fidelities:["reference-exact-person"],limitations:["legacy-meaning-token-projection","no-modeled-reception","no-acoustic-or-lexical-realization","no-resource-or-turn-taking-model"]};
 }
-function createReferenceActionRuntime({world,corpus,discovery=null,actorKnowledge=null,semanticSha256=null,enabled=discovery===null?[speech]:[speech,observeAction]}){
+function createReferenceActionRuntime({world,corpus,discovery=null,actorKnowledge=null,semanticSha256=null,observationProjectionTicks=1,enabled=discovery===null?[speech]:[speech,observeAction]}){
  const registry=createBindingRegistry(),contracts=[referenceSpeechContract()];registerReferenceSpeech(registry,world);
- if(discovery!==null){registerReferenceNavigationObservation(registry,world,discovery);contracts.push(referenceNavigationObservationContract())}
+ if(discovery!==null){registerReferenceNavigationObservation(registry,world,discovery);contracts.push(referenceNavigationObservationContract({projectionTicks:observationProjectionTicks}))}
  registry.seal();return {registry,runtime:compileActionContracts({world,corpus,registry,contracts,enabled,actorKnowledge,semanticSha256})};
 }
 // A dormant configuration rule pins semantics and bindings in the existing
 // scheduler checkpoint. It creates no activation and has no authority of its own.
 const pinRule="shared.semantic.profile.v1";
 const canonical=x=>Array.isArray(x)?x.map(canonical):x&&typeof x==="object"?Object.fromEntries(Object.keys(x).sort().map(k=>[k,canonical(x[k])])):x;
-async function installPinnedReferenceActions({scheduler,source,lock,discovery=null,knowledgeProfile=null,enabled=discovery===null?[speech]:[speech,observeAction]}){
+async function installPinnedReferenceActions({scheduler,source,lock,discovery=null,knowledgeProfile=null,observationProjectionTicks=1,enabled=discovery===null?[speech]:[speech,observeAction]}){
  const world=scheduler?.world;if(!world)throw Error("Shared semantic profile requires scheduler world");
  const corpus=await verifyCorpusPin(resolveCorpus(source),lock);
  const actorKnowledge=knowledgeProfile===null?null:new ActorSemanticKnowledge({...knowledgeProfile,world,corpus});
- const {registry,runtime}=createReferenceActionRuntime({world,corpus,discovery,enabled,actorKnowledge,semanticSha256:lock.semanticSha256});
+ const {registry,runtime}=createReferenceActionRuntime({world,corpus,discovery,enabled,actorKnowledge,semanticSha256:lock.semanticSha256,observationProjectionTicks});
  const profile=canonical({version:1,source:corpus.pin(),semanticSha256:lock.semanticSha256,tierA:lock.tierA,contracts:runtime.definitions(),enabled:runtime.enabled(),bindings:registry.definitions(),...(actorKnowledge?{actorKnowledge:encodeCheckpoint(canonical(actorKnowledge.configuration()))}:{})});
  const fingerprint=JSON.stringify(profile);
  scheduler.register({id:pinRule,execute(){throw Error("Semantic configuration rule is not executable")},
