@@ -17,6 +17,9 @@ function chooseBeliefRevision({world,beliefs,actor,expectedRevision,profile,cand
   const {id,...revision}=c,preview=beliefs.previewRevision({actor,...revision,expectedRevision});
   if(preview.changed)previews.push({id,...preview});
  }
+ if(previews.some(p=>p.before.predicate!==previews[0].before.predicate||!same(p.before.subject,previews[0].before.subject)))throw Error("Belief revision choice must concern one subject");
+ const inputCauses=[...new Set(previews.flatMap(p=>[...p.before.evidence.map(x=>x.eventId),...p.contextEvents]))].sort(cmp);
+ if(inputCauses.length>128)throw Error("Belief revision choice evidence limit");
  // A trusted configured appraisal translates hypothetical belief states
  // into motivational quantities. It is intentionally not a truth-maximizer.
  const a=appraise({actor,at:time,revision:expectedRevision,profile,alternatives:clone(previews)});
@@ -31,7 +34,7 @@ function chooseBeliefRevision({world,beliefs,actor,expectedRevision,profile,cand
  // The complete alternatives, including considered-but-unselected evidence,
  // remain in the administrative explanation. Only the selected revision
  // changed the ledger.
- const causes=[...new Set([...previews.flatMap(p=>[...p.before.evidence.map(x=>x.eventId),...p.contextEvents]),...(revision?[revision.id]:[])])].sort(cmp);
+ const causes=[...inputCauses,...(revision?[revision.id]:[])];
  const record=world.recordAssessment({expectedRevision:world.revision,region:person.region,activityId:mechanism,template:person.template,state:person.state,ranges:[{start:actor,end:actor+1n}],reason:"Modeled belief revision choice",causes,evidence:{beliefRevisionChoice:{version:1,profile,beliefProfile:beliefs.configuration().id,actor,at:time,previews,opening,subject,resources:clone(a.resources),motivation:clone(a.motivation),limits:clone(a.limits),choices,graph,decision,revision:revision?.id??null}}});
  return {record,decision,revision};
 }
