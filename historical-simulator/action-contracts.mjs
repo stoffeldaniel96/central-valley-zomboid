@@ -106,15 +106,16 @@ function compileActionContracts({corpus,registry,world=null,actorKnowledge=null,
  }
  // This is an opt-in, synchronous trusted boundary. The world/domain effect
  // still validates actual conditions, ownership and revision at commitment.
- function dispatchInternal(request,{world:actualWorld,expectedRevision,time,selected,admitted,lifecycleStart}={},complete=false){
+ function dispatchInternal(request,{world:actualWorld,expectedRevision,time,selected,admitted,lifecycleStart,contextEvents}={},complete=false){
   if(!world||actualWorld!==world||world.revision!==expectedRevision||world.time!==time)throw Error("Stale action boundary");
   const assessment=complete?inspectBase(request):inspect(request);
   if(assessment.status!=="eligible")throw Error("Action not eligible: "+assessment.status);
   if(selected!==true||admitted!==true)throw Error("Action not selected and admitted");
   const lifecycle=lifecycleRoutes.get(request.action);
+  if(lifecycle&&!complete&&contextEvents!==undefined&&contextEvents.length)throw Error("Sustained action context requires a lifecycle context binding");
   if(lifecycle&&!complete)return lifecycle.start(request,{world,expectedRevision,time,selected,admitted},assessment);
   const row=byId.get(request.action),c=row.contract;
-  const sharedAction={version:1,corpusRevision,semanticSha256,action:request.action,binding:copy(c.binding),actor:request.inputs[c.roles.actor],parameters:structuredClone(request.inputs),fidelity:request.fidelity,recognition:assessment.recognitionEvidence??null,...(complete?{lifecycleStart}:{})};
+  const sharedAction={version:1,corpusRevision,semanticSha256,action:request.action,binding:copy(c.binding),actor:request.inputs[c.roles.actor],parameters:structuredClone(request.inputs),fidelity:request.fidelity,recognition:assessment.recognitionEvidence??null,...(complete?{lifecycleStart}:{}),...(contextEvents===undefined?{}:{contextEvents:structuredClone(contextEvents)})};
   const result=row.effect.run(Object.freeze({...request.inputs}),Object.freeze({expectedRevision,time,sharedAction}));
   if(result&&typeof result.then==="function")throw Error("Action effect must be synchronous");
   return result;
