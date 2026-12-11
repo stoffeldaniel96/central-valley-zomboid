@@ -79,7 +79,7 @@ test("accepted report can guide a route but never creates firsthand discovery or
  assert.equal(f.discovery.knownObservation(1n,{edge:"ab",mode:"walk"}),null);assert.deepEqual(guidance(f,2n),[]);
  const physical=new NavigationGraph(graph).plan({from:"a",to:"b",mode:"walk",snapshot:f.discovery.physicalSnapshot({expectedRevision:f.world.revision})});assert.equal(physical.status,"unreachable");
  assert.throws(()=>appraise(f,e),/already appraised/);
- f.world.advanceLifecycle(11n);assert.equal(choose(f).status,"unreachable");assert.equal(f.reports.inspect(1n,e.id).status,"accepted");
+ f.world.advanceLifecycle(11n);assert.equal(choose(f).status,"unreachable");sync(f);assert.equal(f.reports.inspect(1n,e.id).status,"accepted");
 });
 test("recipient can decline, discount or reject stale reports; independent observations remain distinct",()=>{
  const f=fixture();survey(f);const e=speak(f,prepare(f));deliver(f,e);assert.equal(appraise(f,e,U,false).evidence.navigationReport.status,"declined");assert.deepEqual(guidance(f),[]);
@@ -189,7 +189,7 @@ test("conflicting firsthand and reported evidence contest a route; explicit revi
  assert.equal(inspectBelief(f).status,"contested");assert.throws(()=>beliefSource(f,open),/superseded/);assert.equal(beliefSource(f,evalBelief(f)),null);
  beliefSync(f);const revision=f.beliefs.revise({actor:1n,evidence:a.id,confidence:0n,retained:false,reason:"contrary-firsthand-observation",contextEvents:[b.id],...current(f)});assert.deepEqual(revision.causes,[a.id,b.id]);
  const closed=evalBelief(f),c=beliefSource(f,closed);assert.equal(c.observation.available,false);assert.equal(c.kind,"firsthand");assert.equal(plan([c.observation]).status,"unreachable");
- assert.equal(f.discovery.knownObservation(1n,{edge:"ab",mode:"walk"}).observation.sourceEvent,fresh.id);
+ sync(f);assert.equal(f.discovery.knownObservation(1n,{edge:"ab",mode:"walk"}).observation.sourceEvent,fresh.id);
  const decision=commitRouteDecision(f.world,{...current(f),navigation,topologyVersion:"v1",nodeRegions:new Map(nodes.map(n=>[n.id,n.region])),actor:1n,from:"a",to:"b",mode:"walk",observations:[c.observation]});
  assert.ok(decision.causes.includes(closed.id));assert.equal(explainRouteDecision(f.world,{actor:1n,eventId:decision.id,navigation,topologyVersion:"v1"}).classification,"verified-route-model-replay");
  const copy=beliefFixture({world:MacroWorld.fromCheckpoint(f.world.checkpoint())});assert.deepEqual(inspectBelief(copy),inspectBelief(f));assert.deepEqual(beliefSource(copy,closed),c);
