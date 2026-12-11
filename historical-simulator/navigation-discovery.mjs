@@ -1,3 +1,4 @@
+import {validateSharedAction} from "./shared-semantic-evidence.mjs";
 // Sparse navigation discovery over a shared, versioned global graph.
 // Only local candidate connections can be surveyed. A discovery is an
 // observed planning fact, not evidence of completed traversal.
@@ -63,15 +64,16 @@ class NavigationDiscovery{
   const p=w.locate(actor);
   return {available:p.template==="human"&&living.has(p.state)&&p.region===this.#nodes.get(node)};
  }
- observe({actor,node,edge,mode,expectedRevision}){
+ observe({actor,node,edge,mode,expectedRevision,sharedAction=null}){
   this.#ready(expectedRevision);const w=this.#world,p=this.#actor(actor,node),e=this.#edges.get(edge),c=this.#candidates.get(edge);
   if(!e||!c?.visible||e.from!==node||!token(mode))throw Error("Connection is not locally discoverable");
   const condition=c.condition===null?{value:true,lastEvent:null}:w.condition(c.condition.region,c.condition.id);
   const available=condition.value&&e.modes.includes(mode)&&e.capacity>0n;
   const prior=this.#knowledge.get(actor)?.get(key(edge,mode));
   const evidence={version:1,topologyVersion:this.#version,node,edge,mode,confidence:c.confidence,available,expectedTicks:e.ticks,effort:c.effort,risk:c.risk,pathKind:c.pathKind,conditionEvent:condition.lastEvent,previous:prior?.eventId??null};
-  const causes=[condition.lastEvent,prior?.eventId??null].filter(id);
-  const event=w.recordParticipation({expectedRevision,region:p.region,activityId,template:p.template,state:p.state,ranges:[{start:actor,end:actor+1n}],reason:"Modeled local navigation survey",causes,evidence:{discovery:evidence}});
+  const shared=validateSharedAction(w,sharedAction,{action:"cogr.common-person/concept/observe-action",binding:{id:"he.navigation.observe-local-connection",version:1},actor,parameters:{actor,node,edge,mode}});
+  const causes=[...new Set([condition.lastEvent,prior?.eventId??null,...shared.causes].filter(id))].sort((a,b)=>a-b);
+  const event=w.recordParticipation({expectedRevision,region:p.region,activityId,template:p.template,state:p.state,ranges:[{start:actor,end:actor+1n}],reason:"Modeled local navigation survey",causes,evidence:{discovery:evidence,...(shared.evidence===null?{}:{sharedAction:shared.evidence})}});
   this.sync({budget:1});return event;
  }
  sync({budget=10000}={}){
