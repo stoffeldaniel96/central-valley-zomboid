@@ -17,7 +17,7 @@ function registerReferenceNavigationObservation(registry,world,discovery){
   return discovery.observe({...inputs,expectedRevision,sharedAction});
  }});
 }
-function referenceNavigationObservationContract(){
- return {version:2,action:observeAction,binding:{...effect},parameters:{...parameters},roles:{actor:"actor"},conceptParameters:[],conceptValues:{},capabilities:[capability],fidelities:["reference-exact-person"],limitations:["targeted-local-connection-only","requires-synchronized-discovery-projection","no-traversal-or-global-route-knowledge","instant-observation-not-physical-duration"],affordance:{id:"he.navigation.local-connection-observation",version:1,reader:{...reader}},timing:{effect:"instant",projectionMinTicks:1,projectionMaxTicks:1}};
+function referenceNavigationObservationContract({projectionTicks=1}={}){
+ return {version:2,action:observeAction,binding:{...effect},parameters:{...parameters},roles:{actor:"actor"},conceptParameters:[],conceptValues:{},capabilities:[capability],fidelities:["reference-exact-person"],limitations:["targeted-local-connection-only","requires-synchronized-discovery-projection","no-traversal-or-global-route-knowledge","instant-observation-not-physical-duration"],affordance:{id:"he.navigation.local-connection-observation",version:1,reader:{...reader}},timing:{effect:"instant",projectionMinTicks:projectionTicks,projectionMaxTicks:projectionTicks}};
 }
 export {observeAction,capability as navigationObservationCapability,registerReferenceNavigationObservation,referenceNavigationObservationContract};
