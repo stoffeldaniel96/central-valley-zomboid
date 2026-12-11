@@ -7,10 +7,11 @@ const nat=x=>typeof x==="bigint"&&x>=0n,eid=x=>Number.isSafeInteger(x)&&x>0;
 const exact=(x,ks)=>x&&typeof x==="object"&&!Array.isArray(x)&&Object.keys(x).length===ks.length&&ks.every(k=>Object.hasOwn(x,k));
 const clone=x=>structuredClone(x),cmp=(a,b)=>a<b?-1:a>b?1:0;
 const ratio=x=>nat(x)&&x<=1000000n,pos=x=>nat(x)&&x>0n;
-const reportMeaning="cogr.common-person/concept/report",navigationReportSchema="he.information.navigation-observation";
-const definition=Object.freeze({id:navigationReportSchema,version:1,concepts:["cogr.common-local-movement/concept/direct-route","cogr.common-spatial/concept/location"],sourceActivity:"reference.navigation-discovery.v1",fields:{topologyVersion:"id",node:"id",edge:"id",mode:"id",available:"boolean",expectedTicks:"positive",effort:"ratio",risk:"ratio",confidence:"ratio",pathKind:"path-kind",observedAt:"tick"}});
+const reportMeaning="cogr.common-person/concept/report",requestMeaning="cogr.common-communication/concept/request",navigationReportSchema="he.information.navigation-observation",navigationQuestionSchema="he.information.navigation-question";
+const definition=Object.freeze({id:navigationReportSchema,version:1,intent:reportMeaning,concepts:["cogr.common-local-movement/concept/direct-route","cogr.common-spatial/concept/location"],sourceActivity:"reference.navigation-discovery.v1",fields:{topologyVersion:"id",node:"id",edge:"id",mode:"id",available:"boolean",expectedTicks:"positive",effort:"ratio",risk:"ratio",confidence:"ratio",pathKind:"path-kind",observedAt:"tick"}});
+const questionDefinition=Object.freeze({id:navigationQuestionSchema,version:1,intent:requestMeaning,concepts:[...definition.concepts],sourceActivity:null,fields:{topologyVersion:"id",node:"id",edge:"id",mode:"id"}});
 const validators={id:token,boolean:x=>typeof x==="boolean",positive:pos,ratio,tick:nat,"path-kind":x=>["established","constructed","improvised"].includes(x)};
-const definitions=new Map([[definition.id,definition]]);
+const definitions=new Map([[definition.id,definition],[questionDefinition.id,questionDefinition]]);
 function informationSchemas(){return [...definitions.values()].map(clone)}
 function informationSchema(id,version){const d=definitions.get(id);return d?.version===version?clone(d):null}
 function validateFields(def,values){
@@ -40,12 +41,16 @@ function validateKnowledgeRows(world,actor,rows,concepts,before){
 }
 function projectInformationPayload(world,id){
  const e=event(world,id),p=e.evidence?.informationPayload;
- if(!p||!exact(p,["version","schema","schemaVersion","actor","corpusRevision","sourceEvent","values","recognition"])||p.version!==1||!nat(p.actor)||!owned(e,p.actor)||!e.assessment||e.activityId!=="shared.information-payload.v1"||! /^[a-f0-9]{40}$/.test(p.corpusRevision)||!eid(p.sourceEvent)||p.sourceEvent>=id||!e.causes.includes(p.sourceEvent))throw Error("Invalid information payload record");
+ if(!p||!exact(p,["version","schema","schemaVersion","actor","corpusRevision","sourceEvent","values","recognition"])||p.version!==1||!nat(p.actor)||!owned(e,p.actor)||!e.assessment||e.activityId!=="shared.information-payload.v1"||! /^[a-f0-9]{40}$/.test(p.corpusRevision)||!(p.sourceEvent===null||eid(p.sourceEvent)&&p.sourceEvent<id&&e.causes.includes(p.sourceEvent)))throw Error("Invalid information payload record");
  const def=informationSchema(p.schema,p.schemaVersion);
  if(!def)throw Error("Unknown information payload schema");
- const values=validateFields(def,p.values),expected=sourceValues(world,p.actor,p.sourceEvent,def);
- if(!sameValues(values,expected)||values.observedAt>e.at)throw Error("Information payload differs from its source observation");
- const links=validateKnowledgeRows(world,p.actor,p.recognition,[reportMeaning,...def.concepts],id);
+ const values=validateFields(def,p.values);
+ if(def.sourceActivity!==null){
+  if(p.sourceEvent===null)throw Error("Missing information source observation");
+  const expected=sourceValues(world,p.actor,p.sourceEvent,def);
+  if(!sameValues(values,expected)||values.observedAt>e.at)throw Error("Information payload differs from its source observation");
+ }else if(p.sourceEvent!==null)throw Error("Question cannot assert an observed fact");
+ const links=validateKnowledgeRows(world,p.actor,p.recognition,[def.intent,...def.concepts],id);
  if(links.some(x=>!e.causes.includes(x)))throw Error("Missing information recognition cause");
  return {eventId:id,at:e.at,...clone(p)};
 }
@@ -63,11 +68,28 @@ function prepareNavigationReport({world,knowledge,discovery,actor,edge,mode,expe
  const informationPayload={version:1,schema:def.id,schemaVersion:def.version,actor,corpusRevision:knowledge.configuration().source.revision,sourceEvent,values,recognition};
  return world.recordAssessment({expectedRevision,region:person.region,activityId:"shared.information-payload.v1",template:person.template,state:person.state,ranges:[{start:actor,end:actor+1n}],reason:"Prepared source-linked navigation report",causes:[...new Set([sourceEvent,...links])].sort((a,b)=>a-b),evidence:{informationPayload}});
 }
-function reportContext(world,actor,contextEvents,corpusRevision){
- const ids=(contextEvents??[]).filter(id=>event(world,id).activityId==="shared.information-payload.v1");
- if(ids.length!==1)throw Error("Report requires exactly one prepared information payload");
- const p=projectInformationPayload(world,ids[0]);
- if(p.actor!==actor||p.corpusRevision!==corpusRevision)throw Error("Foreign report payload");
+// A query identifies a locally perceived candidate, without observing its
+// state. The configured model supplies attention to that candidate; the
+// discovery authority validates that the candidate is actually visible.
+function prepareNavigationQuestion({world,knowledge,discovery,actor,node,edge,mode,perceived,expectedRevision}){
+ if(world.revision!==expectedRevision||!knowledge?.boundTo(world)||!discovery?.boundTo(world)||perceived!==true)throw Error("Invalid information question boundary");
+ const person=world.locate(actor);
+ if(person.template!=="human"||!["susceptible","resistant","incubating","ill"].includes(person.state)||!discovery.assessObservation({actor,node,edge,mode,expectedRevision}).available)throw Error("Question requires a locally perceived connection");
+ const def=questionDefinition,values=validateFields(def,{topologyVersion:discovery.topologyVersion(),node,edge,mode}),required=[def.intent,...def.concepts];
+ const recognition=knowledge.evidence(actor,{knowledge:required}).rows,links=validateKnowledgeRows(world,actor,recognition,required,world.eventCount+1);
+ const informationPayload={version:1,schema:def.id,schemaVersion:def.version,actor,corpusRevision:knowledge.configuration().source.revision,sourceEvent:null,values,recognition};
+ return world.recordAssessment({expectedRevision,region:person.region,activityId:"shared.information-payload.v1",template:person.template,state:person.state,ranges:[{start:actor,end:actor+1n}],reason:"Prepared local navigation information question",causes:links,evidence:{informationPayload}});
+}
+function informationContext(world,actor,contextEvents,corpusRevision,meaning){
+ if(![requestMeaning,reportMeaning].includes(meaning))return null;
+ if(contextEvents!==undefined&&(!Array.isArray(contextEvents)||contextEvents.length>64||new Set(contextEvents).size!==contextEvents.length))throw Error("Invalid information context");
+ const payloads=(contextEvents??[]).map(id=>event(world,id)).filter(e=>e.activityId==="shared.information-payload.v1").map(e=>projectInformationPayload(world,e.id));
+ const matches=payloads.filter(p=>informationSchema(p.schema,p.schemaVersion).intent===meaning);
+ if(!matches.length&&meaning===requestMeaning)return null;
+ if(matches.length!==1)throw Error("Expression requires exactly one matching prepared information payload");
+ const p=matches[0];
+ if(p.actor!==actor||p.corpusRevision!==corpusRevision)throw Error("Foreign information payload");
  return p;
 }
-export {informationSchemas,informationSchema,reportMeaning,navigationReportSchema,prepareNavigationReport,projectInformationPayload,reportContext};
+const reportContext=(world,actor,contextEvents,corpusRevision)=>informationContext(world,actor,contextEvents,corpusRevision,reportMeaning);
+export {informationSchemas,informationSchema,reportMeaning,requestMeaning,navigationReportSchema,navigationQuestionSchema,prepareNavigationReport,prepareNavigationQuestion,projectInformationPayload,informationContext,reportContext};
