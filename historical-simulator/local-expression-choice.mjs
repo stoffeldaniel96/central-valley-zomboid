@@ -45,6 +45,6 @@ function createLocalExpressionChoice({world,runtime,observe,measure=false}){
   const p=world.locate(actor),record=world.recordAssessment({expectedRevision:world.revision,region:p.region,activityId:"shared.local-expression-decision.v1",template:p.template,state:p.state,ranges:[{start:actor,end:actor+1n}],reason:"Modeled local expression choice",causes:[...new Set([...causes,...[effect,start].filter(eid)])].sort((a,b)=>a-b),evidence:{localExpressionDecision:evidence}});
   return {decision,record,result,expression:effect??null,startEvent:start??null};
  }
- return Object.freeze({choose,coverage:()=>registry.semanticCoverage()});
+ return Object.freeze({choose,definitions:()=>registry.definitions(),semanticCoverage:()=>registry.semanticCoverage(),coverage:()=>registry.semanticCoverage()});
 }
 export {createLocalExpressionChoice};
