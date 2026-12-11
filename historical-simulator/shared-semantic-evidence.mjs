@@ -1,6 +1,6 @@
 // Shared semantic evidence is carried inside the existing authoritative event.
 // This is provenance of modeled admission, not a claim of subjective experience.
-import {reportMeaning,reportContext,informationSchema,projectInformationPayload} from "./information-payload.mjs";
+import {reportMeaning,requestMeaning,informationContext,informationSchema,projectInformationPayload} from "./information-payload.mjs";
 const exact=(x,ks)=>x&&typeof x==="object"&&!Array.isArray(x)&&Object.keys(x).length===ks.length&&ks.every(k=>Object.hasOwn(x,k));
 const concept=x=>typeof x==="string"&&/^[a-z0-9.-]+\/concept\/[a-z0-9._-]+$/.test(x)&&x.length<=200;
 const token=x=>typeof x==="string"&&x.length>0&&x.length<=200&&x.trim()===x;
@@ -49,7 +49,7 @@ function validateSharedAction(world,raw,{action,binding,actor,parameters,at=worl
   if(e?.id!==id||e.kind!=="activity"||e.activityId!=="shared.action-lifecycle.v1"||!e.assessment||e.template!=="human"||e.count!==1n||e.ranges?.length!==1||e.ranges[0].start!==actor||e.ranges[0].end!==actor+1n||l?.version!==1||l.phase!=="started"||l.actor!==actor||l.action!==action||l.fidelity!==raw.fidelity||l.due!==at||!l.parameters||!same(l.parameters,parameters))throw Error("Invalid sustained action start provenance");
   causes.push(id);
  }
- const report=action==="cogr.common-person/concept/speak-action"&&parameters.meaning===reportMeaning?reportContext(world,actor,raw.contextEvents,raw.corpusRevision):null;
+ const report=action==="cogr.common-person/concept/speak-action"&&[reportMeaning,requestMeaning].includes(parameters.meaning)?informationContext(world,actor,raw.contextEvents,raw.corpusRevision,parameters.meaning):null;
  if(report&&raw.recognition===null)throw Error("Report requires actor recognition evidence");
  if(raw.recognition!==null){
   const required=action==="cogr.common-person/concept/speak-action"?["concept:"+action,"concept:"+parameters.meaning,"capability:communication.speak_local"]:["concept:"+action,"capability:he.navigation.local-observation"];
@@ -87,7 +87,7 @@ function verifySharedActionRecognition(world,eventId,actorKnowledge){
  if(raw.recognition===null)return {...projected,recognitionVerification:"not-recorded"};
  if(!actorKnowledge?.boundTo(world)||actorKnowledge.configuration().source.revision!==raw.corpusRevision)throw Error("Incompatible historical recognition profile");
  const requirements=raw.action==="cogr.common-person/concept/speak-action"?{knowledge:[raw.action,raw.parameters.meaning],capabilities:["communication.speak_local"]}:{knowledge:[raw.action],capabilities:["he.navigation.local-observation"]};
- if(raw.parameters.meaning===reportMeaning){const p=reportContext(world,raw.actor,raw.contextEvents,raw.corpusRevision);requirements.knowledge.push(...informationSchema(p.schema,p.schemaVersion).concepts)}
+ if([reportMeaning,requestMeaning].includes(raw.parameters.meaning)){const p=informationContext(world,raw.actor,raw.contextEvents,raw.corpusRevision,raw.parameters.meaning);if(p)requirements.knowledge.push(...informationSchema(p.schema,p.schemaVersion).concepts)}
  const reconstructed=actorKnowledge.evidenceBefore(raw.actor,eventId,requirements);
  const sorted=rows=>[...rows].sort((a,b)=>a.kind+":"+a.id<b.kind+":"+b.id?-1:a.kind+":"+a.id>b.kind+":"+b.id?1:0);
  const a=sorted(raw.recognition),b=sorted(reconstructed.rows);
