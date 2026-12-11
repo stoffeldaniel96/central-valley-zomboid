@@ -64,8 +64,15 @@ class ActorSemanticKnowledge{
  }
  inspect(actor,kind,id){this.#ready();this.#actor(actor);if(!this.#valid(kind,id))throw Error("Unknown semantic knowledge identity");return this.#value(actor,kind,id)}
  // Return only requested identities; cost does not scale with the entire corpus.
- evidence(actor,{knowledge=[],capabilities=[]}={}){
-  this.#ready();this.#actor(actor);
+ evidence(actor,requirements={}){
+  this.#ready();return this.#evidence(actor,requirements);
+ }
+ evidenceBefore(actor,eventId,requirements={}){
+  if(!Number.isSafeInteger(eventId)||eventId<1||eventId>this.#world.eventCount||this.#cursor!==eventId-1)throw Error("Semantic knowledge reconstruction requires exact pre-event frontier");
+  return this.#evidence(actor,requirements);
+ }
+ #evidence(actor,{knowledge=[],capabilities=[]}={}){
+  this.#actor(actor);
   const concepts=sortedUnique(knowledge,x=>this.#corpus.recognizes(x),"requested concepts"),caps=sortedUnique(capabilities,x=>this.#capabilities.has(x),"requested capabilities");
   const rows=[...concepts.map(id=>({kind:"concept",id,...this.#value(actor,"concept",id)})),...caps.map(id=>({kind:"capability",id,...this.#value(actor,"capability",id)}))];
   return {knowledge:new Set(rows.filter(r=>r.kind==="concept"&&r.known).map(r=>r.id)),capabilities:new Set(rows.filter(r=>r.kind==="capability"&&r.known).map(r=>r.id)),rows};
