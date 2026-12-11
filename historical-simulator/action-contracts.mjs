@@ -18,6 +18,7 @@ function compileActionContracts({corpus,registry,world=null,actorKnowledge=null,
  if(actorKnowledge!==null&&(!actorKnowledge.boundTo(world)||!actorKnowledge.compatible(corpus)))throw Error("Foreign semantic knowledge authority");
  if(semanticSha256!==null&&!/^[a-f0-9]{64}$/.test(semanticSha256))throw Error("Invalid semantic digest");
  const corpusRevision=corpus.pin().revision;
+ const lifecycleRoutes=new Map();
  const byId=new Map(),enabledIds=new Set(list(enabled,"enabled actions"));
  for(const id of enabledIds)if(!corpus.action(id))throw Error("Unknown enabled action: "+id);
  if(!Array.isArray(contracts))throw Error("Invalid contracts");
@@ -55,6 +56,7 @@ function compileActionContracts({corpus,registry,world=null,actorKnowledge=null,
   if(!row)return {...base,status:"unbound"};
   const c=row.contract;
   if(!c.fidelities.includes(fidelity))return {...base,status:"unsupported-fidelity"};
+  if(lifecycleRoutes.has(action)&&projectionTicks!==undefined&&projectionTicks!==lifecycleRoutes.get(action).duration) return {...base,status:"unsupported-projection-timing"};
   if(c.timing&&projectionTicks!==undefined&&(!Number.isSafeInteger(projectionTicks)||projectionTicks<c.timing.projectionMinTicks||projectionTicks>c.timing.projectionMaxTicks))return {...base,status:"unsupported-projection-timing"};
   if(!keys(inputs,Object.keys(c.parameters))||Object.entries(c.parameters).some(([k,t])=>!typed(inputs[k],t)))return {...base,status:"invalid-parameters"};
   if(actor!==undefined&&(typeof actor!=="bigint"||actor<0n||inputs[c.roles.actor]!==actor))return {...base,status:"actor-mismatch"};
@@ -96,17 +98,33 @@ function compileActionContracts({corpus,registry,world=null,actorKnowledge=null,
  }
  // This is an opt-in, synchronous trusted boundary. The world/domain effect
  // still validates actual conditions, ownership and revision at commitment.
- function dispatch(request,{world:actualWorld,expectedRevision,time,selected,admitted}={}){
+ function dispatchInternal(request,{world:actualWorld,expectedRevision,time,selected,admitted}={},complete=false){
   if(!world||actualWorld!==world||world.revision!==expectedRevision||world.time!==time)throw Error("Stale action boundary");
   const assessment=inspect(request);
   if(assessment.status!=="eligible")throw Error("Action not eligible: "+assessment.status);
   if(selected!==true||admitted!==true)throw Error("Action not selected and admitted");
+  const lifecycle=lifecycleRoutes.get(request.action);
+  if(lifecycle&&!complete)return lifecycle.start(request,{world,expectedRevision,time,selected,admitted});
   const row=byId.get(request.action),c=row.contract;
   const sharedAction={version:1,corpusRevision,semanticSha256,action:request.action,binding:copy(c.binding),actor:request.inputs[c.roles.actor],parameters:structuredClone(request.inputs),fidelity:request.fidelity,recognition:assessment.recognitionEvidence??null};
   const result=row.effect.run(Object.freeze({...request.inputs}),Object.freeze({expectedRevision,time,sharedAction}));
   if(result&&typeof result.then==="function")throw Error("Action effect must be synchronous");
   return result;
  }
- return Object.freeze({preflight,recognize,inspect,dispatch,boundTo:actual=>world!==null&&actual===world,definitions:()=>[...byId.keys()].sort(cmp).map(id=>copy(byId.get(id).contract)),enabled:()=>[...enabledIds].sort(cmp)});
+ function dispatch(request,boundary){return dispatchInternal(request,boundary)}
+ // Trusted configuration-time routing. The completion capability is handed
+ // only to the lifecycle installer; ordinary dispatch can only start work.
+ function bindLifecycle({profiles,start}){
+  if(!Array.isArray(profiles)||!profiles.length||typeof start!=="function")throw Error("Invalid action lifecycle");
+  const local=new Map();
+  for(const p of profiles){
+   const row=byId.get(p?.action),d=p?.duration;
+   if(!row||!enabledIds.has(p.action)||lifecycleRoutes.has(p.action)||local.has(p.action)||!Number.isSafeInteger(d)||d<1||d>1000000||row.contract.timing&&(d<row.contract.timing.projectionMinTicks||d>row.contract.timing.projectionMaxTicks))throw Error("Incompatible action lifecycle");
+   local.set(p.action,{duration:d,start});
+  }
+  for(const [id,route] of local)lifecycleRoutes.set(id,route);
+  return (request,boundary)=>{if(!local.has(request.action))throw Error("Unbound lifecycle completion");return dispatchInternal(request,boundary,true)};
+ }
+ return Object.freeze({preflight,recognize,inspect,dispatch,bindLifecycle,boundTo:actual=>world!==null&&actual===world,definitions:()=>[...byId.keys()].sort(cmp).map(id=>copy(byId.get(id).contract)),enabled:()=>[...enabledIds].sort(cmp)});
 }
 export {compileActionContracts};
