@@ -140,7 +140,7 @@ class LocalSemanticExchange{
  read(actor,expression){
   if(this.#cursor!==this.#world.eventCount)throw Error("Local semantic exchange requires synchronization");
   const c=this.#chains.get(expression);if(!c||c.recipient!==actor||c.events.length<2)return null;
-  return {actor,expression,exposure:c.events[1],perception:c.events[2]??null,interpretation:c.events[3]??null,meaning:c.interpretation?.meaning??null,status:c.interpretation?.status??(c.events.length===3?"perceived-not-interpreted":"exposed-not-perceived"),...(c.information===undefined?{}:{information:{status:c.information.status,[c.meaning===requestMeaning?"question":"report"]:c.information.status==="understood"?{schema:c.payload.schema,schemaVersion:c.payload.schemaVersion,...(c.meaning===requestMeaning?{asker:c.sender}:{reporter:c.sender}),values:clone(c.payload.values)}:null}})};
+  return {actor,expression,exposure:c.events[1],perception:c.events[2]??null,interpretation:c.events[3]??null,meaning:c.interpretation?.meaning??null,status:c.interpretation?.status??(c.events.length===3?"perceived-not-interpreted":"exposed-not-perceived"),...(c.information===undefined?{}:{information:{status:c.information.status,[c.meaning===requestMeaning?"question":"report"]:c.information.status==="understood"?{schema:c.payload.schema,schemaVersion:c.payload.schemaVersion,...(c.meaning===requestMeaning?{asker:c.sender}:{reporter:c.sender}),values:clone(c.payload.values),...(c.payload.version===2?{attributedObserver:c.payload.relay.attribution==="named"?c.payload.relay.observer:null}:{})}:null}})};
  }
  stats(){return {cursor:this.#cursor,signals:this.#chains.size}}
 }
