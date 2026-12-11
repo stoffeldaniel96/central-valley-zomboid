@@ -25,7 +25,11 @@ function validateSharedAction(world,raw,{action,binding,actor,parameters}){
  if(raw===null)return {evidence:null,causes:[]};
  if(!exact(raw,["version","corpusRevision","semanticSha256","action","binding","actor","parameters","fidelity","recognition"])||raw.version!==1||! /^[a-f0-9]{40}$/.test(raw.corpusRevision)||!(raw.semanticSha256===null||typeof raw.semanticSha256==="string"&&/^[a-f0-9]{64}$/.test(raw.semanticSha256))||!concept(raw.action)||raw.action!==action||!exact(raw.binding,["id","version"])||raw.binding.id!==binding.id||raw.binding.version!==binding.version||!nat(raw.actor)||raw.actor!==actor||!exact(raw.parameters,Object.keys(parameters))||!same(raw.parameters,parameters)||raw.fidelity!=="reference-exact-person")throw Error("Invalid shared action provenance");
  const causes=validateRecognitionEvidence(world,actor,raw.recognition);
- if(raw.recognition!==null&&!raw.recognition.some(r=>r.kind==="concept"&&r.id===action))throw Error("Missing action recognition evidence");
+ if(raw.recognition!==null){
+  const required=action==="cogr.common-person/concept/speak-action"?["concept:"+action,"concept:"+parameters.meaning,"capability:communication.speak_local"]:["concept:"+action,"capability:he.navigation.local-observation"];
+  const actual=new Set(raw.recognition.map(r=>r.kind+":"+r.id));
+  if(actual.size!==required.length||required.some(id=>!actual.has(id)))throw Error("Missing or incompatible action recognition evidence");
+ }
  return {evidence:structuredClone(raw),causes};
 }
 // Explicit single-occurrence inspection; never reinterpret foreign attachments
