@@ -18,6 +18,7 @@ import {installNavigationRelay} from "./navigation-relay.mjs";
 import {installNavigationInquiry} from "./navigation-inquiry.mjs";
 import {createNavigationBeliefs,installNavigationBeliefs,navigationBeliefPredicate,firsthandNavigationBelief,reportedNavigationBelief,navigationBeliefSource} from "./navigation-beliefs.mjs";
 import {createNavigationMemory,navigationReportMemory,recalledNavigationBelief} from "./navigation-memory.mjs";
+import {createNavigationCredibility,navigationCredibilityComparison,navigationCredibilityDomain} from "./navigation-credibility.mjs";
 import {NavigationReports,installNavigationReports} from "./navigation-reports.mjs";
 import {projectSharedAction,verifySharedActionRecognition} from "./shared-semantic-evidence.mjs";
 import {createLocalExpressionChoice,replayLocalExpressionDecision} from "./local-expression-choice.mjs";
@@ -27,11 +28,11 @@ const nodes=["a","b","c"].map(id=>({id,region:id})),graph={version:1,id:"report-
 const candidates=graph.edges.map(e=>({edge:e.id,visible:true,pathKind:"established",effort:0n,risk:0n,confidence:U,condition:e.id==="ab"?{region:"a",id:"open"}:null,engineering:null}));
 const profile=(understands=true)=>({id:"report.knowledge",capabilities:[cap,perceptionCapability],cohorts:[{id:"reporter",ranges:[{start:0n,end:1n}],knowledge:[speech,reportMeaning,request,refusal,...concepts],capabilities:[cap,perceptionCapability]},{id:"recipient",ranges:[{start:1n,end:2n}],knowledge:[speech,reportMeaning,request,refusal,...(understands?concepts:[])],capabilities:[cap,perceptionCapability]}]});
 function makeWorld(){const world=new MacroWorld({id:"navigation-reports",count:3n,initialState:"susceptible"});world.partition("world",nodes.map(n=>({id:n.id,count:n.id==="a"?3n:0n})));world.defineCondition({region:"a",id:"open",value:true});return world}
-function fixture({world=makeWorld(),understands=true,maximumAge=10n,minimumConfidence=500000n,informationReports=true,thirdActor=false}={}){
+function fixture({world=makeWorld(),understands=true,maximumAge=10n,minimumConfidence=500000n,informationReports=true,thirdActor=false,credibilityProfile=null}={}){
  const knowledge=new ActorSemanticKnowledge({world,corpus,...profile(understands),...(thirdActor?{cohorts:[...profile(understands).cohorts,{id:"third",ranges:[{start:2n,end:3n}],knowledge:[speech,reportMeaning,request,refusal,...concepts],capabilities:[cap,perceptionCapability]}]}:{})}),discovery=new NavigationDiscovery({world,globalGraph:graph,topologyVersion:"v1",nodes,candidates});
  const {runtime}=createReferenceActionRuntime({world,corpus,actorKnowledge:knowledge,speechProjectionTicks:1,informationReports});
  const exchange=new LocalSemanticExchange({world,corpus,actorKnowledge:knowledge,informationReports:true});
- const reports=new NavigationReports({world,knowledge,exchange,topologyVersion:"v1",maximumAge,minimumConfidence});
+ const reports=new NavigationReports({world,knowledge,exchange,topologyVersion:"v1",maximumAge,minimumConfidence,credibilityProfile});
  return {world,knowledge,discovery,runtime,exchange,reports};
 }
 const sync=f=>{for(const p of [f.knowledge,f.discovery,f.exchange,f.reports])while(!p.sync({budget:8}).complete){}};
@@ -320,4 +321,35 @@ test("unattributed altered relay memory never recovers hidden observer or physic
  assert.throws(()=>encodeReport(f,bc.a,1n),/actor-owned/);const declined=sendTo(f,p,0n,2n,U,false);assert.throws(()=>encodeReport(f,declined.a,2n),/accepted navigation report/);
  encodeReport(f,bc.a,2n);const r=recallReport(f,2n),v=f.memory.readRecall(2n,r.id);
  assert.equal(v.content.observer,null);assert.equal(v.content.reporter,1n);assert.equal(v.content.available,false);assert.equal(f.world.condition("a","open").value,true);assert.throws(()=>admit(f,r,recalledNavigationBelief,2n),/lacks named source correlation/);
+});
+
+const credibilityId="reference.source-credibility";
+function credibilityFixture(options={}){const f=fixture({...options,credibilityProfile:credibilityId});f.credibility=createNavigationCredibility({...f,...options.credibilityPolicy});return f}
+const credibilitySync=f=>{while(!f.credibility.sync({budget:1}).complete){}};
+const learnSource=(f,a,c,actor=1n)=>{credibilitySync(f);return f.credibility.learn({actor,binding:navigationCredibilityComparison,report:a.id,check:c.id,...current(f)})};
+const sourceScore=(f,actor=1n,source=0n)=>{credibilitySync(f);return f.credibility.inspect({actor,source,domain:navigationCredibilityDomain,...current(f)})};
+const sourceEvaluation=(f,actor=1n,source=0n)=>{credibilitySync(f);return f.credibility.evaluate({actor,source,domain:navigationCredibilityDomain,...current(f)})};
+test("owned comparable observations change directed source credibility; disagreement is not a global truth or deception label",()=>{
+ const f=credibilityFixture();survey(f);const a=sendTo(f,prepare(f),0n,1n),c=survey(f,"ab",1n);
+ assert.equal(learnSource(f,a.a,c).status,"learned");assert.equal(sourceScore(f).score,760000n);assert.equal(learnSource(f,a.a,c).status,"correlated-or-superseded");
+ f.world.advanceLifecycle(1n);survey(f);const b=sendTo(f,prepare(f),0n,1n);
+ f.world.setCondition({region:"a",id:"open",value:false,reason:"Road changes during observation tick"});const d=survey(f,"ab",1n),l=learnSource(f,b.a,d).event;
+ assert.equal(l.evidence.sourceCredibility.agrees,false);assert.equal(sourceScore(f).score,494000n);assert.equal(sourceScore(f,0n,1n).score,700000n);
+ assert.throws(()=>learnSource(f,b.a,d,2n),/actor-owned/);
+ const copy=credibilityFixture({world:MacroWorld.fromCheckpoint(f.world.checkpoint())});assert.deepEqual(sourceScore(copy),sourceScore(f));
+});
+test("stale and withheld comparisons do not manufacture credibility evidence",()=>{
+ const f=credibilityFixture({thirdActor:true});survey(f);const a=sendTo(f,prepare(f),0n,1n),anon=sendTo(f,relay(f,1n,a.e.id,{attribution:"withheld"}),1n,2n);
+ const d=survey(f,"ab",2n);assert.equal(learnSource(f,anon.a,d,2n).status,"incomparable");assert.equal(sourceScore(f,2n,1n).samples,0);
+ f.world.advanceLifecycle(1n);const c=survey(f,"ab",1n);assert.equal(learnSource(f,a.a,c).status,"incomparable");assert.equal(sourceScore(f).samples,0);
+});
+test("committed learned credibility bounds independently selected report trust and is causal in the actual report appraisal",()=>{
+ const f=credibilityFixture();survey(f);const a=sendTo(f,prepare(f),0n,1n),c=survey(f,"ab",1n);learnSource(f,a.a,c);
+ const e=speak(f,prepare(f));deliver(f,e);const wrong=sourceEvaluation(f,2n),trust=sourceEvaluation(f);
+ sync(f);const before=f.world.checkpoint();
+ assert.throws(()=>f.reports.appraise({actor:1n,expression:e.id,trust:U,selected:true,trustEvidence:trust.id,...current(f)}),/exceeds committed/);
+ assert.throws(()=>f.reports.appraise({actor:1n,expression:e.id,trust:700000n,selected:true,trustEvidence:wrong.id,...current(f)}),/actor-owned/);assert.deepEqual(f.world.checkpoint(),before);
+ const a2=f.reports.appraise({actor:1n,expression:e.id,trust:700000n,selected:true,trustEvidence:trust.id,...current(f)});
+ assert.equal(a2.evidence.navigationReport.trustEvidence,trust.id);assert.equal(a2.evidence.navigationReport.confidence,700000n);assert.ok(a2.causes.includes(trust.id));assert.ok(a2.causes.includes(a2.evidence.navigationReport.interpretation));
+ const copy=credibilityFixture({world:MacroWorld.fromCheckpoint(f.world.checkpoint())});sync(copy);assert.deepEqual(copy.reports.inspect(1n,e.id),f.reports.inspect(1n,e.id));assert.deepEqual(sourceScore(copy),sourceScore(f));
 });
