@@ -1,5 +1,6 @@
 // Navigation is the first real typed memory binding. The source reader sees
 // a committed accepted report, never the original observer's private state.
+import {encodeCheckpoint} from "./checkpoint-codec.mjs";
 import {TypedMemory,installTypedMemory} from "./typed-memory.mjs";
 import {projectAcceptedNavigationReport} from "./navigation-reports.mjs";
 const binding="he.memory.navigation-report",beliefBinding="he.belief.navigation-recalled-report",predicate="he.belief.connection-available";
@@ -23,7 +24,8 @@ function installNavigationMemory(scheduler,{reports,attributionPolicy,...policy}
 // origin prevents admission into a named-lineage fusion policy.
 function recalledNavigationBeliefBinding(memory,reports){
  const reportProfile=reports.configuration(),memoryProfile=memory.configuration(),b=memoryProfile.bindings.find(x=>x.id===binding);
- const same=(a,b)=>JSON.stringify(a,(_,v)=>typeof v==="bigint"?String(v):v)===JSON.stringify(b,(_,v)=>typeof v==="bigint"?String(v):v);
+ const canonical=x=>Array.isArray(x)?x.map(canonical):x&&typeof x==="object"?Object.fromEntries(Object.keys(x).sort().map(k=>[k,canonical(x[k])])):x;
+ const same=(a,b)=>encodeCheckpoint(canonical(a))===encodeCheckpoint(canonical(b));
  if(!b||!same(b.configuration.reportProfile,reportProfile))throw Error("Incompatible navigation memory profile");
  return {id:beliefBinding,version:1,predicate,configuration:{memoryProfile,reportProfile},read(world,{actor,event}){
   if(!memory.boundTo(world)||!reports.boundTo(world))throw Error("Foreign recalled navigation authority");
