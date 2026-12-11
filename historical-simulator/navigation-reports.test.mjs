@@ -15,6 +15,7 @@ import {GuidedNavigation} from "./navigation-knowledge.mjs";
 import {PerceivedNavigation} from "./perceived-navigation.mjs";
 import {informationSchemas,reportMeaning,navigationReportSchema,navigationQuestionSchema,prepareNavigationQuestion,prepareNavigationReport,projectInformationPayload} from "./information-payload.mjs";
 import {installNavigationInquiry} from "./navigation-inquiry.mjs";
+import {createNavigationBeliefs,installNavigationBeliefs,navigationBeliefPredicate,firsthandNavigationBelief,reportedNavigationBelief,navigationBeliefSource} from "./navigation-beliefs.mjs";
 import {NavigationReports,installNavigationReports} from "./navigation-reports.mjs";
 import {projectSharedAction,verifySharedActionRecognition} from "./shared-semantic-evidence.mjs";
 import {createLocalExpressionChoice,replayLocalExpressionDecision} from "./local-expression-choice.mjs";
@@ -162,4 +163,39 @@ test("accepted typed inquiry is a causal input to a committed route evaluation, 
  const e=commitRouteDecision(f.world,{...current(f),navigation,topologyVersion:"v1",nodeRegions:new Map(nodes.map(n=>[n.id,n.region])),actor:1n,from:"a",to:"b",mode:"walk",guidance:{seed:"report-seed",world:f.world.id,attempt:"trip",known:[],sources,dependencies:[],abilities:{orientation:U,comprehension:U,localization:U,attention:U}}});
  assert.equal(e.evidence.routeDecision.decision.status,"found");assert.ok(e.causes.includes(s.appraisal));assert.deepEqual(f.world.locate(1n),before);
  const replay=explainRouteDecision(f.world,{actor:1n,eventId:e.id,navigation,topologyVersion:"v1"});assert.equal(replay.classification,"verified-route-model-replay");assert.deepEqual(replay.decision,e.evidence.routeDecision.decision);
+});
+
+const beliefSubject={topologyVersion:"v1",edge:"ab",mode:"walk"};
+function beliefFixture(options={}){const f=fixture(options);f.beliefs=createNavigationBeliefs({...f,...options.beliefPolicy});return f}
+function beliefSync(f){while(!f.beliefs.sync({budget:1}).complete){}}
+const admit=(f,e,binding=reportedNavigationBelief,actor=1n)=>{beliefSync(f);return f.beliefs.ingest({actor,binding,sourceEvent:e.id,...current(f)})};
+const inspectBelief=f=>{beliefSync(f);return f.beliefs.inspect({actor:1n,predicate:navigationBeliefPredicate,subject:beliefSubject,...current(f)})};
+const evalBelief=f=>{beliefSync(f);return f.beliefs.evaluate({actor:1n,predicate:navigationBeliefPredicate,subject:beliefSubject,...current(f)})};
+const beliefSource=(f,e,actor=1n)=>navigationBeliefSource(f.world,f.beliefs,{actor,evaluation:e.id,...current(f)});
+test("repeated reports of one original observation contribute only one lineage; no private observation copying",()=>{
+ const f=beliefFixture(),seen=survey(f),p=prepare(f),e=speak(f,p);deliver(f,e);const a=appraise(f,e);
+ assert.throws(()=>admit(f,seen,firsthandNavigationBelief),/not actor-owned/);
+ const first=admit(f,a).event;assert.equal(inspectBelief(f).evidence[0].origin,seen.id);assert.equal(inspectBelief(f).value,true);
+ const b=speak(f,p);deliver(f,b);const repeated=appraise(f,b);assert.equal(admit(f,repeated).status,"duplicate-origin");assert.equal(inspectBelief(f).evidence.length,1);assert.equal(inspectBelief(f).evidence[0].eventId,first.id);
+ assert.throws(()=>admit(f,a,reportedNavigationBelief,2n),/not actor-owned/);
+ const evaluation=evalBelief(f),source=beliefSource(f,evaluation);assert.equal(source.kind,"reported");assert.equal(source.observation.sourceEvent,evaluation.id);assert.equal(source.observation.observedAt,seen.at);
+ assert.throws(()=>beliefSource(f,evaluation,2n),/Invalid or stale/);
+});
+test("conflicting firsthand and reported evidence contest a route; explicit revision changes the real planner",()=>{
+ const f=beliefFixture(),seen=survey(f),p=prepare(f),e=speak(f,p);deliver(f,e);const a=admit(f,appraise(f,e)).event;
+ const open=evalBelief(f),o=beliefSource(f,open),navigation=new PerceivedNavigation({knownGraph:graph}),plan=observations=>navigation.choose({actor:1n,at:f.world.time,revision:f.world.revision,from:"a",to:"b",mode:"walk",observations});
+ assert.equal(plan([o.observation]).status,"found");
+ f.world.setCondition({region:"a",id:"open",value:false,reason:"Road closes"});const fresh=survey(f,"ab",1n),b=admit(f,fresh,firsthandNavigationBelief).event;
+ assert.equal(inspectBelief(f).status,"contested");assert.throws(()=>beliefSource(f,open),/superseded/);assert.equal(beliefSource(f,evalBelief(f)),null);
+ beliefSync(f);const revision=f.beliefs.revise({actor:1n,evidence:a.id,confidence:0n,retained:false,reason:"contrary-firsthand-observation",contextEvents:[b.id],...current(f)});assert.deepEqual(revision.causes,[a.id,b.id]);
+ const closed=evalBelief(f),c=beliefSource(f,closed);assert.equal(c.observation.available,false);assert.equal(c.kind,"firsthand");assert.equal(plan([c.observation]).status,"unreachable");
+ assert.equal(f.discovery.knownObservation(1n,{edge:"ab",mode:"walk"}).observation.sourceEvent,fresh.id);
+ const decision=commitRouteDecision(f.world,{...current(f),navigation,topologyVersion:"v1",nodeRegions:new Map(nodes.map(n=>[n.id,n.region])),actor:1n,from:"a",to:"b",mode:"walk",observations:[c.observation]});
+ assert.ok(decision.causes.includes(closed.id));assert.equal(explainRouteDecision(f.world,{actor:1n,eventId:decision.id,navigation,topologyVersion:"v1"}).classification,"verified-route-model-replay");
+ const copy=beliefFixture({world:MacroWorld.fromCheckpoint(f.world.checkpoint())});assert.deepEqual(inspectBelief(copy),inspectBelief(f));assert.deepEqual(beliefSource(copy,closed),c);
+});
+test("accepted report belief decays independently of original appraisal and cannot be used via stale evaluation",()=>{
+ const f=beliefFixture({beliefPolicy:{halfLife:2n,maximumAge:5n,minimumSupport:400000n}});survey(f);const e=speak(f,prepare(f));deliver(f,e);admit(f,appraise(f,e));const atZero=evalBelief(f);
+ f.world.advanceLifecycle(4n);assert.equal(inspectBelief(f).status,"unknown");assert.throws(()=>beliefSource(f,atZero),/Invalid or stale/);assert.equal(beliefSource(f,evalBelief(f)),null);
+ assert.equal(f.reports.inspect(1n,e.id).status,"accepted");
 });
