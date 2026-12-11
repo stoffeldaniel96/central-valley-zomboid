@@ -2,7 +2,8 @@
 // are model hypotheses, not grants, effects, or predicted recipient awareness.
 import {createOpportunityRegistry} from "./registered-opportunities.mjs";
 import {createSemanticOpportunityGate} from "./semantic-opportunities.mjs";
-import {validateActionContext} from "./shared-semantic-evidence.mjs";
+import {encodeCheckpoint} from "./checkpoint-codec.mjs";
+import {validateActionContext,projectSharedAction} from "./shared-semantic-evidence.mjs";
 import {rankIndividualChoices} from "./individual-decision.mjs";
 const speech="cogr.common-person/concept/speak-action";
 const token=x=>typeof x==="string"&&/^[a-zA-Z][a-zA-Z0-9._:-]{0,127}$/.test(x)&&!["constructor","prototype","__proto__"].includes(x);
@@ -41,10 +42,32 @@ function createLocalExpressionChoice({world,runtime,observe,measure=false}){
   if(effect!==null&&effect!==undefined&&!eid(effect)||start!==null&&start!==undefined&&!eid(start))throw Error("Invalid expression result provenance");
   // Record actual selected assessment after dispatch, with causal links to
   // input observations and the returned start/effect. Not a second effect.
-  const evidence={version:1,topic,phase,actor,at:time,contextEvents,opening,subject,resources:clone(resources),motivation:clone(motivation),limits:clone(limits),graph:clone(composed.graph),choices:clone(composed.choices),semanticAssessments:clone(composed.semanticAssessments),decision:clone(decision),dispatchStatus:result?.status??"not-selected",expression:effect??null,startEvent:start??null};
+  const evidence={version:1,topic,phase,actor,at:time,contextEvents,proposals:clone(candidates),opening,subject,resources:clone(resources),motivation:clone(motivation),limits:clone(limits),graph:clone(composed.graph),choices:clone(composed.choices),semanticAssessments:clone(composed.semanticAssessments),decision:clone(decision),dispatchStatus:result?.status??"not-selected",expression:effect??null,startEvent:start??null};
   const p=world.locate(actor),record=world.recordAssessment({expectedRevision:world.revision,region:p.region,activityId:"shared.local-expression-decision.v1",template:p.template,state:p.state,ranges:[{start:actor,end:actor+1n}],reason:"Modeled local expression choice",causes:[...new Set([...causes,...[effect,start].filter(eid)])].sort((a,b)=>a-b),evidence:{localExpressionDecision:evidence}});
   return {decision,record,result,expression:effect??null,startEvent:start??null};
  }
  return Object.freeze({choose,definitions:()=>registry.definitions(),semanticCoverage:()=>registry.semanticCoverage(),coverage:()=>registry.semanticCoverage()});
 }
-export {createLocalExpressionChoice};
+// Re-run the exact recorded bounded ranking input without performing an
+// action or re-observing the world. This verifies the configured appraisal,
+// not the empirical truth of a candidate's hypothetical outcomes.
+function replayLocalExpressionDecision(world,eventId){
+ if(!eid(eventId)||eventId>world.eventCount)throw Error("Invalid local expression decision query");
+ const e=world.events(eventId-1,1)[0],d=e?.evidence?.localExpressionDecision;
+ if(e?.id!==eventId||e.kind!=="activity"||e.activityId!=="shared.local-expression-decision.v1"||!e.assessment||e.template!=="human"||e.count!==1n||e.ranges?.length!==1||!d||d.version!==1||e.ranges[0].start!==d.actor||e.ranges[0].end!==d.actor+1n||d.at!==e.at||d.opening?.actor!==d.actor||d.opening.at!==e.at||!Array.isArray(d.proposals)||!Array.isArray(d.semanticAssessments))throw Error("Invalid committed local expression decision");
+ const causes=validateActionContext(world,d.actor,d.contextEvents);
+ if(causes.some(id=>id>=eventId||!e.causes.includes(id)))throw Error("Invalid expression decision context chronology");
+ const canonical=x=>Array.isArray(x)?x.map(canonical):x&&typeof x==="object"?Object.fromEntries(Object.keys(x).sort(cmp).map(k=>[k,canonical(x[k])])):x;
+ const same=(a,b)=>encodeCheckpoint(canonical(a))===encodeCheckpoint(canonical(b));
+ const decision=rankIndividualChoices({actor:d.actor,subject:d.subject,opening:d.opening,resources:d.resources,motivation:d.motivation,limits:d.limits,choices:d.choices,graph:d.graph});
+ if(!same(decision,d.decision))throw Error("Recorded local expression ranking does not reproduce");
+ if(d.expression!==null){
+  const proof=projectSharedAction(world,d.expression),p=d.proposals.find(p=>p.id===decision.selected);
+  if(!p||!proof||proof.at!==e.at||d.expression>=eventId||!e.causes.includes(d.expression)||proof.evidence.action!==speech||proof.evidence.actor!==d.actor||proof.evidence.parameters.recipient!==p.recipient||proof.evidence.parameters.meaning!==p.meaning||!same(proof.evidence.contextEvents??[],causes)||d.dispatchStatus!=="dispatched"||d.startEvent!==null)throw Error("Recorded selected expression witness mismatch");
+ }else if(d.startEvent!==null){
+  const start=world.events(d.startEvent-1,1)[0],l=start?.evidence?.actionLifecycle,p=d.proposals.find(p=>p.id===decision.selected);
+  if(!p||start?.id!==d.startEvent||d.startEvent>=eventId||!e.causes.includes(d.startEvent)||start.at!==e.at||l?.phase!=="started"||l.actor!==d.actor||l.action!==speech||l.parameters?.recipient!==p.recipient||l.parameters?.meaning!==p.meaning||d.dispatchStatus!=="started")throw Error("Recorded expression start witness mismatch");
+ }else if(d.dispatchStatus!==(decision.selected===null?"not-selected":"blocked"))throw Error("Invalid local expression dispatch record");
+ return {classification:"reproduced-recorded-appraisal",eventId,actor:d.actor,topic:d.topic,phase:d.phase,decision:clone(decision),expression:d.expression,startEvent:d.startEvent,limitations:["Hypothetical candidate effects are configured model estimates","Historical ranking replay does not re-observe or execute"]};
+}
+export {createLocalExpressionChoice,replayLocalExpressionDecision};
