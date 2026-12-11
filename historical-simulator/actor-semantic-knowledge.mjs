@@ -59,7 +59,15 @@ class ActorSemanticKnowledge{
   const w=this.#world;
   if(!Number.isSafeInteger(source)||source<1||source>=before||source>w.eventCount)throw Error("Invalid instructional source");
   const e=w.events(source-1,1)[0],r=e?.evidence?.semanticInstruction;
-  if(e?.id!==source||e.at!==at||e.kind!=="activity"||e.activityId!=="shared.semantic-instruction.v1"||!e.assessment||e.template!=="human"||e.count!==1n||e.ranges?.length!==1||e.ranges[0].start!==actor||e.ranges[0].end!==actor+1n||r?.version!==1||r.actor!==actor||r.concept!==id||r.knowledgeProfile!==this.#profile.id||r.corpusRevision!==this.#profile.source.revision)throw Error("Invalid actor-owned instructional source");
+  if(e?.id!==source||e.at!==at||e.kind!=="activity"||e.activityId!=="shared.semantic-instruction.v1"||!e.assessment||e.template!=="human"||e.count!==1n||e.ranges?.length!==1||e.ranges[0].start!==actor||e.ranges[0].end!==actor+1n||r?.version!==1||r.actor!==actor||r.concept!==id||r.knowledgeProfile!==this.#profile.id||r.corpusRevision!==this.#profile.source.revision||!Number.isSafeInteger(r.minExamples)||r.minExamples<1||r.minExamples>64||!Array.isArray(r.examples)||!Array.isArray(r.interpretations)||r.examples.length!==r.interpretations.length||r.examples.length<r.minExamples||r.examples.length>64||new Set(r.examples).size!==r.examples.length||new Set(r.interpretations).size!==r.interpretations.length)throw Error("Invalid actor-owned instructional source");
+  const examples=new Set(r.examples);
+  for(const link of r.interpretations){
+   if(!Number.isSafeInteger(link)||link<1||link>=source||!e.causes.includes(link))throw Error("Invalid instructional interpretation cause");
+   const i=w.events(link-1,1)[0],p=i?.evidence?.localSignal;
+   if(i?.id!==link||i.kind!=="activity"||i.activityId!=="shared.local-signal.v1"||i.assessment||i.template!=="human"||i.count!==1n||i.ranges?.length!==1||i.ranges[0].start!==actor||i.ranges[0].end!==actor+1n||p?.phase!=="interpretation"||p.profile!==r.profile||p.sender!==r.instructor||p.recipient!==actor||p.interpretation?.status!=="unrecognized"||!examples.delete(p.expression)||!Number.isSafeInteger(p.expression)||p.expression<1||p.expression>=link)throw Error("Invalid instructional interpretation source");
+   const x=w.events(p.expression-1,1)[0],a=x?.evidence?.sharedAction;
+   if(a?.action!=="cogr.common-person/concept/speak-action"||a.actor!==r.instructor||a.parameters?.recipient!==actor||a.parameters?.meaning!==id||a.corpusRevision!==r.corpusRevision)throw Error("Invalid instructional expression source");
+  }
   return e;
  }
  learnFromInstruction({actor,id,instruction,expectedRevision}){
@@ -67,7 +75,7 @@ class ActorSemanticKnowledge{
   this.#instruction(actor,id,instruction,this.#world.eventCount+1,this.#world.time);
   return this.#change({actor,kind:"concept",id,known:true,expectedRevision,instruction});
  }
- change(request){return this.#change(request)}
+ change({actor,kind,id,known,expectedRevision}){return this.#change({actor,kind,id,known,expectedRevision})}
  #change({actor,kind,id,known,expectedRevision,instruction=null}){
   this.#ready();const w=this.#world;if(w.revision!==expectedRevision)throw Error("Stale semantic knowledge change");
   const p=this.#actor(actor);if(!living.has(p.state)||!this.#valid(kind,id)||typeof known!=="boolean")throw Error("Invalid semantic knowledge change");
