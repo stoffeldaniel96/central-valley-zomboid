@@ -19,7 +19,9 @@ function compileActionContracts({corpus,registry,world=null,contracts=[],enabled
  for(const id of enabledIds)if(!corpus.action(id))throw Error("Unknown enabled action: "+id);
  if(!Array.isArray(contracts))throw Error("Invalid contracts");
  for(const raw of contracts){
-  if(!keys(raw,["version","action","binding","parameters","roles","conceptParameters","conceptValues","capabilities","fidelities","limitations"])||raw.version!==1||!corpus.action(raw.action)||byId.has(raw.action)||!record(raw.parameters)||Object.entries(raw.parameters).some(([k,v])=>!string(k)||!schemaTypes.has(v)))throw Error("Invalid action contract");
+  const fields=["version","action","binding","parameters","roles","conceptParameters","conceptValues","capabilities","fidelities","limitations"];
+  if(raw?.version===2)fields.push("affordance","timing");
+  if(!keys(raw,fields)||![1,2].includes(raw.version)||!corpus.action(raw.action)||byId.has(raw.action)||!record(raw.parameters)||Object.entries(raw.parameters).some(([k,v])=>!string(k)||!schemaTypes.has(v)))throw Error("Invalid action contract");
   const effect=registry.resolve(raw.binding,"effect"),params=Object.fromEntries(Object.entries(raw.parameters).sort(([a],[b])=>cmp(a,b)));
   if(JSON.stringify(params)!==JSON.stringify(effect.definition.inputs))throw Error("Incompatible action parameter binding");
   if(!record(raw.roles)||raw.roles.actor===undefined||Object.entries(raw.roles).some(([k,v])=>!string(k)||params[v]!=="quantity"))throw Error("Invalid action roles");
@@ -29,10 +31,20 @@ function compileActionContracts({corpus,registry,world=null,contracts=[],enabled
   const conceptValues=Object.fromEntries(Object.entries(raw.conceptValues).sort(([a],[b])=>cmp(a,b)).map(([k,vs])=>{const values=list(vs,"concept values");if(!values.length||values.some(v=>!corpus.recognizes(v)))throw Error("Unknown restricted concept");return [k,values]}));
   const capabilities=list(raw.capabilities,"capabilities"),fidelities=list(raw.fidelities,"fidelities"),limitations=list(raw.limitations,"limitations");
   if(!fidelities.length)throw Error("No action fidelity");
-  const contract={version:1,action:raw.action,binding:copy(raw.binding),parameters:params,roles:copy(raw.roles),conceptParameters,conceptValues,capabilities,fidelities,limitations,authority:effect.definition.authority};
-  byId.set(raw.action,{contract,effect});
+  let availability=null,affordance,timing;
+  if(raw.version===2){
+   const a=raw.affordance,t=raw.timing;
+   if(!keys(a,["id","version","reader"])||!string(a.id)||a.version!==1)throw Error("Invalid affordance contract");
+   availability=registry.resolve(a.reader,"reader");
+   if(JSON.stringify(availability.definition.inputs)!==JSON.stringify(params)||!keys(availability.definition.outputs,["available"])||availability.definition.outputs.available!=="boolean")throw Error("Incompatible affordance reader");
+   if(!keys(t,["effect","projectionMinTicks","projectionMaxTicks"])||t.effect!=="instant"||!Number.isSafeInteger(t.projectionMinTicks)||!Number.isSafeInteger(t.projectionMaxTicks)||t.projectionMinTicks<1||t.projectionMaxTicks<t.projectionMinTicks||t.projectionMaxTicks>1000000)throw Error("Unsupported action timing");
+   affordance={id:a.id,version:a.version,reader:copy(a.reader),authority:availability.definition.authority};
+   timing=copy(t);
+  }
+  const contract={version:raw.version,action:raw.action,binding:copy(raw.binding),parameters:params,roles:copy(raw.roles),conceptParameters,conceptValues,capabilities,fidelities,limitations,authority:effect.definition.authority,...(affordance?{affordance,timing}:{})};
+  byId.set(raw.action,{contract,effect,availability});
  }
- function recognize({action,inputs,fidelity,knowledge,capabilities,actor}={}){
+ function recognize({action,inputs,fidelity,knowledge,capabilities,actor,projectionTicks}={}){
   const known=corpus.recognizes(action),declared=!!corpus.action(action),enabled=enabledIds.has(action),row=byId.get(action);
   const base={recognized:known,declared,enabled,bound:!!row,action};
   if(!declared)return {...base,status:known?"not-action":"unknown-action"};
@@ -40,6 +52,7 @@ function compileActionContracts({corpus,registry,world=null,contracts=[],enabled
   if(!row)return {...base,status:"unbound"};
   const c=row.contract;
   if(!c.fidelities.includes(fidelity))return {...base,status:"unsupported-fidelity"};
+  if(c.timing&&projectionTicks!==undefined&&(!Number.isSafeInteger(projectionTicks)||projectionTicks<c.timing.projectionMinTicks||projectionTicks>c.timing.projectionMaxTicks))return {...base,status:"unsupported-projection-timing"};
   if(!keys(inputs,Object.keys(c.parameters))||Object.entries(c.parameters).some(([k,t])=>!typed(inputs[k],t)))return {...base,status:"invalid-parameters"};
   if(actor!==undefined&&(typeof actor!=="bigint"||actor<0n||inputs[c.roles.actor]!==actor))return {...base,status:"actor-mismatch"};
   if(c.conceptParameters.some(k=>!corpus.recognizes(inputs[k])))return {...base,status:"unknown-concept"};
@@ -54,9 +67,18 @@ function compileActionContracts({corpus,registry,world=null,contracts=[],enabled
   if(base.status!=="recognized-action")return base;
   const {perceived,available,permission}=request;
   if(perceived!==true)return {...base,status:perceived===false?"not-perceived":"perception-unexamined"};
-  if(available!==true)return {...base,status:available===false?"unavailable":"availability-unexamined"};
+  const row=byId.get(request.action);
+  if(available===false)return {...base,status:"unavailable"};
+  if(row.availability){
+   if(!world)return {...base,status:"availability-unexamined"};
+   const expectedRevision=world.revision,time=world.time;
+   const observed=row.availability.run(Object.freeze({...request.inputs}),Object.freeze({expectedRevision,time}));
+   if(world.revision!==expectedRevision||world.time!==time)throw Error("Affordance reader mutated authoritative world");
+   if(!keys(observed,["available"])||typeof observed.available!=="boolean")throw Error("Invalid affordance reader result");
+   if(!observed.available)return {...base,status:"unavailable",availabilitySource:row.contract.affordance.id};
+  }else if(available!==true)return {...base,status:"availability-unexamined"};
   if(permission!==true)return {...base,status:permission===false?"not-permitted":"permission-unexamined"};
-  return {...base,status:"eligible"};
+  return {...base,status:"eligible",...(row.availability?{availabilitySource:row.contract.affordance.id}:{})};
  }
  // This is an opt-in, synchronous trusted boundary. The world/domain effect
  // still validates actual conditions, ownership and revision at commitment.
