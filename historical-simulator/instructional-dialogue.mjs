@@ -4,6 +4,7 @@
 // This adapter uses instant local speech; sustained delivery is not silently
 // converted to an immediate occurrence. No automatic response/learning.
 import {createLocalExpressionChoice} from "./local-expression-choice.mjs";
+import {validateActionContext} from "./shared-semantic-evidence.mjs";
 import {rankIndividualChoices} from "./individual-decision.mjs";
 import {encodeCheckpoint} from "./checkpoint-codec.mjs";
 const speech="cogr.common-person/concept/speak-action",prefix="cogr.common-communication/concept/",request=prefix+"request",accept=prefix+"accept",refusal=prefix+"refusal";
@@ -35,6 +36,7 @@ function installInstructionalDialogue(scheduler,{runtime,knowledge,exchange,topi
  }
  function appraisal(actor,phase,allowed,causes){
   const rev=w.revision,time=w.time;
+  causes=validateActionContext(w,actor,causes);
   const a=appraise({world:w,actor,phase,topic,concept,at:time,revision:rev,causes:[...causes],candidates:clone(allowed),known:actor===learner?knowledge.inspect(learner,"concept",concept).known:knowledge.inspect(instructor,"concept",concept).known});
   if(w.revision!==rev||w.time!==time)throw Error("Instructional appraisal mutated world");
   if(a===null)return null;
@@ -50,13 +52,13 @@ function installInstructionalDialogue(scheduler,{runtime,knowledge,exchange,topi
  }
  function deliver(id,recipient){
   settleStage();
-  const t=exchange.transmit({expression:id,expectedRevision:w.revision});
+  exchange.transmit({expression:id,expectedRevision:w.revision});
   exchange.expose({expression:id,actor:recipient,expectedRevision:w.revision});
   settleStage();
   const rev=w.revision,time=w.time,attentive=attend({world:w,actor:recipient,topic,phase:state.phase,expression:id,time,revision:rev});
   if(w.revision!==rev||w.time!==time||typeof attentive!=="boolean")throw Error("Invalid instructional attention");
   const p=exchange.perceive({expression:id,actor:recipient,attentive,expectedRevision:rev});
-  if(!p)return {status:"not-perceived",source:t.id,meaning:null};
+  if(!p)return {status:"not-perceived",source:null,meaning:null};
   settleStage();
   const i=exchange.interpret({expression:id,actor:recipient,expectedRevision:w.revision});
   return {status:i.evidence.localSignal.interpretation.status,meaning:i.evidence.localSignal.interpretation.meaning,source:i.id};
@@ -117,10 +119,10 @@ function installInstructionalDialogue(scheduler,{runtime,knowledge,exchange,topi
  function validateRestored(s){
   if(!s||!phases.includes(s.phase)||!Array.isArray(s.examples)||!Array.isArray(s.demonstrations)||s.examples.length>lesson.minExamples||s.demonstrations.length>lesson.minExamples||(s.phase==="done"?(s.nextAt!==null||typeof s.reason!=="string"):(!nat(s.nextAt)||s.nextAt<w.time||s.nextAt<firstAt||(s.nextAt-firstAt)%every!==0n||s.reason!==null)))throw Error("Invalid instructional dialogue checkpoint");
   const validate=(x,sender,recipient,meaning,recognized)=>{
-   if(!x||!eid(x.expression)||!eid(x.interpretation)||x.interpretation<=x.expression)throw Error("Invalid instructional dialogue signal checkpoint");
-   const e=evidence(x.expression),a=e.evidence?.sharedAction,i=evidence(x.interpretation),l=i.evidence?.localSignal;
+   if(!x||!eid(x.expression)||!(x.interpretation===null&&recognized===null)&&(!eid(x.interpretation)||x.interpretation<=x.expression))throw Error("Invalid instructional dialogue signal checkpoint");
+   const e=evidence(x.expression),a=e.evidence?.sharedAction,i=x.interpretation===null?null:evidence(x.interpretation),l=i?.evidence?.localSignal;
    if(a?.action!==speech||a.actor!==sender||a.parameters?.recipient!==recipient||a.parameters?.meaning!==meaning)throw Error("Invalid instructional dialogue expression checkpoint");
-   if(recognized!==null&&(l?.phase!=="interpretation"||l.expression!==x.expression||l.recipient!==recipient||l.interpretation?.status!==recognized))throw Error("Invalid instructional dialogue interpretation checkpoint");
+   if((recognized!==null||x.interpretation!==null)&&(l?.phase!=="interpretation"||l.expression!==x.expression||l.recipient!==recipient||recognized!==null&&l.interpretation?.status!==recognized))throw Error("Invalid instructional dialogue interpretation checkpoint");
   };
   if(s.request!==null)validate(s.request,learner,instructor,request,s.phase==="done"?null:"recognized");
   if(s.response!==null){const a=evidence(s.response.expression).evidence?.sharedAction;validate(s.response,instructor,learner,a?.parameters?.meaning,s.phase==="done"?null:"recognized");if(![accept,refusal].includes(a?.parameters?.meaning))throw Error("Invalid response checkpoint")}
