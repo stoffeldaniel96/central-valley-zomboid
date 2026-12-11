@@ -3,7 +3,8 @@
 const token=x=>typeof x==="string"&&/^[a-zA-Z][a-zA-Z0-9._:-]{0,127}$/.test(x)&&!["constructor","prototype","__proto__"].includes(x);
 const cmp=(a,b)=>a<b?-1:a>b?1:0;
 const nat=x=>typeof x==="bigint"&&x>=0n;
-function createOpportunityRegistry(){
+function createOpportunityRegistry({semanticGate=null}={}){
+ if(semanticGate!==null&&["assess","dependencyBlocked","commit","coverage"].some(k=>typeof semanticGate[k]!=="function"))throw Error("Invalid semantic opportunity adapter");
  const providers=new Map();let sealed=false;
  function register({id,discover,execute}){
   if(sealed||!token(id)||providers.has(id)||providers.size>=32||typeof discover!=="function"||typeof execute!=="function")throw Error("Invalid opportunity provider registration");
@@ -12,7 +13,8 @@ function createOpportunityRegistry(){
  function compose({world,actor,initial,metrics,context}){
   if(!world||!nat(actor)||!nat(world.time)||!initial||!metrics||!Object.keys(initial).length)throw Error("Invalid opportunity opening state");
   sealed=true;
-  const revision=world.revision,time=world.time,opening=structuredClone(initial),bindings=structuredClone(metrics),shared=structuredClone(context),choices=[],actions=[],roots=Object.create(null),owners=new Map(),actionOwners=new Map();
+  const revision=world.revision,time=world.time,opening=structuredClone(initial),bindings=structuredClone(metrics),shared=structuredClone(context),choices=[],actions=[],roots=Object.create(null),owners=new Map(),actionOwners=new Map(),descriptors=new Map();
+  const semanticScope={world,actor,time,revision};
   const fresh=()=>{if(world.revision!==revision||world.time!==time)throw Error("Stale opportunity boundary")};
   for(const [provider,p] of [...providers].sort(([a],[b])=>cmp(a,b))){
    const result=p.discover({world,actor,time,revision,initial:structuredClone(opening),metrics:structuredClone(bindings),context:structuredClone(shared)});
@@ -22,6 +24,11 @@ function createOpportunityRegistry(){
    for(const a of result.actions){
     if(!token(a?.id)||actionOwners.has(a.id))throw Error("Duplicate or invalid opportunity action");
     actionOwners.set(a.id,provider);local.add(a.id);actions.push(structuredClone(a));
+   }
+   if(semanticGate&&result.semanticActions!==undefined){
+    const mappings=result.semanticActions;
+    if(!mappings||typeof mappings!=="object"||Array.isArray(mappings)||Object.keys(mappings).some(id=>!local.has(id)))throw Error("Invalid semantic action ownership");
+    for(const [id,descriptor] of Object.entries(mappings))descriptors.set(id,structuredClone(descriptor));
    }
    const entries=Object.entries(result.roots),used=new Set();
    if(entries.length!==result.choices.length)throw Error("Unbound provider choice");
@@ -46,14 +53,37 @@ function createOpportunityRegistry(){
    memo.set(id,found);return found;
   }
   for(const a of actions)ancestors(a.id);
+  let retainedChoices=choices,retainedActions=actions,retainedRoots=roots,semanticAssessments;
+  if(semanticGate){
+   const assessed=new Map(),retained=new Map();
+   for(const a of [...actions].sort((a,b)=>cmp(a.id,b.id))){
+    const phase=rootIds.has(a.id)?"root":"plan",assessment=semanticGate.assess(semanticScope,descriptors.get(a.id),phase);
+    fresh();assessed.set(a.id,{id:a.id,phase,provider:actionOwners.get(a.id),assessment});
+   }
+   function keep(id){
+    if(retained.has(id))return retained.get(id);
+    const row=assessed.get(id),a=byId.get(id),eligible=row.assessment.status===(row.phase==="root"?"eligible":"recognized-action");
+    const allowed=eligible&&a.requires.every(keep);retained.set(id,allowed);
+    row.projectionStatus=allowed?"retained":eligible?"prerequisite-blocked":"recognition-blocked";
+    if(eligible&&!allowed)semanticGate.dependencyBlocked(row.assessment);
+    return allowed;
+   }
+   for(const a of actions)keep(a.id);
+   retainedActions=actions.filter(a=>retained.get(a.id));
+   retainedChoices=choices.filter(c=>retained.get(roots[c.id]));
+   retainedRoots=Object.fromEntries(retainedChoices.map(c=>[c.id,roots[c.id]]));
+   for(const c of choices)if(!Object.hasOwn(retainedRoots,c.id))owners.delete(c.id);
+   semanticAssessments=[...assessed.values()].map(x=>structuredClone(x));
+  }
   let dispatched=false;
   function dispatch({decision,expectedRevision}){
    fresh();if(dispatched||expectedRevision!==revision||decision?.actor!==actor||decision.complete!==true||!owners.has(decision.selected)||!decision.candidates?.some(c=>c.id===decision.selected&&c.eligible===true))throw Error("Invalid selected opportunity dispatch");
    dispatched=true;const x=owners.get(decision.selected);
+   if(semanticGate)return semanticGate.commit(semanticScope,descriptors.get(roots[decision.selected]));
    return providers.get(x.provider).execute({world,actor,time,expectedRevision:revision,choice:structuredClone(x.choice),decision:structuredClone(decision)});
   }
-  return {choices,graph:choices.length?{initial:opening,metrics:bindings,roots:{...roots},actions}:null,dispatch};
+  return {choices:retainedChoices,graph:retainedChoices.length?{initial:opening,metrics:bindings,roots:{...retainedRoots},actions:retainedActions}:null,dispatch,...(semanticGate?{semanticAssessments}:{})};
  }
- return {register,compose,definitions:()=>[...providers.keys()].sort(cmp).map(id=>({id,kind:"registered-opportunity-provider"}))};
+ return {register,compose,...(semanticGate?{semanticCoverage:()=>semanticGate.coverage()}:{}),definitions:()=>[...providers.keys()].sort(cmp).map(id=>({id,kind:"registered-opportunity-provider"}))};
 }
 export {createOpportunityRegistry};
