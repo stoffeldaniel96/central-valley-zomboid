@@ -1,7 +1,7 @@
 // R1: configuration-time action contracts over the existing trusted effect registry.
 // Admission flags are evidence supplied by trusted model adapters, never a replacement
 // for the domain authority's final checks. No automatic COGR procedure execution.
-import {reportMeaning,reportContext,informationSchema} from "./information-payload.mjs";
+import {reportMeaning,requestMeaning,informationContext,informationSchema} from "./information-payload.mjs";
 const copy=x=>JSON.parse(JSON.stringify(x));
 const cmp=(a,b)=>a<b?-1:a>b?1:0;
 const record=x=>x&&typeof x==="object"&&!Array.isArray(x)&&(Object.getPrototypeOf(x)===Object.prototype||Object.getPrototypeOf(x)===null);
@@ -71,10 +71,13 @@ function compileActionContracts({corpus,registry,world=null,actorKnowledge=null,
   const {action,inputs}=request,c=byId.get(action).contract;
   let {knowledge,capabilities}=request,recognitionEvidence;
   let extra=[];
-  if(action==="cogr.common-person/concept/speak-action"&&inputs.meaning===reportMeaning){
-   if(!world||!actorKnowledge)return {...base,status:"information-authority-unexamined"};
-   let p;try{p=reportContext(world,inputs[c.roles.actor],request.contextEvents,corpusRevision)}catch{return {...base,status:"invalid-report-payload"}}
-   extra=informationSchema(p.schema,p.schemaVersion).concepts;
+  if(action==="cogr.common-person/concept/speak-action"&&(inputs.meaning===reportMeaning||inputs.meaning===requestMeaning&&request.contextEvents!==undefined)){
+   let p;
+   try{p=informationContext(world,inputs[c.roles.actor],request.contextEvents,corpusRevision,inputs.meaning)}catch{return {...base,status:"invalid-report-payload"}}
+   if(p){
+    if(!world||!actorKnowledge||!c.conceptValues.meaning.includes(reportMeaning))return {...base,status:"information-authority-unexamined"};
+    extra=informationSchema(p.schema,p.schemaVersion).concepts;
+   }
   }
   if(actorKnowledge){
    const observed=actorKnowledge.evidence(inputs[c.roles.actor],{knowledge:[...new Set([action,...c.conceptParameters.map(k=>inputs[k]),...extra])],capabilities:c.capabilities});
@@ -115,6 +118,7 @@ function compileActionContracts({corpus,registry,world=null,actorKnowledge=null,
  // still validates actual conditions, ownership and revision at commitment.
  function dispatchInternal(request,{world:actualWorld,expectedRevision,time,selected,admitted,lifecycleStart,contextEvents}={},complete=false){
   if(!world||actualWorld!==world||world.revision!==expectedRevision||world.time!==time)throw Error("Stale action boundary");
+  if(request.contextEvents!==undefined){if(contextEvents!==undefined&&JSON.stringify(contextEvents)!==JSON.stringify(request.contextEvents))throw Error("Conflicting shared action context");contextEvents=request.contextEvents}
   if(contextEvents!==undefined)request={...request,contextEvents};
   const assessment=complete?inspectBase(request):inspect(request);
   if(assessment.status!=="eligible")throw Error("Action not eligible: "+assessment.status);
