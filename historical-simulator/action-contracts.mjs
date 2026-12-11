@@ -1,7 +1,7 @@
 // R1: configuration-time action contracts over the existing trusted effect registry.
 // Admission flags are evidence supplied by trusted model adapters, never a replacement
 // for the domain authority's final checks. No automatic COGR procedure execution.
-import {reportMeaning,requestMeaning,informationContext,informationSchema} from "./information-payload.mjs";
+import {reportMeaning,requestMeaning,informationContext,informationSchema,informationSchemas} from "./information-payload.mjs";
 const copy=x=>JSON.parse(JSON.stringify(x));
 const cmp=(a,b)=>a<b?-1:a>b?1:0;
 const record=x=>x&&typeof x==="object"&&!Array.isArray(x)&&(Object.getPrototypeOf(x)===Object.prototype||Object.getPrototypeOf(x)===null);
@@ -147,6 +147,6 @@ function compileActionContracts({corpus,registry,world=null,actorKnowledge=null,
   for(const [id,route] of local)lifecycleRoutes.set(id,route);
   return Object.freeze({inspect:request=>{if(!local.has(request.action))throw Error("Unbound lifecycle continuation");return inspectBase(request)},complete:(request,boundary)=>{if(!local.has(request.action))throw Error("Unbound lifecycle completion");return dispatchInternal(request,boundary,true)}});
  }
- return Object.freeze({preflight,recognize,inspect,dispatch,bindLifecycle,lifecycleDefinitions:()=>[...lifecycleRoutes.entries()].sort(([a],[b])=>cmp(a,b)).map(([,r])=>structuredClone(r.profile)),boundTo:actual=>world!==null&&actual===world,definitions:()=>[...byId.keys()].sort(cmp).map(id=>copy(byId.get(id).contract)),enabled:()=>[...enabledIds].sort(cmp)});
+ return Object.freeze({preflight,recognize,inspect,dispatch,bindLifecycle,informationDefinitions:()=>{const row=byId.get("cogr.common-person/concept/speak-action");return row?.contract.conceptValues.meaning?.includes(reportMeaning)?informationSchemas():[]},lifecycleDefinitions:()=>[...lifecycleRoutes.entries()].sort(([a],[b])=>cmp(a,b)).map(([,r])=>structuredClone(r.profile)),boundTo:actual=>world!==null&&actual===world,definitions:()=>[...byId.keys()].sort(cmp).map(id=>copy(byId.get(id).contract)),enabled:()=>[...enabledIds].sort(cmp)});
 }
 export {compileActionContracts};
