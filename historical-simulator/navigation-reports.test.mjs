@@ -9,6 +9,8 @@ import {createReferenceActionRuntime,installPinnedReferenceActions} from "./refe
 import {LocalSemanticExchange,installLocalSemanticExchange,perceptionCapability} from "./local-semantic-exchange.mjs";
 import {NavigationDiscovery} from "./navigation-discovery.mjs";
 import {NavigationGraph} from "./navigation.mjs";
+import {commitRouteDecision,explainRouteDecision} from "./route-decision-history.mjs";
+import {buildCoverageInventory} from "./semantic-coverage.mjs";
 import {GuidedNavigation} from "./navigation-knowledge.mjs";
 import {PerceivedNavigation} from "./perceived-navigation.mjs";
 import {informationSchemas,reportMeaning,navigationReportSchema,navigationQuestionSchema,prepareNavigationQuestion,prepareNavigationReport,projectInformationPayload} from "./information-payload.mjs";
@@ -56,6 +58,7 @@ test("typed report preparation requires sender's actual observation and schema r
  assert.equal(f.runtime.inspect({...req(),contextEvents:[payload.id]}).status,"unknown-to-actor");assert.throws(()=>prepare(f),/Unrecognized information schema concept/);
  const g=fixture({informationReports:false});const observation=survey(g),p2=prepare(g);sync(g);
  assert.equal(g.runtime.inspect({...req(),contextEvents:[p2.id]}).status,"unsupported-concept");assert.ok(observation.id<p2.id);
+ const configured=buildCoverageInventory({corpus,actionRuntime:f.runtime}),legacy=buildCoverageInventory({corpus,actionRuntime:g.runtime});assert.equal(configured.summary.informationSchemas,2);assert.equal(legacy.summary.informationSchemas,0);assert.ok(configured.informationSchemas.every(s=>s.witnessed===null));
 });
 test("report content is visible only to the successfully interpreting recipient, not to exposure or bystanders",()=>{
  const f=fixture(),seen=survey(f),p=prepare(f),e=speak(f,p);assert.ok(e.causes.includes(p.id));assert.equal(projectSharedAction(f.world,e.id).evidence.parameters.meaning,reportMeaning);
@@ -151,4 +154,12 @@ test("mid-inquiry checkpoint restores exact response, appraisal and history inde
  const a=inquiryFixture();runInquiry(a,0n);const wp=a.world.checkpoint(),sp=a.scheduler.checkpoint(),b=inquiryFixture({world:MacroWorld.fromCheckpoint(wp),seed:false});
  b.scheduler.restoreCheckpoint(sp);assert.deepEqual(b.inquiry.state(),a.inquiry.state());runInquiry(a);runInquiry(b,2n,1);
  assert.deepEqual(b.world.checkpoint(),a.world.checkpoint());assert.deepEqual(b.scheduler.checkpoint(),a.scheduler.checkpoint());assert.deepEqual(b.inquiry.state(),a.inquiry.state());assert.deepEqual(guidance(b),guidance(a));
+});
+
+test("accepted typed inquiry is a causal input to a committed route evaluation, not completed travel",()=>{
+ const f=inquiryFixture(),s=runInquiry(f),sources=guidance(f);
+ const navigation=new GuidedNavigation({navigation:new PerceivedNavigation({knownGraph:graph})}),before=f.world.locate(1n);
+ const e=commitRouteDecision(f.world,{...current(f),navigation,topologyVersion:"v1",nodeRegions:new Map(nodes.map(n=>[n.id,n.region])),actor:1n,from:"a",to:"b",mode:"walk",guidance:{seed:"report-seed",world:f.world.id,attempt:"trip",known:[],sources,dependencies:[],abilities:{orientation:U,comprehension:U,localization:U,attention:U}}});
+ assert.equal(e.evidence.routeDecision.decision.status,"found");assert.ok(e.causes.includes(s.appraisal));assert.deepEqual(f.world.locate(1n),before);
+ const replay=explainRouteDecision(f.world,{actor:1n,eventId:e.id,navigation,topologyVersion:"v1"});assert.equal(replay.classification,"verified-route-model-replay");assert.deepEqual(replay.decision,e.evidence.routeDecision.decision);
 });
