@@ -6,6 +6,7 @@ import { readCheckpoint, writeCheckpoint } from "./checkpoint.node.mjs";
 import { NodeHistoryPageStore } from "./history-page-store.node.mjs";
 import { MacroWorld } from "./macro-world.mjs";
 import { HistoricalRun } from "./scenario.mjs";
+import { HostService } from "./host-service.mjs";
 import { restoreWorldParts } from "./checkpoint.mjs";
 
 const format="historical-simulator-segmented", version=1;
@@ -32,6 +33,10 @@ function options(input={},writing=false){
 // new simulation schema. Replace only the two journals in their original
 // property positions, preserving the existing codec's object ordering.
 function worldOf(cp){
+  if(cp?.format==="host-service"&&[1,2,3,4].includes(cp.version)){
+    if(cp.run?.format!=="historical-run")fail("invalid host checkpoint wrapper");
+    return worldOf(cp.run);
+  }
   const simulation=cp?.format==="historical-run"&&cp.version===1?cp.simulation:cp;
   const world=simulation?.format==="simulation"&&simulation.version===1?simulation.world:simulation;
   if(world?.format!=="macro-world"||world.version!==1||
@@ -40,6 +45,7 @@ function worldOf(cp){
   return world;
 }
 function withoutJournals(cp,world){
+  if(cp.format==="host-service")return {...cp,run:withoutJournals(cp.run,world)};
   const base={...world,events:[],changes:[]};
   if(cp===world)return base;
   if(cp.format==="simulation")return {...cp,world:base};
@@ -476,14 +482,18 @@ async function restoreCheckpointGenerationPaged(directory,settings={}){
       return rows;
     }};
   const historyOptions={historyPageRows:m.pageRows,historyCachePages:settings.historyCachePages??2};
-  let restored;
-  if(state.format==="macro-world")restored=MacroWorld.fromCheckpointParts(parts,historyOptions);
+  let restored,hostWorld;
+  if(state.format==="host-service"){
+    if(!settings.registry)fail("host-service restore requires a scenario registry");
+    const host=HostService.restoreParts({registry:settings.registry,parts,historyOptions});
+    restored=host.service;hostWorld=host.world;
+  }else if(state.format==="macro-world")restored=MacroWorld.fromCheckpointParts(parts,historyOptions);
   else if(state.format==="simulation")restored=restoreWorldParts(parts,state.scenario,historyOptions);
   else{
     if(!settings.registry)fail("historical-run restore requires a scenario registry");
     restored=HistoricalRun.restoreParts({registry:settings.registry,parts,historyOptions});
   }
-  const world=state.format==="historical-run"?restored.world:restored;
+  const world=hostWorld??(state.format==="historical-run"?restored.world:restored);
   world.clearHistoryCache();
   return {generation,sha256,ignoredTemporaryFiles,restored,world,store,state};
 }

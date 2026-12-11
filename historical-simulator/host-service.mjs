@@ -395,14 +395,21 @@ class HostService{
     const receipt={host,sequence:seq,world:s.world,branch:s.branch,time:s.time,revision:this.#world.revision,result};
     this.#hosts.set(host,{sequence:seq,fingerprint:key,receipt:hostClone(receipt)});return hostClone(receipt);
   }
-  checkpoint(){
-    this.#settled();this.#verifyTraversalClaims();
-    return {format:"host-service",version:4,run:this.#run.checkpoint(),maxLeases:this.#cap,maxHosts:this.#hostCap,maxPendingTargets:this.#targetCap,
+  #checkpointState(run){
+    return {format:"host-service",version:4,run,maxLeases:this.#cap,maxHosts:this.#hostCap,maxPendingTargets:this.#targetCap,
       counter:this.#counter,projectionRevision:this.#projectionRevision,leases:hostClone([...this.#leases.values()]),hosts:hostClone([...this.#hosts])};
   }
-  static restore({registry,checkpoint,maxPreviewSessions=2,maxSelectionSessions=16}){
-    const c=hostClone(checkpoint);if(!c||c.format!=="host-service"||![1,2,3,4].includes(c.version)||!Array.isArray(c.leases)||!Array.isArray(c.hosts))throw Error("Invalid host checkpoint");
-    const run=HistoricalRun.restore({registry,checkpoint:c.run}),service=new HostService({run,maxLeases:c.maxLeases,
+  checkpoint(){
+    this.#settled();this.#verifyTraversalClaims();return this.#checkpointState(this.#run.checkpoint());
+  }
+  checkpointParts(){
+    this.#settled();this.#verifyTraversalClaims();
+    const parts=this.#run.checkpointParts();
+    return {...parts,state:this.#checkpointState(parts.state)};
+  }
+  static #restoreState(c,run,{maxPreviewSessions=2,maxSelectionSessions=16}={}){
+    if(!c||c.format!=="host-service"||![1,2,3,4].includes(c.version)||!Array.isArray(c.leases)||!Array.isArray(c.hosts))throw Error("Invalid host checkpoint");
+    const service=new HostService({run,maxLeases:c.maxLeases,
       maxHosts:c.version===1?Math.max(4096,c.hosts.length):hostCap(c.maxHosts,"saved host cap"),
       maxPendingTargets:c.version===1?4096:hostCap(c.maxPendingTargets,"saved target cap"),maxPreviewSessions,maxSelectionSessions,[RESTORING]:true});
     if(c.hosts.length>service.#hostCap)throw Error("Invalid saved host count");
@@ -445,6 +452,20 @@ class HostService{
       service.#hosts.set(host,{...h,fingerprint:fingerprint(request)});
     }
     service.#verifyTraversalClaims();return service;
+  }
+  static restore({registry,checkpoint,maxPreviewSessions=2,maxSelectionSessions=16}){
+    const c=hostClone(checkpoint);
+    if(c?.format!=="host-service"||!c.run)throw Error("Invalid host checkpoint");
+    const run=HistoricalRun.restore({registry,checkpoint:c.run});
+    return HostService.#restoreState(c,run,{maxPreviewSessions,maxSelectionSessions});
+  }
+  // Only the small metadata/state wrapper is cloned; journal page readers
+  // and immutable references remain in the H7 parts provider.
+  static restoreParts({registry,parts,historyOptions,maxPreviewSessions=2,maxSelectionSessions=16}){
+    const c=hostClone(parts?.state);
+    if(c?.format!=="host-service"||!c.run)throw Error("Invalid host checkpoint parts");
+    const run=HistoricalRun.restoreParts({registry,parts:{...parts,state:c.run},historyOptions});
+    return {service:HostService.#restoreState(c,run,{maxPreviewSessions,maxSelectionSessions}),world:run.world};
   }
 }
 
