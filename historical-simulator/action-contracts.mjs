@@ -1,0 +1,64 @@
+// R1: configuration-time action contracts over the existing trusted effect registry.
+// Admission flags are evidence supplied by trusted model adapters, never a replacement
+// for the domain authority's final checks. No automatic COGR procedure execution.
+const copy=x=>JSON.parse(JSON.stringify(x));
+const cmp=(a,b)=>a<b?-1:a>b?1:0;
+const record=x=>x&&typeof x==="object"&&!Array.isArray(x)&&(Object.getPrototypeOf(x)===Object.prototype||Object.getPrototypeOf(x)===null);
+const string=x=>typeof x==="string"&&x.length>0&&x.length<=200&&x.trim()===x&&!["constructor","prototype","__proto__"].includes(x);
+const keys=(x,fields)=>record(x)&&Object.keys(x).length===fields.length&&fields.every(k=>Object.hasOwn(x,k));
+const list=(xs,label)=>{if(!Array.isArray(xs)||xs.some(x=>!string(x))||new Set(xs).size!==xs.length)throw Error("Invalid "+label);return [...xs].sort(cmp)};
+const schemaTypes=new Set(["id","text","boolean","integer","quantity","tick"]);
+function typed(v,t){
+ if(t==="id")return string(v);
+ if(t==="text")return typeof v==="string"&&v.length<=4096;
+ if(t==="boolean")return typeof v==="boolean";
+ return typeof v==="bigint"&&(t==="integer"||(["quantity","tick"].includes(t)&&v>=0n));
+}
+function compileActionContracts({corpus,registry,contracts=[],enabled=[]}){
+ const byId=new Map(),enabledIds=new Set(list(enabled,"enabled actions"));
+ for(const id of enabledIds)if(!corpus.action(id))throw Error("Unknown enabled action: "+id);
+ if(!Array.isArray(contracts))throw Error("Invalid contracts");
+ for(const raw of contracts){
+  if(!keys(raw,["version","action","binding","parameters","roles","conceptParameters","capabilities","fidelities","limitations"])||raw.version!==1||!corpus.action(raw.action)||byId.has(raw.action)||!record(raw.parameters)||Object.entries(raw.parameters).some(([k,v])=>!string(k)||!schemaTypes.has(v)))throw Error("Invalid action contract");
+  const effect=registry.resolve(raw.binding,"effect"),params=Object.fromEntries(Object.entries(raw.parameters).sort(([a],[b])=>cmp(a,b)));
+  if(JSON.stringify(params)!==JSON.stringify(effect.definition.inputs))throw Error("Incompatible action parameter binding");
+  if(!record(raw.roles)||raw.roles.actor===undefined||Object.entries(raw.roles).some(([k,v])=>!string(k)||params[v]!=="quantity"))throw Error("Invalid action roles");
+  const conceptParameters=list(raw.conceptParameters,"concept parameters");
+  if(conceptParameters.some(k=>params[k]!=="id"))throw Error("Invalid concept parameter type");
+  const capabilities=list(raw.capabilities,"capabilities"),fidelities=list(raw.fidelities,"fidelities"),limitations=list(raw.limitations,"limitations");
+  if(!fidelities.length)throw Error("No action fidelity");
+  const contract={version:1,action:raw.action,binding:copy(raw.binding),parameters:params,roles:copy(raw.roles),conceptParameters,capabilities,fidelities,limitations,authority:effect.definition.authority};
+  byId.set(raw.action,{contract,effect});
+ }
+ function inspect({action,inputs,fidelity,knowledge,capabilities,perceived,available,permission}={}){
+  const known=corpus.recognizes(action),declared=!!corpus.action(action),enabled=enabledIds.has(action),row=byId.get(action);
+  const base={recognized:known,declared,enabled,bound:!!row,action};
+  if(!declared)return {...base,status:known?"not-action":"unknown-action"};
+  if(!enabled)return {...base,status:"disabled"};
+  if(!row)return {...base,status:"unbound"};
+  const c=row.contract;
+  if(!c.fidelities.includes(fidelity))return {...base,status:"unsupported-fidelity"};
+  if(!keys(inputs,Object.keys(c.parameters))||Object.entries(c.parameters).some(([k,t])=>!typed(inputs[k],t)))return {...base,status:"invalid-parameters"};
+  if(c.conceptParameters.some(k=>!corpus.recognizes(inputs[k])))return {...base,status:"unknown-concept"};
+  if(!(knowledge instanceof Set)||!(capabilities instanceof Set))return {...base,status:"actor-context-required"};
+  if(!knowledge.has(action)||c.conceptParameters.some(k=>!knowledge.has(inputs[k])))return {...base,status:"unknown-to-actor"};
+  if(c.capabilities.some(x=>!capabilities.has(x)))return {...base,status:"missing-capability"};
+  if(perceived!==true)return {...base,status:perceived===false?"not-perceived":"perception-unexamined"};
+  if(available!==true)return {...base,status:available===false?"unavailable":"availability-unexamined"};
+  if(permission!==true)return {...base,status:permission===false?"not-permitted":"permission-unexamined"};
+  return {...base,status:"eligible",authority:c.authority};
+ }
+ // This is an opt-in, synchronous trusted boundary. The world/domain effect
+ // still validates actual conditions, ownership and revision at commitment.
+ function dispatch(request,{world,expectedRevision,time,selected,admitted}={}){
+  if(!world||world.revision!==expectedRevision||world.time!==time)throw Error("Stale action boundary");
+  const assessment=inspect(request);
+  if(assessment.status!=="eligible")throw Error("Action not eligible: "+assessment.status);
+  if(selected!==true||admitted!==true)throw Error("Action not selected and admitted");
+  const row=byId.get(request.action),result=row.effect.run(Object.freeze({...request.inputs}),Object.freeze({expectedRevision,time}));
+  if(result&&typeof result.then==="function")throw Error("Action effect must be synchronous");
+  return result;
+ }
+ return Object.freeze({inspect,dispatch,definitions:()=>[...byId.keys()].sort(cmp).map(id=>copy(byId.get(id).contract)),enabled:()=>[...enabledIds].sort(cmp)});
+}
+export {compileActionContracts};
