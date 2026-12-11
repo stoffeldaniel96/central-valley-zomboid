@@ -1,7 +1,7 @@
 // Receiver-owned acceptance of a successfully understood source-linked
 // report. Neither comprehension nor acceptance establishes objective truth
 // or creates firsthand navigation discovery.
-import {informationSchema,navigationReportSchema,projectInformationPayload,reportMeaning,reportContext} from "./information-payload.mjs";
+import {informationSchema,navigationReportSchema,projectInformationPayload,reportMeaning,reportContext,navigationReportLineage} from "./information-payload.mjs";
 import {projectSharedAction} from "./shared-semantic-evidence.mjs";
 import {encodeCheckpoint} from "./checkpoint-codec.mjs";
 const mechanism="shared.navigation-report-appraisal.v1",nat=x=>typeof x==="bigint"&&x>=0n,ratio=x=>nat(x)&&x<=1000000n,eid=x=>Number.isSafeInteger(x)&&x>0;
@@ -24,7 +24,8 @@ function projectAcceptedNavigationReport(world,profile,eventId,actor){
  if(e.kind!=="activity"||e.activityId!==mechanism||!e.assessment||e.template!=="human"||e.count!==1n||e.ranges?.length!==1||e.ranges[0].start!==actor||e.ranges[0].end!==actor+1n||r?.version!==1||r.profile!==profile.id||r.actor!==actor||r.status!=="accepted"||r.selected!==true||!ratio(r.trust)||!eid(r.interpretation)||r.interpretation>=eventId||!e.causes.includes(r.interpretation))throw Error("Not an actor-owned accepted navigation report");
  const {payload,reporter,interpretedAt}=understoodNavigationReport(world,profile,actor,r.expression,r.interpretation),confidence=payload.values.confidence*r.trust/1000000n,age=e.at-payload.values.observedAt;
  if(interpretedAt>e.at||payload.eventId!==r.payload||reporter!==r.reporter||age<0n||age>profile.maximumAge||confidence<profile.minimumConfidence||confidence!==r.confidence||age!==r.age)throw Error("Invalid accepted report witness");
- return {eventId,reporter,origin:payload.sourceEvent,confidence,values:clone(payload.values)};
+ const lineage=navigationReportLineage(payload);
+ return {eventId,reporter,origin:lineage.origin,observer:lineage.observer,attribution:lineage.attribution,hops:lineage.hops,confidence,values:clone(payload.values)};
 }
 class NavigationReports{
  #world;#exchange;#profile;#cursor=0;#rows=new Map();#actors=new Map();
