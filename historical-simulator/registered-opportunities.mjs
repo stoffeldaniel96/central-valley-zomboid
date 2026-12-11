@@ -93,7 +93,7 @@ function createOpportunityRegistry({semanticGate=null}={}){
   function dispatch({decision,expectedRevision}){
    fresh();if(dispatched||expectedRevision!==revision||decision?.actor!==actor||decision.complete!==true||!owners.has(decision.selected)||!decision.candidates?.some(c=>c.id===decision.selected&&c.eligible===true))throw Error("Invalid selected opportunity dispatch");
    dispatched=true;const x=owners.get(decision.selected);
-   if(semanticGate){reportSemanticDecision(decision);return semanticGate.commit({...semanticScope,projectionTicks:byId.get(roots[decision.selected]).ticks,contextEvents:causalContext},descriptors.get(roots[decision.selected]));}
+   if(semanticGate){reportSemanticDecision(decision);return semanticGate.commit({...semanticScope,projectionTicks:byId.get(roots[decision.selected]).ticks,...(causalContext===undefined?{}:{contextEvents:causalContext})},descriptors.get(roots[decision.selected]));}
    return providers.get(x.provider).execute({world,actor,time,expectedRevision:revision,choice:structuredClone(x.choice),decision:structuredClone(decision)});
   }
   return {choices:retainedChoices,graph:retainedChoices.length?{initial:opening,metrics:bindings,roots:{...retainedRoots},actions:retainedActions}:null,dispatch,...(semanticGate?{semanticAssessments:structuredClone(semanticAssessments),reportSemanticDecision}:{})};
