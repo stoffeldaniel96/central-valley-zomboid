@@ -39,4 +39,8 @@ function resolveCorpus(source,{selected}={}){
  return Object.freeze({pin:()=>clone(pin),normalized:()=>clone(semantic),order:()=>[...order],artifact:id=>artifacts.has(id)?clone(artifacts.get(id)):null,action:id=>actions.has(id)?clone(actions.get(id)):null,artifacts:()=>[...artifacts.keys()].sort().map(id=>clone(artifacts.get(id))),actions:()=>[...actions.keys()].sort().map(id=>clone(actions.get(id))),recognizes:id=>artifacts.get(id)?.kind==="concept"});
 }
 async function corpusHash(corpus){const bytes=new TextEncoder().encode(JSON.stringify(corpus.normalized()));const hash=await globalThis.crypto.subtle.digest("SHA-256",bytes);return Array.from(new Uint8Array(hash),x=>x.toString(16).padStart(2,"0")).join("")}
-export {resolveCorpus,corpusHash};
+async function verifyCorpusPin(corpus,lock){
+ if(lock?.kind!=="he-cogr-compatibility-lock"||lock.version!==1||lock.normalization!=="he-cogr-normalization-v1"||lock.tierA!=="not-resolved"||JSON.stringify(canonical(lock.source))!==JSON.stringify(corpus.pin())||lock.semanticSha256!==await corpusHash(corpus))throw Error("Incompatible corpus pin");
+ return corpus;
+}
+export {resolveCorpus,corpusHash,verifyCorpusPin};
