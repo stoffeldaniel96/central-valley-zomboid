@@ -40,6 +40,7 @@ function installSustainedActions(scheduler,{runtime,commitments,profiles,observe
  }
  function terminal(row,phase,reason,extra=[]){
   const spec=specs.get(row.action);
+  if(!commitments.channelCommitment(row.actor,owner(row.startEvent)))throw Error("Lost sustained channel commitment");
   const event=record(row.actor,row,phase,reason,[row.startEvent,...extra]);
   if(!commitments.releaseChannels(row.actor,owner(row.startEvent)))throw Error("Lost sustained channel commitment");
   adjust(spec,-1n);active.delete(row.startEvent);return event;
@@ -99,8 +100,17 @@ function installSustainedActions(scheduler,{runtime,commitments,profiles,observe
   const request=requestAt(row),assessment=lifecycle.inspect(request);
   if(assessment.status!=="eligible"){terminal(row,"interrupted",assessment.status,(assessment.recognitionEvidence??[]).filter(r=>!r.known&&r.sourceEvent!==null).map(r=>r.sourceEvent));return}
   if(time<row.due){row.nextAt=time+BigInt(spec.checkEvery);if(row.nextAt>row.due)row.nextAt=row.due;schedule(rule,task(row));return}
-  const before=w.eventCount,result=lifecycle.complete(request,{world:w,time,expectedRevision:w.revision,selected:true,admitted:true});
-  if(!result||!integer(result.id,before+1,w.eventCount)||projectSharedAction(w,result.id)?.evidence.action!==row.action)throw Error("Sustained action effect did not return its authoritative shared occurrence");
+  const before=w.eventCount;let result;
+  try{
+   result=lifecycle.complete(request,{world:w,time,expectedRevision:w.revision,selected:true,admitted:true,lifecycleStart:row.startEvent});
+   const proof=result&&integer(result.id,before+1,w.eventCount)?projectSharedAction(w,result.id):null;
+   if(!proof||proof.evidence.action!==row.action||proof.evidence.lifecycleStart!==row.startEvent)throw Error("Sustained action effect did not return its authoritative shared occurrence");
+  }catch(error){
+   // A trusted authority fault is not a normal interruption or a rollback.
+   // Preserve any actual effects; release claims and surface the failure.
+   terminal(row,"faulted","authority-error",result&&integer(result.id,before+1,w.eventCount)?[result.id]:[]);
+   throw error;
+  }
   terminal(row,"completed","effect-committed",[result.id]);
  }});
  lifecycle=runtime.bindLifecycle({profiles:[...specs.values()],start,admission});
