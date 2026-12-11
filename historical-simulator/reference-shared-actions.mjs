@@ -3,6 +3,7 @@
 import {createBindingRegistry} from "./model-bindings.mjs";
 import {compileActionContracts} from "./action-contracts.mjs";
 import {commitSemanticUtterance} from "./subjective-history.mjs";
+import {resolveCorpus,verifyCorpusPin} from "./shared-corpus.mjs";
 const speech="cogr.common-person/concept/speak-action";
 const meanings=Object.freeze(Object.fromEntries(["request","refusal","accept","acknowledge"].map(x=>["cogr.common-communication/concept/"+x,x])));
 const parameters={actor:"quantity",recipient:"quantity",meaning:"id"};
@@ -20,4 +21,19 @@ function createReferenceActionRuntime({world,corpus,enabled=[speech]}){
  const registry=createBindingRegistry();registerReferenceSpeech(registry,world);registry.seal();
  return {registry,runtime:compileActionContracts({world,corpus,registry,contracts:[referenceSpeechContract()],enabled})};
 }
-export {registerReferenceSpeech,referenceSpeechContract,createReferenceActionRuntime};
+// A dormant configuration rule pins semantics and bindings in the existing
+// scheduler checkpoint. It creates no activation and has no authority of its own.
+const pinRule="shared.semantic.profile.v1";
+const canonical=x=>Array.isArray(x)?x.map(canonical):x&&typeof x==="object"?Object.fromEntries(Object.keys(x).sort().map(k=>[k,canonical(x[k])])):x;
+async function installPinnedReferenceActions({scheduler,source,lock,enabled=[speech]}){
+ const world=scheduler?.world;if(!world)throw Error("Shared semantic profile requires scheduler world");
+ const corpus=await verifyCorpusPin(resolveCorpus(source),lock);
+ const {registry,runtime}=createReferenceActionRuntime({world,corpus,enabled});
+ const profile=canonical({version:1,source:corpus.pin(),semanticSha256:lock.semanticSha256,tierA:lock.tierA,contracts:runtime.definitions(),enabled:runtime.enabled(),bindings:registry.definitions()});
+ const fingerprint=JSON.stringify(profile);
+ scheduler.register({id:pinRule,execute(){throw Error("Semantic configuration rule is not executable")},
+  saveState:()=>JSON.parse(fingerprint),
+  loadState:s=>{if(JSON.stringify(canonical(s))!==fingerprint)throw Error("Incompatible shared semantic profile")}});
+ return {corpus,registry,runtime,profile:()=>JSON.parse(fingerprint)};
+}
+export {registerReferenceSpeech,referenceSpeechContract,createReferenceActionRuntime,installPinnedReferenceActions};
