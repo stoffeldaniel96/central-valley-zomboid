@@ -49,6 +49,6 @@ function createSemanticOpportunityGate({runtime,observe,measure=false}){
   }catch(e){count("effect",{...assessment,status:"error"});throw e}
  }
  function coverage(){return {kind:"he-semantic-opportunity-coverage",version:1,enabled:measure,saturated,scope:"actual bounded candidate assessments in this gate instance; not durable run history",rows:[...counters.entries()].sort(([a],[b])=>cmp(a,b)).map(([,v])=>({...v}))}}
- return Object.freeze({assess,dependencyBlocked,decision,commit,coverage});
+ return Object.freeze({assess,dependencyBlocked,decision,commit,coverage,measurementEnabled:measure});
 }
 export {createSemanticOpportunityGate};
