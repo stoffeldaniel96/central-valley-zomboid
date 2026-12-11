@@ -6,8 +6,9 @@ import {compileActionContracts} from "./action-contracts.mjs";
 import {createBindingRegistry} from "./model-bindings.mjs";
 import {createOpportunityRegistry} from "./registered-opportunities.mjs";
 import {buildCoverageInventory} from "./semantic-coverage.mjs";
-import {createReferenceActionRuntime,referenceSpeechContract} from "./reference-shared-actions.mjs";
+import {createReferenceActionRuntime,referenceSpeechContract,installPinnedReferenceActions} from "./reference-shared-actions.mjs";
 import {MacroWorld} from "./macro-world.mjs";
+import {ActivationScheduler} from "./activation.mjs";
 import {projectSubjectiveFact,subjectiveSource} from "./subjective-history.mjs";
 
 const read=()=>JSON.parse(readFileSync(new URL("./corpus/cogr-source.v1.json",import.meta.url),"utf8"));
@@ -73,4 +74,19 @@ test("coverage reflects actual configured registry, never claims reachability fr
  const wrong=referenceSpeechContract();wrong.parameters.actor="id";
  assert.throws(()=>compileActionContracts({corpus:c,registry,world:w,contracts:[wrong]}),/parameter binding/);
  const unsealed=createBindingRegistry();assert.throws(()=>unsealed.definitions(),/Seal/);
+});
+
+test("opt-in semantic scenario pin survives scheduler checkpoint and refuses altered enablement",async()=>{
+ const w=world(),scheduler=new ActivationScheduler({world:w}),source=read(),lock=JSON.parse(readFileSync(new URL("./corpus/cogr-lock.v1.json",import.meta.url),"utf8"));
+ const a=await installPinnedReferenceActions({scheduler,source,lock});
+ const cp=scheduler.checkpoint(),wp=w.checkpoint();assert.equal(cp.explicit.length,0);assert.equal(w.eventCount,0);
+ const bWorld=MacroWorld.fromCheckpoint(wp),bScheduler=new ActivationScheduler({world:bWorld});
+ const b=await installPinnedReferenceActions({scheduler:bScheduler,source,lock});bScheduler.restoreCheckpoint(cp);
+ assert.deepEqual(b.profile(),a.profile());assert.deepEqual(bScheduler.checkpoint(),cp);
+ const cWorld=MacroWorld.fromCheckpoint(wp),cScheduler=new ActivationScheduler({world:cWorld});
+ await installPinnedReferenceActions({scheduler:cScheduler,source,lock,enabled:[speech,open]});
+ assert.throws(()=>cScheduler.restoreCheckpoint(cp),/Incompatible shared semantic profile/);
+ const dScheduler=new ActivationScheduler({world:world()});
+ await assert.rejects(()=>installPinnedReferenceActions({scheduler:dScheduler,source,lock:{...lock,semanticSha256:"0".repeat(64)}}),/Incompatible corpus pin/);
+ assert.equal(dScheduler.checkpoint().rules.length,0);
 });
