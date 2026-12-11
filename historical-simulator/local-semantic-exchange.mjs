@@ -2,6 +2,7 @@
 // The underlying expression is not delivery, delivery is not awareness, and
 // perception is not comprehension. No acoustic/lexical simulation or implicit
 // broadcast. Instruction is a configured labeled-demonstration assumption.
+import {informationSchemas,informationSchema,reportMeaning,reportContext} from "./information-payload.mjs";
 import {projectSharedAction} from "./shared-semantic-evidence.mjs";
 import {encodeCheckpoint} from "./checkpoint-codec.mjs";
 const mechanism="shared.local-signal.v1",instructionMechanism="shared.semantic-instruction.v1";
@@ -14,15 +15,16 @@ const lessonKey=(actor,teacher,concept)=>JSON.stringify([String(actor),String(te
 const canonical=x=>Array.isArray(x)?x.map(canonical):x&&typeof x==="object"?Object.fromEntries(Object.keys(x).sort(cmp).map(k=>[k,canonical(x[k])])):x;
 class LocalSemanticExchange{
  #world;#corpus;#knowledge;#profile;#lessons=new Map();#chains=new Map();#cursor=0;
- constructor({world,corpus,actorKnowledge,id="reference.local-semantic-exchange",lessons=[]}){
-  if(!actorKnowledge?.boundTo(world)||!actorKnowledge.compatible(corpus)||!token(id)||!actorKnowledge.configuration().capabilities.includes(perceptionCapability)||!Array.isArray(lessons)||lessons.length>4096)throw Error("Invalid local semantic exchange configuration");
+ constructor({world,corpus,actorKnowledge,id="reference.local-semantic-exchange",lessons=[],informationReports=false}){
+  if(!actorKnowledge?.boundTo(world)||!actorKnowledge.compatible(corpus)||typeof informationReports!=="boolean"||!token(id)||!actorKnowledge.configuration().capabilities.includes(perceptionCapability)||!Array.isArray(lessons)||lessons.length>4096)throw Error("Invalid local semantic exchange configuration");
   this.#world=world;this.#corpus=corpus;this.#knowledge=actorKnowledge;
   const rows=lessons.map(l=>{
    if(!exact(l,["learner","instructor","concept","minExamples"])||!nat(l.learner)||!nat(l.instructor)||l.learner===l.instructor||l.learner>=world.total||l.instructor>=world.total||!corpus.recognizes(l.concept)||!Number.isSafeInteger(l.minExamples)||l.minExamples<1||l.minExamples>64)throw Error("Invalid instructional profile");
    const k=lessonKey(l.learner,l.instructor,l.concept);if(this.#lessons.has(k))throw Error("Duplicate instructional profile");
    const row=clone(l);this.#lessons.set(k,row);return row;
   }).sort((a,b)=>cmp(lessonKey(a.learner,a.instructor,a.concept),lessonKey(b.learner,b.instructor,b.concept)));
-  this.#profile={version:1,id,source:corpus.pin(),knowledgeProfile:actorKnowledge.configuration().id,medium:"local-labeled-signal-zero-delay",lessons:rows};
+  this.#profile={version:1,id,source:corpus.pin(),knowledgeProfile:actorKnowledge.configuration().id,medium:"local-labeled-signal-zero-delay",lessons:rows,...(informationReports?{informationSchemas:informationSchemas()}:{})};
+  if(informationReports&&informationSchemas().some(d=>[reportMeaning,...d.concepts].some(c=>!corpus.recognizes(c))))throw Error("Unknown information schema concept");
  }
  boundTo(world,knowledge){return world===this.#world&&knowledge===this.#knowledge}
  configuration(){return clone(this.#profile)}
@@ -30,7 +32,10 @@ class LocalSemanticExchange{
  #expression(id){
   const e=this.#event(id),p=projectSharedAction(this.#world,id);
   if(p?.evidence.action!==speech||!this.#corpus.recognizes(p.evidence.parameters.meaning)||p.evidence.corpusRevision!==this.#profile.source.revision)throw Error("Not a compatible shared expression");
-  const {actor:sender,recipient,meaning}=p.evidence.parameters;return {expression:id,sender,recipient,meaning,at:e.at,region:e.region,events:[]};
+  const {actor:sender,recipient,meaning}=p.evidence.parameters;
+  const payload=meaning===reportMeaning?reportContext(this.#world,sender,p.evidence.contextEvents,p.evidence.corpusRevision):null;
+  if(payload&&!this.#profile.informationSchemas?.some(d=>d.id===payload.schema&&d.version===payload.schemaVersion))throw Error("Information report medium not configured");
+  return {expression:id,sender,recipient,meaning,at:e.at,region:e.region,events:[],payload};
  }
  #ready(expectedRevision){if(this.#cursor!==this.#world.eventCount)throw Error("Local semantic exchange requires synchronization");if(this.#world.revision!==expectedRevision)throw Error("Stale local semantic boundary")}
  #local(chain){
@@ -67,7 +72,17 @@ class LocalSemanticExchange{
  interpret({expression,actor,expectedRevision}){
   const c=this.#next(expression,"interpretation",actor,expectedRevision);
   const recognition=this.#knowledge.inspect(actor,"concept",c.meaning),interpretation={status:recognition.known?"recognized":"unrecognized",meaning:recognition.known?c.meaning:null};
-  return this.#record(c,"interpretation",c.events[2],{interpretation,recognition},recognition.sourceEvent===null?[]:[recognition.sourceEvent]);
+  const links=recognition.sourceEvent===null?[]:[recognition.sourceEvent];
+  let extra={};
+  if(c.payload){
+   const concepts=informationSchema(c.payload.schema,c.payload.schemaVersion).concepts;
+   const payloadRecognition=concepts.map(id=>({id,...this.#knowledge.inspect(actor,"concept",id)}));
+   const understood=recognition.known&&payloadRecognition.every(r=>r.known);
+   extra={information:{status:understood?"understood":"unrecognized-content",payload:understood?c.payload.eventId:null,recognition:payloadRecognition}};
+   links.push(...payloadRecognition.map(r=>r.sourceEvent).filter(eid));
+   if(understood)links.push(c.payload.eventId);
+  }
+  return this.#record(c,"interpretation",c.events[2],{interpretation,recognition,...extra},links);
  }
  // Explicit instruction from distinct actually perceived examples in a
  // configured labeled demonstration. Ordinary utterances never teach.
@@ -91,7 +106,7 @@ class LocalSemanticExchange{
    if(e.id!==this.#cursor+1)throw Error("Local semantic exchange event gap");
    const r=e.evidence?.localSignal;
    if(e.kind==="activity"&&e.activityId===mechanism&&r?.profile===this.#profile.id){
-    const phase=r.phase,fields=["version","profile","phase","expression","previous","sender","recipient",...(phase==="perception"?["capability"]:phase==="interpretation"?["interpretation","recognition"]:[])];
+    const phase=r.phase,fields=["version","profile","phase","expression","previous","sender","recipient",...(phase==="perception"?["capability"]:phase==="interpretation"?["interpretation","recognition",...(r.information===undefined?[]:["information"])]:[])];
     if(!exact(r,fields)||r.version!==1||!phases.includes(phase)||!eid(r.expression)||r.expression>=e.id)throw Error("Invalid local signal history");
     const current=this.#chains.get(r.expression),c=current??this.#expression(r.expression),actor=phase==="transmission"?c.sender:c.recipient,previous=c.events.at(-1)??c.expression;
     if(phases[c.events.length]!==phase||r.previous!==previous||r.sender!==c.sender||r.recipient!==c.recipient||e.at!==c.at||e.region!==c.region||e.template!=="human"||!living.has(e.state)||e.count!==1n||e.ranges?.length!==1||e.ranges[0].start!==actor||e.ranges[0].end!==actor+1n||(e.assessment===true)!==(phase==="exposure")||!e.causes.includes(previous))throw Error("Invalid local signal chronology");
@@ -102,6 +117,17 @@ class LocalSemanticExchange{
      if(phase==="interpretation"){
       if(!exact(r.interpretation,["status","meaning"])||r.interpretation.status!==(evidence.known?"recognized":"unrecognized")||r.interpretation.meaning!==(evidence.known?c.meaning:null))throw Error("Invalid local interpretation");
       c.interpretation=clone(r.interpretation);
+      if(c.payload){
+       const info=r.information,concepts=informationSchema(c.payload.schema,c.payload.schemaVersion).concepts;
+       if(!exact(info,["status","payload","recognition"])||!Array.isArray(info.recognition)||info.recognition.length!==concepts.length||new Set(info.recognition.map(x=>x?.id)).size!==concepts.length)throw Error("Invalid report interpretation evidence");
+       for(const row of info.recognition){
+        if(!exact(row,["id","known","sourceEvent","cohort"])||!concepts.includes(row.id)||typeof row.known!=="boolean"||!(row.sourceEvent===null||eid(row.sourceEvent))||!(row.cohort===null||token(row.cohort)))throw Error("Invalid report concept recognition");
+        if(row.sourceEvent!==null){const source=this.#event(row.sourceEvent),k=source.evidence?.semanticKnowledge;if(source.id>=e.id||!e.causes.includes(source.id)||!source.assessment||source.activityId!=="shared.semantic-knowledge.v1"||k?.actor!==actor||k.profile!==this.#profile.knowledgeProfile||k.kind!=="concept"||k.id!==row.id||k.known!==row.known)throw Error("Invalid report concept recognition source")}
+       }
+       const understood=evidence.known&&info.recognition.every(row=>row.known);
+       if(info.status!==(understood?"understood":"unrecognized-content")||info.payload!==(understood?c.payload.eventId:null)||understood&&!e.causes.includes(info.payload))throw Error("Invalid understood report payload");
+       c.information=clone(info);
+      }else if(r.information!==undefined)throw Error("Unexpected report interpretation");
      }
     }
     c.events.push(e.id);this.#chains.set(c.expression,c);
@@ -114,7 +140,7 @@ class LocalSemanticExchange{
  read(actor,expression){
   if(this.#cursor!==this.#world.eventCount)throw Error("Local semantic exchange requires synchronization");
   const c=this.#chains.get(expression);if(!c||c.recipient!==actor||c.events.length<2)return null;
-  return {actor,expression,exposure:c.events[1],perception:c.events[2]??null,interpretation:c.events[3]??null,meaning:c.interpretation?.meaning??null,status:c.interpretation?.status??(c.events.length===3?"perceived-not-interpreted":"exposed-not-perceived")};
+  return {actor,expression,exposure:c.events[1],perception:c.events[2]??null,interpretation:c.events[3]??null,meaning:c.interpretation?.meaning??null,status:c.interpretation?.status??(c.events.length===3?"perceived-not-interpreted":"exposed-not-perceived"),...(c.information===undefined?{}:{information:{status:c.information.status,report:c.information.status==="understood"?{schema:c.payload.schema,schemaVersion:c.payload.schemaVersion,reporter:c.sender,values:clone(c.payload.values)}:null}})};
  }
  stats(){return {cursor:this.#cursor,signals:this.#chains.size}}
 }
