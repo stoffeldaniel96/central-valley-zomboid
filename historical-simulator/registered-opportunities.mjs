@@ -10,11 +10,13 @@ function createOpportunityRegistry({semanticGate=null}={}){
   if(sealed||!token(id)||providers.has(id)||providers.size>=32||typeof discover!=="function"||typeof execute!=="function")throw Error("Invalid opportunity provider registration");
   providers.set(id,{discover,execute});
  }
- function compose({world,actor,initial,metrics,context}){
+ function compose({world,actor,initial,metrics,context,contextEvents}){
   if(!world||!nat(actor)||!nat(world.time)||!initial||!metrics||!Object.keys(initial).length)throw Error("Invalid opportunity opening state");
   sealed=true;
   const revision=world.revision,time=world.time,opening=structuredClone(initial),bindings=structuredClone(metrics),shared=structuredClone(context),choices=[],actions=[],roots=Object.create(null),owners=new Map(),actionOwners=new Map(),descriptors=new Map();
   const semanticScope={world,actor,time,revision};
+  if(contextEvents!==undefined&&(!semanticGate||!Array.isArray(contextEvents)||contextEvents.length>64||new Set(contextEvents).size!==contextEvents.length||contextEvents.some(id=>!Number.isSafeInteger(id)||id<1||id>world.eventCount)))throw Error("Invalid opportunity context events");
+  const causalContext=contextEvents===undefined?undefined:[...contextEvents].sort((a,b)=>a-b);
   const fresh=()=>{if(world.revision!==revision||world.time!==time)throw Error("Stale opportunity boundary")};
   for(const [provider,p] of [...providers].sort(([a],[b])=>cmp(a,b))){
    const result=p.discover({world,actor,time,revision,initial:structuredClone(opening),metrics:structuredClone(bindings),context:structuredClone(shared)});
@@ -91,7 +93,7 @@ function createOpportunityRegistry({semanticGate=null}={}){
   function dispatch({decision,expectedRevision}){
    fresh();if(dispatched||expectedRevision!==revision||decision?.actor!==actor||decision.complete!==true||!owners.has(decision.selected)||!decision.candidates?.some(c=>c.id===decision.selected&&c.eligible===true))throw Error("Invalid selected opportunity dispatch");
    dispatched=true;const x=owners.get(decision.selected);
-   if(semanticGate){reportSemanticDecision(decision);return semanticGate.commit({...semanticScope,projectionTicks:byId.get(roots[decision.selected]).ticks},descriptors.get(roots[decision.selected]));}
+   if(semanticGate){reportSemanticDecision(decision);return semanticGate.commit({...semanticScope,projectionTicks:byId.get(roots[decision.selected]).ticks,contextEvents:causalContext},descriptors.get(roots[decision.selected]));}
    return providers.get(x.provider).execute({world,actor,time,expectedRevision:revision,choice:structuredClone(x.choice),decision:structuredClone(decision)});
   }
   return {choices:retainedChoices,graph:retainedChoices.length?{initial:opening,metrics:bindings,roots:{...retainedRoots},actions:retainedActions}:null,dispatch,...(semanticGate?{semanticAssessments:structuredClone(semanticAssessments),reportSemanticDecision}:{})};
