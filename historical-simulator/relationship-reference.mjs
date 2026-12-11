@@ -157,8 +157,8 @@ function commitSemanticContact(world,{sender,recipient,intention,received,causes
   }
   replayInterpersonalInterpretation({version:1,sender,recipient,intention,received},i);
  }
- const shared=validateSharedAction(world,sharedAction,{action:"cogr.common-person/concept/speak-action",binding:{id:"he.semantic.local-expression",version:1},actor:sender,parameters:{actor:sender,recipient,meaning:"cogr.common-communication/concept/"+intention}});
- if(shared.evidence!==null&&(!utterance||received!==null||utterance.frame.other!==recipient||utterance.frame.stance!=="intention"||!["request","refusal","accept","acknowledge"].includes(intention)))throw Error("Invalid shared expression projection");
+ const shared=validateSharedAction(world,sharedAction,{action:"cogr.common-person/concept/speak-action",binding:{id:"he.semantic.local-expression",version:1},actor:sender,parameters:{actor:sender,recipient,meaning:intention==="report"?"cogr.common-person/concept/report":"cogr.common-communication/concept/"+intention}});
+ if(shared.evidence!==null&&(!utterance||received!==null||utterance.frame.other!==recipient||utterance.frame.stance!=="intention"||!["request","refusal","accept","acknowledge","report"].includes(intention)))throw Error("Invalid shared expression projection");
  if(shared.evidence!==null)causes=[...new Set([...causes,...shared.causes])].sort((a,b)=>a-b);
  human(world,sender);human(world,recipient);if(sender===recipient||!textId(intention))throw Error("Invalid contact");
  const a=world.locate(sender),b=world.locate(recipient);if(a.region!==b.region)throw Error("Contact requires common region");
