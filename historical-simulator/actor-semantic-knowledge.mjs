@@ -32,6 +32,7 @@ class ActorSemanticKnowledge{
   this.#profile={version:1,id,source:corpus.pin(),capabilities:declared,cohorts:rows};
  }
  boundTo(world){return world===this.#world}
+ compatible(corpus){return JSON.stringify(corpus.pin())===JSON.stringify(this.#corpus.pin())&&JSON.stringify(corpus.normalized())===JSON.stringify(this.#corpus.normalized())}
  configuration(){return clone(this.#profile)}
  #actor(actor){if(!nat(actor)||actor>=this.#world.total||this.#world.locate(actor).template!=="human")throw Error("Invalid semantic actor");return this.#world.locate(actor)}
  #base(actor){let lo=0,hi=this.#ranges.length;while(lo<hi){const mid=(lo+hi)>>1;if(this.#ranges[mid].start<=actor)lo=mid+1;else hi=mid}const r=this.#ranges[lo-1];return r&&actor<r.end?r.state:null}
