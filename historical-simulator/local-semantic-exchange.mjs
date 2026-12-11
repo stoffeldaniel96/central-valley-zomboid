@@ -24,6 +24,7 @@ class LocalSemanticExchange{
   }).sort((a,b)=>cmp(lessonKey(a.learner,a.instructor,a.concept),lessonKey(b.learner,b.instructor,b.concept)));
   this.#profile={version:1,id,source:corpus.pin(),knowledgeProfile:actorKnowledge.configuration().id,medium:"local-labeled-signal-zero-delay",lessons:rows};
  }
+ boundTo(world,knowledge){return world===this.#world&&knowledge===this.#knowledge}
  configuration(){return clone(this.#profile)}
  #event(id){if(!eid(id)||id>this.#world.eventCount)throw Error("Invalid local signal event");const e=this.#world.events(id-1,1)[0];if(e?.id!==id)throw Error("Missing local signal event");return e}
  #expression(id){
