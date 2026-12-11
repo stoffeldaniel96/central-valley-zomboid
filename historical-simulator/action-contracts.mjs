@@ -69,6 +69,6 @@ function compileActionContracts({corpus,registry,world=null,contracts=[],enabled
   if(result&&typeof result.then==="function")throw Error("Action effect must be synchronous");
   return result;
  }
- return Object.freeze({recognize,inspect,dispatch,definitions:()=>[...byId.keys()].sort(cmp).map(id=>copy(byId.get(id).contract)),enabled:()=>[...enabledIds].sort(cmp)});
+ return Object.freeze({recognize,inspect,dispatch,boundTo:actual=>world!==null&&actual===world,definitions:()=>[...byId.keys()].sort(cmp).map(id=>copy(byId.get(id).contract)),enabled:()=>[...enabledIds].sort(cmp)});
 }
 export {compileActionContracts};
