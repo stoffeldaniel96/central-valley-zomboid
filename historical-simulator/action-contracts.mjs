@@ -14,20 +14,22 @@ function typed(v,t){
  if(t==="boolean")return typeof v==="boolean";
  return typeof v==="bigint"&&(t==="integer"||(["quantity","tick"].includes(t)&&v>=0n));
 }
-function compileActionContracts({corpus,registry,contracts=[],enabled=[]}){
+function compileActionContracts({corpus,registry,world=null,contracts=[],enabled=[]}){
  const byId=new Map(),enabledIds=new Set(list(enabled,"enabled actions"));
  for(const id of enabledIds)if(!corpus.action(id))throw Error("Unknown enabled action: "+id);
  if(!Array.isArray(contracts))throw Error("Invalid contracts");
  for(const raw of contracts){
-  if(!keys(raw,["version","action","binding","parameters","roles","conceptParameters","capabilities","fidelities","limitations"])||raw.version!==1||!corpus.action(raw.action)||byId.has(raw.action)||!record(raw.parameters)||Object.entries(raw.parameters).some(([k,v])=>!string(k)||!schemaTypes.has(v)))throw Error("Invalid action contract");
+  if(!keys(raw,["version","action","binding","parameters","roles","conceptParameters","conceptValues","capabilities","fidelities","limitations"])||raw.version!==1||!corpus.action(raw.action)||byId.has(raw.action)||!record(raw.parameters)||Object.entries(raw.parameters).some(([k,v])=>!string(k)||!schemaTypes.has(v)))throw Error("Invalid action contract");
   const effect=registry.resolve(raw.binding,"effect"),params=Object.fromEntries(Object.entries(raw.parameters).sort(([a],[b])=>cmp(a,b)));
   if(JSON.stringify(params)!==JSON.stringify(effect.definition.inputs))throw Error("Incompatible action parameter binding");
   if(!record(raw.roles)||raw.roles.actor===undefined||Object.entries(raw.roles).some(([k,v])=>!string(k)||params[v]!=="quantity"))throw Error("Invalid action roles");
   const conceptParameters=list(raw.conceptParameters,"concept parameters");
   if(conceptParameters.some(k=>params[k]!=="id"))throw Error("Invalid concept parameter type");
+  if(!record(raw.conceptValues)||Object.keys(raw.conceptValues).some(k=>!conceptParameters.includes(k)))throw Error("Invalid concept value restriction");
+  const conceptValues=Object.fromEntries(Object.entries(raw.conceptValues).sort(([a],[b])=>cmp(a,b)).map(([k,vs])=>{const values=list(vs,"concept values");if(!values.length||values.some(v=>!corpus.recognizes(v)))throw Error("Unknown restricted concept");return [k,values]}));
   const capabilities=list(raw.capabilities,"capabilities"),fidelities=list(raw.fidelities,"fidelities"),limitations=list(raw.limitations,"limitations");
   if(!fidelities.length)throw Error("No action fidelity");
-  const contract={version:1,action:raw.action,binding:copy(raw.binding),parameters:params,roles:copy(raw.roles),conceptParameters,capabilities,fidelities,limitations,authority:effect.definition.authority};
+  const contract={version:1,action:raw.action,binding:copy(raw.binding),parameters:params,roles:copy(raw.roles),conceptParameters,conceptValues,capabilities,fidelities,limitations,authority:effect.definition.authority};
   byId.set(raw.action,{contract,effect});
  }
  function inspect({action,inputs,fidelity,knowledge,capabilities,perceived,available,permission}={}){
@@ -40,6 +42,7 @@ function compileActionContracts({corpus,registry,contracts=[],enabled=[]}){
   if(!c.fidelities.includes(fidelity))return {...base,status:"unsupported-fidelity"};
   if(!keys(inputs,Object.keys(c.parameters))||Object.entries(c.parameters).some(([k,t])=>!typed(inputs[k],t)))return {...base,status:"invalid-parameters"};
   if(c.conceptParameters.some(k=>!corpus.recognizes(inputs[k])))return {...base,status:"unknown-concept"};
+  if(Object.entries(c.conceptValues).some(([k,vs])=>!vs.includes(inputs[k])))return {...base,status:"unsupported-concept"};
   if(!(knowledge instanceof Set)||!(capabilities instanceof Set))return {...base,status:"actor-context-required"};
   if(!knowledge.has(action)||c.conceptParameters.some(k=>!knowledge.has(inputs[k])))return {...base,status:"unknown-to-actor"};
   if(c.capabilities.some(x=>!capabilities.has(x)))return {...base,status:"missing-capability"};
@@ -50,8 +53,8 @@ function compileActionContracts({corpus,registry,contracts=[],enabled=[]}){
  }
  // This is an opt-in, synchronous trusted boundary. The world/domain effect
  // still validates actual conditions, ownership and revision at commitment.
- function dispatch(request,{world,expectedRevision,time,selected,admitted}={}){
-  if(!world||world.revision!==expectedRevision||world.time!==time)throw Error("Stale action boundary");
+ function dispatch(request,{world:actualWorld,expectedRevision,time,selected,admitted}={}){
+  if(!world||actualWorld!==world||world.revision!==expectedRevision||world.time!==time)throw Error("Stale action boundary");
   const assessment=inspect(request);
   if(assessment.status!=="eligible")throw Error("Action not eligible: "+assessment.status);
   if(selected!==true||admitted!==true)throw Error("Action not selected and admitted");
