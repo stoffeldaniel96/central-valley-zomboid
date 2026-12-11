@@ -1,3 +1,4 @@
+import {validateSharedAction} from "./shared-semantic-evidence.mjs";
 // Reference directed relationship projection. Only explicit recipient
 // interpretation of a committed contact supplies an update. No implicit
 // reciprocity, inferred friendship, or all-pairs population allocation.
@@ -129,7 +130,7 @@ class DirectedRelationshipState{
 }
 // Only direct contact is admitted here. A null received field explicitly
 // means no modeled reception; silence does not imply agreement or dislike.
-function commitSemanticContact(world,{sender,recipient,intention,received,causes=[],expectedRevision=world.revision,decisionEvidence=null,interpretationEvidence=null,utteranceEvidence=null}){
+function commitSemanticContact(world,{sender,recipient,intention,received,causes=[],expectedRevision=world.revision,decisionEvidence=null,interpretationEvidence=null,utteranceEvidence=null,sharedAction=null}){
  if(world.revision!==expectedRevision)throw Error("Stale semantic contact");
  const utterance=utteranceEvidence===null?null:normalizeUtterance(utteranceEvidence);
  if(utterance){
@@ -156,10 +157,13 @@ function commitSemanticContact(world,{sender,recipient,intention,received,causes
   }
   replayInterpersonalInterpretation({version:1,sender,recipient,intention,received},i);
  }
+ const shared=validateSharedAction(world,sharedAction,{action:"cogr.common-person/concept/speak-action",binding:{id:"he.semantic.local-expression",version:1},actor:sender,parameters:{actor:sender,recipient,meaning:"cogr.common-communication/concept/"+intention}});
+ if(shared.evidence!==null&&(!utterance||received!==null||utterance.frame.other!==recipient||utterance.frame.stance!=="intention"||!["request","refusal","accept","acknowledge"].includes(intention)))throw Error("Invalid shared expression projection");
+ causes=[...new Set([...causes,...shared.causes])].sort((a,b)=>a-b);
  human(world,sender);human(world,recipient);if(sender===recipient||!textId(intention))throw Error("Invalid contact");
  const a=world.locate(sender),b=world.locate(recipient);if(a.region!==b.region)throw Error("Contact requires common region");
  if(received!==null){shape(received,["meaning","appraisal"],"recipient awareness");if(!textId(received.meaning))throw Error("Invalid received meaning");compileRelationship(referenceRelationshipProfile()).evaluate(Object.fromEntries(dims.map(d=>[d,0n])),received.appraisal)}
- return world.commitInteraction({expectedRevision,region:a.region,interactionId:"reference.semantic-contact",batches:1n,observation:true,roles:[{id:"sender",template:"human",state:a.state,count:1n,ranges:range(sender)},{id:"recipient",template:"human",state:b.state,count:1n,ranges:range(recipient)}],reason:"Explicit semantic interpersonal contact",causes,evidence:{semanticContact:{version:1,sender,recipient,intention,received:structuredClone(received)},...(decisionEvidence===null?{}:{decision:structuredClone(decisionEvidence),interpersonalAppraisal:structuredClone(interpretationEvidence)}),...(utterance===null?{}:{semanticUtterance:utterance})}});
+ return world.commitInteraction({expectedRevision,region:a.region,interactionId:"reference.semantic-contact",batches:1n,observation:true,roles:[{id:"sender",template:"human",state:a.state,count:1n,ranges:range(sender)},{id:"recipient",template:"human",state:b.state,count:1n,ranges:range(recipient)}],reason:"Explicit semantic interpersonal contact",causes,evidence:{semanticContact:{version:1,sender,recipient,intention,received:structuredClone(received)},...(decisionEvidence===null?{}:{decision:structuredClone(decisionEvidence),interpersonalAppraisal:structuredClone(interpretationEvidence)}),...(utterance===null?{}:{semanticUtterance:utterance}),...(shared.evidence===null?{}:{sharedAction:shared.evidence})}});
 }
 // Explicit inspection only: replay recorded interpretation, then optionally
 // reconstruct the recipient's directed trust at the exact earlier frontier.
