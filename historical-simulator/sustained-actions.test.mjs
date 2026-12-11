@@ -29,7 +29,7 @@ function fixture({world,stock=1n,channels=["attention"],observerProfile="survey-
  if(!world){world=new MacroWorld({id:"sustained",count:3n,initialState:"susceptible"});world.partition("world",nodes.map(n=>({id:n.id,count:n.id==="a"?3n:0n})));world.defineResource({region:"a",id:"instrument",unit:"item",amount:stock});world.defineResource({region:"b",id:"instrument",unit:"item",amount:0n})}
  const scheduler=new ActivationScheduler({world}),commitments=installActivityCommitments(scheduler),knowledge=new ActorSemanticKnowledge({world,corpus,...baseline});
  const discovery=new NavigationDiscovery({world,globalGraph:graph,topologyVersion:"sustained-survey-v1",nodes,candidates});
- const {runtime}=createReferenceActionRuntime({world,corpus,discovery,actorKnowledge:knowledge,observationProjectionTicks:3});
+ const {runtime}=createReferenceActionRuntime({world,corpus,discovery,actorKnowledge:knowledge,observationProjectionTicks:3,speechProjectionTicks:2});
  const observe=({descriptor})=>({perceived:true,available:descriptor.action===speech?true:undefined,permission:permission()});
  const service=installSustainedActions(scheduler,{runtime,commitments,observerProfile,profiles:[{action:speech,duration:2,checkEvery:1,channels:["voice"],claims:[]},{action:observeAction,duration:3,checkEvery:2,channels,claims:[claim]}],observe,prepare:()=>knowledge.sync({budget:32}).complete&&discovery.sync({budget:32}).complete});
  return {world,scheduler,commitments,knowledge,discovery,runtime,service,observe};
@@ -65,7 +65,12 @@ test("revoked recognition and externally consumed reserved stock interrupt witho
  const moved=f.world.commitResourceFlow({expectedRevision:f.world.revision,flowId:"external.transport",kind:"transport",inputs:[{region:"a",id:"instrument",unit:"item",amount:1n}],outputs:[{region:"b",id:"instrument",unit:"item",amount:1n}],reason:"External transport"});
  f.scheduler.advance(3n);assert.equal(witnesses(f).length,0);assert.equal(f.service.active().length,0);assert.equal(f.service.claimed("a","instrument"),0n);assert.equal(f.world.resource("a","instrument").amount,0n);assert.equal(f.world.resource("b","instrument").amount,1n);
  const rows=f.world.events().filter(e=>e.evidence?.actionLifecycle?.phase==="interrupted");assert.equal(rows[0].evidence.actionLifecycle.reason,"missing-capability");assert.equal(rows[0].evidence.actionLifecycle.startEvent,b.startEvent);assert.equal(rows[1].evidence.actionLifecycle.reason,"stock-claim-lost");assert.deepEqual(rows[1].causes,[a.startEvent,moved.id]);
- assert.ok(revocation.id<moved.id);
+ assert.deepEqual(rows[0].causes,[b.startEvent,revocation.id]);
+});
+test("loss of actual co-location interrupts sustained expression even when perception adapter reports availability",()=>{
+ const f=fixture(),b=dispatch(f,say());
+ f.world.transferRanges({expectedRevision:f.world.revision,from:"a",to:"b",template:"human",state:"susceptible",ranges:[{start:1n,end:2n}],reason:"Recipient leaves"});
+ f.scheduler.advance(2n);assert.equal(witnesses(f).length,0);assert.equal(f.service.active().length,0);assert.equal(lifecycleEvents(f).find(x=>x.startEvent===b.startEvent).reason,"unavailable");
 });
 test("explicit interruption releases exact claims, cancels scheduled activation and cannot finish twice",()=>{
  const f=fixture(),a=dispatch(f,survey());
