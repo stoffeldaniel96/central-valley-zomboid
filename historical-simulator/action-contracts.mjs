@@ -112,6 +112,7 @@ function compileActionContracts({corpus,registry,world=null,actorKnowledge=null,
   if(assessment.status!=="eligible")throw Error("Action not eligible: "+assessment.status);
   if(selected!==true||admitted!==true)throw Error("Action not selected and admitted");
   const lifecycle=lifecycleRoutes.get(request.action);
+  if(contextEvents!==undefined&&(!Array.isArray(contextEvents)||contextEvents.length>64||new Set(contextEvents).size!==contextEvents.length||contextEvents.some(id=>!Number.isSafeInteger(id)||id<1||id>world.eventCount)))throw Error("Invalid shared action context");
   if(lifecycle&&!complete&&contextEvents!==undefined&&contextEvents.length)throw Error("Sustained action context requires a lifecycle context binding");
   if(lifecycle&&!complete)return lifecycle.start(request,{world,expectedRevision,time,selected,admitted},assessment);
   const row=byId.get(request.action),c=row.contract;
