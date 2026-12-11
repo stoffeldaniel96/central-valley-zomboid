@@ -11,7 +11,8 @@ import {NavigationDiscovery} from "./navigation-discovery.mjs";
 import {NavigationGraph} from "./navigation.mjs";
 import {GuidedNavigation} from "./navigation-knowledge.mjs";
 import {PerceivedNavigation} from "./perceived-navigation.mjs";
-import {informationSchemas,reportMeaning,navigationReportSchema,prepareNavigationReport,projectInformationPayload} from "./information-payload.mjs";
+import {informationSchemas,reportMeaning,navigationReportSchema,navigationQuestionSchema,prepareNavigationQuestion,prepareNavigationReport,projectInformationPayload} from "./information-payload.mjs";
+import {installNavigationInquiry} from "./navigation-inquiry.mjs";
 import {NavigationReports,installNavigationReports} from "./navigation-reports.mjs";
 import {projectSharedAction,verifySharedActionRecognition} from "./shared-semantic-evidence.mjs";
 import {createLocalExpressionChoice,replayLocalExpressionDecision} from "./local-expression-choice.mjs";
@@ -107,4 +108,47 @@ test("pinned report schema, medium and appraisal configuration restore and rejec
  const b=await restore();b.restoreCheckpoint(cp);assert.deepEqual(b.checkpoint(),cp);
  const c=await restore({enabled:false});assert.throws(()=>c.restoreCheckpoint(cp),/Incompatible shared semantic profile/);
  const d=await restore({age:11n});assert.throws(()=>d.restoreCheckpoint(cp),/Incompatible navigation report profile/);
+});
+
+test("typed questions identify perceived subjects without inventing observations and require recipient comprehension",()=>{
+ const f=fixture(),q=()=>prepareNavigationQuestion({world:f.world,knowledge:f.knowledge,discovery:f.discovery,actor:1n,node:"a",edge:"ab",mode:"walk",perceived:true,...current(f)});
+ sync(f);assert.throws(()=>prepareNavigationQuestion({world:f.world,knowledge:f.knowledge,discovery:f.discovery,actor:1n,node:"a",edge:"ab",mode:"walk",perceived:false,...current(f)}),/question boundary/);
+ const p=q(),v=projectInformationPayload(f.world,p.id);assert.equal(v.schema,navigationQuestionSchema);assert.equal(v.sourceEvent,null);assert.equal(v.values.available,undefined);assert.equal(v.values.observedAt,undefined);sync(f);
+ assert.equal(f.discovery.knownObservation(1n,{edge:"ab",mode:"walk"}),null);
+ const e=f.runtime.dispatch({...req(1n,0n),inputs:{actor:1n,recipient:0n,meaning:request}},{...boundary(f),contextEvents:[p.id]});
+ tx(f,e);sync(f);f.exchange.expose({expression:e.id,actor:0n,...current(f)});sync(f);f.exchange.perceive({expression:e.id,actor:0n,attentive:true,...current(f)});sync(f);f.exchange.interpret({expression:e.id,actor:0n,...current(f)});sync(f);
+ const view=f.exchange.read(0n,e.id);assert.equal(view.information.status,"understood");assert.equal(view.information.question.values.edge,"ab");assert.equal(view.information.question.asker,1n);assert.equal(view.information.question.values.available,undefined);assert.equal(f.exchange.read(2n,e.id),null);
+});
+function inquiryFixture({world,seed=true,observed=true,policy="willing",attention=true,perceived=true,understands=true}={}){
+ const f=fixture({...(world?{world}:{}),understands}),scheduler=new ActivationScheduler({world:f.world});
+ if(!world&&observed)survey(f);
+ const motivation={version:1,id:"inquiry-motive",forces:[{id:"information",metric:"information",unit:"ratio",channel:"information",lower:1,scale:1}],activation:[{force:"information",above:0}],tradeoff:{channelWeights:{information:1}}},limits={horizonTicks:4,discountTicks:4,maxDepth:2,maxNodes:64},metrics={information:{quantity:"information",unit:"ratio",scale:2n}};
+ const inquiry=installNavigationInquiry(scheduler,{...f,id:"route-inquiry",asker:1n,respondent:0n,node:"a",edge:"ab",mode:"walk",firstAt:0n,seed,appraisalProfile:policy,syncBudget:1,measure:true,observe:()=>({perceived:true,permission:true}),attend:()=>attention,perceiveSubject:()=>perceived,appraise:({phase,candidates,context})=>{
+  if(phase==="request")assert.equal(context.subject.available,undefined);
+  if(phase==="response")assert.equal(context.question.available,undefined);
+  if(phase==="appraisal")assert.equal(context.report.reporter,0n);
+  return {initial:{information:0n},metrics,resources:[],motivation,limits,candidates:candidates.map(c=>({id:c.id,costs:{},delta:{information:phase==="appraisal"&&policy==="decline"?0n:c.id==="refuse"?policy==="refuse"?2n:1n:policy==="refuse"&&phase==="response"?1n:2n}})),...(phase==="appraisal"?{trust:policy==="distrust"?0n:U}:{})};
+ }});
+ return {...f,scheduler,inquiry};
+}
+function runInquiry(f,target=2n,budget=7){while(!f.scheduler.advance(target,{budget}).complete){}return f.inquiry.state()}
+test("scheduled typed inquiry independently selects request, report and acceptance; accepted source changes actual route planning",()=>{
+ const f=inquiryFixture();assert.equal(choose(f).status,"unreachable");const s=runInquiry(f);
+ assert.equal(s.reason,"accepted");assert.equal(choose(f).status,"found");
+ const q=projectInformationPayload(f.world,s.question),p=projectInformationPayload(f.world,s.payload);
+ assert.equal(q.actor,1n);assert.equal(p.actor,0n);assert.equal(p.values.edge,q.values.edge);
+ assert.ok(f.world.events(s.response-1,1)[0].causes.includes(s.requestInterpretation));
+ assert.ok(f.world.events(s.appraisal-1,1)[0].causes.includes(s.responseInterpretation));
+ const record=f.world.events(s.lastDecision-1,1)[0].evidence.navigationInquiry;assert.equal(record.decision.selected,"accept-report");
+ assert.equal(f.discovery.knownObservation(1n,{edge:"ab",mode:"walk"}),null);
+});
+test("inquiry with no responder observation, refusal, inattention, declined or distrusted report has no fabricated route",()=>{
+ for(const [options,reason] of [[{observed:false},"refused"],[{policy:"refuse"},"refused"],[{attention:false},"question-not-understood"],[{perceived:false},"subject-not-perceived"],[{understands:false},"subject-unrecognized"],[{policy:"decline"},"declined"],[{policy:"distrust"},"insufficient-confidence"]]){
+  const f=inquiryFixture(options);assert.equal(runInquiry(f).reason,reason);assert.equal(choose(f).status,"unreachable");
+ }
+});
+test("mid-inquiry checkpoint restores exact response, appraisal and history independently of scheduler budget",()=>{
+ const a=inquiryFixture();runInquiry(a,0n);const wp=a.world.checkpoint(),sp=a.scheduler.checkpoint(),b=inquiryFixture({world:MacroWorld.fromCheckpoint(wp),seed:false});
+ b.scheduler.restoreCheckpoint(sp);assert.deepEqual(b.inquiry.state(),a.inquiry.state());runInquiry(a);runInquiry(b,2n,1);
+ assert.deepEqual(b.world.checkpoint(),a.world.checkpoint());assert.deepEqual(b.scheduler.checkpoint(),a.scheduler.checkpoint());assert.deepEqual(b.inquiry.state(),a.inquiry.state());assert.deepEqual(guidance(b),guidance(a));
 });
