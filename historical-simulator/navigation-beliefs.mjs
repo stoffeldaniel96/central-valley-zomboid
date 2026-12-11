@@ -1,6 +1,7 @@
 // Reference navigation predicate and two independently validated source
 // bindings. Actor-beliefs is not coupled to navigation or communication.
 import {ActorBeliefs,installActorBeliefs} from "./actor-beliefs.mjs";
+import {recalledNavigationBeliefBinding} from "./navigation-memory.mjs";
 import {projectAcceptedNavigationReport} from "./navigation-reports.mjs";
 const predicate="he.belief.connection-available",firsthand="he.belief.navigation-firsthand",reported="he.belief.navigation-reported",U=1000000n;
 const nat=x=>typeof x==="bigint"&&x>=0n,ratio=x=>nat(x)&&x<=U,token=x=>typeof x==="string"&&/^[a-zA-Z][a-zA-Z0-9._:-]{0,127}$/.test(x);
@@ -9,7 +10,7 @@ function observation(d,at,version){
  if(d?.version!==1||d.topologyVersion!==version||!token(d.edge)||!token(d.mode)||!token(d.node)||typeof d.available!=="boolean"||!nat(d.expectedTicks)||d.expectedTicks===0n||!ratio(d.effort)||!ratio(d.risk)||!ratio(d.confidence)||!["established","constructed","improvised"].includes(d.pathKind)||!nat(at))throw Error("Invalid navigation belief observation");
  return {subject:{topologyVersion:version,edge:d.edge,mode:d.mode},value:d.available,confidence:d.confidence,observedAt:at,details:{node:d.node,expectedTicks:d.expectedTicks,effort:d.effort,risk:d.risk,pathKind:d.pathKind}};
 }
-function navigationBeliefBindings({discovery,reports}){
+function navigationBeliefBindings({discovery,reports,memory=null}){
  const topologyVersion=discovery.topologyVersion(),reportProfile=reports.configuration();
  if(reportProfile.topologyVersion!==topologyVersion)throw Error("Incompatible navigation belief topology");
  return {predicates:[structuredClone(definition)],sources:[
@@ -22,16 +23,16 @@ function navigationBeliefBindings({discovery,reports}){
    if(r.attribution!=="named")throw Error("Unattributed report requires an explicit source correlation model");
    const o=observation({version:1,...r.values},r.values.observedAt,topologyVersion);
    return {...o,confidence:r.confidence,origin:r.origin,lineage:"observer."+r.observer,details:{...o.details,kind:"reported"}};
-  }}
+  }},...(memory===null?[]:[recalledNavigationBeliefBinding(memory,reports)])
  ]};
 }
-function createNavigationBeliefs({world,discovery,reports,...policy}){
- if(!discovery.boundTo(world)||!reports.boundTo(world))throw Error("Foreign navigation belief authorities");
- return new ActorBeliefs({...policy,...navigationBeliefBindings({discovery,reports}),world});
+function createNavigationBeliefs({world,discovery,reports,memory=null,...policy}){
+ if(!discovery.boundTo(world)||!reports.boundTo(world)||memory!==null&&!memory.boundTo(world))throw Error("Foreign navigation belief authorities");
+ return new ActorBeliefs({...policy,...navigationBeliefBindings({discovery,reports,memory}),world});
 }
-function installNavigationBeliefs(scheduler,{discovery,reports,...policy}){
- if(!discovery.boundTo(scheduler.world)||!reports.boundTo(scheduler.world))throw Error("Foreign navigation belief authorities");
- return installActorBeliefs(scheduler,{...policy,...navigationBeliefBindings({discovery,reports})});
+function installNavigationBeliefs(scheduler,{discovery,reports,memory=null,...policy}){
+ if(!discovery.boundTo(scheduler.world)||!reports.boundTo(scheduler.world)||memory!==null&&!memory.boundTo(scheduler.world))throw Error("Foreign navigation belief authorities");
+ return installActorBeliefs(scheduler,{...policy,...navigationBeliefBindings({discovery,reports,memory})});
 }
 // Consume a committed actor-owned evaluation, not an arbitrary caller-created
 // belief object. If time or any lineage changed, evaluate again explicitly.
