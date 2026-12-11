@@ -4,7 +4,7 @@ const token=x=>typeof x==="string"&&/^[a-zA-Z][a-zA-Z0-9._:-]{0,127}$/.test(x)&&
 const cmp=(a,b)=>a<b?-1:a>b?1:0;
 const nat=x=>typeof x==="bigint"&&x>=0n;
 function createOpportunityRegistry({semanticGate=null}={}){
- if(semanticGate!==null&&["assess","dependencyBlocked","commit","coverage"].some(k=>typeof semanticGate[k]!=="function"))throw Error("Invalid semantic opportunity adapter");
+ if(semanticGate!==null&&["assess","dependencyBlocked","decision","commit","coverage"].some(k=>typeof semanticGate[k]!=="function"))throw Error("Invalid semantic opportunity adapter");
  const providers=new Map();let sealed=false;
  function register({id,discover,execute}){
   if(sealed||!token(id)||providers.has(id)||providers.size>=32||typeof discover!=="function"||typeof execute!=="function")throw Error("Invalid opportunity provider registration");
@@ -75,14 +75,26 @@ function createOpportunityRegistry({semanticGate=null}={}){
    for(const c of choices)if(!Object.hasOwn(retainedRoots,c.id))owners.delete(c.id);
    semanticAssessments=[...assessed.values()].map(x=>structuredClone(x));
   }
-  let dispatched=false;
+  let dispatched=false,reported=false;
+  function reportSemanticDecision(decision){
+   if(!semanticGate||reported||decision?.actor!==actor||!Array.isArray(decision.candidates)||typeof decision.complete!=="boolean")return;
+   // Count only actual returned evaluation rows, never absent candidates.
+   const seen=new Set(),rootAssessments=new Map(semanticAssessments.map(row=>[row.id,row.assessment]));
+   for(const c of decision.candidates){
+    if(!owners.has(c?.id)||seen.has(c.id)||typeof c.eligible!=="boolean")continue;
+    seen.add(c.id);const assessment=rootAssessments.get(roots[c.id]);
+    const status=!decision.complete?"incomplete":!c.eligible?"ineligible":c.id===decision.selected?"selected":"not-selected";
+    semanticGate.decision(assessment,status);
+   }
+   reported=true;
+  }
   function dispatch({decision,expectedRevision}){
    fresh();if(dispatched||expectedRevision!==revision||decision?.actor!==actor||decision.complete!==true||!owners.has(decision.selected)||!decision.candidates?.some(c=>c.id===decision.selected&&c.eligible===true))throw Error("Invalid selected opportunity dispatch");
    dispatched=true;const x=owners.get(decision.selected);
-   if(semanticGate)return semanticGate.commit({...semanticScope,projectionTicks:byId.get(roots[decision.selected]).ticks},descriptors.get(roots[decision.selected]));
+   if(semanticGate){reportSemanticDecision(decision);return semanticGate.commit({...semanticScope,projectionTicks:byId.get(roots[decision.selected]).ticks},descriptors.get(roots[decision.selected]));}
    return providers.get(x.provider).execute({world,actor,time,expectedRevision:revision,choice:structuredClone(x.choice),decision:structuredClone(decision)});
   }
-  return {choices:retainedChoices,graph:retainedChoices.length?{initial:opening,metrics:bindings,roots:{...retainedRoots},actions:retainedActions}:null,dispatch,...(semanticGate?{semanticAssessments}:{})};
+  return {choices:retainedChoices,graph:retainedChoices.length?{initial:opening,metrics:bindings,roots:{...retainedRoots},actions:retainedActions}:null,dispatch,...(semanticGate?{semanticAssessments,reportSemanticDecision}:{})};
  }
  return {register,compose,...(semanticGate?{semanticCoverage:()=>semanticGate.coverage()}:{}),definitions:()=>[...providers.keys()].sort(cmp).map(id=>({id,kind:"registered-opportunity-provider"}))};
 }
