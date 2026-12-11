@@ -12,9 +12,9 @@ const token=x=>typeof x==="string"&&/^[a-zA-Z][a-zA-Z0-9._:-]{0,127}$/.test(x)&&
 const clone=x=>structuredClone(x),cmp=(a,b)=>a<b?-1:a>b?1:0,canonical=x=>Array.isArray(x)?x.map(canonical):x&&typeof x==="object"?Object.fromEntries(Object.keys(x).sort(cmp).map(k=>[k,canonical(x[k])])):x;
 const fingerprint=x=>encodeCheckpoint(canonical(x)),living=new Set(["susceptible","resistant","incubating","ill"]);
 const exact=(x,ks)=>x&&typeof x==="object"&&!Array.isArray(x)&&Object.keys(x).length===ks.length&&ks.every(k=>Object.hasOwn(x,k));
-function installNavigationInquiry(scheduler,{runtime,knowledge,exchange,discovery,reports,id,asker,respondent,node,edge,mode,firstAt,every=1n,appraisalProfile,appraise,observe,attend,syncBudget=2048,priority=4,seed=true,measure=false}){
+function installNavigationInquiry(scheduler,{runtime,knowledge,exchange,discovery,reports,id,asker,respondent,node,edge,mode,firstAt,every=1n,appraisalProfile,appraise,observe,attend,perceiveSubject,syncBudget=2048,priority=4,seed=true,measure=false}){
  const w=scheduler.world;
- if(!runtime?.boundTo(w)||!knowledge?.boundTo(w)||!exchange?.boundTo(w,knowledge)||!discovery?.boundTo(w)||!reports?.boundTo(w)||!token(id)||![node,edge,mode,appraisalProfile].every(token)||!nat(asker)||!nat(respondent)||asker===respondent||[asker,respondent].some(a=>a>=w.total||w.locate(a).template!=="human")||!nat(firstAt)||!nat(every)||every===0n||seed&&firstAt<w.time||typeof appraise!=="function"||typeof observe!=="function"||typeof attend!=="function"||!Number.isSafeInteger(syncBudget)||syncBudget<1||syncBudget>100000||!Number.isSafeInteger(priority)||typeof seed!=="boolean")throw Error("Invalid navigation inquiry configuration");
+ if(!runtime?.boundTo(w)||!knowledge?.boundTo(w)||!exchange?.boundTo(w,knowledge)||!discovery?.boundTo(w)||!reports?.boundTo(w)||!token(id)||![node,edge,mode,appraisalProfile].every(token)||!nat(asker)||!nat(respondent)||asker===respondent||[asker,respondent].some(a=>a>=w.total||w.locate(a).template!=="human")||!nat(firstAt)||!nat(every)||every===0n||seed&&firstAt<w.time||typeof appraise!=="function"||typeof observe!=="function"||typeof attend!=="function"||typeof perceiveSubject!=="function"||!Number.isSafeInteger(syncBudget)||syncBudget<1||syncBudget>100000||!Number.isSafeInteger(priority)||typeof seed!=="boolean")throw Error("Invalid navigation inquiry configuration");
  const contract=runtime.definitions().find(c=>c.action===speech);
  if(!contract||!runtime.enabled().includes(speech)||contract.version!==2||contract.timing.projectionMinTicks>1||contract.timing.projectionMaxTicks<1||runtime.lifecycleDefinitions().some(c=>c.action===speech)||![requestMeaning,reportMeaning,refusal].every(m=>contract.conceptValues.meaning.includes(m))||!exchange.configuration().informationSchemas?.some(d=>d.id===navigationQuestionSchema)||reports.configuration().topologyVersion!==discovery.topologyVersion())throw Error("Incompatible navigation inquiry contract");
  const configuration={version:1,id,asker,respondent,node,edge,mode,firstAt,every,priority,syncBudget,appraisalProfile,contract,knowledge:knowledge.configuration(),exchange:exchange.configuration(),reports:reports.configuration(),discovery:discovery.configuration()},pinned=fingerprint(configuration),rule="shared.navigation-inquiry."+id;
@@ -56,7 +56,10 @@ function installNavigationInquiry(scheduler,{runtime,knowledge,exchange,discover
  function step(){
   if(state.phase!=="appraisal"&&!local()){finish("participants-unavailable");return}
   if(state.phase==="request"){
-   if(!discovery.assessObservation({actor:asker,node,edge,mode,expectedRevision:w.revision}).available){finish("subject-unavailable");return}
+   const revision=w.revision,time=w.time,perceived=perceiveSubject({actor:asker,node,edge,mode,at:time,revision,id});
+   if(w.revision!==revision||w.time!==time||typeof perceived!=="boolean")throw Error("Invalid inquiry subject perception");
+   if(!perceived){finish("subject-not-perceived");return}
+   if(!discovery.assessObservation({actor:asker,node,edge,mode,expectedRevision:revision}).available){finish("subject-unavailable");return}
    if(!knowledge.evidence(asker,{knowledge:[requestMeaning,...exchange.configuration().informationSchemas.find(d=>d.id===navigationQuestionSchema).concepts]}).rows.every(r=>r.known)){finish("subject-unrecognized");return}
    const p=prepareNavigationQuestion({world:w,knowledge,discovery,actor:asker,node,edge,mode,perceived:true,expectedRevision:w.revision});state.question=p.id;settle();
    const e=express(asker,[{id:"request",recipient:respondent,meaning:requestMeaning}],[p.id],{subject:projectInformationPayload(w,p.id).values});
