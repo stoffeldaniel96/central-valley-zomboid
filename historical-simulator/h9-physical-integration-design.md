@@ -748,3 +748,48 @@ filesystem or abrupt-process-exit validation. H9C native regression
 was reported all passed before H9D work. Native adapter ownership
 must transfer to DurableHostSession; do not mutate the underlying
 run/service independently or retain an unfenced concurrent writer.
+
+## H9D focused native gate / H9E audit (2026-12-10)
+
+User reported Windows Node v26.4.0 focused H9D test output:
+10/10 passed, including real H7 host generation paged suffix restore
+and separate JSON-lines process recovery, duration 408.9846 ms.
+H9D accepted within reference scope; full native regression at
+1002673873e2f50937f5aaf68f18fa2b2d34caa1 not separately established
+by this focused output.
+
+H9E branch tree audit at that HEAD (959 entries, not truncated):
+runtime/geometry, runtime/terrain_visibility, runtime/cache_observer,
+runtime/cache_diff, runtime/cache_residency and runtime/visibility_profile
+contain guarded Java hooks, fixtures, and native diagnostics. For example
+runtime/cache_observer/src/cvterrain/cacheobserve/entry/Main.java
+checks resource hashes, resolves targets before collecting an exact
+patch count, then requests registration. Geometry EdgePatch uses strict
+matching. These are reference integration conventions, not evidence
+of any existing native population creation adapter. Actual installed
+game class binaries and exact current B42 patch build are unavailable
+in the repository. Do not infer a safe population suppression hook
+from a method name or copy the historical cache hook hashes.
+
+Added runtime/historical_host/audit_native.py, a read-only local
+JDK javap inventory of candidate population, streaming, identity,
+lifecycle, network and save classes. It fingerprints the actual
+class bytes and extracts descriptors and relevant invoke callsites.
+It does not load game code, patch it, or claim exhaustive call graph.
+Run against the installed engine class root or jar and inspect the
+report before selecting a native mutation point. Keep the initial
+native hook pass observation-only and fail closed on signature/hash
+mismatch. Existing terrain/cache integrations are unchanged.
+
+First actual adapter should reconcile existing managed identities
+at authoritative server/single-player boundaries, retain vanilla
+placement/navigation and lifecycle where compatible, and only suppress
+independent population production after all relevant native producer
+paths and rollback behavior are verified. Client replicas do not
+receive independent HE leases. Preserve vanilla fallback only before
+managed population authority is activated; do not switch back to
+independent population synthesis on ambiguous recovery. Any native
+projection without valid lease must be quarantined, never counted
+as another citizen. Native threading, persistent tags, load/save
+order, virtual zombie pooling, corpse conversion and online identity
+reuse need evidence from local native audit and runtime probes.

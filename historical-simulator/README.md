@@ -3993,3 +3993,11 @@ passed; native filesystem/process tests pending.
 ```powershell
 node --test historical-simulator/durable-host.test.mjs historical-simulator/durable-host.node.test.mjs historical-simulator/checkpoint-stream.node.test.mjs
 ```
+
+### H9D focused native acceptance / H9E native audit
+
+User-reported Windows Node v26.4.0: 10/10 H9D focused tests passed.
+H9D reference scope accepted; full updated regression pending.
+H9E starts with a read-only local bytecode inventory rather than
+unverified native population suppression. See runtime/historical_host/README.md
+and the H9 design. No existing Java/Lua patches changed.
