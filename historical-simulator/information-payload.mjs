@@ -39,13 +39,20 @@ function validateKnowledgeRows(world,actor,rows,concepts,before){
  }
  return causes;
 }
-function projectInformationPayload(world,id){
+const maxRelayHops=8;
+function projectInformationPayload(world,id,depth=0){
+ if(depth>maxRelayHops)throw Error("Information relay depth limit");
  const e=event(world,id),p=e.evidence?.informationPayload;
- if(!p||!exact(p,["version","schema","schemaVersion","actor","corpusRevision","sourceEvent","values","recognition"])||p.version!==1||!nat(p.actor)||!owned(e,p.actor)||!e.assessment||e.activityId!=="shared.information-payload.v1"||! /^[a-f0-9]{40}$/.test(p.corpusRevision)||!(p.sourceEvent===null||eid(p.sourceEvent)&&p.sourceEvent<id&&e.causes.includes(p.sourceEvent)))throw Error("Invalid information payload record");
+ if(!p||!exact(p,["version","schema","schemaVersion","actor","corpusRevision","sourceEvent","values","recognition",...(p?.version===2?["relay"]:[])])||![1,2].includes(p.version)||!nat(p.actor)||!owned(e,p.actor)||!e.assessment||e.activityId!=="shared.information-payload.v1"||! /^[a-f0-9]{40}$/.test(p.corpusRevision)||!(p.sourceEvent===null||eid(p.sourceEvent)&&p.sourceEvent<id&&e.causes.includes(p.sourceEvent)))throw Error("Invalid information payload record");
  const def=informationSchema(p.schema,p.schemaVersion);
  if(!def)throw Error("Unknown information payload schema");
  const values=validateFields(def,p.values);
- if(def.sourceActivity!==null){
+ if(p.version===2){
+  if(p.schema!==navigationReportSchema||p.sourceEvent===null)throw Error("Invalid relay payload schema");
+  const source=relaySource(world,p.actor,p.sourceEvent,depth+1);
+  const expected=relayValues(source,p.relay);
+  if(p.corpusRevision!==source.parent.corpusRevision||!sameValues(values,expected)||values.observedAt>e.at)throw Error("Invalid relayed information values");
+ }else if(def.sourceActivity!==null){
   if(p.sourceEvent===null)throw Error("Missing information source observation");
   const expected=sourceValues(world,p.actor,p.sourceEvent,def);
   if(!sameValues(values,expected)||values.observedAt>e.at)throw Error("Information payload differs from its source observation");
@@ -80,6 +87,46 @@ function prepareNavigationQuestion({world,knowledge,discovery,actor,node,edge,mo
  const informationPayload={version:1,schema:def.id,schemaVersion:def.version,actor,corpusRevision:knowledge.configuration().source.revision,sourceEvent:null,values,recognition};
  return world.recordAssessment({expectedRevision,region:person.region,activityId:"shared.information-payload.v1",template:person.template,state:person.state,ranges:[{start:actor,end:actor+1n}],reason:"Prepared local navigation information question",causes:links,evidence:{informationPayload}});
 }
+// Validate a bounded, strictly descending chain of actual accepted reports.
+// Avoid recursion through projectSharedAction, which itself projects payloads.
+function relaySource(world,actor,acceptance,depth){
+ const e=event(world,acceptance),r=e.evidence?.navigationReport;
+ if(!owned(e,actor)||!e.assessment||e.activityId!=="shared.navigation-report-appraisal.v1"||r?.version!==1||r.actor!==actor||r.status!=="accepted"||r.selected!==true||!ratio(r.trust)||!ratio(r.confidence)||!eid(r.interpretation)||r.interpretation>=e.id||!e.causes.includes(r.interpretation)||!eid(r.expression)||r.expression>=r.interpretation||!eid(r.payload)||r.payload>=r.expression)throw Error("Relay requires an actor-owned accepted report");
+ const i=event(world,r.interpretation),l=i.evidence?.localSignal,x=event(world,r.expression),a=x.evidence?.sharedAction,c=x.evidence?.semanticContact;
+ if(!owned(i,actor)||i.assessment||i.activityId!=="shared.local-signal.v1"||l?.phase!=="interpretation"||l.recipient!==actor||l.sender!==r.reporter||l.expression!==x.id||l.interpretation?.meaning!==reportMeaning||l.interpretation.status!=="recognized"||l.information?.status!=="understood"||l.information.payload!==r.payload||!i.causes.includes(r.payload)||x.kind!=="interaction"||x.interactionId!=="reference.semantic-contact"||c?.sender!==r.reporter||c.recipient!==actor||c.intention!=="report"||c.received!==null||a?.action!=="cogr.common-person/concept/speak-action"||a.actor!==r.reporter||a.parameters?.actor!==r.reporter||a.parameters.recipient!==actor||a.parameters.meaning!==reportMeaning||!a.contextEvents?.includes(r.payload)||!x.causes.includes(r.payload)||i.at!==x.at||i.at>e.at)throw Error("Invalid relay acceptance chain");
+ const parent=projectInformationPayload(world,r.payload,depth);
+ if(parent.actor!==r.reporter||parent.schema!==navigationReportSchema||a.corpusRevision!==parent.corpusRevision||parent.at>x.at||r.confidence!==parent.values.confidence*r.trust/1000000n||r.age!==e.at-parent.values.observedAt||r.age<0n)throw Error("Invalid relay source confidence or chronology");
+ const lineage=parent.version===2?{origin:parent.relay.origin,observer:parent.relay.observer,hops:parent.relay.hops}:{origin:parent.sourceEvent,observer:parent.actor,hops:0};
+ return {parent,confidence:r.confidence,...lineage};
+}
+function relayValues(source,relay){
+ if(!exact(relay,["origin","observer","hops","attribution","fidelity","confidence","available","expectedTicks"])||relay.origin!==source.origin||relay.observer!==source.observer||relay.hops!==source.hops+1||relay.hops>maxRelayHops||!["named","withheld"].includes(relay.attribution)||source.parent.version===2&&source.parent.relay.attribution==="withheld"&&relay.attribution==="named"||!["faithful","altered"].includes(relay.fidelity)||!ratio(relay.confidence)||relay.confidence>source.confidence||typeof relay.available!=="boolean"||!pos(relay.expectedTicks))throw Error("Invalid relay lineage or appraisal");
+ const parent=source.parent.values,changed=relay.available!==parent.available||relay.expectedTicks!==parent.expectedTicks;
+ if(changed!==(relay.fidelity==="altered"))throw Error("Relay fidelity does not match asserted content");
+ return {...parent,confidence:relay.confidence,available:relay.available,expectedTicks:relay.expectedTicks};
+}
+// Explicit assertion from the speaker's own accepted report. No access
+// to another person's private discovery. Alteration is not observation.
+function prepareNavigationRelay({world,knowledge,reports,actor,expression,attribution="named",confidence,available,expectedTicks,expectedRevision}){
+ if(world.revision!==expectedRevision||!knowledge?.boundTo(world)||!reports?.boundTo(world))throw Error("Invalid navigation relay boundary");
+ const person=world.locate(actor);
+ if(person.template!=="human"||!["susceptible","resistant","incubating","ill"].includes(person.state))throw Error("Ineligible relay author");
+ const accepted=reports.inspect(actor,expression);
+ if(accepted?.status!=="accepted")throw Error("Relay requires an actor-owned accepted report");
+ const source=relaySource(world,actor,accepted.eventId,0),def=definition;
+ if(world.time-source.parent.values.observedAt>reports.configuration().maximumAge)throw Error("Relay source expired");
+ const v=source.parent.values;
+ const relay={origin:source.origin,observer:source.observer,hops:source.hops+1,attribution,fidelity:(available??v.available)!==v.available||(expectedTicks??v.expectedTicks)!==v.expectedTicks?"altered":"faithful",confidence:confidence??source.confidence,available:available??v.available,expectedTicks:expectedTicks??v.expectedTicks};
+ const values=relayValues(source,relay),recognition=knowledge.evidence(actor,{knowledge:[reportMeaning,...def.concepts]}).rows,links=validateKnowledgeRows(world,actor,recognition,[reportMeaning,...def.concepts],world.eventCount+1),corpusRevision=knowledge.configuration().source.revision;
+ if(corpusRevision!==source.parent.corpusRevision)throw Error("Incompatible relay corpus");
+ const informationPayload={version:2,schema:def.id,schemaVersion:def.version,actor,corpusRevision,sourceEvent:accepted.eventId,values,recognition,relay};
+ return world.recordAssessment({expectedRevision,region:person.region,activityId:"shared.information-payload.v1",template:person.template,state:person.state,ranges:[{start:actor,end:actor+1n}],reason:"Prepared source-linked relayed navigation report",causes:[...new Set([accepted.eventId,...links])].sort((a,b)=>a-b),evidence:{informationPayload}});
+}
+// Administrative lineage. Receiver-facing view only exposes attribution.
+function navigationReportLineage(payload){
+ if(payload.schema!==navigationReportSchema)throw Error("Not a navigation report");
+ return payload.version===2?{origin:payload.relay.origin,observer:payload.relay.observer,hops:payload.relay.hops,attribution:payload.relay.attribution,fidelity:payload.relay.fidelity}:{origin:payload.sourceEvent,observer:payload.actor,hops:0,attribution:"named",fidelity:"firsthand"};
+}
 function informationContext(world,actor,contextEvents,corpusRevision,meaning){
  if(![requestMeaning,reportMeaning].includes(meaning))return null;
  if(contextEvents!==undefined&&(!Array.isArray(contextEvents)||contextEvents.length>64||new Set(contextEvents).size!==contextEvents.length))throw Error("Invalid information context");
@@ -92,4 +139,4 @@ function informationContext(world,actor,contextEvents,corpusRevision,meaning){
  return p;
 }
 const reportContext=(world,actor,contextEvents,corpusRevision)=>informationContext(world,actor,contextEvents,corpusRevision,reportMeaning);
-export {informationSchemas,informationSchema,reportMeaning,requestMeaning,navigationReportSchema,navigationQuestionSchema,prepareNavigationReport,prepareNavigationQuestion,projectInformationPayload,informationContext,reportContext};
+export {informationSchemas,informationSchema,reportMeaning,requestMeaning,navigationReportSchema,navigationQuestionSchema,prepareNavigationReport,prepareNavigationQuestion,prepareNavigationRelay,navigationReportLineage,projectInformationPayload,informationContext,reportContext};
