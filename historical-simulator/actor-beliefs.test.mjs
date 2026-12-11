@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {MacroWorld} from "./macro-world.mjs";
 import {ActivationScheduler} from "./activation.mjs";
+import {chooseBeliefRevision,replayBeliefRevisionChoice} from "./belief-revision-choice.mjs";
 import {ActorBeliefs,installActorBeliefs} from "./actor-beliefs.mjs";
 const U=1000000n,predicate="reference.stock-state",subject={site:"market",commodity:"grain"},binding="reference.test.stock-observation";
 // Test-only categorical source binding. The production ledger has no
@@ -46,4 +47,27 @@ test("historical evaluation replay and checkpoint profile pin retain exact sourc
  const copy=fixture({world:MacroWorld.fromCheckpoint(f.world.checkpoint())});sync(copy,1);assert.deepEqual(inspect(copy),inspect(f));assert.deepEqual(copy.world.checkpoint(),f.world.checkpoint());assert.deepEqual(copy.beliefs.stats(),f.beliefs.stats());
  const scheduler=new ActivationScheduler({world:f.world});installActorBeliefs(scheduler,{predicates,sources});const cp=scheduler.checkpoint(),wp=f.world.checkpoint(),b=new ActivationScheduler({world:MacroWorld.fromCheckpoint(wp)});installActorBeliefs(b,{predicates,sources});b.restoreCheckpoint(cp);assert.deepEqual(b.checkpoint(),cp);
  const changed=new ActivationScheduler({world:MacroWorld.fromCheckpoint(wp)});installActorBeliefs(changed,{predicates,sources,combination:"strongest"});assert.throws(()=>changed.restoreCheckpoint(cp),/Incompatible belief profile/);
+});
+
+const motive={version:1,id:"reappraisal",forces:[{id:"clarity",metric:"clarity",unit:"ratio",channel:"clarity",lower:1,scale:1},{id:"preference",metric:"preference",unit:"ratio",channel:"preference",lower:1,scale:1}],activation:[{force:"clarity",above:0},{force:"preference",above:0}],tradeoff:{channelWeights:{clarity:1,preference:1}}},limits={horizonTicks:4,discountTicks:4,maxDepth:2,maxNodes:64};
+function competing(f){const a=ingest(f,observe(f,"scarce","sensor.a",800000n)).event,b=ingest(f,observe(f,"adequate","sensor.b",800000n)).event;return {a,b,candidates:[{id:"withdraw-scarce",evidence:a.id,confidence:0n,retained:false,reason:"counterevidence",contextEvents:[b.id]},{id:"withdraw-adequate",evidence:b.id,confidence:0n,retained:false,reason:"counterevidence",contextEvents:[a.id]}]}}
+const appraisal=({alternatives},preferred,decline=false)=>({initial:{clarity:0n,preference:0n},metrics:{clarity:{quantity:"clarity",unit:"ratio",scale:1n},preference:{quantity:"preference",unit:"ratio",scale:1n}},resources:[],motivation:motive,limits,candidates:alternatives.map(p=>({id:p.id,costs:{},delta:decline?{}:{clarity:p.after.status==="supported"?1n:0n,preference:p.after.value===preferred?1n:0n}}))});
+test("ranked belief reappraisal considers counterfactual effects without changing reality or unselected evidence",()=>{
+ const f=fixture(),{a,b,candidates}=competing(f),before=f.world.checkpoint(),preview=f.beliefs.previewRevision({actor:0n,...Object.fromEntries(Object.entries(candidates[0]).filter(([k])=>k!=="id")),...cur(f)});
+ assert.equal(preview.before.status,"contested");assert.equal(preview.after.value,"adequate");assert.deepEqual(f.world.checkpoint(),before);
+ const result=chooseBeliefRevision({world:f.world,beliefs:f.beliefs,actor:0n,profile:"reference.reappraisal",candidates,...cur(f),appraise:x=>appraisal(x,"adequate")});
+ assert.equal(result.decision.selected,"withdraw-scarce");assert.equal(result.revision.evidence.beliefEvidence.previous,a.id);assert.equal(inspect(f).value,"adequate");assert.deepEqual(result.record.causes,[a.id,b.id,result.revision.id]);
+ const saved=f.world.checkpoint(),replay=replayBeliefRevisionChoice(f.world,result.record.id);assert.deepEqual(replay.decision,result.decision);assert.equal(replay.revision,result.revision.id);assert.deepEqual(f.world.checkpoint(),saved);
+ const copy=fixture({world:MacroWorld.fromCheckpoint(saved)});assert.deepEqual(inspect(copy),inspect(f));
+});
+test("same counterevidence permits different motivated revisions or no revision at all",()=>{
+ for(const preferred of ["scarce","adequate"]){const f=fixture(),{candidates}=competing(f);const r=chooseBeliefRevision({world:f.world,beliefs:f.beliefs,actor:0n,profile:"preference",candidates,...cur(f),appraise:x=>appraisal(x,preferred)});assert.equal(inspect(f).value,preferred);assert.equal(r.decision.selected,preferred==="scarce"?"withdraw-adequate":"withdraw-scarce")}
+ const f=fixture(),{candidates}=competing(f),n=f.world.eventCount,r=chooseBeliefRevision({world:f.world,beliefs:f.beliefs,actor:0n,profile:"decline",candidates,...cur(f),appraise:x=>appraisal(x,null,true)});
+ assert.equal(r.revision,null);assert.equal(r.decision.selected,null);assert.equal(inspect(f).status,"contested");assert.equal(f.world.eventCount,n+1);assert.equal(replayBeliefRevisionChoice(f.world,r.record.id).revision,null);
+});
+test("unchanged and foreign revision alternatives never enter motivational ranking",()=>{
+ const f=fixture(),{a}=competing(f);const unchanged={id:"unchanged",evidence:a.id,confidence:800000n,retained:true,reason:"unchanged",contextEvents:[]};
+ const r=chooseBeliefRevision({world:f.world,beliefs:f.beliefs,actor:0n,profile:"unchanged",candidates:[unchanged],...cur(f),appraise:x=>{assert.equal(x.alternatives.length,0);return appraisal(x,null)}});
+ assert.equal(r.revision,null);assert.equal(r.decision.selected,null);sync(f);
+ assert.throws(()=>chooseBeliefRevision({world:f.world,beliefs:f.beliefs,actor:1n,profile:"foreign",candidates:[{...unchanged,retained:false}],...cur(f),appraise:()=>{throw Error("foreign appraisal invoked")}}),/Invalid belief revision preview/);
 });
