@@ -17,6 +17,7 @@ import {informationSchemas,reportMeaning,navigationReportSchema,navigationQuesti
 import {installNavigationRelay} from "./navigation-relay.mjs";
 import {installNavigationInquiry} from "./navigation-inquiry.mjs";
 import {createNavigationBeliefs,installNavigationBeliefs,navigationBeliefPredicate,firsthandNavigationBelief,reportedNavigationBelief,navigationBeliefSource} from "./navigation-beliefs.mjs";
+import {chooseNavigationReportTrust,replayNavigationReportTrust} from "./navigation-trust-choice.mjs";
 import {installNavigationCognition} from "./navigation-cognition.mjs";
 import {createNavigationMemory,navigationReportMemory,recalledNavigationBelief} from "./navigation-memory.mjs";
 import {createNavigationCredibility,navigationCredibilityComparison,navigationCredibilityDomain} from "./navigation-credibility.mjs";
@@ -389,4 +390,32 @@ test("navigation cognition checkpoint carries a recalled witness across independ
  const a=cognitionFixture();runCognition(a,0n,1);const sp=a.scheduler.checkpoint(),wp=a.world.checkpoint(),b=cognitionFixture({world:MacroWorld.fromCheckpoint(wp),seed:false});b.scheduler.restoreCheckpoint(sp);
  runCognition(a,3n,7);runCognition(b,3n,1);assert.deepEqual(b.world.checkpoint(),a.world.checkpoint());assert.deepEqual(b.scheduler.checkpoint(),a.scheduler.checkpoint());assert.deepEqual(b.cognition.state(),a.cognition.state());
  const c=cognitionFixture({world:MacroWorld.fromCheckpoint(wp),seed:false,policy:"silent"});assert.throws(()=>c.scheduler.restoreCheckpoint(sp),/Incompatible cognitive cycle profile/);
+});
+
+const trustChoiceMotive={version:1,id:"trust-choice",forces:[{id:"goal",metric:"goal",unit:"ratio",channel:"goal",lower:1,scale:1}],activation:[{force:"goal",above:0}],tradeoff:{channelWeights:{goal:1}}};
+const trustChoiceAppraisal=preferred=>({alternatives})=>({initial:{goal:0n},metrics:{goal:{quantity:"goal",unit:"ratio",scale:2n}},resources:[],motivation:trustChoiceMotive,limits:{horizonTicks:4,discountTicks:4,maxDepth:2,maxNodes:64},candidates:alternatives.map(o=>({id:o.id,costs:{},delta:o.id===preferred?{goal:2n}:{}}))});
+function trustChoiceFixture(){
+ const f=credibilityFixture();survey(f);const a=sendTo(f,prepare(f),0n,1n),c=survey(f,"ab",1n);learnSource(f,a.a,c);const e=speak(f,prepare(f));deliver(f,e);const trust=sourceEvaluation(f);sync(f);return {f,e,trust};
+}
+const chooseTrust=(f,e,trust,preferred)=>chooseNavigationReportTrust({...f,actor:1n,expression:e.id,trustEvidence:trust.id,profile:"reference.trust-choice",appraise:trustChoiceAppraisal(preferred),...current(f)});
+test("ranked trust choices compete within committed learned credibility and only selected appraisal changes report authority",()=>{
+ const {f,e,trust}=trustChoiceFixture(),n=f.world.eventCount;
+ const r=chooseNavigationReportTrust({...f,actor:1n,expression:e.id,trustEvidence:trust.id,profile:"reference.trust-choice",...current(f),appraise:x=>{
+  assert.deepEqual(x.alternatives.map(o=>o.id),["decline","trust.0","trust.380000","trust.760000"]);assert.ok(x.alternatives.every(o=>o.view.report.origin===undefined&&o.view.report.hops===undefined&&o.view.credibility.score===760000n));return trustChoiceAppraisal("trust.380000")(x);
+ }});
+ assert.equal(r.decision.selected,"trust.380000");assert.equal(r.result.status,"insufficient-confidence");assert.equal(f.world.eventCount,n+2);
+ sync(f);const a=f.reports.inspect(1n,e.id);assert.equal(a.trust,380000n);assert.equal(a.trustEvidence,trust.id);assert.ok(r.record.causes.includes(a.eventId));assert.ok(r.record.causes.includes(trust.id));
+ assert.deepEqual(replayNavigationReportTrust(f.world,r.record.id,f.reports).result,r.result);
+});
+test("recipient can independently accept, explicitly decline, or leave a report unappraised",()=>{
+ for(const [preferred,status] of [["trust.760000","accepted"],["decline","declined"],[null,null]]){
+  const {f,e,trust}=trustChoiceFixture(),r=chooseTrust(f,e,trust,preferred);assert.equal(r.result?.status??null,status);sync(f);const a=f.reports.inspect(1n,e.id);
+  assert.equal(a?.status??null,status);if(status==="accepted"){assert.equal(a.confidence,760000n);assert.ok(guidance(f).length>0)}
+  assert.deepEqual(replayNavigationReportTrust(f.world,r.record.id,f.reports).result,r.result);
+ }
+});
+test("ranked trust rejects stale and foreign credibility without mutating the actual report",()=>{
+ const {f,e,trust}=trustChoiceFixture(),foreign=sourceEvaluation(f,2n);sync(f);const before=f.world.checkpoint();
+ assert.throws(()=>chooseTrust(f,e,foreign,"trust.760000"),/actor-owned/);assert.deepEqual(f.world.checkpoint(),before);
+ f.world.advanceLifecycle(1n);sync(f);const cp=f.world.checkpoint();assert.throws(()=>chooseTrust(f,e,trust,"trust.760000"),/actor-owned/);assert.deepEqual(f.world.checkpoint(),cp);
 });
