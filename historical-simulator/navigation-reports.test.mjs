@@ -372,7 +372,12 @@ const cognitionRecord=(f)=>f.world.events(f.cognition.state().lastDecision-1,1)[
 test("recurrent motivation separately selects actual recall, admission and committed route belief evaluation",()=>{
  const f=cognitionFixture();runCognition(f,0n,1);const r=cognitionRecord(f);assert.equal(r.decision.selected,"recall.route");assert.equal(r.result.status,"selected");assert.equal(inspectBelief(f).status,"unknown");
  runCognition(f,1n,1);const a=cognitionRecord(f);assert.equal(a.decision.selected,"admit.route");assert.equal(a.result.status,"ingested");assert.equal(inspectBelief(f).value,true);
- runCognition(f,2n,1);const e=cognitionRecord(f);assert.equal(e.decision.selected,"evaluate.route");const source=beliefSource(f,{id:e.result.effect});assert.equal(source.observation.available,true);assert.equal(source.observation.observedAt,0n);assert.equal(f.cognition.replay(f.cognition.state().lastDecision).decision.selected,"evaluate.route");
+ runCognition(f,2n,1);const e=cognitionRecord(f);assert.equal(e.decision.selected,"evaluate.route");
+ // The cognitive choice explanation is committed after the evaluation. The
+ // downstream consumer must catch up to that journal frontier, even though
+ // the explanation does not modify the belief ledger itself.
+ assert.throws(()=>beliefSource(f,{id:e.result.effect}),/Belief projection requires synchronization/);const before=f.world.checkpoint();beliefSync(f);assert.deepEqual(f.world.checkpoint(),before);
+ const source=beliefSource(f,{id:e.result.effect});assert.equal(source.observation.available,true);assert.equal(source.observation.observedAt,0n);assert.equal(f.cognition.replay(f.cognition.state().lastDecision).decision.selected,"evaluate.route");
  assert.equal(f.cognition.state().nextAt,3n);
 });
 test("recurrent cognition permits inaction, declined admission and attribution loss without compelled belief",()=>{
@@ -384,7 +389,7 @@ test("recurrent cognition can prefer a counterfactual reconsideration of contest
  const f=cognitionFixture({policy:"reconsider"});const a=recallReport(f);admit(f,a,recalledNavigationBelief);
  f.world.setCondition({region:"a",id:"open",value:false,reason:"Contrary observation"});const own=survey(f,"ab",1n);admit(f,own,firsthandNavigationBelief);assert.equal(inspectBelief(f).status,"contested");
  runCognition(f,0n,1);const d=cognitionRecord(f);assert.ok(d.decision.selected.startsWith("revise.route."));assert.equal(d.result.status,"revised");assert.equal(inspectBelief(f).value,false);
- runCognition(f,1n,1);assert.equal(cognitionRecord(f).decision.selected,"evaluate.route");assert.equal(beliefSource(f,{id:cognitionRecord(f).result.effect}).observation.available,false);
+ runCognition(f,1n,1);assert.equal(cognitionRecord(f).decision.selected,"evaluate.route");beliefSync(f);assert.equal(beliefSource(f,{id:cognitionRecord(f).result.effect}).observation.available,false);
 });
 test("navigation cognition checkpoint carries a recalled witness across independently scheduled admission",()=>{
  const a=cognitionFixture();runCognition(a,0n,1);const sp=a.scheduler.checkpoint(),wp=a.world.checkpoint(),b=cognitionFixture({world:MacroWorld.fromCheckpoint(wp),seed:false});b.scheduler.restoreCheckpoint(sp);

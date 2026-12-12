@@ -137,3 +137,5 @@ Existing source seams at starting HEAD:
 - history-journal.mjs, host-temporal-inquiry.mjs, host-timeline-preview.mjs, host-service.mjs, checkpoint and live-scheduling families: exact/paged history, cooperative execution and partial host timeline facilities.
 
 This inventory uses existing paths and prior model audit; individual provider compatibility with COGR, complete action/domain catalog, and runtime coverage instrumentation are R1 deliverables, not established by this document. Reuse accepted authority, model providers and experiments; preserve reference behavior with incremental opt-in migrations. Document new native results and limitations on each gate. No remote CI as primary acceptance.
+
+Native CI follow-up for recurrent cognition: f8eeeb39 ran 1035 consolidated native tests, 1033 passed and two failed at unsynchronized downstream belief reads after the cognitive decision assessment. Corrected both integration tests to synchronize explicitly; added a stale-read and nonmutating synchronization assertion within the existing test. Strict projection freshness remains intact. Full corrected native run pending; previous 46fa5d4d historical workflow passed.
