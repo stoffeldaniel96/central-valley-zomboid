@@ -416,6 +416,7 @@ test("recipient can independently accept, explicitly decline, or leave a report 
 });
 test("ranked trust rejects stale and foreign credibility without mutating the actual report",()=>{
  const {f,e,trust}=trustChoiceFixture(),foreign=sourceEvaluation(f,2n);sync(f);const before=f.world.checkpoint();
- assert.throws(()=>chooseTrust(f,e,foreign,"trust.760000"),/actor-owned/);assert.deepEqual(f.world.checkpoint(),before);
+ assert.throws(()=>chooseTrust(f,e,foreign,"trust.760000"),/actor-owned/);
+ const other=credibilityFixture();assert.throws(()=>chooseNavigationReportTrust({...f,exchange:other.exchange,actor:1n,expression:e.id,trustEvidence:trust.id,profile:"reference.trust-choice",appraise:trustChoiceAppraisal("trust.760000"),...current(f)}),/Invalid navigation trust choice/);assert.deepEqual(f.world.checkpoint(),before);
  f.world.advanceLifecycle(1n);sync(f);const cp=f.world.checkpoint();assert.throws(()=>chooseTrust(f,e,trust,"trust.760000"),/actor-owned/);assert.deepEqual(f.world.checkpoint(),cp);
 });

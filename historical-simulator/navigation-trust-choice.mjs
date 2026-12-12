@@ -22,7 +22,7 @@ function navigationTrustOperations({world,reports}){
  }}];
 }
 function chooseNavigationReportTrust({world,reports,exchange,actor,expression,trustEvidence,profile,appraise,trustFractions=[0n,500000n,U],expectedRevision}){
- if(world.revision!==expectedRevision||!reports?.boundTo(world)||!eid(expression)||!eid(trustEvidence)||!Array.isArray(trustFractions)||!trustFractions.length||trustFractions.length>8||new Set(trustFractions).size!==trustFractions.length||trustFractions.some(x=>!ratio(x))||typeof appraise!=="function")throw Error("Invalid navigation trust choice");
+ if(world.revision!==expectedRevision||!reports?.boundTo(world,exchange)||!eid(expression)||!eid(trustEvidence)||!Array.isArray(trustFractions)||!trustFractions.length||trustFractions.length>8||new Set(trustFractions).size!==trustFractions.length||trustFractions.some(x=>!ratio(x))||typeof appraise!=="function")throw Error("Invalid navigation trust choice");
  const operations=navigationTrustOperations({world,reports}),reportProfile=reports.configuration(),view=exchange.read(actor,expression);
  if(view?.information?.status!=="understood"||!view.information.report||!eid(view.interpretation)||reports.inspect(actor,expression)!==null)throw Error("Trust choice requires unappraised understood navigation report");
  const report=view.information.report,reporter=report.reporter,credibility=projectCredibilityTrust(world,{eventId:trustEvidence,profile:reportProfile.credibilityProfile,actor,source:reporter,domain:navigationCredibilityDomain,at:world.time});

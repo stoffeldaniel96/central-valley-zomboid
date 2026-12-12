@@ -46,7 +46,7 @@ class NavigationReports{
   if(!knowledge?.boundTo(world)||!exchange?.boundTo(world,knowledge)||!exchange.configuration().informationSchemas?.some(d=>d.id===navigationReportSchema&&d.version===1)||!token(topologyVersion)||!token(id)||!ratio(minimumConfidence)||!nat(maximumAge)||credibilityProfile!==null&&!token(credibilityProfile))throw Error("Invalid navigation report profile");
   this.#world=world;this.#exchange=exchange;this.#profile={version:1,id,topologyVersion,minimumConfidence,maximumAge,exchange:exchange.configuration(),...(credibilityProfile===null?{}:{credibilityProfile})};
  }
- boundTo(world){return world===this.#world}
+ boundTo(world,exchange=this.#exchange){return world===this.#world&&exchange===this.#exchange}
  configuration(){return clone(this.#profile)}
  #event(id){if(!eid(id)||id>this.#world.eventCount)throw Error("Invalid navigation report evidence");const e=this.#world.events(id-1,1)[0];if(e?.id!==id)throw Error("Missing navigation report evidence");return e}
  #ready(revision){if(this.#world.revision!==revision)throw Error("Stale navigation report appraisal");if(this.#cursor!==this.#world.eventCount)throw Error("Navigation report projection requires synchronization")}
