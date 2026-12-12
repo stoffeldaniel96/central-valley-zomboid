@@ -21,7 +21,14 @@ function operationRegistry(operations){
  }
  return map;
 }
-const definitions=map=>[...map.values()].map(o=>o.definition).sort((a,b)=>cmp(a.id,b.id));
+function definitions(map){
+ const configurations=[],keys=new Map(),bindings=[];
+ for(const {definition:d} of [...map.values()].sort((a,b)=>cmp(a.definition.id,b.definition.id))){
+  const k=fingerprint(d.configuration);if(!keys.has(k)){keys.set(k,configurations.length);configurations.push(clone(d.configuration))}
+  bindings.push({id:d.id,version:d.version,configuration:keys.get(k)});
+ }
+ return {bindings,configurations};
+}
 function previousChoice(w,actor,profile,previous,before){
  if(previous===null)return null;
  const e=ownedEvent(w,actor,previous,before),d=e.evidence?.cognitiveChoice;

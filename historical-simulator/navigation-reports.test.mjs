@@ -17,6 +17,7 @@ import {informationSchemas,reportMeaning,navigationReportSchema,navigationQuesti
 import {installNavigationRelay} from "./navigation-relay.mjs";
 import {installNavigationInquiry} from "./navigation-inquiry.mjs";
 import {createNavigationBeliefs,installNavigationBeliefs,navigationBeliefPredicate,firsthandNavigationBelief,reportedNavigationBelief,navigationBeliefSource} from "./navigation-beliefs.mjs";
+import {installNavigationCognition} from "./navigation-cognition.mjs";
 import {createNavigationMemory,navigationReportMemory,recalledNavigationBelief} from "./navigation-memory.mjs";
 import {createNavigationCredibility,navigationCredibilityComparison,navigationCredibilityDomain} from "./navigation-credibility.mjs";
 import {NavigationReports,installNavigationReports} from "./navigation-reports.mjs";
@@ -352,4 +353,40 @@ test("committed learned credibility bounds independently selected report trust a
  const a2=f.reports.appraise({actor:1n,expression:e.id,trust:700000n,selected:true,trustEvidence:trust.id,...current(f)});
  assert.equal(a2.evidence.navigationReport.trustEvidence,trust.id);assert.equal(a2.evidence.navigationReport.confidence,700000n);assert.ok(a2.causes.includes(trust.id));assert.ok(a2.causes.includes(a2.evidence.navigationReport.interpretation));
  const copy=credibilityFixture({world:MacroWorld.fromCheckpoint(f.world.checkpoint())});sync(copy);assert.deepEqual(copy.reports.inspect(1n,e.id),f.reports.inspect(1n,e.id));assert.deepEqual(sourceScore(copy),sourceScore(f));
+});
+
+function cognitionFixture({world,seed=true,policy="learn",memoryPolicy={},firstAt=0n}={}){
+ const f=memoryFixture({...(world?{world}:{}),memoryPolicy});
+ if(!world){survey(f);const ab=sendTo(f,prepare(f),0n,1n);encodeReport(f,ab.a)}
+ const scheduler=new ActivationScheduler({world:f.world}),metrics={goal:{quantity:"goal",unit:"ratio",scale:2n}},motivation={version:1,id:"cognition-motive",forces:[{id:"goal",metric:"goal",unit:"ratio",channel:"goal",lower:1,scale:1}],activation:[{force:"goal",above:0}],tradeoff:{channelWeights:{goal:1}}},limits={horizonTicks:4,discountTicks:4,maxDepth:2,maxNodes:64};
+ const cognition=installNavigationCognition(scheduler,{...f,id:"cognition-episode",actor:1n,topics:[{id:"route",subject:beliefSubject}],firstAt,every:1n,seed,appraisalProfile:policy,syncBudget:1,appraise:({at,alternatives})=>{
+  const r=alternatives.find(o=>o.id==="recall.route");assert.equal(r.view.recall,undefined);assert.equal(r.view.candidates,undefined);assert.equal(r.view.observer,undefined);
+  const preferred=policy==="silent"?null:policy==="decline"&&at>firstAt?null:policy==="reconsider"?alternatives.find(o=>o.id.startsWith("revise.")&&o.view.after.value===false)?.id??"evaluate.route":at===firstAt?"recall.route":at===firstAt+1n?"admit.route":"evaluate.route";
+  return {initial:{goal:0n},metrics,resources:[],motivation,limits,candidates:alternatives.map(o=>({id:o.id,costs:{},delta:o.id===preferred?{goal:2n}:{}}))};
+ }});
+ return {...f,scheduler,cognition};
+}
+function runCognition(f,target,budget=5){let i=0;while(!f.scheduler.advance(target,{budget}).complete)if(++i>10000)throw Error("Cognition did not settle");return f.cognition.state()}
+const cognitionRecord=(f)=>f.world.events(f.cognition.state().lastDecision-1,1)[0].evidence.cognitiveChoice;
+test("recurrent motivation separately selects actual recall, admission and committed route belief evaluation",()=>{
+ const f=cognitionFixture();runCognition(f,0n,1);const r=cognitionRecord(f);assert.equal(r.decision.selected,"recall.route");assert.equal(r.result.status,"selected");assert.equal(inspectBelief(f).status,"unknown");
+ runCognition(f,1n,1);const a=cognitionRecord(f);assert.equal(a.decision.selected,"admit.route");assert.equal(a.result.status,"ingested");assert.equal(inspectBelief(f).value,true);
+ runCognition(f,2n,1);const e=cognitionRecord(f);assert.equal(e.decision.selected,"evaluate.route");const source=beliefSource(f,{id:e.result.effect});assert.equal(source.observation.available,true);assert.equal(source.observation.observedAt,0n);assert.equal(f.cognition.replay(f.cognition.state().lastDecision).decision.selected,"evaluate.route");
+ assert.equal(f.cognition.state().nextAt,3n);
+});
+test("recurrent cognition permits inaction, declined admission and attribution loss without compelled belief",()=>{
+ const silent=cognitionFixture({policy:"silent"});runCognition(silent,2n);assert.equal(inspectBelief(silent).status,"unknown");assert.equal(cognitionRecord(silent).decision.selected,null);
+ const decline=cognitionFixture({policy:"decline"});runCognition(decline,1n);assert.equal(cognitionRecord(decline).decision.selected,null);assert.equal(inspectBelief(decline).status,"unknown");
+ const forgotten=cognitionFixture({firstAt:10n,memoryPolicy:{halfLife:10n}});runCognition(forgotten,10n);assert.equal(cognitionRecord(forgotten).result.status,"selected");runCognition(forgotten,11n);assert.ok(!cognitionRecord(forgotten).offers.some(o=>o.id==="admit.route"));assert.equal(inspectBelief(forgotten).status,"unknown");
+});
+test("recurrent cognition can prefer a counterfactual reconsideration of contested evidence",()=>{
+ const f=cognitionFixture({policy:"reconsider"});const a=recallReport(f);admit(f,a,recalledNavigationBelief);
+ f.world.setCondition({region:"a",id:"open",value:false,reason:"Contrary observation"});const own=survey(f,"ab",1n);admit(f,own,firsthandNavigationBelief);assert.equal(inspectBelief(f).status,"contested");
+ runCognition(f,0n,1);const d=cognitionRecord(f);assert.ok(d.decision.selected.startsWith("revise.route."));assert.equal(d.result.status,"revised");assert.equal(inspectBelief(f).value,false);
+ runCognition(f,1n,1);assert.equal(cognitionRecord(f).decision.selected,"evaluate.route");assert.equal(beliefSource(f,{id:cognitionRecord(f).result.effect}).observation.available,false);
+});
+test("navigation cognition checkpoint carries a recalled witness across independently scheduled admission",()=>{
+ const a=cognitionFixture();runCognition(a,0n,1);const sp=a.scheduler.checkpoint(),wp=a.world.checkpoint(),b=cognitionFixture({world:MacroWorld.fromCheckpoint(wp),seed:false});b.scheduler.restoreCheckpoint(sp);
+ runCognition(a,3n,7);runCognition(b,3n,1);assert.deepEqual(b.world.checkpoint(),a.world.checkpoint());assert.deepEqual(b.scheduler.checkpoint(),a.scheduler.checkpoint());assert.deepEqual(b.cognition.state(),a.cognition.state());
+ const c=cognitionFixture({world:MacroWorld.fromCheckpoint(wp),seed:false,policy:"silent"});assert.throws(()=>c.scheduler.restoreCheckpoint(sp),/Incompatible cognitive cycle profile/);
 });
