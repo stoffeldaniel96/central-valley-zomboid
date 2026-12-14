@@ -30,12 +30,12 @@ function verifiedSurvey(w,actor,id,subject){
 function createNavigationAcquisition(scheduler,{id,memory,beliefs,commitments,channels,recallWindow,syncBudget,acquisition}){
  const w=scheduler.world;
  const {runtime,knowledge,exchange,reports,discovery,arrivals,observe,perceiveSubject,attend,appraise,rankedTrust,
-  profile,limit=4,maximumPending=256,every=1n}=acquisition;
+  profile,limit=4,maximumPending=256,every=1n,responsePriority=4}=acquisition;
  if(["constructor","prototype"].includes(profile)||!commitments?.boundTo(w)||!channels.includes("attention")||!knowledge?.boundTo(w)||!discovery?.boundTo(w)||
     !exchange?.boundTo(w,knowledge)||!reports?.boundTo(w,exchange)||!runtime?.boundTo(w)||
     !runtime.usesNavigationAuthorities?.(knowledge,discovery)||!rankedTrust||
     !Number.isSafeInteger(limit)||limit<1||limit>6||!Number.isSafeInteger(maximumPending)||maximumPending<1||maximumPending>4096||
-    typeof every!=="bigint"||every<1n||typeof profile!=="string"||!/^[a-zA-Z][a-zA-Z0-9._:-]{0,63}$/.test(profile)||
+    typeof every!=="bigint"||every<1n||!Number.isSafeInteger(responsePriority)||responsePriority<4||typeof profile!=="string"||!/^[a-zA-Z][a-zA-Z0-9._:-]{0,63}$/.test(profile)||
     [observe,perceiveSubject,attend,appraise].some(f=>typeof f!=="function"))throw Error("Invalid navigation acquisition binding");
  const rp=reports.configuration(),bp=beliefs.configuration(),topologyVersion=discovery.topologyVersion();
  const trust=createScheduledNavigationTrust({world:w,reports,exchange,rankedTrust}),credibility=rankedTrust.credibility;
@@ -48,7 +48,7 @@ function createNavigationAcquisition(scheduler,{id,memory,beliefs,commitments,ch
     rp.topologyVersion!==topologyVersion||!bp.sources.some(s=>s.id===firsthandNavigationBelief&&s.configuration.topologyVersion===topologyVersion)||
     !compare||encodeCheckpoint(compare.configuration.reportProfile)!==encodeCheckpoint(rp)||
     runtime.lifecycleDefinitions().some(x=>[speech,observeAction].includes(x.action)))throw Error("Incompatible navigation acquisition authorities");
- const configuration={version:1,profile,...(arrivals?{arrivals:arrivals.profile}:{}),limit,maximumPending,every,contracts,enabled,knowledge:{id:kp.id,source:kp.source},trust:trust.configuration};
+ const configuration={version:1,profile,...(arrivals?{arrivals:arrivals.profile}:{}),limit,maximumPending,every,...(responsePriority!==4?{responsePriority}:{}),contracts,enabled,knowledge:{id:kp.id,source:kp.source},trust:trust.configuration};
  const gate=createSemanticOpportunityGate({runtime,observe});
  function perceived(actor,target){
   const value=perceiveSubject({actor,...target,at:w.time,revision:w.revision,id});
@@ -178,7 +178,10 @@ function createNavigationAcquisition(scheduler,{id,memory,beliefs,commitments,ch
  // One explicit continuation per asker. Reuse the scheduled inquiry
  // machine; registering a rule per encountered person would be unbounded.
  const key=actor=>"ask."+actor,release=actor=>"release."+actor;
- const schedule=(actor,at)=>scheduler.schedule(rule,{key:key(actor),at,priority:4,payload:{actor}});
+ // Requests share their selected concern reservation. In a daily schedule,
+ // a reply may be delivered after independently selected activities start.
+ const phasePriority=phase=>phase==="response"?responsePriority:4;
+ const schedule=(actor,at)=>scheduler.schedule(rule,{key:key(actor),at,priority:phasePriority(pending.get(actor).machine.api.state().phase),payload:{actor}});
  const reservation=actor=>commitments.channelCommitment(actor,rule);
  function reserve(actor){
   if(!commitments.acquireChannels(actor,rule,1n,["attention"]))return false;
@@ -247,7 +250,7 @@ function createNavigationAcquisition(scheduler,{id,memory,beliefs,commitments,ch
     holds.delete(actor);return;
    }
    const row=pending.get(actor),before=row?.machine.api.state();
-   if(activation.key!==key(actor)||before?.nextAt!==time)throw Error("Invalid pending inquiry activation");
+   if(activation.key!==key(actor)||before?.nextAt!==time||activation.priority!==phasePriority(before.phase))throw Error("Invalid pending inquiry activation");
    if(!row.machine.ready()){schedule(actor,time);return}
    // The request uses the same attention reservation as its selected
    // preparation. Response and appraisal have their own actor boundaries.

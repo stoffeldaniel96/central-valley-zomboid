@@ -79,6 +79,9 @@ function createAgencyTown({corpus,confidence=850000n,capacity=12n,inspectionCost
     competition,commitments,memory,beliefs,recallWindow:8n,appraisalProfile:"town.information",informationValuation:{repeatInspection:250000n,...informationValuation},
     effort:{ledger,defaultCost:1n,costs:{"he.navigation.inspect-connection":inspectionCost}},
     acquisition:{runtime,knowledge,exchange,reports,discovery,arrivals,profile:"town.local",observe,
+     // Daily rest starts at priority 11 and completes at 12. Deliver the
+     // reply after these real commitments, not before their admission.
+     ...(daily?{responsePriority:13}:{}),
      perceiveSubject:()=>true,attend:()=>communication,appraise:communication?expression:unavailable,
      rankedTrust:{credibility,profile:"town.trust",appraise:communication?trust:unavailable}}});
    function routeExpectation(actor){
