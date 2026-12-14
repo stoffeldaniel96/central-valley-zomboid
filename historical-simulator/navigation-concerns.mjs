@@ -20,9 +20,9 @@ function installNavigationConcerns(scheduler,{id,from,memory,beliefs,appraisalPr
  const sources=acquisition===null?null:createNavigationAcquisition(scheduler,{id,memory,beliefs,commitments:options.commitments,
   channels:options.channels??["attention"],recallWindow,syncBudget,acquisition});
  if(sources)operations.push(...sources.operations);
- const controller=installCognitiveConcerns(scheduler,{...options,id,from,modelProfile,activities:[memoryActivity,beliefActivity,...(arrivals?[arrivals.profile.activity,...(arrivals.profile.blockedActivity?[arrivals.profile.blockedActivity]:[])]:[])],operations,appraise,
+ const controller=installCognitiveConcerns(scheduler,{...options,id,from,modelProfile,activities:[memoryActivity,beliefActivity,...(arrivals?[arrivals.profile.activity,...(arrivals.profile.blockedActivity?[arrivals.profile.blockedActivity]:[]),...(arrivals.profile.cargoBlockedActivity?[arrivals.profile.cargoBlockedActivity]:[])]:[])],operations,appraise,
  identify({actor,event}){
-  if(arrivals&&(event.activityId===arrivals.profile.activity||event.activityId===arrivals.profile.blockedActivity))return arrivals.identify(actor,event);
+  if(arrivals&&(event.activityId===arrivals.profile.activity||event.activityId===arrivals.profile.blockedActivity||event.activityId===arrivals.profile.cargoBlockedActivity))return arrivals.identify(actor,event);
   if(event.activityId===memoryActivity){
    const r=event.evidence?.typedMemory;
    if(r?.profile!==mp.id||r.kind!=="encode"||r.binding!==navigationReportMemory)return null;

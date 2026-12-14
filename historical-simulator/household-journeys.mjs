@@ -27,12 +27,27 @@ function nextProvisioningEncounter(c,time){
  for(const offset of c.departureOffsets??[0n])if(base+offset>time)return base+offset;
  return base+c.departureEvery;
 }
-function installProvisioningJourneys(scheduler,{households,ledger,journeys,offers=null,commitments=null,competition=null,observeArrival=null,onReturn=null,reserveFor=null},{rule="household.provision",priority=10,seed=true}={}){
+function installProvisioningJourneys(scheduler,{households,ledger,journeys,offers=null,commitments=null,competition=null,observeArrival=null,onReturn=null,reserveFor=null,strandedReturns=false},{rule="household.provision",priority=10,seed=true}={}){
+ if(typeof strandedReturns!=="boolean"||strandedReturns&&(!competition||!commitments))throw Error("Invalid provisioning stranded return policy");
  if(reserveFor!==null&&typeof reserveFor!=="function")throw Error("Invalid purchase reserve provider");
  if(observeArrival!==null&&typeof observeArrival!=="function")throw Error("Invalid arrival observation provider");
  if(competition&&!commitments)throw Error("Activity competition requires commitments");
  if(!Array.isArray(journeys)||!journeys.length||journeys.length>4096||offers!==null&&typeof offers!=="function"||!token(rule)||!Number.isSafeInteger(priority)||typeof seed!=="boolean")throw Error("Invalid provisioning journey provider");
  const specs=new Map(),buyers=new Map(),stocks=new Map();
+ const scheduledEffort=new Set((ledger.configuration.effort??[]).filter(p=>p.scheduled).map(p=>p.actor));
+ const blockedActivity="household.return-blocked.v1",recoveryEvery=4n;
+ const recoverable=(c,route)=>strandedReturns&&scheduledEffort.has(c.binding.buyer)&&route.stops.length===2;
+ function obstruction(world,c,route,previous){
+  const b=c.binding,p=world.locate(b.buyer),from=route.stops[0].region,to=route.stops[1].region;
+  const checks=route.stops[1].requires.map(r=>({...r,actual:world.condition(r.region,r.id)}));
+  if(!recoverable(c,route)||p.region!==from||!checks.some(x=>x.actual?.value!==x.value))throw Error("Invalid provisioning obstruction");
+  return world.recordAssessment({expectedRevision:world.revision,region:from,template:p.template,state:p.state,ranges:[{start:b.buyer,end:b.buyer+1n}],activityId:blockedActivity,reason:"Resident encounters obstructed provisioning return",causes:links([previous,...checks.map(x=>x.actual?.lastEvent)]),evidence:{version:1,journey:c.id,merchant:b.merchant,actor:b.buyer,from,to,checks,previous}});
+ }
+ function recoveryWitness(world,c,route,n){
+  const b=c.binding,e=Number.isSafeInteger(n)&&n>0&&n<=world.eventCount?world.events(n-1,1)[0]:null,d=e?.evidence;
+  if(!recoverable(c,route)||e?.activityId!==blockedActivity||!e.assessment||e.template!=="human"||e.count!==1n||e.ranges[0].start!==b.buyer||e.region!==route.stops[0].region||d?.version!==1||d.journey!==c.id||d.merchant!==b.merchant||d.actor!==b.buyer||d.from!==e.region||d.to!==b.delivery.region||!same(d.checks.map(({actual,...r})=>r),route.stops[1].requires)||!d.checks.some(r=>r.actual?.value!==r.value)||d.checks.some(r=>!same(r.actual,world.conditionBefore(r.region,r.id,n))||r.actual.lastEvent!==null&&!e.causes.includes(r.actual.lastEvent)))throw Error("Invalid provisioning return witness");
+  return e;
+ }
  for(const raw of journeys){
   const c=normalizeJourney(raw),b=c.binding,k=JSON.stringify([b.delivery.region,b.delivery.stock]),buyer=String(b.buyer);
   if(c.encounterWaitTicks===undefined&&!offers)throw Error("Direct provisioning journey requires offer provider");
@@ -45,12 +60,14 @@ function installProvisioningJourneys(scheduler,{households,ledger,journeys,offer
   const b=c.binding,owner=rule+":"+c.id,person=world.locate(b.buyer),route=ledger.purchaseRoute(b.merchant,b.buyer,c.tenderAccount),state=ledger.deliveryState(b.merchant,b.buyer),index=route.stops.findIndex(s=>s.region===person.region),home=route.stops.length-1;
   const idle=()=>({mode:"home",last:null,delay:nextProvisioningEncounter(c,world.time)-world.time});
   const next=(mode,last=p.last)=>({mode,last,delay:c.stepTicks});
+  const blocked=p.mode==="recover"?recoveryWitness(world,c,route,p.last):null;
+  if(blocked&&(world.time<blocked.at+recoveryEvery||(world.time-blocked.at)%recoveryEvery!==0n))throw Error("Invalid provisioning recovery cadence");
   if(person.template!=="human"||!eligible.has(person.state)||index<0)return idle();
   const hh=households.household(b.household.home,b.household.index);
   const member=hh.members.find(m=>m.ordinal===b.buyer&&m.age==="adult");
   if(!member)return idle(); // no implied authority after a membership change
   if(p.mode==="home"&&index!==home)return idle();
-  if(commitments&&p.mode!=="home"&&commitments.owner(b.buyer)!==owner)return idle(); // do not commandeer an externally moved individual
+  if(commitments&&p.mode!=="home"&&p.mode!=="recover"&&commitments.owner(b.buyer)!==owner)return idle(); // do not commandeer an externally moved individual
   const current=state.stocks[index];
   const edge=(a,z)=>{
    const checks=route.stops[Math.max(a,z)].requires.map(q=>{
@@ -60,7 +77,12 @@ function installProvisioningJourneys(scheduler,{households,ledger,journeys,offer
    return checks.every(q=>q.actual===q.value)?checks:null;
   };
   function move(to,mode,amount=0n){
-   const checks=edge(index,to);if(!checks)return next(mode);
+   const checks=edge(index,to);if(!checks){
+    if(mode==="back"&&recoverable(c,route)&&index===0){
+     const e=obstruction(world,c,route,p.last);return {mode:"recover",last:e.id,delay:recoveryEvery};
+    }
+    return next(mode);
+   }
    if(ledger.canFundActivity?.(b.buyer,1n,0n)===false)return next(mode);
    let eventId;
    if(amount){
@@ -70,6 +92,21 @@ function installProvisioningJourneys(scheduler,{households,ledger,journeys,offer
    }
    if(to===home)onReturn?.(b.buyer,eventId);
    return to===home?idle():next(mode,eventId);
+  }
+  if(p.mode==="recover"){
+   if(index===home)return idle();
+   const recoveryOwner=owner+":recover",retry=(n=blocked.id)=>({mode:"recover",last:n,delay:recoveryEvery});
+   if(!competition.authorize(activation,b.buyer,recoveryOwner)||ledger.canFundActivity?.(b.buyer,1n,0n)===false)return retry();
+   const checks=edge(index,index+1);
+   if(!checks)return retry(obstruction(world,c,route,blocked.id).id);
+   const decision=competition.witness(b.buyer,recoveryOwner),amount=min(current.amount,route.carryLimit);
+   if(!decision||!commitments.acquire(b.buyer,recoveryOwner,c.stepTicks))throw Error("Invalid provisioning return admission");
+   let eventId;
+   try{
+    if(amount)eventId=ledger.carryPurchase({merchant:b.merchant,buyer:b.buyer,to:b.delivery.region,quantity:amount,returnContext:{blocked:blocked.id,decision}},{expectedRevision:world.revision}).eventId;
+    else eventId=world.transferRanges({expectedRevision:world.revision,from:person.region,to:b.delivery.region,template:"human",state:person.state,ranges:[{start:b.buyer,end:b.buyer+1n}],movementId:"household.provisioning-travel.v1",reason:"Independently selected provisioning return",causes:links([blocked.id,decision,hh.lastMembershipEvent,...checks.map(r=>r.lastEvent)]),evidence:{version:1,journey:c.id,merchant:b.merchant,buyer:b.buyer,household:b.household,mode:"back",recovery:blocked.id,decision,checks}}).id;
+   }finally{commitments.release(b.buyer,recoveryOwner)}
+   onReturn?.(b.buyer,eventId);return idle();
   }
   if(p.mode==="home"){
    const q=planHouseholdPurchase({world,households,ledger},{binding:b,requirements:c.requirements,expectedRevision:world.revision});
@@ -121,8 +158,16 @@ function installProvisioningJourneys(scheduler,{households,ledger,journeys,offer
   throw Error("Invalid provisioning journey phase");
  }
  if(competition)competition.registerSource(rule,(task,actor,prospective)=>{
-  const c=specs.get(task.key),p=task.payload;if(!c||c.binding.buyer!==actor||p?.mode!=="home"||!same(p.config,c))return null;
+  const c=specs.get(task.key),p=task.payload;if(!c||c.binding.buyer!==actor||!["home","recover"].includes(p?.mode)||!same(p.config,c))return null;
   const world=scheduler.world,b=c.binding,person=world.locate(actor),route=ledger.purchaseRoute(b.merchant,actor,c.tenderAccount),home=route.stops.length-1;
+  if(p.mode==="recover"){
+   const blocked=recoveryWitness(world,c,route,p.last);
+   if(task.at<blocked.at+recoveryEvery||(task.at-blocked.at)%recoveryEvery!==0n)throw Error("Invalid provisioning recovery cadence");
+   if(person.template!=="human"||!eligible.has(person.state)||person.region!==route.stops[0].region)return null;
+   const hh=households.household(b.household.home,b.household.index);if(!hh.members.some(m=>m.ordinal===actor&&m.age==="adult"))return null;
+   const cargo=min(ledger.deliveryState(b.merchant,actor).stocks[0].amount,route.carryLimit);
+   return {actor,owner:rule+":"+c.id+":recover",duration:c.stepTicks,weight:1,context:{kind:"return",home:b.delivery.region,blocked:blocked.id,travelTicks:c.stepTicks,merchant:b.merchant,cargo}};
+  }
   if(person.template!=="human"||!eligible.has(person.state)||person.region!==b.delivery.region||!prospective&&!route.stops[home].requires.every(q=>world.condition(q.region,q.id)?.value===q.value))return null;
   const hh=households.household(b.household.home,b.household.index);if(!hh.members.some(m=>m.ordinal===actor&&m.age==="adult"))return null;
   const q=planHouseholdPurchase({world,households,ledger},{binding:b,requirements:c.requirements,expectedRevision:world.revision}),balance=ledger.account(c.tenderAccount).balance;
@@ -131,9 +176,9 @@ function installProvisioningJourneys(scheduler,{households,ledger,journeys,offer
  },priority);
  scheduler.register({id:rule,execute:({world,time,activation,schedule})=>{
   const c=specs.get(activation.key),p=activation.payload;
-  if(!c||!same(p?.config,c)||!["home","out","back","encounter"].includes(p.mode)||p.mode==="encounter"&&c.encounterWaitTicks===undefined||!(p.last===null||Number.isSafeInteger(p.last)&&p.last>0&&p.last<=world.eventCount))throw Error("Invalid provisioning activation payload");
+  if(!c||!same(p?.config,c)||!["home","out","back","encounter","recover"].includes(p.mode)||p.mode==="recover"&&!strandedReturns||p.mode==="encounter"&&c.encounterWaitTicks===undefined||!(p.last===null||Number.isSafeInteger(p.last)&&p.last>0&&p.last<=world.eventCount))throw Error("Invalid provisioning activation payload");
   const result=step(world,c,p,activation);
-  if(result.mode==="home")commitments?.release(c.binding.buyer,rule+":"+c.id);
+  if(result.mode==="home"||result.mode==="recover")commitments?.release(c.binding.buyer,rule+":"+c.id);
   schedule(rule,{key:c.id,at:time+result.delay,priority,payload:{config:c,mode:result.mode,last:result.last}});
  }});
  if(seed)for(const c of [...specs.values()].sort((a,b)=>cmp(a.id,b.id)))scheduler.schedule(rule,{key:c.id,at:c.firstAt,priority,payload:{config:c,mode:"home",last:null}});

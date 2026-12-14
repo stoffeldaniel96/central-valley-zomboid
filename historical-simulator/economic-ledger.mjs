@@ -717,8 +717,8 @@ class EconomicLedger{
   if(!m||!slot?.delivery)throw Error("No exact buyer delivery binding");
   return {m,slot,route:[{region:m.region,stock:slot.stock,requires:[]},...slot.delivery.stops]};
  }
- #deliveryPlan(request,from,before){
-  plain(request,["merchant","buyer","to","quantity"]);
+ #deliveryPlan(request,from,before,at){
+  plain(request,["merchant","buyer","to","quantity","returnContext"]);
   const buyer=integer(request.buyer),amount=integer(request.quantity),{m,slot,route}=this.#deliveryRoute(request.merchant,buyer),index=route.findIndex(s=>s.region===from),dest=route[index+1];
   if(index<0||!dest||dest.region!==request.to||amount<=0n||amount>slot.delivery.carryLimit)throw Error("Invalid delivery leg or carrying capacity");
   const source=this.#world.resourceBefore(from,route[index].stock,before),target=this.#world.resourceBefore(dest.region,dest.stock,before);
@@ -726,12 +726,26 @@ class EconomicLedger{
   const checks=dest.requires.map(c=>{const actual=this.#world.conditionBefore(c.region,c.id,before);if(!actual||actual.value!==c.value)throw Error("Delivery route unavailable");return {...c,lastEvent:actual.lastEvent}});
   const resources=[{region:source.region,id:source.id,unit:m.unit,before:source.amount,after:source.amount-amount,debit:amount,credit:0n},{region:target.region,id:target.id,unit:m.unit,before:target.amount,after:target.amount+amount,debit:0n,credit:amount}];
   const causes=unique([source.lastEvent,target.lastEvent,...checks.map(c=>c.lastEvent)].filter(Number.isSafeInteger)).sort((a,b)=>a-b);
-  return {evidence:{version:1,source:this.#config.source,request:{merchant:m.id,buyer,to:dest.region,quantity:amount},sourceStock:source,targetStock:target,checks},resources,causes,cargo:[{from:source.id,to:target.id,unit:m.unit,amount}]};
+  let returnContext;
+  if(request.returnContext!==undefined){
+   const r=request.returnContext;plain(r,["blocked","decision"]);
+   if(!Number.isSafeInteger(r.blocked)||!Number.isSafeInteger(r.decision)||r.blocked<1||r.blocked>=r.decision||r.decision>=before||route.length!==2||index!==0)throw Error("Invalid cargo return context");
+   const blocked=this.#world.events(r.blocked-1,1)[0],decision=this.#world.events(r.decision-1,1)[0],b=blocked?.evidence,d=decision?.evidence?.cognitiveChoice;
+   const o=d?.offers.find(x=>x.id===d.decision.selected),c=o?.input?.context;
+   if(blocked?.activityId!=="household.return-blocked.v1"||!blocked.assessment||blocked.count!==1n||blocked.ranges[0].start!==buyer||
+      blocked.region!==from||b?.actor!==buyer||b.merchant!==m.id||b.from!==from||b.to!==dest.region||
+      decision?.activityId!=="shared.cognitive-choice.v1"||decision.at!==at||decision.region!==from||d?.actor!==buyer||d.selectedOperation!=="he.activity.departure-intent"||
+      o?.operation!==d.selectedOperation||o.input.actor!==buyer||c?.kind!=="return"||c.blocked!==r.blocked||c.home!==dest.region||c.merchant!==m.id||c.cargo!==amount||
+      !exactTerms(rankIndividualChoices(d.input),d.decision))throw Error("Invalid ranked cargo return");
+   returnContext={blocked:r.blocked,decision:r.decision};
+   causes.push(r.blocked,r.decision);causes.sort((a,b)=>a-b);
+  }
+  return {evidence:{version:1,source:this.#config.source,request:{merchant:m.id,buyer,to:dest.region,quantity:amount,...(returnContext?{returnContext}:{})},sourceStock:source,targetStock:target,checks},resources,causes:unique(causes),cargo:[{from:source.id,to:target.id,unit:m.unit,amount}]};
  }
  #applyDelivery(e){
   const p=e.evidence;
   if(p?.version!==1||p.source!==this.#config.source||e.kind!=="transfer"||e.template!=="human"||!eligible.includes(e.state)||e.count!==1n||e.ranges?.length!==1||e.ranges[0].start!==p.request?.buyer||e.ranges[0].end!==p.request.buyer+1n||e.to!==p.request.to)throw Error("Invalid purchased cargo journal");
-  const plan=this.#deliveryPlan(p.request,e.from,e.id);
+  const plan=this.#deliveryPlan(p.request,e.from,e.id,e.at);
   const equal=(a,b)=>JSON.stringify(a,(_,v)=>typeof v==="bigint"?String(v)+"n":v)===JSON.stringify(b,(_,v)=>typeof v==="bigint"?String(v)+"n":v);
   if(!equal(p,plan.evidence)||!equal(e.resources,plan.resources)||plan.causes.some(c=>!e.causes.includes(c)))throw Error("Purchased cargo replay mismatch");
  }
@@ -750,7 +764,7 @@ class EconomicLedger{
   this.#sync();const buyer=integer(request?.buyer),person=w.locate(buyer);
   if(person.template!=="human"||!eligible.includes(person.state))throw Error("Invalid purchased cargo carrier");
   if(!this.canFundActivity(buyer,1n,0n))throw Error("Insufficient delivery effort");
-  const plan=this.#deliveryPlan(request,person.region,w.eventCount+1);
+  const plan=this.#deliveryPlan(request,person.region,w.eventCount+1,w.time);
   const e=w.transferRanges({expectedRevision,from:person.region,to:request.to,template:"human",state:person.state,ranges:[{start:buyer,end:buyer+1n}],movementId:deliveryMechanism,cargo:plan.cargo,reason:"Buyer moves purchased goods along configured route",causes:plan.causes,evidence:plan.evidence});
   this.#sync();return {eventId:e.id,delivery:this.deliveryState(request.merchant,buyer)};
  }

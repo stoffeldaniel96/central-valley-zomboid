@@ -75,7 +75,7 @@ function createAgencyTown({corpus,confidence=850000n,capacity=12n,inspectionCost
     sync(beliefs);
     beliefs.ingest({actor,binding:firsthandNavigationBelief,sourceEvent:r.result.id,expectedRevision:world.revision});
    }
-   const arrivals=daily?homecoming({world,knowledge,discovery,households,homes,road,communication,...(daily.strandedReturns?{returnRoad}:{})}):null;
+   const arrivals=daily?homecoming({world,knowledge,discovery,households,homes,road,communication,...(daily.strandedReturns?{returnRoad,cargoReturns:daily.cargoReturns}:{})}):null;
    if(communication)installNavigationIntake(scheduler,{id:"town.intake",from:0,memory,beliefs,reports,
     appraisalProfile:"town.usage.v1",appraise:intake,commitments,channels:["encoding"]});
    const unavailable=()=>{throw Error("No town communication model installed")};
