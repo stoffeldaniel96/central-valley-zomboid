@@ -18,6 +18,7 @@ import {installNavigationRelay} from "./navigation-relay.mjs";
 import {installNavigationInquiry} from "./navigation-inquiry.mjs";
 import {createNavigationBeliefs,installNavigationBeliefs,navigationBeliefPredicate,firsthandNavigationBelief,reportedNavigationBelief,navigationBeliefSource} from "./navigation-beliefs.mjs";
 import {chooseNavigationReportTrust,replayNavigationReportTrust} from "./navigation-trust-choice.mjs";
+import {installNavigationConcerns} from "./navigation-concerns.mjs";
 import {installNavigationIntake} from "./navigation-intake.mjs";
 import {installActivityCommitments} from "./activity-commitments.mjs";
 import {installNavigationCognition} from "./navigation-cognition.mjs";
@@ -468,4 +469,44 @@ test("intake respects an already encoded source and does not create a second mem
  const f=intakeFixture({policy:"admit"});survey(f);const a=sendTo(f,prepare(f),0n,1n),existing=encodeReport(f,a.a);
  runIntake(f);const d=intakeRecord(f);assert.deepEqual(d.offers.map(o=>o.id),["admit"]);assert.equal(d.result.status,"ingested");assert.equal(inspectBelief(f).status,"supported");
  memorySync(f);assert.equal(f.memory.stats().activeEncodings,1);assert.equal(f.memory.projectEncoding(1n,existing.id).sourceEvent,a.a.id);
+});
+
+function concernFixture({world,from,policy="resolve",memoryPolicy={},commit=true,...options}={}){
+ const f=memoryFixture({...(world?{world}:{}),memoryPolicy}),scheduler=new ActivationScheduler({world:f.world}),commitments=commit?installActivityCommitments(scheduler):null;
+ from??=f.world.eventCount;
+ const concerns=installNavigationConcerns(scheduler,{...f,id:"route-concerns",from,commitments,appraisalProfile:policy,pageSize:2,syncBudget:1,...options,appraise:x=>{
+  const alternatives=x.alternatives;let preferred;
+  if(policy==="silent")preferred=null;
+  else if(policy==="reconsider")preferred=alternatives.find(o=>o.id.includes(".revise."))??alternatives.find(o=>o.id.includes(".evaluate."));
+  else preferred=alternatives.find(o=>o.id.endsWith(".admit.route"))??alternatives.find(o=>o.id.endsWith(".evaluate.route"))??alternatives.find(o=>o.id.endsWith(".recall.route"));
+  assert.ok(alternatives.every(o=>o.view.concern.cue.available===undefined&&o.view.concern.cue.observer===undefined&&o.view.concern.cue.origin===undefined));
+  return trustChoiceAppraisal(preferred?.id??"none")(x);
+ }});
+ return {...f,scheduler,commitments,concerns,from};
+}
+function runConcerns(f,t=f.world.time,budget=1){let n=0;while(!f.scheduler.advance(t,{budget}).complete)if(++n>10000)throw Error("Route concerns stalled");return f.concerns.state()}
+const concernRecord=f=>f.world.events(f.concerns.state().state.lastDecision-1,1)[0].evidence.cognitiveChoice;
+test("actor-owned memory discovers a route concern without configured topics; recall, admission and evaluation are independently selected",()=>{
+ const f=concernFixture();survey(f);const r=sendTo(f,prepare(f),0n,1n);runConcerns(f);assert.equal(f.concerns.state().state.opened,0);
+ const e=encodeReport(f,r.a);runConcerns(f);const d=concernRecord(f);assert.equal(d.decision.selected,"c"+e.id+".recall.route");assert.equal(d.result.status,"selected");assert.equal(inspectBelief(f).status,"unknown");
+ runConcerns(f,1n);assert.equal(concernRecord(f).decision.selected,"c"+e.id+".admit.route");assert.equal(inspectBelief(f).status,"supported");
+ runConcerns(f,3n);const evalRecord=concernRecord(f);assert.equal(evalRecord.decision.selected,"c"+e.id+".evaluate.route");assert.equal(f.concerns.state().state.resolved,1);assert.equal(f.concerns.state().state.opened,1);assert.equal(f.concerns.state().state.renewed,0);
+ beliefSync(f);assert.equal(beliefSource(f,{id:evalRecord.result.effect}).observation.available,true);
+});
+test("a busy actor can later recall a retained cue, without resurrecting a forgotten memory",()=>{
+ const f=concernFixture({memoryPolicy:{maximumAge:1n}});assert.equal(f.commitments.acquire(1n,"work",10n),true);survey(f);const r=sendTo(f,prepare(f),0n,1n);encodeReport(f,r.a);
+ runConcerns(f);runConcerns(f,1n);assert.equal(f.concerns.state().state.blocked,2);assert.equal(f.concerns.state().state.choices,0);f.commitments.release(1n,"work");
+ runConcerns(f,3n);assert.equal(concernRecord(f).result.status,"below-threshold");assert.equal(inspectBelief(f).status,"unknown");assert.ok(f.concerns.concerns(1n).length);
+});
+test("admitted contrary evidence renews a cue and motivates revision before supported evaluation",()=>{
+ const f=concernFixture({policy:"reconsider"});survey(f);const r=sendTo(f,prepare(f),0n,1n);const a=admit(f,r.a).event;
+ f.world.setCondition({region:"a",id:"open",value:false,reason:"Contrary observation"});const own=survey(f,"ab",1n),b=admit(f,own,firsthandNavigationBelief).event;
+ assert.equal(inspectBelief(f).status,"contested");runConcerns(f);assert.ok(concernRecord(f).decision.selected.startsWith("c"+b.id+".revise.route."));assert.equal(f.concerns.state().state.renewed,1);
+ runConcerns(f,1n);const d=concernRecord(f);assert.equal(d.decision.selected,"c"+b.id+".evaluate.route");assert.equal(f.concerns.state().state.resolved,1);beliefSync(f);assert.equal(beliefSource(f,{id:d.result.effect}).observation.available,false);
+ assert.equal(f.beliefs.projectIngestion(1n,a.id).subject.edge,"ab");assert.throws(()=>f.beliefs.projectIngestion(0n,b.id),/Invalid belief ingestion witness/);
+});
+test("sparse navigation concern checkpoint preserves actual recall witness and releases attention",()=>{
+ const a=concernFixture();survey(a);const r=sendTo(a,prepare(a),0n,1n);encodeReport(a,r.a);runConcerns(a);
+ const sp=a.scheduler.checkpoint(),wp=a.world.checkpoint(),b=concernFixture({world:MacroWorld.fromCheckpoint(wp),from:a.from});b.scheduler.restoreCheckpoint(sp);
+ runConcerns(a,4n,7);runConcerns(b,4n);assert.deepEqual(a.world.checkpoint(),b.world.checkpoint());assert.deepEqual(a.scheduler.checkpoint(),b.scheduler.checkpoint());assert.deepEqual(a.concerns.state(),b.concerns.state());assert.equal(a.concerns.state().state.resolved,1);assert.equal(b.commitments.owner(1n),null);
 });
