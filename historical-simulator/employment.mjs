@@ -61,12 +61,12 @@ function installEmployment(scheduler,{ledger,jobs,payment,commitments=null,compe
  const commuteTask=(s,at,phase,workAt,last=null)=>({key:"commute:"+s.c.id,at,priority:phase==="return"?payPriority+1:workPriority,payload:{kind:"commute",config:s.c,phase,workAt,last}});
  const edgeTask=(s,at,phase,workAt,last)=>({...commuteTask(s,at,phase,workAt,last),key:"edge:"+s.c.id});
  const payTask=(s,event,at,attempt)=>({key:payKey(s.c.id,event),at,priority:payPriority,payload:{kind:"pay",config:s.c,event,attempt}});
- if(competition)competition.registerSource(rule,(task,actor)=>{
+ if(competition)competition.registerSource(rule,(task,actor,prospective)=>{
   const p=task.payload,s=specs.get(p?.config?.id);if(!s||s.worker!==actor||!s.c.competitive||p.kind!=="commute"||p.phase!=="depart"||!same(p.config,s.c))return null;
   const c=s.c,person=world.locate(actor),q=c.commute;
-  if(person.template!=="human"||!eligible.has(person.state)||person.region!==q.route[0].region||world.time!==p.workAt-s.travel-q.shiftTicks||!c.requires.every(q=>world.condition(q.region,q.id)?.value===q.value)||!q.route[1].requires.every(q=>world.condition(q.region,q.id)?.value===q.value)||c.group!==undefined&&!world.groupMembershipBefore(c.group,actor).member)return null;
+  if(person.template!=="human"||!eligible.has(person.state)||person.region!==q.route[0].region||world.time!==p.workAt-s.travel-q.shiftTicks||!prospective&&(!c.requires.every(q=>world.condition(q.region,q.id)?.value===q.value)||!q.route[1].requires.every(q=>world.condition(q.region,q.id)?.value===q.value))||c.group!==undefined&&!world.groupMembershipBefore(c.group,actor).member)return null;
   return {actor,owner:s.owner,duration:s.duration,weight:1,context:{kind:"employment",contract:c.contract,workplace:s.region,workAt:p.workAt,rate:ledger.serviceContract(c.contract).rate,unit:ledger.serviceContract(c.contract).unit,shiftTicks:q.shiftTicks,travelTicks:s.travel*2n}};
- });
+ },workPriority);
  scheduler.register({id:rule,execute:({world,time,activation,schedule})=>{
   const p=activation.payload,s=specs.get(p?.config?.id);
   if(!s||!same(p.config,s.c))throw Error("Invalid employment activation binding");
@@ -82,13 +82,15 @@ function installEmployment(scheduler,{ledger,jobs,payment,commitments=null,compe
     const next=p.workAt+c.workEvery;
     if(next<s.until)schedule(rule,commuteTask(s,next-s.travel-q.shiftTicks,"depart",next));
     // The next departure is a distinct key while a current commute is active.
-    if(commitments.owner(s.worker)!==null||!valid||index!==0||!c.requires.every(q=>world.condition(q.region,q.id)?.value===q.value)||c.competitive&&!competition.authorize(activation,s.worker,s.owner)||!commitments.acquire(s.worker,s.owner,s.duration))return;
-    schedule(rule,edgeTask(s,time+q.edgeTicks,"out",p.workAt,null));return;
+    if(commitments.owner(s.worker)!==null||!valid||index!==0||c.competitive&&!competition.authorize(activation,s.worker,s.owner)||!c.requires.every(q=>world.condition(q.region,q.id)?.value===q.value)||!commitments.acquire(s.worker,s.owner,s.duration))return;
+    schedule(rule,edgeTask(s,time+q.edgeTicks,"out",p.workAt,c.competitive?competition.witness?.(s.worker,s.owner)??null:null));return;
    }
    if(commitments.owner(s.worker)!==s.owner)return;
    if(!valid){finish();return}
    if(p.phase==="return"&&index===0){finish();return}
    if(p.phase==="out"&&time>p.workAt-q.shiftTicks){schedule(rule,edgeTask(s,time+q.edgeTicks,"return",p.workAt,p.last));return}
+   if(c.competitive&&p.phase==="out"&&index===0&&p.last!==null)
+    competition.verifyIntent?.(s.worker,s.owner,p.workAt-s.travel-q.shiftTicks,p.last);
    const to=p.phase==="out"?index+1:index-1;
    if(to<0||to>end){finish();return}
    const checks=q.route[Math.max(index,to)].requires.map(r=>({...r,actual:world.condition(r.region,r.id)}));

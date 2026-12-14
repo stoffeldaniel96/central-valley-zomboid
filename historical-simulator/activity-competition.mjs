@@ -1,5 +1,7 @@
 // Exact-person competition over simultaneously due departure opportunities.
 // A forecast is neither an occurrence nor permission to bypass domain checks.
+import {departure,departureIntent,departureChoices,combineActivityChoices} from "./activity-choice.mjs";
+import {encodeCheckpoint} from "./checkpoint-codec.mjs";
 import {compileMotivation} from "./motivation-template.mjs";
 import {rankIndividualChoices} from "./individual-decision.mjs";
 import {allocateOpportunities} from "./opportunity-competition.mjs";
@@ -8,6 +10,7 @@ import {normalizeExploration,explorationWeight} from "./opportunity-exploration.
 const token=x=>typeof x==="string"&&x.length>0&&x.length<=200&&x.trim()===x;
 const cmp=(a,b)=>a<b?-1:a>b?1:0;
 const same=(a,b)=>JSON.stringify(a,(_,v)=>typeof v==="bigint"?String(v)+"n":v)===JSON.stringify(b,(_,v)=>typeof v==="bigint"?String(v)+"n":v);
+const identical=(a,b)=>encodeCheckpoint(a)===encodeCheckpoint(b);
 function installActivityCompetition(scheduler,{commitments,motivation,measure,instrumental=null,plan=null,exploration=null,evidence=null,individualResources=null,rule="activity.competition"}){
  if(!commitments||!token(rule)||instrumental===null&&typeof measure!=="function"||instrumental!==null&&typeof plan!=="function")throw Error("Invalid activity competition");
  if(exploration!==null&&typeof evidence!=="function")throw Error("Exploration requires an evidence adapter");
@@ -17,47 +20,107 @@ function installActivityCompetition(scheduler,{commitments,motivation,measure,in
  const resources=individualResources===null?null:[...individualResources].sort(cmp);
  const explorationPolicy=exploration===null?null:normalizeExploration(exploration);
  const model=compileMotivation(motivation),limits=instrumental===null?null:normalizeInstrumental(instrumental),sources=new Map(),decisions=new Map();
- let epoch=null;
+ const priorities=new Map();
+ let epoch=null,binding=null;
  function refresh(){if(epoch!==scheduler.time){decisions.clear();epoch=scheduler.time}}
- function preview(task,actor){
+ function preview(task,actor,prospective=false){
   const source=sources.get(task.rule);if(!source||task.at!==scheduler.time)return null;
-  const x=source(structuredClone(task),actor);
+  const x=source(structuredClone(task),actor,prospective);
   if(x===null||x===undefined)return null;
   if(x.actor!==actor||!token(x.owner)||typeof x.duration!=="bigint"||x.duration<=0n||typeof x.weight!=="number"||!Number.isFinite(x.weight)||x.weight<=0)throw Error("Invalid activity opportunity projection");
   return commitments.canAcquire(actor,x.owner,x.duration)?x:null;
  }
+ function individual(actor,alternatives,graph){
+  const {template,state}=scheduler.world.locate(actor);
+  return {actor,subject:{template,state,tags:["scope:activity-choice"]},
+   opening:{actor,revision:scheduler.world.revision,at:epoch,quantities:graph.initial},
+   resources,motivation:model.definition,graph,limits,choices:departureChoices(graph,alternatives,resources)};
+ }
+ function summarizeRanking(decision){
+  return {actor:decision.actor,selected:decision.selected,projections:decision.candidates.map(({id,costs,...projection})=>({id,projection:{...projection,costs}})),complete:decision.complete};
+ }
+ function collect(actor,current=null){
+  const options=current?[current]:[],ids=new Set(options.map(x=>x.owner));
+  for(const id of [...sources.keys()].sort(cmp))for(const pending of scheduler.pendingExplicit(id)){
+   if(pending.at!==epoch)continue;
+   const x=preview(pending,actor,binding!==null);
+   if(!x)continue;
+   if(ids.has(x.owner))throw Error("Duplicate simultaneous activity owner");
+   ids.add(x.owner);options.push(x);
+   if(options.length>64)throw Error("Too many simultaneous individual opportunities");
+  }
+  return {options,ids,alternatives:options.slice().sort((a,b)=>cmp(a.owner,b.owner))};
+ }
+ function bindConcerns({scheduler:clock,commitments:shared,id,priority,duration,replay}){
+  if(binding||!resources||shared!==commitments||clock!==scheduler||!shared?.boundTo(clock.world)||
+     [...priorities.values()].some(p=>!Number.isSafeInteger(p)||p<=priority))throw Error("Incompatible joint activity boundary");
+  const configuration={rule,id,priority,duration};
+  function frontier(){
+   refresh();
+   return [...decisions.values()].filter(d=>d.jointEvent).map(d=>d.jointEvent).sort(cmp);
+  }
+  binding={configuration,replay};
+  return {operation:departureIntent(configuration),frontier,decided(actor){refresh();return decisions.has(actor)},open(actor){
+   refresh();
+   if(decisions.has(actor))throw Error("Duplicate joint activity decision");
+   const {alternatives}=collect(actor);
+   if(!alternatives.length)return null;
+   if(decisions.size>=4096)throw Error("Activity competition exceeds detailed decision budget");
+   const world=scheduler.world,graph=plan({world,actor,alternatives:structuredClone(alternatives)});
+   const input=individual(actor,alternatives,graph);
+   return {
+    offers:alternatives.map(x=>({id:x.owner,operation:departure,input:{...x,at:epoch},view:{kind:x.context.kind},causes:[]})),
+    compose:cognitive=>combineActivityChoices(input,cognitive,duration),
+    remember({record,decision}){decisions.set(actor,{...summarizeRanking(decision),jointEvent:record.id})}
+   };
+  }};
+ }
+ function history(id,actor,at=epoch){
+  if(!Number.isSafeInteger(id)||id<1||id>scheduler.world.eventCount)throw Error("Invalid joint activity witness");
+  const e=scheduler.world.events(id-1,1)[0],d=e?.evidence?.cognitiveChoice;
+  if(!binding||e?.id!==id||e.at!==at||d?.profile!==binding.configuration.id||d.actor!==actor||
+     !d.offers.some(o=>o.operation===departure))throw Error("Invalid joint activity witness");
+  return d;
+ }
+ function stillEligible(current,id){
+  const {actor,owner}=current,world=scheduler.world,revision=world.revision,d=history(id,actor);
+  const alternatives=d.offers.filter(o=>o.operation===departure).map(({input:{at,...x}})=>x);
+  if(d.selectedOperation!==departure||d.decision.selected!==owner||!identical(current,alternatives.find(x=>x.owner===owner))||
+     world.locate(actor).state!==d.input.subject.state)return false;
+  // Changes to another resident's journal need not invalidate this choice.
+  // Rebuild this person's forecast with the original set of options.
+  const g=plan({world,actor,alternatives}),prior=d.input.graph;
+  if(world.revision!==revision||world.time!==epoch)throw Error("Activity measurement mutated world");
+  return ["initial","metrics","roots"].every(k=>Object.entries(g[k]).every(([key,value])=>identical(value,prior[k][key])))&&
+   identical(g.actions,prior.actions.filter(a=>!d.offers.some(o=>o.operation!==departure&&o.id===a.id)));
+ }
  function authorize(task,actor,owner){
   if(typeof actor!=="bigint"||actor<0n||!token(owner)||!sources.has(task.rule)||task.at!==scheduler.time)throw Error("Invalid activity arbitration request");
   refresh();const world=scheduler.world,rev=world.revision;
-  const current=preview(task,actor);
+  // Bound sources keep remote conditions out of prospective ranking even
+  // on days when no concern happens to be due.
+  const current=preview(task,actor,binding!==null);
   if(world.revision!==rev)throw Error("Activity preview mutated world");
   if(!current||current.owner!==owner)return false;
   if(commitments.owner(actor)!==null)return false;
+  function allowed(){
+   const result=decisions.get(actor);
+   if(result.selected!==owner)return false;
+   if(!binding)return true;
+   const admitted=preview(task,actor);
+   if(world.revision!==rev||world.time!==epoch)throw Error("Activity admission mutated world");
+   return identical(admitted,current)&&(!result.jointEvent||stillEligible(current,result.jointEvent));
+  }
   if(!decisions.has(actor)){
    if(decisions.size>=4096)throw Error("Activity competition exceeds detailed decision budget");
-   const options=[current],ids=new Set([current.owner]);
-   for(const id of [...sources.keys()].sort(cmp))for(const pending of scheduler.pendingExplicit(id)){
-    if(pending.at!==scheduler.time)continue;
-    const x=preview(pending,actor);
-    if(!x)continue;
-    if(ids.has(x.owner))throw Error("Duplicate simultaneous activity owner");
-    ids.add(x.owner);options.push(x);
-    if(options.length>64)throw Error("Too many simultaneous individual opportunities");
-   }
+   const {options,ids,alternatives}=collect(actor,current);
    const person=world.locate(actor),subject={template:person.template,state:person.state,tags:["scope:activity-choice"]};
-   const alternatives=options.slice().sort((a,b)=>cmp(a.owner,b.owner));
    const graph=limits===null?null:plan({world,actor,alternatives:structuredClone(alternatives)});
    if(resources!==null){
-    const actions=new Map((graph?.actions??[]).map(a=>[a.id,a]));
-    const choices=alternatives.map(x=>{
-     const root=actions.get(graph?.roots?.[x.owner]);
-     if(x.weight!==1||!root||BigInt(root.ticks)!==x.duration||(root.delta?.time??0n)!==-x.duration)throw Error("Individual activity root must bind its full commitment duration");
-     return {id:x.owner,costs:Object.fromEntries(resources.map(k=>[k,(root.delta?.[k]??0n)<0n?-root.delta[k]:0n]))};
-    });
-    const decision=rankIndividualChoices({actor,subject,opening:{actor,revision:rev,at:epoch,quantities:graph.initial},resources,motivation,graph,limits,choices});
+    const decision=rankIndividualChoices(individual(actor,alternatives,graph));
     if(world.revision!==rev||world.time!==epoch)throw Error("Activity measurement mutated world");
-    decisions.set(actor,{actor,selected:decision.selected,projections:decision.candidates.map(({id,costs,...projection})=>({id,projection:{...projection,costs}})),complete:decision.complete});
-    return decision.selected===owner;
+    decisions.set(actor,summarizeRanking(decision));
+    return allowed();
    }
    const projected=limits===null?null:compileInstrumental(graph,limits);
    if(projected&&Object.keys(projected.roots).some(k=>!ids.has(k)))throw Error("Unbound instrumental departure");
@@ -81,14 +144,31 @@ function installActivityCompetition(scheduler,{commitments,motivation,measure,in
    const result=allocateOpportunities({candidates,capacities:new Map(),seed:"activity:"+actor+":"+epoch});
    decisions.set(actor,{actor,selected:result.allocations[0]?.id??null,...(projected?{projections:diagnostics.sort((a,b)=>cmp(a.id,b.id))}:{}),...(explorationPolicy?{exploration:explorationDiagnostics.sort((a,b)=>cmp(a.id,b.id))}:{})});
   }
-  return decisions.get(actor).selected===owner;
+  return allowed();
  }
- const snapshot=()=>({version:1,motivation:model.definition,...(limits?{instrumental:limits}:{}),...(resources?{individualResources:resources}:{}),...(explorationPolicy?{exploration:explorationPolicy}:{}),sources:[...sources.keys()].sort(cmp),epoch:scheduler.time,decisions:epoch===scheduler.time?[...decisions.values()].sort((a,b)=>cmp(a.actor,b.actor)):[]});
+ const jointProfile=()=>binding?{...binding.configuration,priorities:[...priorities].sort(([a],[b])=>cmp(a,b))}:null;
+ const snapshot=()=>({version:1,...(binding?{joint:jointProfile()}:{}),motivation:model.definition,...(limits?{instrumental:limits}:{}),...(resources?{individualResources:resources}:{}),...(explorationPolicy?{exploration:explorationPolicy}:{}),sources:[...sources.keys()].sort(cmp),epoch:scheduler.time,decisions:epoch===scheduler.time?[...decisions.values()].sort((a,b)=>cmp(a.actor,b.actor)):[]});
  scheduler.register({id:rule,execute:()=>{throw Error("Activity competition has no direct activations")},saveState:snapshot,loadState:s=>{
-  if(s?.version!==1||s.epoch!==scheduler.time||!same(s.motivation,model.definition)||!same(s.instrumental??null,limits)||!same(s.exploration??null,explorationPolicy)||!same(s.individualResources??null,resources)||!same(s.sources,[...sources.keys()].sort(cmp))||!Array.isArray(s.decisions)||s.decisions.length>4096)throw Error("Incompatible activity competition checkpoint");
+  if(s?.version!==1||s.epoch!==scheduler.time||!same(s.joint??null,jointProfile())||!same(s.motivation,model.definition)||!same(s.instrumental??null,limits)||!same(s.exploration??null,explorationPolicy)||!same(s.individualResources??null,resources)||!same(s.sources,[...sources.keys()].sort(cmp))||!Array.isArray(s.decisions)||s.decisions.length>4096)throw Error("Incompatible activity competition checkpoint");
   epoch=s.epoch;decisions.clear();
-  for(const x of s.decisions){if(typeof x.actor!=="bigint"||x.actor<0n||decisions.has(x.actor)||x.selected!==null&&!token(x.selected))throw Error("Invalid activity decision checkpoint");scheduler.world.locate(x.actor);decisions.set(x.actor,{actor:x.actor,selected:x.selected,...(limits?{projections:structuredClone(x.projections??[])}:{}),...(resources?{complete:x.complete===true}:{}),...(explorationPolicy?{exploration:structuredClone(x.exploration??[])}:{})})}
+  for(const x of s.decisions){if(typeof x.actor!=="bigint"||x.actor<0n||decisions.has(x.actor)||x.selected!==null&&!token(x.selected))throw Error("Invalid activity decision checkpoint");scheduler.world.locate(x.actor);
+   if(Object.hasOwn(x,"jointEvent")){
+    history(x.jointEvent,x.actor);
+    const actual={...summarizeRanking(binding.replay(x.jointEvent).decision),jointEvent:x.jointEvent};
+    if(!identical(x,actual))throw Error("Invalid joint activity checkpoint");
+    decisions.set(x.actor,actual);continue;
+   }
+   decisions.set(x.actor,{actor:x.actor,selected:x.selected,...(limits?{projections:structuredClone(x.projections??[])}:{}),...(resources?{complete:x.complete===true}:{}),...(explorationPolicy?{exploration:structuredClone(x.exploration??[])}:{})})}
  }});
- return {registerSource(id,provider){if(!token(id)||sources.has(id)||typeof provider!=="function")throw Error("Invalid activity competition source");sources.set(id,provider)},authorize,decision(actor){refresh();return structuredClone(decisions.get(actor)??null)}};
+ return {registerSource(id,provider,priority){
+  if(!token(id)||sources.has(id)||typeof provider!=="function"||binding&&(!Number.isSafeInteger(priority)||priority<=binding.configuration.priority))throw Error("Invalid activity competition source");
+  sources.set(id,provider);priorities.set(id,priority);
+ },authorize,bindConcerns,
+ verifyIntent(actor,owner,at,id){
+  const d=history(id,actor,at);
+  if(d.selectedOperation!==departure||binding.replay(id).decision.selected!==owner)throw Error("Invalid scheduled departure intent");
+ },
+ witness(actor,owner){refresh();const d=decisions.get(actor);return d?.selected===owner?d.jointEvent??null:null},
+ decision(actor){refresh();return structuredClone(decisions.get(actor)??null)}};
 }
 export {installActivityCompetition};

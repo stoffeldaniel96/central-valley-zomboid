@@ -65,7 +65,7 @@ function installProvisioningJourneys(scheduler,{households,ledger,journeys,offer
    if(amount){
     eventId=ledger.carryPurchase({merchant:b.merchant,buyer:b.buyer,to:route.stops[to].region,quantity:amount},{expectedRevision:world.revision}).eventId;
    }else{
-    eventId=world.transferRanges({expectedRevision:world.revision,from:person.region,to:route.stops[to].region,template:"human",state:person.state,ranges:[{start:b.buyer,end:b.buyer+1n}],movementId:"household.provisioning-travel.v1",reason:mode==="out"?"Travel toward configured household supplier":"Return along configured provisioning route",causes:links([p.last,hh.lastMembershipEvent,...checks.map(x=>x.lastEvent)]),evidence:{version:1,journey:c.id,merchant:b.merchant,buyer:b.buyer,household:b.household,mode,checks}}).id;
+    eventId=world.transferRanges({expectedRevision:world.revision,from:person.region,to:route.stops[to].region,template:"human",state:person.state,ranges:[{start:b.buyer,end:b.buyer+1n}],movementId:"household.provisioning-travel.v1",reason:mode==="out"?"Travel toward configured household supplier":"Return along configured provisioning route",causes:links([p.mode==="home"?competition?.witness?.(b.buyer,owner)??p.last:p.last,hh.lastMembershipEvent,...checks.map(x=>x.lastEvent)]),evidence:{version:1,journey:c.id,merchant:b.merchant,buyer:b.buyer,household:b.household,mode,checks}}).id;
    }
    return to===home?idle():next(mode,eventId);
   }
@@ -75,8 +75,8 @@ function installProvisioningJourneys(scheduler,{households,ledger,journeys,offer
    // to buy more; no claim about actual merchant stock is used at home.
    const pending=(q.routeOutstanding??q.outstanding)>0n;
    if(!pending&&(!q.complete||!q.shortfall||ledger.account(c.tenderAccount).balance<route.quote.perLot))return idle();
-   if(!edge(index,index-1))return idle();
    if(competition&&!competition.authorize(activation,b.buyer,owner))return idle();
+   if(!edge(index,index-1))return idle();
    if(commitments&&!commitments.acquire(b.buyer,owner,(BigInt(2*home+1)*c.stepTicks+(c.encounterWaitTicks??0n))))return idle();
    return move(index-1,"out");
   }
@@ -118,15 +118,15 @@ function installProvisioningJourneys(scheduler,{households,ledger,journeys,offer
   }
   throw Error("Invalid provisioning journey phase");
  }
- if(competition)competition.registerSource(rule,(task,actor)=>{
+ if(competition)competition.registerSource(rule,(task,actor,prospective)=>{
   const c=specs.get(task.key),p=task.payload;if(!c||c.binding.buyer!==actor||p?.mode!=="home"||!same(p.config,c))return null;
   const world=scheduler.world,b=c.binding,person=world.locate(actor),route=ledger.purchaseRoute(b.merchant,actor,c.tenderAccount),home=route.stops.length-1;
-  if(person.template!=="human"||!eligible.has(person.state)||person.region!==b.delivery.region||!route.stops[home].requires.every(q=>world.condition(q.region,q.id)?.value===q.value))return null;
+  if(person.template!=="human"||!eligible.has(person.state)||person.region!==b.delivery.region||!prospective&&!route.stops[home].requires.every(q=>world.condition(q.region,q.id)?.value===q.value))return null;
   const hh=households.household(b.household.home,b.household.index);if(!hh.members.some(m=>m.ordinal===actor&&m.age==="adult"))return null;
   const q=planHouseholdPurchase({world,households,ledger},{binding:b,requirements:c.requirements,expectedRevision:world.revision}),balance=ledger.account(c.tenderAccount).balance;
   if((q.routeOutstanding??q.outstanding)===0n&&(!q.complete||!q.shortfall||balance<route.quote.perLot))return null;
   return {actor,owner:rule+":"+c.id,duration:(BigInt(2*home+1)*c.stepTicks+(c.encounterWaitTicks??0n)),weight:1,context:{kind:"provisioning",merchant:b.merchant,routeOutstanding:q.routeOutstanding??q.outstanding,target:q.target,available:q.available,outstanding:q.outstanding,shortfall:q.shortfall,balance,price:route.quote.perLot}};
- });
+ },priority);
  scheduler.register({id:rule,execute:({world,time,activation,schedule})=>{
   const c=specs.get(activation.key),p=activation.payload;
   if(!c||!same(p?.config,c)||!["home","out","back","encounter"].includes(p.mode)||p.mode==="encounter"&&c.encounterWaitTicks===undefined||!(p.last===null||Number.isSafeInteger(p.last)&&p.last>0&&p.last<=world.eventCount))throw Error("Invalid provisioning activation payload");

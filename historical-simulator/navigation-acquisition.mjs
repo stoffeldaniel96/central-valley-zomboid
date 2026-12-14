@@ -272,11 +272,11 @@ export {createNavigationAcquisition};
 // point scale. No engine condition, memory contents or answer probability
 // from another person is available here. The individual ranker adjudicates.
 function navigationInformationAppraisal({inspection=850000n,recall=300000n,repeatSource=300000n,
- evaluation=150000n,comparison=250000n,effortWeight=0.25}={}){
+ evaluation=150000n,comparison=250000n,effortWeight=0.25,repeatInspection=1000000n}={}){
  const U=1000000n;
- if([inspection,recall,repeatSource,evaluation,comparison].some(v=>typeof v!=="bigint"||v<0n||v>U)||
+ if([inspection,recall,repeatSource,evaluation,comparison,repeatInspection].some(v=>typeof v!=="bigint"||v<0n||v>U)||
     !Number.isFinite(effortWeight)||effortWeight<0||effortWeight>1)throw Error("Invalid information valuation");
- const configuration={version:1,inspection,recall,repeatSource,evaluation,comparison,effortWeight};
+ const configuration={version:1,inspection,recall,repeatSource,evaluation,comparison,effortWeight,...(repeatInspection!==U?{repeatInspection}:{})};
  function appraise({alternatives,effort}){
   const forces=[{id:"uncertainty",metric:"information",unit:"ratio",channel:"information",lower:1,scale:1}];
   const metrics={information:{quantity:"information",unit:"ratio",scale:U}},channelWeights={information:1};
@@ -286,12 +286,15 @@ function navigationInformationAppraisal({inspection=850000n,recall=300000n,repea
    channelWeights.reserve=effortWeight;
   }
   const motivation={version:1,id:"navigation.information",forces,activation:[{force:"uncertainty",above:0}],tradeoff:{channelWeights}};
+  // A still available observation reduces the expected value of checking
+  // exactly the same approach again. This never admits an observation.
+  const recent=alternatives.filter(o=>o.operation===admit).map(o=>o.view.alternative.subject);
   const candidates=alternatives.map(({id,operation,view})=>{
    const {belief,source,observation,recall:remembered}=view.alternative;
    const margin=belief.scores[0].support-belief.scores[1].support;
    const gap=U-margin;
    let benefit=0n;
-   if(operation===inspect)benefit=gap*inspection/U;
+   if(operation===inspect)benefit=gap*inspection/U*(recent.some(s=>matches(s,view.alternative.subject))?repeatInspection:U)/U;
    else if(operation===ask)benefit=gap*source.credibility.score/U*(source.alreadyAttributed?repeatSource:U)/U;
    else if(operation===admit)benefit=gap*observation.confidence/U;
    else if(operation===learn)benefit=comparison;

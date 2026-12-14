@@ -56,23 +56,26 @@ function checkResult(w,actor,op,offer,result,before,at,openingEventCount){
   if(e.at!==at||e.id!==openingEventCount+1)throw Error("Cognitive effect must be one new same-tick actor-owned event");
  }
  const revision=w.revision,time=w.time;
- if(op.verify({world:w,actor,at,input:clone(offer.input),result:clone(result),before})!==true||w.revision!==revision||w.time!==time)throw Error("Invalid cognitive operation witness");
+ if(op.verify({world:w,actor,at,id:offer.id,input:clone(offer.input),result:clone(result),before})!==true||w.revision!==revision||w.time!==time)throw Error("Invalid cognitive operation witness");
 }
-function chooseCognitiveOperation({world,actor,profile,operations,discover,appraise,previous=null,expectedRevision}){
+function chooseCognitiveOperation({world,actor,profile,operations,discover,appraise,previous=null,expectedRevision,departures=null}){
  const w=world,map=operationRegistry(operations),at=w.time,openingEventCount=w.eventCount,before=openingEventCount+1;
  if(w.revision!==expectedRevision||!nat(actor)||actor>=w.total||!token(profile)||typeof discover!=="function"||typeof appraise!=="function")throw Error("Invalid cognitive choice boundary");
  const person=w.locate(actor);
  if(person.template!=="human"||!living.has(person.state))throw Error("Ineligible cognitive actor");
  const fresh=()=>{if(w.revision!==expectedRevision||w.time!==at||w.eventCount!==openingEventCount)throw Error("Cognitive preview mutated world")};
- const prior=previousChoice(w,actor,profile,previous,before),offers=normalizeOffers(w,actor,map,discover({actor,at,revision:expectedRevision,previous:clone(prior)}),before);fresh();
+ const prior=previousChoice(w,actor,profile,previous,before),cognitive=normalizeOffers(w,actor,map,discover({actor,at,revision:expectedRevision,previous:clone(prior)}),before);fresh();
+ const offers=departures?normalizeOffers(w,actor,map,[...cognitive,...departures.offers],before):cognitive;
  // No work and no history event when there are no available proposals.
  if(!offers.length)return null;
  const causes=links([...(previous===null?[]:[previous]),...offers.flatMap(o=>o.causes)]);
  if(causes.length>256)throw Error("Cognitive choice context limit");
  // Only the actor-facing prospective view reaches the motive adapter. It
  // must not contain un-retrieved content or hidden engine provenance.
- const a=appraise({actor,at,revision:expectedRevision,previous:clone(prior),alternatives:offers.map(({id,operation,view})=>({id,operation,view:clone(view)}))});fresh();
- const input=rankInputs(actor,person,at,expectedRevision,offers,a),decision=rankIndividualChoices(input);fresh();
+ const a=appraise({actor,at,revision:expectedRevision,previous:clone(prior),alternatives:cognitive.map(({id,operation,view})=>({id,operation,view:clone(view)}))});fresh();
+ const appraisal=rankInputs(actor,person,at,expectedRevision,cognitive,a);
+ const input=departures?departures.compose(appraisal):appraisal;
+ const decision=rankIndividualChoices(input);fresh();
  const selected=offers.find(o=>o.id===decision.selected),op=selected&&map.get(selected.operation);
  let result=null;
  if(selected){
@@ -80,7 +83,7 @@ function chooseCognitiveOperation({world,actor,profile,operations,discover,appra
   if(w.time!==at||w.eventCount!==openingEventCount+(result?.effect===null?0:1)||result?.effect===null&&w.revision!==expectedRevision)throw Error("Cognitive operation changed unexpected authority");
   checkResult(w,actor,op,selected,result,w.eventCount+1,at,openingEventCount);
  }
- const selectedOperation=selected?.operation??null,record=w.recordAssessment({expectedRevision:w.revision,region:person.region,activityId:mechanism,template:person.template,state:person.state,ranges:[{start:actor,end:actor+1n}],reason:"Modeled internal cognitive choice",causes:links([...causes,...(result?.effect?[result.effect]:[])]),evidence:{cognitiveChoice:{version:1,profile,actor,at,previous,operations:definitions(map),openingEventCount,offers,input,decision,selectedOperation,result}}});
+ const selectedOperation=selected?.operation??null,record=w.recordAssessment({expectedRevision:w.revision,region:person.region,activityId:mechanism,template:person.template,state:person.state,ranges:[{start:actor,end:actor+1n}],reason:departures?"Considering scheduled departures and a persistent concern":"Modeled internal cognitive choice",causes:links([...causes,...(result?.effect?[result.effect]:[])]),evidence:{cognitiveChoice:{version:1,profile,actor,at,previous,operations:definitions(map),openingEventCount,offers,input,decision,selectedOperation,result}}});
  return {record,decision,result};
 }
 function replayCognitiveChoice(world,eventId,operations){
