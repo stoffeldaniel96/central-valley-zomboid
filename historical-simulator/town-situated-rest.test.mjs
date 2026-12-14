@@ -60,7 +60,9 @@ test("site-bound effort authority rejects unknown locations and cannot finish aw
 
 test("home and away rest terms are checkpoint-pinned rather than caller-selected credits",()=>{
  const a=exhausted();startAway(a);const cp=a.checkpoint();
- assert.throws(()=>town({...options,awayRestRecovery:5n},cp),/effort recovery checkpoint/);
+ // Replaying the existing rest admission rejects changed terms before
+ // the scheduler has loaded its saved profile.
+ assert.throws(()=>town({...options,awayRestRecovery:5n},cp),/Invalid ranked rest projection/);
  assert.throws(()=>a.ledger.rest({actor,phase:"finish",start:effort(a).busy.event,assent:true},{expectedRevision:a.world.revision}),/Invalid rest completion/);
  assert.equal(effort(a).available,0n);
 });
