@@ -18,6 +18,7 @@ import {createNavigationCredibility} from "./navigation-credibility.mjs";
 import {installNavigationConcerns} from "./navigation-concerns.mjs";
 import {encodeCheckpoint} from "./checkpoint-codec.mjs";
 import {createSituatedRecognition,physicalAction,restCapability} from "./situated-recognition.mjs";
+import {SituatedDiscovery,installSituatedDiscovery} from "./situated-discovery.mjs";
 
 const topologyVersion="town.local.v1",mode="walk";
 const road=h=>"approach."+h.home,returnRoad=h=>"return."+h.home;
@@ -81,7 +82,9 @@ function createAgencyTown({corpus,confidence=850000n,capacity=12n,inspectionCost
     appraisalProfile:"town.usage.v1",appraise:intake,commitments,channels:["encoding"]});
    const unavailable=()=>{throw Error("No town communication model installed")};
    const recognition=daily?.restRecognition?createSituatedRecognition({world,knowledge,id:"town.rest-recognition",requirements:{knowledge:[physicalAction],capabilities:[restCapability]}}):null;
-   daily?.install({scheduler,ledger,competition,commitments,layout,seed,recognition});
+   const siteKnowledge=daily?.siteDiscovery?new SituatedDiscovery({world,corpus,knowledge,id:"town.rest-sites",sites:[...new Set(layout.homes.map(h=>h.area))].map(region=>({id:"public-rest."+region,region,kind:"rest",visible:true})),requirements:{knowledge:[observeAction,physicalAction],capabilities:[perceptionCapability,restCapability]}}):null;
+   if(siteKnowledge)installSituatedDiscovery(scheduler,{discovery:siteKnowledge,actors:layout.homes.map(h=>h.actor)});
+   daily?.install({scheduler,ledger,competition,commitments,layout,seed,recognition,discovery:siteKnowledge});
    const concerns=installNavigationConcerns(scheduler,{id:"town.approach",from:0,initialDelay:1n,priority:3,
     competition,commitments,memory,beliefs,recallWindow:8n,appraisalProfile:"town.information",informationValuation:{repeatInspection:250000n,...informationValuation},
     effort:{ledger,defaultCost:1n,costs:{"he.navigation.inspect-connection":inspectionCost}},
@@ -101,7 +104,7 @@ function createAgencyTown({corpus,confidence=850000n,capacity=12n,inspectionCost
     const support=value=>b.scores.find(x=>x.value===value).support;
     return 5000+Number((support(true)-support(false))/200n);
    }
-   return {concerns,beliefs,discovery,knowledge,routeExpectation,...(daily?{arrivals,reports,memory,exchange,credibility}:{})};
+   return {concerns,beliefs,discovery,knowledge,routeExpectation,...(siteKnowledge?{siteKnowledge}:{}),...(daily?{arrivals,reports,memory,exchange,credibility}:{})};
   }
  };
  return createTown({...options,agencyModel});

@@ -912,6 +912,12 @@ class EconomicLedger{
   const rank=rankIndividualChoices(d.input),offer=d.offers.find(o=>o.id===rank.selected);
   const action=d.input.graph.actions.find(a=>a.id===d.input.graph.roots[rank.selected]);
   const site=restTerms(profile,region),recovery=profile.capacity-change.before<site.recovery?profile.capacity-change.before:site.recovery;
+  const remembered=offer?.input?.context?.discovery;
+  if(site.discovery){
+   if(!remembered||remembered.profile!==site.discovery.profile||remembered.site!==site.discovery.site||!Number.isSafeInteger(remembered.event)||remembered.event<1||remembered.event>=n||!offer.causes.includes(remembered.event))throw Error("Invalid rest site discovery witness");
+   const found=this.#world.events(remembered.event-1,1)[0],v=found?.evidence?.situatedDiscovery;
+   if(found?.activityId!=="shared.situated-discovery.v1"||!found.assessment||found.count!==1n||found.ranges[0].start!==actor||found.region!==region||v?.actor!==actor||v.profile!==remembered.profile||v.site!==remembered.site||v.region!==region||v.kind!=="rest")throw Error("Invalid rest site discovery witness");
+  }else if(remembered)throw Error("Unexpected rest site discovery witness");
   const recognized=offer?.input?.context?.recognition;
   if(recognized){
    if(!Array.isArray(recognized.rows)||!recognized.rows.length||recognized.rows.some(r=>r.known!==true||r.sourceEvent!==null&&(!Number.isSafeInteger(r.sourceEvent)||r.sourceEvent>=n||!offer.causes.includes(r.sourceEvent))))throw Error("Invalid rest recognition witness");

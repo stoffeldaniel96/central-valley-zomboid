@@ -22,8 +22,9 @@ function normalizeEffort(raw,recipes=[]){
   if(p.restSites!==undefined){
    if(!p.scheduled||!Array.isArray(p.restSites)||!p.restSites.length||p.restSites.length>32)throw Error("Invalid rest sites");
    const regions=new Set();restSites=p.restSites.map(s=>{
-    plain(s,["region","duration","recovery","condition"]);
+    plain(s,["region","duration","recovery","condition","discovery"]);
     if(typeof s.region!=="string"||!s.region.length||regions.has(s.region)||!pos(s.duration)||!pos(s.recovery)||s.recovery>p.capacity||s.condition!==null&&(typeof s.condition!=="string"||!s.condition.length))throw Error("Invalid rest site");
+    if(s.discovery!==undefined&&(!p.scheduled||!s.discovery||typeof s.discovery.profile!=="string"||!s.discovery.profile.length||typeof s.discovery.site!=="string"||!s.discovery.site.length||Object.keys(s.discovery).length!==2))throw Error("Invalid rest site discovery binding");
     regions.add(s.region);return {...s};
    }).sort((a,b)=>cmp(a.region,b.region));
   }
