@@ -2,11 +2,14 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import {MacroWorld} from "./macro-world.mjs";
+import {installPhysicalProduction} from "./production-activation.mjs";
+import {EconomicLedger} from "./economic-ledger.mjs";
 import {ActivationScheduler} from "./activation.mjs";
 import {resolveCorpus} from "./shared-corpus.mjs";
 import {ActorSemanticKnowledge} from "./actor-semantic-knowledge.mjs";
 import {createReferenceActionRuntime,installPinnedReferenceActions} from "./reference-shared-actions.mjs";
 import {LocalSemanticExchange,installLocalSemanticExchange,perceptionCapability} from "./local-semantic-exchange.mjs";
+import {observeAction,navigationObservationCapability} from "./reference-navigation-action.mjs";
 import {NavigationDiscovery} from "./navigation-discovery.mjs";
 import {NavigationGraph} from "./navigation.mjs";
 import {commitRouteDecision,explainRouteDecision} from "./route-decision-history.mjs";
@@ -33,9 +36,15 @@ const nodes=["a","b","c"].map(id=>({id,region:id})),graph={version:1,id:"report-
 const candidates=graph.edges.map(e=>({edge:e.id,visible:true,pathKind:"established",effort:0n,risk:0n,confidence:U,condition:e.id==="ab"?{region:"a",id:"open"}:null,engineering:null}));
 const profile=(understands=true)=>({id:"report.knowledge",capabilities:[cap,perceptionCapability],cohorts:[{id:"reporter",ranges:[{start:0n,end:1n}],knowledge:[speech,reportMeaning,request,refusal,...concepts],capabilities:[cap,perceptionCapability]},{id:"recipient",ranges:[{start:1n,end:2n}],knowledge:[speech,reportMeaning,request,refusal,...(understands?concepts:[])],capabilities:[cap,perceptionCapability]}]});
 function makeWorld(){const world=new MacroWorld({id:"navigation-reports",count:3n,initialState:"susceptible"});world.partition("world",nodes.map(n=>({id:n.id,count:n.id==="a"?3n:0n})));world.defineCondition({region:"a",id:"open",value:true});return world}
-function fixture({world=makeWorld(),understands=true,maximumAge=10n,minimumConfidence=500000n,informationReports=true,thirdActor=false,credibilityProfile=null}={}){
- const knowledge=new ActorSemanticKnowledge({world,corpus,...profile(understands),...(thirdActor?{cohorts:[...profile(understands).cohorts,{id:"third",ranges:[{start:2n,end:3n}],knowledge:[speech,reportMeaning,request,refusal,...concepts],capabilities:[cap,perceptionCapability]}]}:{})}),discovery=new NavigationDiscovery({world,globalGraph:graph,topologyVersion:"v1",nodes,candidates});
- const {runtime}=createReferenceActionRuntime({world,corpus,actorKnowledge:knowledge,speechProjectionTicks:1,informationReports});
+function fixture({world=makeWorld(),understands=true,maximumAge=10n,minimumConfidence=500000n,informationReports=true,thirdActor=false,credentialed=false,credibilityProfile=null}={}){
+ const base=profile(understands);
+ if(thirdActor)base.cohorts.push({id:"third",ranges:[{start:2n,end:3n}],knowledge:[speech,reportMeaning,request,refusal,...concepts],capabilities:[cap,perceptionCapability]});
+ if(credentialed){
+  base.capabilities.push(navigationObservationCapability);
+  base.cohorts[1].knowledge.push(observeAction);base.cohorts[1].capabilities.push(navigationObservationCapability);
+ }
+ const knowledge=new ActorSemanticKnowledge({world,corpus,...base}),discovery=new NavigationDiscovery({world,globalGraph:graph,topologyVersion:"v1",nodes,candidates});
+ const {runtime}=createReferenceActionRuntime({world,corpus,actorKnowledge:knowledge,speechProjectionTicks:1,informationReports,...(credentialed?{discovery}:{})});
  const exchange=new LocalSemanticExchange({world,corpus,actorKnowledge:knowledge,informationReports:true});
  const reports=new NavigationReports({world,knowledge,exchange,topologyVersion:"v1",maximumAge,minimumConfidence,credibilityProfile});
  return {world,knowledge,discovery,runtime,exchange,reports};
@@ -570,3 +579,254 @@ for(const kind of ["inquiry","relay"]){
   assert.throws(()=>rankedEpisode({kind,beliefs:true}),/separate motivated belief intake/);
  });
 }
+
+function acquisitionFixture({world,from,policy="survey",perceived=true,permission=true,attention=true,limit=4,access=()=>true,
+ memoryPolicy={},intake=false,appraisal=null,effort=null,informationValuation=null,recallWindow=4n}={}){
+ const f=memoryFixture({world,thirdActor:true,credentialed:true,credibilityProfile:credibilityId,memoryPolicy});
+ const scheduler=new ActivationScheduler({world:f.world}),commitments=installActivityCommitments(scheduler);
+ f.credibility=createNavigationCredibility(f);from??=f.world.eventCount;
+ const views=[];
+ const ledger=effort&&workLedger(f.world,effort.initial);
+ if(effort?.work)installPhysicalProduction(scheduler,{ledger,commitments,seed:!world,cycles:[{recipe:"bake",firstAt:1n,every:8n}],
+  decision:{configuration:()=>({version:1}),decide:()=>true}});
+ const budget=ledger?{ledger,defaultCost:1n,costs:{"he.navigation.inspect-connection":effort.survey??3n,"he.navigation.prepare-inquiry":2n}}:null;
+ const acquisition={...f,profile:"source.model",limit,perceiveSubject:()=>perceived,attend:()=>attention,
+  observe:({descriptor,phase})=>({perceived:access(descriptor,phase),permission}),
+  rankedTrust:{credibility:f.credibility,profile:"trust.model",appraise:trustChoiceAppraisal("trust.700000")},
+  appraise:({phase,candidates})=>trustChoiceAppraisal(phase==="request"?"request":candidates.some(x=>x.id==="report")?"report":"refuse")({alternatives:candidates})};
+ if(intake)installNavigationIntake(scheduler,{...f,from,id:"new-report",commitments,channels:["encoding"],appraisalProfile:"choose-encoding",appraise:trustChoiceAppraisal("encode.1000000")});
+ const concerns=installNavigationConcerns(scheduler,{...f,acquisition,id:"find",from,commitments,syncBudget:1,pageSize:2,effort:budget,informationValuation,recallWindow,appraisalProfile:policy,appraise:informationValuation?undefined:x=>{
+  const a=x.alternatives;views.push(a);
+  if(appraisal)return appraisal(x);
+  const order=policy==="survey"?["admit.survey","inspect.route"]:policy==="compare"?["compare.survey","inspect.route"]:
+   policy==="ask"?["ask.0"]:policy==="recall"?["ask.0","recall.route"]:[];
+  const selected=order.map(s=>a.find(o=>o.id.endsWith("."+s))).find(Boolean);
+  return trustChoiceAppraisal(selected?.id??"none")(x);
+ }});
+ return {...f,from,commitments,concerns,scheduler,views,ledger};
+}
+function seedReport(f,{encode=false,actor=0n,edge="ab"}={}){
+ survey(f,edge,actor);const r=sendTo(f,prepare(f,edge,actor),actor,1n);
+ if(encode)encodeReport(f,r.a);else admit(f,r.a);
+ return r;
+}
+const restoreAcquisition=(a,options={})=>{
+ const b=acquisitionFixture({world:MacroWorld.fromCheckpoint(a.world.checkpoint()),from:a.from,...options});
+ b.scheduler.restoreCheckpoint(a.scheduler.checkpoint());return b;
+};
+const offeredSources=f=>f.views[0].map(o=>o.view.alternative.source).filter(Boolean);
+test("one concern ranks recall, known contact and recognized local inspection without forecasting the answer",()=>{
+ const open=acquisitionFixture(),closed=acquisitionFixture();
+ for(const f of [open,closed]){
+  seedReport(f);
+  if(f===closed)f.world.setCondition({region:"a",id:"open",value:false,reason:"Physical change outside reported knowledge"});
+  runConcerns(f);
+  const d=concernRecord(f);assert.equal(d.result.status,"observed");
+  assert.ok(d.offers.some(o=>o.id.endsWith("recall.route")));
+  assert.deepEqual(offeredSources(f).map(s=>s.kind),["person","local"]);
+  assert.equal(f.concerns.pendingInquiries().length,0);
+  const proof=projectSharedAction(f.world,d.result.effect);
+  assert.equal(proof.evidence.action,observeAction);assert.equal(proof.evidence.actor,1n);
+  assert.equal(inspectBelief(f).value,true);
+  assert.equal(f.concerns.replay(f.concerns.state().state.lastDecision).result.effect,d.result.effect);
+  sync(f);assert.equal(f.discovery.knownObservation(1n,beliefSubject).observation.available,f===open);
+ }
+ assert.deepEqual(open.views,closed.views);
+ const b=restoreAcquisition(closed);runConcerns(b,1n);runConcerns(closed,1n,40);
+ assert.equal(concernRecord(b).result.status,"ingested");
+ assert.equal(inspectBelief(b).status,"contested");
+ assert.deepEqual(b.world.checkpoint(),closed.world.checkpoint());assert.deepEqual(b.scheduler.checkpoint(),closed.scheduler.checkpoint());
+});
+test("survey can motivate directed learning instead of admission and never silently compares an older observation",()=>{
+ const f=acquisitionFixture({policy:"compare"});seedReport(f);
+ f.world.setCondition({region:"a",id:"open",value:false,reason:"Contradiction"});runConcerns(f,1n);
+ assert.equal(concernRecord(f).result.status,"learned");assert.equal(sourceScore(f).score,455000n);
+ assert.equal(inspectBelief(f).evidence.length,1);assert.equal(sourceScore(f,0n,1n).samples,0);
+ const g=acquisitionFixture({policy:"compare"});survey(g);g.world.advanceLifecycle(1n);
+ const report=sendTo(g,prepare(g),0n,1n);admit(g,report.a);runConcerns(g,2n);
+ assert.ok(!g.views.flat().some(o=>o.id.endsWith(".compare.survey")));assert.equal(sourceScore(g).samples,0);
+});
+test("a prepared question resumes through real inquiry, ranked trust and independent encoding with exact restore",()=>{
+ const options={policy:"ask",intake:true},a=acquisitionFixture(options);seedReport(a);
+ runConcerns(a);const [row]=a.concerns.pendingInquiries();
+ assert.equal(row.state.phase,"response");assert.equal(row.state.question,concernRecord(a).result.effect);
+ assert.equal(projectSharedAction(a.world,row.state.request).evidence.parameters.recipient,0n);
+ const b=restoreAcquisition(a,options);assert.throws(()=>restoreAcquisition(a,{...options,limit:2}),/Incompatible/);
+ runConcerns(a,1n,30);runConcerns(b,1n);const [responded]=b.concerns.pendingInquiries();
+ assert.equal(responded.state.phase,"appraisal");
+ const c=restoreAcquisition(b,options);
+ for(const f of [a,b,c]){
+  runConcerns(f,2n,f===a?100:1);sync(f);
+  const r=f.reports.inspect(1n,responded.state.response);
+  assert.equal(r.status,"accepted");assert.equal(r.trust,700000n);
+  assert.equal(inspectBelief(f).evidence.length,1);
+  memorySync(f);assert.equal(f.memory.stats().activeEncodings,2);assert.ok(f.world.events(0,f.world.eventCount).some(e=>e.evidence?.typedMemory?.sourceEvent===r.eventId));
+  assert.deepEqual(f.world.checkpoint(),a.world.checkpoint());assert.deepEqual(f.scheduler.checkpoint(),a.scheduler.checkpoint());
+ }
+});
+test("unperceived, unauthorized, unavailable or unrecognized inspection cannot create physical evidence",()=>{
+ for(const options of [{perceived:false},{permission:false},{access:(_,phase)=>phase!=="commit"},{revoke:true},{busy:true},{policy:"none"}]){
+  const f=acquisitionFixture(options);seedReport(f);
+  if(options.revoke){sync(f);f.knowledge.change({actor:1n,kind:"capability",id:navigationObservationCapability,known:false,...current(f)})}
+  if(options.busy)assert.ok(f.commitments.acquire(1n,"work",2n));
+  runConcerns(f);sync(f);
+  assert.equal(f.discovery.knownObservation(1n,beliefSubject),null);
+  assert.equal(f.concerns.pendingInquiries().length,0);
+  if(options.busy)assert.equal(f.views.length,0);
+  else if(options.access)assert.equal(concernRecord(f).result.status,"blocked");
+  else if(options.policy)assert.equal(concernRecord(f).decision.selected,null);
+  else assert.ok(!offeredSources(f).some(s=>s.kind==="local"));
+ }
+});
+
+test("only a current contact or a remembered identity can supply a respondent, including after attribution loss",()=>{
+ for(const forget of [true,false]){
+  const f=acquisitionFixture({policy:"recall",memoryPolicy:{halfLife:1n,attributionPolicy:{observerThreshold:600000n,reporterThreshold:forget?600000n:400000n}}});
+  survey(f);const a=sendTo(f,prepare(f),0n,2n);
+  const r=sendTo(f,relay(f,2n,a.e.id,{attribution:"withheld"}),2n,1n);
+  encodeReport(f,r.a);
+  assert.ok(f.commitments.acquire(1n,"work",1n));runConcerns(f,0n);
+  f.commitments.release(1n,"work");runConcerns(f,1n);
+  assert.ok(!offeredSources(f).some(s=>s.kind==="person"));
+  assert.equal(concernRecord(f).result.status,"selected");
+  runConcerns(f,3n);
+  const people=f.views.at(-1).map(o=>o.view.alternative.source?.person).filter(x=>x!==undefined);
+  assert.deepEqual(people,forget?[]:[2n]);
+ }
+});
+
+test("shared effort makes a costly survey lose to recall, with real expenditure and completed rest recovery",()=>{
+ const options={effort:{initial:1n},informationValuation:{},recallWindow:2n},f=acquisitionFixture(options);
+ seedReport(f,{encode:true});runConcerns(f);
+ const d=concernRecord(f),decision=f.concerns.state().state.lastDecision;
+ assert.equal(d.result.status,"selected");
+ assert.equal(d.decision.candidates.find(c=>c.id.endsWith("inspect.route")).reason,"insufficient-opening-resource");
+ assert.equal(f.ledger.effortState(1n).available,0n);
+ assert.throws(()=>f.ledger.chargeChoiceEffort({actor:1n,decision,...current(f)}),/frontier/);
+ runConcerns(f,1n);assert.equal(f.concerns.state().state.choices,1);
+ const b=restoreAcquisition(f,options);
+ assert.deepEqual(b.ledger.effortState(1n),f.ledger.effortState(1n));
+ assert.throws(()=>restoreAcquisition(f,{...options,effort:{initial:1n,survey:2n}}),/Incompatible/);
+ for(const a of [f,b]){
+  const start=a.ledger.rest({actor:1n,phase:"start",start:null,assent:true},current(a));
+  assert.equal(a.ledger.effortState(1n).available,0n);
+  runConcerns(a,2n);
+  a.ledger.rest({actor:1n,phase:"finish",start:start.eventId,assent:true},current(a));
+  assert.equal(a.ledger.effortState(1n).available,3n);
+  runConcerns(a,3n);
+  assert.equal(concernRecord(a).result.status,"observed");assert.equal(a.ledger.effortState(1n).available,0n);
+ }
+ assert.deepEqual(b.world.checkpoint(),f.world.checkpoint());
+ assert.deepEqual(restoreAcquisition(f,options).ledger.effortState(1n),f.ledger.effortState(1n));
+});
+test("information valuation responds to uncertainty, credibility, independence and cost without a preferred candidate",()=>{
+ for(const [initial,inspection,expected] of [[5n,950000n,"observed"],[5n,400000n,"prepared"],[1n,400000n,"selected"]]){
+  const f=acquisitionFixture({effort:{initial},informationValuation:{inspection}});
+  seedReport(f,{encode:true});runConcerns(f);
+  assert.equal(concernRecord(f).result.status,expected);
+  assert.equal(f.ledger.effortState(1n).available,initial-({observed:3n,prepared:2n,selected:1n})[expected]);
+ }
+ const g=acquisitionFixture({effort:{initial:5n},informationValuation:{evaluation:0n}});
+ seedReport(g);runConcerns(g);assert.equal(concernRecord(g).decision.selected,null);assert.equal(g.ledger.effortState(1n).available,5n);
+});
+
+test("a contact known through another topic competes on learned credibility without exposing private knowledge",()=>{
+ for(const knows of [false,true]){
+  const f=acquisitionFixture({informationValuation:{inspection:400000n}});
+  // Two contacts, one independent comparison. Recipient has seen only
+  // the side road personally. Hearing about it does not imply an answer.
+  if(knows)survey(f,"ab",2n);
+  survey(f,"ac",2n);const side=sendTo(f,prepare(f,"ac",2n),2n,1n);
+  const learned=learnSource(f,side.a,survey(f,"ac",1n));
+  seedReport(f,{encode:true});runConcerns(f);
+  const d=concernRecord(f),chosen=d.offers.find(o=>o.id===d.decision.selected);
+  assert.equal(chosen.view.alternative.source.person,2n);
+  assert.equal(chosen.view.alternative.source.credibility.score,760000n);
+  assert.ok(chosen.causes.includes(learned.event.id));
+  assert.equal(d.offers.filter(o=>o.view.alternative.source?.kind==="person").length,2);
+  const [{state}]=f.concerns.pendingInquiries();assert.equal(projectSharedAction(f.world,state.request).evidence.parameters.recipient,2n);
+  runConcerns(f,1n);
+  const response=f.world.events(0,f.world.eventCount).find(e=>e.evidence?.sharedAction?.actor===2n&&e.causes.includes(state.requestInterpretation));
+  assert.equal(response.evidence.sharedAction.parameters.meaning,knows?reportMeaning:refusal);
+  assert.equal(f.concerns.pendingInquiries().length,knows?1:0);
+  assert.equal(inspectBelief(f).status,"unknown");
+ }
+});
+test("a selected survey feeds separately motivated belief evaluation and causal route planning in both physical states",()=>{
+ for(const open of [true,false]){
+  const f=acquisitionFixture({informationValuation:{}});seedReport(f,{encode:true});
+  if(!open)f.world.setCondition({region:"a",id:"open",value:false,reason:"Route disruption"});
+  runConcerns(f,3n);
+  const d=concernRecord(f);assert.equal(d.result.status,"supported");beliefSync(f);
+  const source=beliefSource(f,{id:d.result.effect});
+  assert.equal(source.kind,"firsthand");assert.equal(source.observation.available,open);
+  const navigation=new PerceivedNavigation({knownGraph:graph});
+  const e=commitRouteDecision(f.world,{...current(f),navigation,topologyVersion:"v1",nodeRegions:new Map(nodes.map(n=>[n.id,n.region])),
+   actor:1n,from:"a",to:"b",mode:"walk",observations:[source.observation]});
+  assert.equal(e.evidence.routeDecision.decision.status,open?"found":"unreachable");assert.ok(e.causes.includes(d.result.effect));
+  assert.equal(explainRouteDecision(f.world,{actor:1n,eventId:e.id,navigation,topologyVersion:"v1"}).classification,"verified-route-model-replay");
+  assert.equal(f.world.locate(1n).region,"a");
+ }
+});
+test("busy or inattentive recipients do not hear a question or fabricate a response",()=>{
+ for(const attention of [true,false]){
+  const f=acquisitionFixture({policy:"ask",attention});seedReport(f);
+  if(attention)f.commitments.acquire(0n,"work",2n);
+  runConcerns(f);
+  assert.equal(concernRecord(f).result.status,"prepared");
+  assert.equal(f.concerns.pendingInquiries().length,0);
+  assert.ok(!f.world.events(0,f.world.eventCount).some(e=>e.evidence?.localSignal?.recipient===0n&&e.evidence.localSignal.phase==="interpretation"));
+ }
+});
+
+function workLedger(world,initial){
+ const units=["flour","bread"];
+ return new EconomicLedger(world,{version:1,source:"ordinary-day",
+  accounts:units.flatMap(unit=>{
+   const opening=unit==="flour"?1n:0n;
+   return [{id:unit,unit,owner:{kind:"individual",id:"1"},opening,signers:[1n]},
+    {id:unit+".boundary",unit,owner:{kind:"boundary",id:"opening"},opening:-opening,signers:[]}];
+  }),
+  settlement:{version:1,units:units.map(unit=>({unit,form:"physical",denomination:"lot",issuer:"local"})),credentials:[],terminals:[],acceptance:[],custody:{version:1,sites:[],initial:[]}},
+  production:[{actor:1n,region:"a",id:"bake",requires:[],duration:1n,effort:3n,inputs:[{account:"flour",boundary:"flour.boundary",quantity:1n}],outputs:[{account:"bread",boundary:"bread.boundary",quantity:1n}]}],
+  effort:[{actor:1n,capacity:5n,initial,restDuration:1n,restRecovery:3n}]});
+}
+test("ordinary production and information acquisition draw on the same finite balance across cooperative restore",()=>{
+ for(const recall of [300000n,950000n]){
+  const options={informationValuation:{recall},effort:{initial:5n,work:true}},a=acquisitionFixture(options);
+  seedReport(a,{encode:true});runConcerns(a);
+  const inspected=recall===300000n;
+  assert.equal(concernRecord(a).result.status,inspected?"observed":"selected");
+  const debit=a.ledger.effortState(1n).lastEvent;
+  const b=restoreAcquisition(a,options);
+  runConcerns(a,2n,100);
+  let n=0;while(!b.scheduler.advanceCooperative(2n,{workBudget:1,reconcileBatch:1,planBatch:1}).complete)if(++n>10000)throw Error("Work stalled");
+  assert.deepEqual(b.world.checkpoint(),a.world.checkpoint());assert.deepEqual(b.scheduler.checkpoint(),a.scheduler.checkpoint());
+  assert.equal(b.ledger.account("flour").balance,inspected?1n:0n);
+  assert.equal(b.ledger.account("bread").balance,inspected?0n:1n);
+  const start=b.world.events(0,b.world.eventCount).find(e=>e.activityId==="economy.production-start.v1");
+  if(inspected)assert.equal(start,undefined);else assert.ok(start.causes.includes(debit));
+  assert.deepEqual(restoreAcquisition(b,options).ledger.effortState(1n),b.ledger.effortState(1n));
+ }
+});
+
+test("pending acquisition rejects a substituted choice, changed question and invalid response cadence",()=>{
+ const options={policy:"ask"},a=acquisitionFixture(options);
+ seedReport(a);runConcerns(a,1n);
+ for(const change of [r=>r.decision--,r=>r.state.question=r.state.payload,r=>r.state.nextAt++,r=>r.state.lastDecision=r.decision]){
+  const b=acquisitionFixture({...options,world:MacroWorld.fromCheckpoint(a.world.checkpoint()),from:a.from});
+  const saved=a.scheduler.checkpoint(),row=saved.rules.find(r=>r.id==="shared.navigation-acquisition.find").state.rows[0];
+  change(row);assert.throws(()=>b.scheduler.restoreCheckpoint(saved),/cognitive choice history|prepared inquiry question|pending inquiry|scheduled trust decision/);
+ }
+});
+test("a model cannot grant effort to itself or bypass a missing actor profile",()=>{
+ const f=acquisitionFixture({effort:{initial:1n},appraisal:x=>{
+  const a=trustChoiceAppraisal(x.alternatives[0].id)(x);a.initial.effort=100n;return a;
+ }});
+ seedReport(f);const count=f.world.eventCount;
+ assert.throws(()=>runConcerns(f),/belongs to ledger/);
+ assert.equal(f.world.eventCount,count);assert.equal(f.ledger.effortState(1n).available,1n);assert.equal(f.commitments.owner(1n),null);
+ const g=acquisitionFixture({effort:{initial:5n}});survey(g);
+ const report=sendTo(g,prepare(g),0n,2n);encodeReport(g,report.a,2n);runConcerns(g);
+ assert.equal(g.views.length,0);assert.equal(g.concerns.state().state.blocked,1);
+});

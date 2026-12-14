@@ -16,6 +16,8 @@ import {RecurringObligations} from "./recurring-expenses.mjs";
 import {proveEconomicAuthority} from "./economic-authority.mjs";
 import {assessMethod} from "./transaction-era.mjs";
 import {evaluatePurchaseIntent} from "./purchase-opportunities.mjs";
+import {rankIndividualChoices} from "./individual-decision.mjs";
+const choiceEffort="activity.effort-choice.v1";
 const arrangedTransfer="economy.arranged-transfer.v1";
 const mechanism="economy.exchange.v1",tradeMechanism="economy.settlement.v1",custodyMechanism="economy.custody.v1",clearingMechanism="economy.clearing.v1",repaymentMechanism="economy.repayment.v1",agreementMechanism="economy.service-agreement.v1",earnMechanism="economy.service-earned.v1",recurringAgreementMechanism="economy.recurring-agreement.v1",recurringDueMechanism="economy.recurring-due.v1",merchantMechanism="economy.merchant-checkout.v1",procurementMechanism="economy.procurement.v1",creditProcurementMechanism="economy.credit-procurement.v1",extensionMechanism="economy.obligation-extension.v1",deliveryMechanism="economy.merchant-delivery.v1",distributionMechanism="economy.claim-distribution.v1",debitMechanism="economy.claim-collection.v1",consumptionMechanism="economy.physical-consumption.v1",eligible=["susceptible","resistant","incubating"];
 const kinds=["individual","household","organization","public","boundary"];
@@ -836,7 +838,7 @@ class EconomicLedger{
   const e=w.recordParticipation({expectedRevision,region:person.region,activityId:debitMechanism,template:"human",state:person.state,ranges:[{start:actor,end:actor+1n}],reason:"Authorized individual collects standing mandated claims from financially qualified prior participants",causes:plan.causes,evidence:plan.evidence});
   this.#sync();return {eventId:e.id,posting:structuredClone(plan.evidence.posting),debit:structuredClone(plan.evidence.debit),excludedCount:plan.evidence.excludedCount,unaffordableCount:plan.evidence.qualification.counts.unaffordable};
  }
- #sync(){const r=this.#world.mechanismEvents(this.#cursor,[mechanism,tradeMechanism,arrangedTransfer,consumptionMechanism,startActivity,finishActivity,restActivity,custodyMechanism,clearingMechanism,repaymentMechanism,agreementMechanism,earnMechanism,recurringAgreementMechanism,recurringDueMechanism,merchantMechanism,procurementMechanism,creditProcurementMechanism,extensionMechanism,deliveryMechanism,distributionMechanism,debitMechanism,...(this.#services?.automaticMechanisms??[])]);for(const e of r.events){if(e.interactionId===tradeMechanism)this.#applyTrade(e);else if(e.interactionId===arrangedTransfer)this.#applyArrangedTransfer(e);else if(e.activityId===consumptionMechanism)this.#applyPhysicalConsumption(e);else if((e.activityId??e.interactionId)===startActivity||e.activityId===finishActivity)this.#applyProduction(e);else if(e.activityId===restActivity)this.#applyRest(e);else if((e.activityId??e.interactionId)===custodyMechanism)this.#applyCustody(e);else if(e.activityId===clearingMechanism)this.#applyClearing(e);else if(e.interactionId===repaymentMechanism)this.#applyRepayment(e);else if(e.interactionId===agreementMechanism)this.#applyAgreement(e);else if(e.activityId===earnMechanism)this.#applyEarned(e);else if(e.interactionId===recurringAgreementMechanism)this.#applyRecurringAgreement(e);else if(e.activityId===recurringDueMechanism)this.#applyRecurringDue(e);else if(e.interactionId===merchantMechanism)this.#applyMerchant(e);else if(e.interactionId===procurementMechanism)this.#applyProcurement(e);else if(e.interactionId===creditProcurementMechanism)this.#applyCreditProcurement(e);else if(e.interactionId===extensionMechanism)this.#applyExtension(e);else if(e.movementId===deliveryMechanism)this.#applyDelivery(e);else if(e.activityId===distributionMechanism)this.#applyDistribution(e);else if(e.activityId===debitMechanism)this.#applyCollection(e);else if(this.#services?.automaticMechanisms.includes(e.activityId??e.interactionId??e.flowId??e.opportunity?.id)){for(const plan of this.#services.accrue(e))this.#deferred.applyIssue(plan.obligation)}else {if(this.#config.settlement)throw Error("Abstract exchange cannot bypass settlement");this.#apply(e)}this.#cursor=e.id}this.#cursor=r.next}
+ #sync(){const r=this.#world.mechanismEvents(this.#cursor,[mechanism,tradeMechanism,arrangedTransfer,consumptionMechanism,startActivity,finishActivity,restActivity,choiceEffort,custodyMechanism,clearingMechanism,repaymentMechanism,agreementMechanism,earnMechanism,recurringAgreementMechanism,recurringDueMechanism,merchantMechanism,procurementMechanism,creditProcurementMechanism,extensionMechanism,deliveryMechanism,distributionMechanism,debitMechanism,...(this.#services?.automaticMechanisms??[])]);for(const e of r.events){if(e.interactionId===tradeMechanism)this.#applyTrade(e);else if(e.interactionId===arrangedTransfer)this.#applyArrangedTransfer(e);else if(e.activityId===consumptionMechanism)this.#applyPhysicalConsumption(e);else if((e.activityId??e.interactionId)===startActivity||e.activityId===finishActivity)this.#applyProduction(e);else if(e.activityId===restActivity)this.#applyRest(e);else if(e.activityId===choiceEffort)this.#applyChoiceEffort(e);else if((e.activityId??e.interactionId)===custodyMechanism)this.#applyCustody(e);else if(e.activityId===clearingMechanism)this.#applyClearing(e);else if(e.interactionId===repaymentMechanism)this.#applyRepayment(e);else if(e.interactionId===agreementMechanism)this.#applyAgreement(e);else if(e.activityId===earnMechanism)this.#applyEarned(e);else if(e.interactionId===recurringAgreementMechanism)this.#applyRecurringAgreement(e);else if(e.activityId===recurringDueMechanism)this.#applyRecurringDue(e);else if(e.interactionId===merchantMechanism)this.#applyMerchant(e);else if(e.interactionId===procurementMechanism)this.#applyProcurement(e);else if(e.interactionId===creditProcurementMechanism)this.#applyCreditProcurement(e);else if(e.interactionId===extensionMechanism)this.#applyExtension(e);else if(e.movementId===deliveryMechanism)this.#applyDelivery(e);else if(e.activityId===distributionMechanism)this.#applyDistribution(e);else if(e.activityId===debitMechanism)this.#applyCollection(e);else if(this.#services?.automaticMechanisms.includes(e.activityId??e.interactionId??e.flowId??e.opportunity?.id)){for(const plan of this.#services.accrue(e))this.#deferred.applyIssue(plan.obligation)}else {if(this.#config.settlement)throw Error("Abstract exchange cannot bypass settlement");this.#apply(e)}this.#cursor=e.id}this.#cursor=r.next}
  #productionPlan(request,region,at,before,subject,preview=false){
   if(!this.#production)throw Error("Physical production not enabled");
   const plan=this.#production.plan(request,{world:this.#world,region,at,before,account:id=>this.#lookup(id),custody:this.#custody,source:this.#config.source});
@@ -894,6 +896,38 @@ class EconomicLedger{
   const same=(a,b)=>JSON.stringify(a,(_,v)=>typeof v==="bigint"?["bigint",String(v)]:v)===JSON.stringify(b,(_,v)=>typeof v==="bigint"?["bigint",String(v)]:v);
   if(!same(p,plan.evidence)||plan.causes.some(c=>!e.causes.includes(c)))throw Error("Rest replay mismatch");
   this.#effort.apply(plan.evidence.change,e.id);
+ }
+ // Only the immediately preceding committed selection can be charged.
+ // Reconstruct the selected cost from the ranked input, never caller data.
+ #choicePlan(actor,decision,at,before){
+  if(!this.#effort||!Number.isSafeInteger(decision)||decision<1||decision!==before-1)throw Error("Invalid effort decision frontier");
+  const e=this.#world.events(decision-1,1)[0],d=e?.evidence?.cognitiveChoice;
+  if(e?.id!==decision||e.at!==at||e.kind!=="activity"||!e.assessment||e.activityId!=="shared.cognitive-choice.v1"||
+     e.template!=="human"||e.count!==1n||e.ranges.length!==1||e.ranges[0].start!==actor||e.ranges[0].end!==actor+1n||
+     d?.version!==1||d.actor!==actor||d.at!==at||d.input.actor!==actor||d.input.opening.at!==at||
+     d.input.opening.quantities.effort!==this.#effort.state(actor,at).available)throw Error("Invalid actor effort choice");
+  const ranking=rankIndividualChoices(d.input),winner=ranking.candidates.find(c=>c.id===ranking.selected);
+  if(!winner||!exactTerms(ranking,d.decision)||!d.offers.some(o=>o.id===ranking.selected&&o.operation===d.selectedOperation))throw Error("Invalid effort choice ranking");
+  const change=this.#effort.spend(actor,winner.costs.effort,at);
+  return {evidence:{version:1,source:this.#config.source,decision,change},causes:change.prior===null?[decision]:[change.prior,decision]};
+ }
+ #applyChoiceEffort(e){
+  const actor=e.evidence?.change?.actor;
+  this.#participants(e,[actor]);
+  const plan=this.#choicePlan(actor,e.evidence.decision,e.at,e.id);
+  if(!exactTerms(e.evidence,plan.evidence)||!exactTerms(e.causes,plan.causes))throw Error("Invalid effort debit replay");
+  this.#effort.apply(plan.evidence.change,e.id);
+ }
+ chargeChoiceEffort({actor,decision,expectedRevision}){
+  const w=this.#world;
+  if(w.revision!==expectedRevision)throw Error("Stale effort choice");
+  this.#sync();
+  const p=w.locate(actor);
+  if(p.template!=="human"||!eligible.includes(p.state))throw Error("Invalid effort individual");
+  const plan=this.#choicePlan(actor,decision,w.time,w.eventCount+1);
+  const e=w.recordParticipation({expectedRevision,region:p.region,activityId:choiceEffort,template:p.template,state:p.state,
+   ranges:[{start:actor,end:actor+1n}],reason:"Effort expended on selected operation",...plan});
+  this.#sync();return e;
  }
  effortState(actor){this.#sync();if(!this.#effort)throw Error("Effort not enabled");return this.#effort.state(integer(actor),this.#world.time)}
  rest(request,{expectedRevision}={}){

@@ -56,6 +56,14 @@ class NavigationDiscovery{
   }
   return {classification:"local-discovery-opportunities",actor,node,candidates,nextOffset:end<edges.length?end:null,work:Math.max(0,end-offset)};
  }
+ // Targeted counterpart to local(). A known edge cue can be matched to
+ // a visible local affordance without resolving its condition or endpoints
+ // elsewhere. The caller still supplies a separate perception decision.
+ localSubject({actor,edge,mode,expectedRevision}){
+  this.#ready(expectedRevision);
+  const node=this.#edges.get(edge)?.from;
+  return this.assessObservation({actor,node,edge,mode,expectedRevision}).available?{node,edge,mode}:null;
+ }
  // Authority-side availability of a targeted observation, not availability
  // of traversal itself. A blocked connection can still be observed.
  assessObservation({actor,node,edge,mode,expectedRevision}){

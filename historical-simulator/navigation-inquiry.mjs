@@ -14,16 +14,16 @@ const token=x=>typeof x==="string"&&/^[a-zA-Z][a-zA-Z0-9._:-]{0,127}$/.test(x)&&
 const clone=x=>structuredClone(x),cmp=(a,b)=>a<b?-1:a>b?1:0,canonical=x=>Array.isArray(x)?x.map(canonical):x&&typeof x==="object"?Object.fromEntries(Object.keys(x).sort(cmp).map(k=>[k,canonical(x[k])])):x;
 const fingerprint=x=>encodeCheckpoint(canonical(x)),living=new Set(["susceptible","resistant","incubating","ill"]);
 const exact=(x,ks)=>x&&typeof x==="object"&&!Array.isArray(x)&&Object.keys(x).length===ks.length&&ks.every(k=>Object.hasOwn(x,k));
-function installNavigationInquiry(scheduler,{runtime,knowledge,exchange,discovery,reports,beliefs=null,rankedTrust=null,id,asker,respondent,node,edge,mode,firstAt,every=1n,appraisalProfile,appraise,observe,attend,perceiveSubject,syncBudget=2048,priority=4,seed=true,measure=false}){
+function createNavigationInquiryEpisode(scheduler,{runtime,knowledge,exchange,discovery,reports,beliefs=null,rankedTrust=null,id,asker,respondent,node,edge,mode,firstAt,every=1n,appraisalProfile,appraise,observe,attend,perceiveSubject,syncBudget=2048,priority=4,seed=true,measure=false},prepared=null){
  const w=scheduler.world;
  if(!runtime?.boundTo(w)||!knowledge?.boundTo(w)||!exchange?.boundTo(w,knowledge)||!discovery?.boundTo(w)||!reports?.boundTo(w)||beliefs!==null&&!beliefs.boundTo(w)||!token(id)||![node,edge,mode,appraisalProfile].every(token)||!nat(asker)||!nat(respondent)||asker===respondent||[asker,respondent].some(a=>a>=w.total||w.locate(a).template!=="human")||!nat(firstAt)||!nat(every)||every===0n||seed&&firstAt<w.time||typeof appraise!=="function"||typeof observe!=="function"||typeof attend!=="function"||typeof perceiveSubject!=="function"||!Number.isSafeInteger(syncBudget)||syncBudget<1||syncBudget>100000||!Number.isSafeInteger(priority)||typeof seed!=="boolean")throw Error("Invalid navigation inquiry configuration");
  const contract=runtime.definitions().find(c=>c.action===speech);
  if(!contract||!runtime.enabled().includes(speech)||contract.version!==2||contract.timing.projectionMinTicks>1||contract.timing.projectionMaxTicks<1||runtime.lifecycleDefinitions().some(c=>c.action===speech)||![requestMeaning,reportMeaning,refusal].every(m=>contract.conceptValues.meaning.includes(m))||!exchange.configuration().informationSchemas?.some(d=>d.id===navigationQuestionSchema)||reports.configuration().topologyVersion!==discovery.topologyVersion())throw Error("Incompatible navigation inquiry contract");
  if(beliefs!==null){const b=beliefs.configuration(),source=b.sources.find(x=>x.id===reportedNavigationBelief);if(source?.predicate!==navigationBeliefPredicate||fingerprint(source.configuration.reportProfile)!==fingerprint(reports.configuration()))throw Error("Incompatible inquiry belief profile")}
  const trust=createScheduledNavigationTrust({world:w,reports,exchange,rankedTrust,beliefs});
- const configuration={version:1,id,...(trust?{rankedTrust:trust.configuration}:{}),asker,respondent,node,edge,mode,firstAt,every,priority,syncBudget,appraisalProfile,contract,knowledge:knowledge.configuration(),exchange:exchange.configuration(),reports:reports.configuration(),discovery:discovery.configuration(),...(beliefs===null?{}:{beliefs:beliefs.configuration()})},pinned=fingerprint(configuration),rule="shared.navigation-inquiry."+id;
+ const configuration={version:1,id,...(trust?{rankedTrust:trust.configuration}:{}),asker,respondent,node,edge,mode,firstAt,every,priority,syncBudget,appraisalProfile,contract,knowledge:knowledge.configuration(),exchange:exchange.configuration(),reports:reports.configuration(),discovery:prepared===null?discovery.configuration():{topologyVersion:discovery.topologyVersion()},...(beliefs===null?{}:{beliefs:beliefs.configuration()})},pinned=fingerprint(configuration),rule="shared.navigation-inquiry."+id;
  const chooser=createLocalExpressionChoice({world:w,runtime,observe,measure});
- let state={phase:"request",nextAt:firstAt,question:null,request:null,requestInterpretation:null,payload:null,response:null,responseInterpretation:null,appraisal:null,lastDecision:null,reason:null,...(beliefs===null?{}:{beliefAdmission:null,beliefEvaluation:null})};
+ let state={phase:"request",nextAt:firstAt,question:prepared,request:null,requestInterpretation:null,payload:null,response:null,responseInterpretation:null,appraisal:null,lastDecision:null,reason:null,...(beliefs===null?{}:{beliefAdmission:null,beliefEvaluation:null})};
  const task=()=>({key:id,at:state.nextAt,priority,payload:{id}}),ready=(budget=syncBudget)=>[knowledge,discovery,exchange,reports,...(beliefs===null?[]:[beliefs])].every(p=>p.sync({budget}).complete)&&(!trust||trust.ready(budget));
  const settle=()=>{if(!ready(32))throw Error("Unexpected inquiry stage synchronization backlog")};
  const local=()=>{const a=w.locate(asker),b=w.locate(respondent);return a.region===b.region&&[a,b].every(p=>p.template==="human"&&living.has(p.state))};
@@ -65,8 +65,11 @@ function installNavigationInquiry(scheduler,{runtime,knowledge,exchange,discover
    if(!perceived){finish("subject-not-perceived");return}
    if(!discovery.assessObservation({actor:asker,node,edge,mode,expectedRevision:revision}).available){finish("subject-unavailable");return}
    if(!knowledge.evidence(asker,{knowledge:[requestMeaning,...exchange.configuration().informationSchemas.find(d=>d.id===navigationQuestionSchema).concepts]}).rows.every(r=>r.known)){finish("subject-unrecognized");return}
-   const p=prepareNavigationQuestion({world:w,knowledge,discovery,actor:asker,node,edge,mode,perceived:true,expectedRevision:w.revision});state.question=p.id;settle();
-   const e=express(asker,[{id:"request",recipient:respondent,meaning:requestMeaning}],[p.id],{subject:projectInformationPayload(w,p.id).values});
+   if(state.question===null){
+    state.question=prepareNavigationQuestion({world:w,knowledge,discovery,actor:asker,node,edge,mode,perceived:true,expectedRevision:w.revision}).id;
+    settle();
+   }
+   const e=express(asker,[{id:"request",recipient:respondent,meaning:requestMeaning}],[state.question],{subject:projectInformationPayload(w,state.question).values});
    if(e===null){finish("request-not-selected");return}
    state.request=e;const v=deliver(e,respondent);state.requestInterpretation=v?.interpretation??null;
    if(v?.information?.status!=="understood"||!v.information.question){finish("question-not-understood");return}
@@ -118,6 +121,7 @@ function installNavigationInquiry(scheduler,{runtime,knowledge,exchange,discover
  function validate(s){
   if(!exact(s,Object.keys(state))||!["request","response","appraisal","done"].includes(s.phase)||(s.phase==="done"?s.nextAt!==null||typeof s.reason!=="string":!nat(s.nextAt)||s.nextAt<w.time||s.nextAt<firstAt||(s.nextAt-firstAt)%every!==0n||s.reason!==null))throw Error("Invalid inquiry checkpoint");
   for(const k of ["question","request","requestInterpretation","payload","response","responseInterpretation","appraisal","lastDecision"])if(s[k]!==null)event(s[k]);
+  if(prepared!==null&&s.question!==prepared)throw Error("Changed prepared inquiry question");
   if(s.question!==null){const p=projectInformationPayload(w,s.question);if(p.actor!==asker||p.schema!==navigationQuestionSchema||p.values.node!==node||p.values.edge!==edge||p.values.mode!==mode||p.values.topologyVersion!==discovery.topologyVersion())throw Error("Invalid inquiry question checkpoint")}
   if(s.payload!==null){const p=projectInformationPayload(w,s.payload);if(p.actor!==respondent||p.schema!==navigationReportSchema||p.values.edge!==edge||p.values.mode!==mode||p.values.topologyVersion!==discovery.topologyVersion())throw Error("Invalid inquiry response payload checkpoint")}
   const checkExpression=(id,actor,recipient,meanings,payload)=>{const p=projectSharedAction(w,id);if(!p||p.evidence.action!==speech||p.evidence.actor!==actor||p.evidence.parameters.recipient!==recipient||!meanings.includes(p.evidence.parameters.meaning)||payload!==null&&p.evidence.parameters.meaning!==refusal&&!p.evidence.contextEvents?.includes(payload))throw Error("Invalid inquiry expression checkpoint")};
@@ -136,12 +140,23 @@ function installNavigationInquiry(scheduler,{runtime,knowledge,exchange,discover
   }else if(s.lastDecision!==null){const e=event(s.lastDecision);if(e.evidence?.navigationInquiry?.id!==id&&e.evidence?.localExpressionDecision?.topic!==id)throw Error("Invalid inquiry decision checkpoint")}
   if(s.phase==="response"&&(!s.question||!s.request||!s.requestInterpretation)||s.phase==="appraisal"&&(!s.response||!s.responseInterpretation||!s.payload))throw Error("Incomplete inquiry checkpoint");
  }
- scheduler.register({id:rule,saveState:()=>({profile:pinned,state:clone(state)}),loadState:s=>{if(s?.profile!==pinned)throw Error("Incompatible navigation inquiry profile");validate(s.state);state=clone(s.state)},execute({world,time,activation,schedule}){
-  if(world!==w||state.phase==="done"||time!==state.nextAt||activation.key!==id||activation.payload?.id!==id)throw Error("Invalid navigation inquiry activation");
-  if(!ready()){schedule(rule,task());return}
-  step();if(state.phase!=="done"){state.nextAt=time+every;schedule(rule,task())}
+ function advance(){
+  if(state.phase==="done"||w.time!==state.nextAt)throw Error("Invalid inquiry activation time");
+  step();if(state.phase!=="done")state.nextAt=w.time+every;
+ }
+ const api=Object.freeze({configuration:()=>clone(configuration),state:()=>clone(state),definitions:()=>chooser.definitions(),semanticCoverage:()=>chooser.semanticCoverage()});
+ return {rule,id,task,seed,pinned,api,ready,advance,restore:s=>{validate(s);state=clone(s)}};
+}
+function installNavigationInquiry(scheduler,options){
+ const {rule,id,task,seed,pinned,api,ready,advance,restore}=createNavigationInquiryEpisode(scheduler,options);
+ scheduler.register({id:rule,saveState:()=>({profile:pinned,state:api.state()}),loadState:s=>{
+  if(s?.profile!==pinned)throw Error("Incompatible navigation inquiry profile");restore(s.state);
+ },execute({world,time,activation,schedule}){
+  if(world!==scheduler.world||api.state().nextAt!==time||activation.key!==id||activation.payload?.id!==id)throw Error("Invalid navigation inquiry activation");
+  if(ready())advance();
+  if(api.state().phase!=="done")schedule(rule,task());
  }});
  if(seed)scheduler.schedule(rule,task());
- return Object.freeze({configuration:()=>clone(configuration),state:()=>clone(state),definitions:()=>chooser.definitions(),semanticCoverage:()=>chooser.semanticCoverage()});
+ return api;
 }
-export {installNavigationInquiry};
+export {installNavigationInquiry,createNavigationInquiryEpisode};

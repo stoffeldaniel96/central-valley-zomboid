@@ -90,6 +90,18 @@ class NavigationReports{
   return {cursor:this.#cursor,complete:this.#cursor===w.eventCount,work:page.length};
  }
  inspect(actor,expression){this.#ready(this.#world.revision);const r=this.#rows.get(key(actor,expression));return r?clone(r):null}
+ // Same-tick conversational contacts, independent of acceptance. Only
+ // interpreted immediate senders are visible, never a relay's hidden origin.
+ currentContacts({actor,expectedRevision,limit=8}){
+  this.#ready(expectedRevision);
+  if(!nat(actor)||actor>=this.#world.total||!Number.isSafeInteger(limit)||limit<1||limit>64)throw Error("Invalid contact query");
+  const rows=this.#actors.get(actor)??[],contacts=[];
+  for(let i=rows.length-1;i>=0&&i>=rows.length-limit;i--){
+   const row=rows[i],e=this.#event(row.interpretation);
+   if(e.at===this.#world.time)contacts.push({person:row.reporter,witness:e.id});
+  }
+  return contacts;
+ }
  // Explicit accepted report sources for the existing GuidedNavigation.
  // They retain original observation time, not the receipt/appraisal time.
  // No re-read of the sender's ledger, location, or global condition.

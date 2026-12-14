@@ -35,7 +35,9 @@ function createReferenceActionRuntime({world,corpus,discovery=null,actorKnowledg
  if(typeof informationReports!=="boolean"||informationReports&&(!actorKnowledge||speechProjectionTicks===null))throw Error("Information reports require persistent actor knowledge and objective speech affordance");
  const registry=createBindingRegistry(),contracts=[referenceSpeechContract({projectionTicks:speechProjectionTicks,informationReports})];registerReferenceSpeech(registry,world,{objectiveAvailability:speechProjectionTicks!==null,informationReports});
  if(discovery!==null){registerReferenceNavigationObservation(registry,world,discovery);contracts.push(referenceNavigationObservationContract({projectionTicks:observationProjectionTicks}))}
- registry.seal();return {registry,runtime:compileActionContracts({world,corpus,registry,contracts,enabled,actorKnowledge,semanticSha256})};
+ registry.seal();
+ const runtime=compileActionContracts({world,corpus,registry,contracts,enabled,actorKnowledge,semanticSha256});
+ return {registry,runtime:Object.freeze({...runtime,usesNavigationAuthorities:(knowledge,projection)=>knowledge===actorKnowledge&&projection===discovery})};
 }
 // A dormant configuration rule pins semantics and bindings in the existing
 // scheduler checkpoint. It creates no activation and has no authority of its own.

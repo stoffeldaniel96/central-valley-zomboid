@@ -1,15 +1,24 @@
 // Discover actor-known route cues only from committed memory encoding or
 // belief ingestion. The cue retains identity, never the original content.
+import {createNavigationAcquisition,navigationInformationAppraisal} from "./navigation-acquisition.mjs";
 import {installCognitiveConcerns} from "./cognitive-concerns.mjs";
 import {navigationCognitionOperations,navigationTopicOffers} from "./navigation-cognition.mjs";
 import {navigationBeliefPredicate} from "./navigation-beliefs.mjs";
 import {navigationReportMemory} from "./navigation-memory.mjs";
 const memoryActivity="shared.typed-memory.v1",beliefActivity="shared.belief-evidence.v1";
-function installNavigationConcerns(scheduler,{id,from,memory,beliefs,appraisalProfile,appraise,syncBudget=2048,maxRevisions=4,recallWindow=4n,...options}){
+function installNavigationConcerns(scheduler,{id,from,memory,beliefs,appraisalProfile,appraise,syncBudget=2048,maxRevisions=4,recallWindow=4n,acquisition=null,informationValuation=null,...options}){
+ const valuation=informationValuation===null?null:navigationInformationAppraisal(informationValuation);
+ if(valuation){
+  if(appraise!==undefined||!acquisition)throw Error("Use one acquisition appraisal");
+  appraise=valuation.appraise;
+ }
  const world=scheduler.world,operations=navigationCognitionOperations({world,memory,beliefs}),mp=memory.configuration(),bp=beliefs.configuration();
  if(!Number.isSafeInteger(syncBudget)||syncBudget<1||syncBudget>100000||!Number.isSafeInteger(maxRevisions)||maxRevisions<0||maxRevisions>4||typeof recallWindow!=="bigint"||recallWindow<1n||typeof appraisalProfile!=="string"||!appraisalProfile.length||typeof appraise!=="function")throw Error("Invalid navigation concern model");
- const modelProfile={id:appraisalProfile,version:1,kind:"navigation-concerns",syncBudget,maxRevisions,recallWindow};
- return installCognitiveConcerns(scheduler,{...options,id,from,modelProfile,activities:[memoryActivity,beliefActivity],operations,appraise,
+ const modelProfile={id:appraisalProfile,version:1,kind:"navigation-concerns",...(valuation?{valuation:valuation.configuration}:{}),syncBudget,maxRevisions,recallWindow};
+ const sources=acquisition===null?null:createNavigationAcquisition(scheduler,{id,memory,beliefs,commitments:options.commitments,
+  channels:options.channels??["attention"],recallWindow,syncBudget,acquisition});
+ if(sources)operations.push(...sources.operations);
+ const controller=installCognitiveConcerns(scheduler,{...options,id,from,modelProfile,activities:[memoryActivity,beliefActivity],operations,appraise,
  identify({actor,event}){
   if(event.activityId===memoryActivity){
    const r=event.evidence?.typedMemory;
@@ -22,14 +31,20 @@ function installNavigationConcerns(scheduler,{id,from,memory,beliefs,appraisalPr
   return beliefs.projectIngestion(actor,event.id).subject;
  },
  prepare(){
-  const a=memory.sync({budget:syncBudget}),b=beliefs.sync({budget:syncBudget});return a.complete&&b.complete;
+  const a=memory.sync({budget:syncBudget}),b=beliefs.sync({budget:syncBudget});return a.complete&&b.complete&&(!sources||sources.prepare());
  },
  discover({actor,at,revision,concern,previous}){
-  return navigationTopicOffers({actor,subject:concern.cue,topic:"route",revision,previous,allowRecallAdmission:previous!==null&&previous.at<at&&at-previous.at<=recallWindow,memory,beliefs,maxRevisions});
+  const offers=navigationTopicOffers({actor,subject:concern.cue,topic:"route",revision,previous,allowRecallAdmission:previous!==null&&previous.at<at&&at-previous.at<=recallWindow,memory,beliefs,maxRevisions});
+  if(sources)offers.push(...sources.discover({actor,at,revision,concern,previous},offers[0].view));
+  return offers;
  },
  // Only a selected supported evaluation settles the reference concern.
  // Disagreement, absent recall and inaction leave finite retries open.
- settle({operation,result}){return operation==="he.cognition.evaluate-navigation"&&result?.status==="supported"}
+ settle(choice){
+  sources?.start(choice);
+  return choice.operation==="he.cognition.evaluate-navigation"&&choice.result?.status==="supported";
+ }
  });
+ return sources?Object.freeze({...controller,pendingInquiries:sources.install(controller.replay)}):controller;
 }
 export {installNavigationConcerns};

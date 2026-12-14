@@ -37,6 +37,15 @@ class ActivityEffort{
   if(s.available<recipe.effort)throw Error("Insufficient available effort");
   return {version:1,actor,kind:"work",recipe:recipe.id,before:s.available,after:s.available-recipe.effort,due:at+recipe.duration,prior:s.lastEvent};
  }
+ // Instant effort is debited once. Occupation of attention or other
+ // channels remains with ActivityCommitments, not a second work timer.
+ spend(actor,amount,at){
+  if(!tick(at)||!pos(amount))throw Error("Invalid instant effort");
+  const s=this.#get(actor);
+  if(s.busy&&at<=s.busy.due)throw Error("Effort activity already committed");
+  if(s.available<amount)throw Error("Insufficient available effort");
+  return {version:1,actor,kind:"spend",before:s.available,after:s.available-amount,prior:s.lastEvent};
+ }
  rest(request,region,at){
   plain(request,["actor","phase","start","assent","valuation"]);
   const {actor,phase,start,assent}=request,p=this.#profiles.get(actor),s=this.#get(actor),b=s.busy;
