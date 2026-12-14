@@ -82,13 +82,13 @@ class ActivationScheduler {
   ruleState(rule){this.#assertSchedulerBoundary(true);const r=this.#rules.get(rule);return r?.saveState?simCopy(r.saveState()):null}
   pendingExplicit(rule){this.#assertSchedulerBoundary(true);if(!this.#rules.has(rule))return [];return [...this.#explicit.values()].filter(t=>t.rule===rule).map(simCopy)}
 
-  register({id,plan,planDelta,planDeltaSteps,execute,saveState,loadState}){this.#assertSchedulerBoundary();
+  register({id,plan,planDelta,planDeltaSteps,execute,saveState,loadState,wakeOnRevision=false}){this.#assertSchedulerBoundary();
     if(this.#running)throw new Error("Cannot register during advance");
     simId(id);if(this.#rules.has(id)||typeof execute!=="function"||(plan!==undefined&&typeof plan!=="function")||(planDelta!==undefined&&typeof planDelta!=="function")||(planDeltaSteps!==undefined&&typeof planDeltaSteps!=="function")||
-      [plan,planDelta,planDeltaSteps].filter(x=>x!==undefined).length>1)throw new Error("Invalid activation rule");
+      [plan,planDelta,planDeltaSteps].filter(x=>x!==undefined).length>1||typeof wakeOnRevision!=="boolean"||wakeOnRevision&&!plan&&!planDelta&&!planDeltaSteps)throw new Error("Invalid activation rule");
     if((saveState===undefined)!==(loadState===undefined)||saveState!==undefined&&(typeof saveState!=="function"||typeof loadState!=="function"))throw Error("Invalid checkpoint hooks");
     if(planDeltaSteps)planDelta=input=>drainPlanner(planDeltaSteps,input);
-    this.#rules.set(id,{id,plan,planDelta,planDeltaSteps,execute,saveState,loadState,planned:new Map()});this.#dirty=true;
+    this.#rules.set(id,{id,plan,planDelta,planDeltaSteps,execute,saveState,loadState,wakeOnRevision,planned:new Map()});this.#dirty=true;
   }
   // Capture at a settled synchronous boundary. Providers are rebound by the
   // caller; executable closures are never serialized or evaluated from disk.
@@ -98,7 +98,7 @@ class ActivationScheduler {
     const rules=[];
     for(const r of this.#rules.values()){
       if((r.plan||r.planDelta)&&!r.saveState)throw Error("Planner has no checkpoint hooks: "+r.id);
-      rules.push({id:r.id,mode:r.planDelta?"delta":r.plan?"snapshot":"explicit",state:r.saveState?simCopy(r.saveState()):null,planned:[...r.planned.values()].map(simCopy)});
+      rules.push({id:r.id,mode:r.planDelta?"delta":r.plan?"snapshot":"explicit",state:r.saveState?simCopy(r.saveState()):null,...(r.wakeOnRevision?{wakeOnRevision:true}:{}),planned:[...r.planned.values()].map(simCopy)});
     }
     return {format:"activation-scheduler",version:1,world:this.#world.id,time:this.time,revision:this.#world.revision,effectRevision:this.#world.effectRevision,rules,explicit:[...this.#explicit.values()].map(simCopy),blocked:[...this.#blocked.values()].map(simCopy)};
   }
@@ -119,7 +119,7 @@ class ActivationScheduler {
     }
     for(const r of s.rules){
       const rule=this.#rules.get(r.id),mode=rule?.planDelta?"delta":rule?.plan?"snapshot":"explicit";
-      if(!rule||seen.has(r.id)||mode!==r.mode||!Array.isArray(r.planned)||(mode!=="explicit"&&!rule.loadState)||(!rule.loadState&&r.state!==null)||(mode==="explicit"&&r.planned.length))throw Error("Incompatible saved rule: "+r.id);
+      if(!rule||seen.has(r.id)||mode!==r.mode||(r.wakeOnRevision??false)!==rule.wakeOnRevision||!Array.isArray(r.planned)||(mode!=="explicit"&&!rule.loadState)||(!rule.loadState&&r.state!==null)||(mode==="explicit"&&r.planned.length))throw Error("Incompatible saved rule: "+r.id);
       seen.add(r.id);const planned=new Map();
       for(const raw of r.planned){
         const k=this.#key(raw),t=validate(raw,r.id,"planned",blocked.has(k));
@@ -211,7 +211,7 @@ class ActivationScheduler {
     const rev=this.#world.revision;
     if(!this.#refreshNeeded())return;
     const effectRev=this.#world.effectRevision;
-    if(this.#effectRevision!==effectRev){for(const t of this.#blocked.values())this.#mark(t);this.#blocked.clear()}
+    if(this.#effectRevision!==effectRev||this.#cacheRevision!==rev){for(const [key,t] of this.#blocked)if(this.#effectRevision!==effectRev||this.#rules.get(t.rule)?.wakeOnRevision){this.#mark(t);this.#blocked.delete(key)}}
     // Stage all validated deltas before changing the queue.
     const staged=[];
     for(const rule of this.#rules.values()){
@@ -240,7 +240,7 @@ class ActivationScheduler {
     if(this.#refreshPhase===null){
       const rev=this.#world.revision,effectRev=this.#world.effectRevision;
       this.#world.beginPlannerReconciliation(this.#plannerToken);
-      this.#refreshPhase={rev,effectRev,stage:"wake",wake:this.#effectRevision!==effectRev?this.#blocked.entries():null,
+      this.#refreshPhase={rev,effectRev,stage:"wake",wake:this.#effectRevision!==effectRev||this.#cacheRevision!==rev?this.#blocked.entries():null,wakeAll:this.#effectRevision!==effectRev,
         rules:this.#rules.values(),current:null,staged:[],applyIndex:0,applying:null,failed:false};
     }
     const p=this.#refreshPhase;
@@ -251,7 +251,7 @@ class ActivationScheduler {
         if(p.stage==="wake"){
           const n=p.wake?.next();
           if(!n||n.done){p.stage="plan";continue}
-          const [key,t]=n.value;this.#mark(t);this.#blocked.delete(key);items++;continue;
+          const [key,t]=n.value;if(p.wakeAll||this.#rules.get(t.rule)?.wakeOnRevision){this.#mark(t);this.#blocked.delete(key)}items++;continue;
         }
         if(p.stage==="plan"){
           if(p.current===null){
