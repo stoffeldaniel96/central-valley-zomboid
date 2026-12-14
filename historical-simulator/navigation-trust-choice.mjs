@@ -1,5 +1,6 @@
 // Independent receiver appraisal of understood information. Credibility is
 // a committed input, not a guarantee of acceptance or a chosen action.
+import {projectSharedAction} from "./shared-semantic-evidence.mjs";
 import {chooseCognitiveOperation,replayCognitiveChoice} from "./cognitive-cycle.mjs";
 import {projectCredibilityTrust} from "./source-credibility.mjs";
 import {navigationCredibilityDomain} from "./navigation-credibility.mjs";
@@ -34,3 +35,43 @@ function chooseNavigationReportTrust({world,reports,exchange,actor,expression,tr
 }
 function replayNavigationReportTrust(world,eventId,reports){return replayCognitiveChoice(world,eventId,navigationTrustOperations({world,reports}))}
 export {chooseNavigationReportTrust,replayNavigationReportTrust,navigationTrustOperations};
+
+// Scheduled consumers share the same actor-owned credibility evaluation and
+// ranking boundary. A nonselection leaves the expression unappraised.
+function createScheduledNavigationTrust({world,reports,exchange,rankedTrust,beliefs=null}){
+ if(rankedTrust===null)return null;
+ const {credibility,profile,appraise,trustFractions=[0n,500000n,U]}=rankedTrust;
+ const cp=credibility?.configuration(),rp=reports.configuration();
+ if(beliefs!==null)throw Error("Ranked trust requires separate motivated belief intake");
+ if(!reports.boundTo(world,exchange)||!credibility?.boundTo(world)||cp.id!==rp.credibilityProfile||
+    !cp.bindings.some(b=>b.domain===navigationCredibilityDomain)||
+    typeof profile!=="string"||!/^([a-zA-Z][a-zA-Z0-9._:-]{0,127})$/.test(profile)||["constructor","prototype"].includes(profile)||
+    typeof appraise!=="function"||!Array.isArray(trustFractions)||!trustFractions.length||trustFractions.length>8||
+    new Set(trustFractions).size!==trustFractions.length||trustFractions.some(x=>!ratio(x)))throw Error("Incompatible scheduled navigation trust");
+ const fractions=[...trustFractions].sort(cmp);
+ return {
+  configuration:{version:1,profile,credibility:cp,trustFractions:clone(fractions)},
+  ready:budget=>credibility.sync({budget}).complete,
+  choose(actor,expression){
+   const received=exchange.read(actor,expression);
+   if(!received?.information?.report||reports.inspect(actor,expression)!==null)throw Error("Expected unappraised interpreted report");
+   const source=received.information.report.reporter;
+   const witness=credibility.evaluate({actor,source,domain:navigationCredibilityDomain,expectedRevision:world.revision});
+   // The evaluation appended exactly one event after all projections caught up.
+   if(!exchange.sync({budget:1}).complete||!reports.sync({budget:1}).complete)throw Error("Unexpected scheduled trust backlog");
+   const choice=chooseNavigationReportTrust({world,reports,exchange,actor,expression,trustEvidence:witness.id,profile,appraise,trustFractions:fractions,expectedRevision:world.revision});
+   return {decision:choice.record.id,appraisal:choice.result?.effect??null,reason:choice.result?.status??"appraisal-not-selected"};
+  },
+  validate({actor,expression,interpretation,decision,appraisal,reason}){
+   const e=event(world,decision),d=e?.evidence?.cognitiveChoice;
+   if(d?.profile!==profile||d.actor!==actor||d.offers.some(o=>o.input.expression!==expression||!o.causes.includes(interpretation)))throw Error("Invalid scheduled trust decision");
+   const replay=replayNavigationReportTrust(world,decision,reports);
+   const c=projectCredibilityTrust(world,{eventId:d.openingEventCount,profile:cp.id,actor,source:projectSharedAction(world,expression).evidence.actor,domain:navigationCredibilityDomain,at:e.at,before:decision});
+   const ids=new Set(["decline",...fractions.map(f=>"trust."+(c.score*f/U))]);
+   if(d.offers.length!==ids.size||d.offers.some(o=>!ids.has(o.id)||o.input.trustEvidence!==d.openingEventCount||
+      o.input.selected!==(o.id!=="decline")||o.input.trust!==(o.id==="decline"?0n:BigInt(o.id.slice(6))))||
+      (replay.result?.effect??null)!==appraisal||(replay.result?.status??"appraisal-not-selected")!==reason)throw Error("Invalid scheduled trust checkpoint");
+  }
+ };
+}
+export {createScheduledNavigationTrust};

@@ -519,3 +519,54 @@ test("sparse navigation concern checkpoint preserves actual recall witness and r
  const sp=a.scheduler.checkpoint(),wp=a.world.checkpoint(),b=concernFixture({world:MacroWorld.fromCheckpoint(wp),from:a.from});b.scheduler.restoreCheckpoint(sp);
  runConcerns(a,4n,7);runConcerns(b,4n);assert.deepEqual(a.world.checkpoint(),b.world.checkpoint());assert.deepEqual(a.scheduler.checkpoint(),b.scheduler.checkpoint());assert.deepEqual(a.concerns.state(),b.concerns.state());assert.equal(a.concerns.state().state.resolved,1);assert.equal(b.commitments.owner(1n),null);
 });
+
+function rankedEpisode({world,sourceExpression,kind="inquiry",prefer="trust.700000",fractions,beliefs=false}={}){
+ const f=credibilityFixture({world,thirdActor:true}),scheduler=new ActivationScheduler({world:f.world});
+ if(!world){
+  survey(f);
+  if(kind==="relay")sourceExpression=sendTo(f,prepare(f),0n,1n).e.id;
+ }
+ const config={...f,id:"ranked."+kind,seed:!world,firstAt:0n,appraisalProfile:"expression",syncBudget:1,
+  rankedTrust:{credibility:f.credibility,profile:"ranked.receive",appraise:trustChoiceAppraisal(prefer),trustFractions:fractions},
+  observe:()=>({perceived:true,permission:true}),attend:()=>true,perceiveSubject:()=>true,
+  appraise:({phase,candidates})=>{
+   assert.ok(["request","response","forward"].includes(phase));
+   return trustChoiceAppraisal(phase==="response"?"report":candidates[0].id)({alternatives:candidates});
+  }};
+ if(beliefs)config.beliefs=createNavigationBeliefs(f);
+ const episode=kind==="relay"?installNavigationRelay(scheduler,{...config,sender:1n,sourceExpression,recipients:[2n],variants:[{id:"faithful"}]}):
+  installNavigationInquiry(scheduler,{...config,asker:1n,respondent:0n,node:"a",edge:"ab",mode:"walk"});
+ return {...f,scheduler,sourceExpression,episode};
+}
+for(const kind of ["inquiry","relay"]){
+ test("scheduled "+kind+" ranks receiver trust independently and restores before and after appraisal",()=>{
+  const a=rankedEpisode({kind}),tick=kind==="inquiry"?2n:1n;
+  const run=(f,t,budget)=>{while(!f.scheduler.advance(t,{budget}).complete){}};
+  run(a,tick-1n,20);
+  const restore=options=>{
+   const b=rankedEpisode({kind,world:MacroWorld.fromCheckpoint(a.world.checkpoint()),sourceExpression:a.sourceExpression,...options});
+   b.scheduler.restoreCheckpoint(a.scheduler.checkpoint());return b;
+  };
+  const b=restore();assert.throws(()=>restore({fractions:[U]}),/Incompatible/);
+  run(a,tick,20);run(b,tick,1);
+  assert.deepEqual(a.world.checkpoint(),b.world.checkpoint());
+  assert.deepEqual(a.scheduler.checkpoint(),b.scheduler.checkpoint());
+  const s=a.episode.state(),d=s.appraisalDecision??s.lastDecision;
+  assert.equal(s.reason,"accepted");assert.equal(s.beliefAdmission??null,null);
+  assert.equal(replayNavigationReportTrust(a.world,d,a.reports).decision.selected,"trust.700000");
+  const r=a.world.events(s.appraisal-1,1)[0].evidence.navigationReport;
+  assert.equal(r.trust,700000n);assert.equal(r.reporter,kind==="relay"?1n:0n);
+  assert.equal(a.world.events(r.trustEvidence-1,1)[0].at,tick);
+  assert.deepEqual(restore().episode.state(),s);
+ });
+ test("scheduled "+kind+" distinguishes nonselection, explicit refusal and discounted trust",()=>{
+  for(const [prefer,reason] of [["none","appraisal-not-selected"],["decline","declined"],["trust.350000","insufficient-confidence"]]){
+   const a=rankedEpisode({kind,prefer});
+   while(!a.scheduler.advance(2n,{budget:1}).complete){}
+   const s=a.episode.state();assert.equal(s.reason,reason);assert.equal(s.appraisal===null,prefer==="none");
+   const b=rankedEpisode({kind,prefer,world:MacroWorld.fromCheckpoint(a.world.checkpoint()),sourceExpression:a.sourceExpression});
+   b.scheduler.restoreCheckpoint(a.scheduler.checkpoint());assert.deepEqual(b.episode.state(),s);
+  }
+  assert.throws(()=>rankedEpisode({kind,beliefs:true}),/separate motivated belief intake/);
+ });
+}
