@@ -86,7 +86,7 @@ function createAgencyTown({corpus,confidence=850000n,capacity=12n,inspectionCost
    const siteKnowledge=daily?.siteDiscovery?new SituatedDiscovery({world,corpus,knowledge,id:"town.rest-sites",sites:[...new Set(layout.homes.map(h=>h.area))].map(region=>({id:"public-rest."+region,region,kind:"rest",visible:true})),requirements:{knowledge:[observeAction,physicalAction],capabilities:[perceptionCapability,restCapability]}}):null;
    const siteReports=siteKnowledge?installSituatedReports(scheduler,{exchange,knowledge}):null;
    if(siteKnowledge)installSituatedDiscovery(scheduler,{discovery:siteKnowledge,actors:layout.homes.map(h=>h.actor)});
-   daily?.install({scheduler,ledger,competition,commitments,layout,seed,recognition,discovery:siteKnowledge});
+   daily?.install({scheduler,ledger,competition,commitments,layout,seed,recognition,discovery:siteKnowledge,reports:daily?.reportPlanning?siteReports:null});
    const concerns=installNavigationConcerns(scheduler,{id:"town.approach",from:0,initialDelay:1n,priority:3,
     competition,commitments,memory,beliefs,recallWindow:8n,appraisalProfile:"town.information",informationValuation:{repeatInspection:250000n,...informationValuation},
     effort:{ledger,defaultCost:1n,costs:{"he.navigation.inspect-connection":inspectionCost}},

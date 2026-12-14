@@ -4,6 +4,7 @@ import {IntentionState} from "./intention-state.mjs";
 import {scheduled,restIntent} from "./activity-choice.mjs";
 import {normalizeEffort,ActivityEffort,restActivity,restTerms} from "./activity-effort.mjs";
 import {inspectConditions,conditionDiscontinuities} from "./situated-affordances.mjs";
+import {projectAcceptedSituatedReport} from "./situated-reports.mjs";
 import {verifyProductionValuation,verifyRestValuation} from "./production-valuation.mjs";
 import {normalizePhysicalProduction,PhysicalProduction,startActivity,finishActivity} from "./physical-production.mjs";
 // H6I-B1: exact sparse quantity accounting, independent of geography and host.
@@ -913,7 +914,12 @@ class EconomicLedger{
   const action=d.input.graph.actions.find(a=>a.id===d.input.graph.roots[rank.selected]);
   const site=restTerms(profile,region),recovery=profile.capacity-change.before<site.recovery?profile.capacity-change.before:site.recovery;
   const remembered=offer?.input?.context?.discovery;
-  if(site.discovery){
+  const reported=offer?.input?.context?.siteReport;
+  if(reported){
+   if(remembered||!site.discovery?.report||!Number.isSafeInteger(reported.event)||!offer.causes.includes(reported.event))throw Error("Invalid rest site report witness");
+   const r=projectAcceptedSituatedReport(this.#world,site.discovery.report,actor,reported.event,{at,before:n});
+   if(r.values.profile!==site.discovery.profile||r.values.site!==site.discovery.site||r.values.region!==region||r.values.kind!=="rest"||!exactTerms(reported,{profile:r.profile,event:r.eventId,site:r.values.site,trust:r.trust,observedAt:r.values.observedAt}))throw Error("Invalid rest site report witness");
+  }else if(site.discovery){
    if(!remembered||remembered.profile!==site.discovery.profile||remembered.site!==site.discovery.site||!Number.isSafeInteger(remembered.event)||remembered.event<1||remembered.event>=n||!offer.causes.includes(remembered.event))throw Error("Invalid rest site discovery witness");
    const found=this.#world.events(remembered.event-1,1)[0],v=found?.evidence?.situatedDiscovery;
    if(found?.activityId!=="shared.situated-discovery.v1"||!found.assessment||found.count!==1n||found.ranges[0].start!==actor||found.region!==region||v?.actor!==actor||v.profile!==remembered.profile||v.site!==remembered.site||v.region!==region||v.kind!=="rest")throw Error("Invalid rest site discovery witness");

@@ -24,8 +24,12 @@ function normalizeEffort(raw,recipes=[]){
    const regions=new Set();restSites=p.restSites.map(s=>{
     plain(s,["region","duration","recovery","condition","discovery"]);
     if(typeof s.region!=="string"||!s.region.length||regions.has(s.region)||!pos(s.duration)||!pos(s.recovery)||s.recovery>p.capacity||s.condition!==null&&(typeof s.condition!=="string"||!s.condition.length))throw Error("Invalid rest site");
-    if(s.discovery!==undefined&&(!p.scheduled||!s.discovery||typeof s.discovery.profile!=="string"||!s.discovery.profile.length||typeof s.discovery.site!=="string"||!s.discovery.site.length||Object.keys(s.discovery).length!==2))throw Error("Invalid rest site discovery binding");
-    regions.add(s.region);return {...s};
+    if(s.discovery!==undefined&&(!p.scheduled||!s.discovery||typeof s.discovery.profile!=="string"||!s.discovery.profile.length||typeof s.discovery.site!=="string"||!s.discovery.site.length||Object.keys(s.discovery).some(k=>!["profile","site","report"].includes(k))))throw Error("Invalid rest site discovery binding");
+    if(s.discovery?.report!==undefined){
+     const r=s.discovery.report;plain(r,["id","exchangeId","minimumConfidence","maximumAge"]);
+     if(typeof r.id!=="string"||!r.id.length||typeof r.exchangeId!=="string"||!r.exchangeId.length||!tick(r.minimumConfidence)||r.minimumConfidence>1000000n||!tick(r.maximumAge))throw Error("Invalid rest site report policy");
+    }
+    regions.add(s.region);return structuredClone(s);
    }).sort((a,b)=>cmp(a.region,b.region));
   }
   const valuation=p.valuation===undefined?null:compileSubjectiveValuation(p.valuation).definition;

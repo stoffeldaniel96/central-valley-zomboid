@@ -5,14 +5,16 @@ import {inspectSituatedAffordance} from "./situated-affordances.mjs";
 const eligible=new Set(["susceptible","resistant","incubating"]);
 const cmp=(a,b)=>a<b?-1:a>b?1:0;
 const same=(a,b)=>JSON.stringify(a,(_,v)=>typeof v==="bigint"?["bigint",String(v)]:v)===JSON.stringify(b,(_,v)=>typeof v==="bigint"?["bigint",String(v)]:v);
-function installEffortRecovery(scheduler,{ledger,commitments,decision=null,competition=null,homes=null,first=1n,every=1n,priority=-2,id="activity.effort-recovery",seed=true,immediateInterruptions=false,recognition=null,discovery=null}){
+function installEffortRecovery(scheduler,{ledger,commitments,decision=null,competition=null,homes=null,first=1n,every=1n,priority=-2,id="activity.effort-recovery",seed=true,immediateInterruptions=false,recognition=null,discovery=null,reports=null}){
  const w=scheduler.world;
+ if(reports!==null&&(!competition||!reports.boundTo?.(w)||typeof reports.familiarity!=="function"||typeof reports.policy!=="function"))throw Error("Invalid rest report binding");
  if(discovery!==null&&(!competition||!discovery.boundTo?.(w)||typeof discovery.known!=="function"))throw Error("Invalid rest discovery binding");
  if(recognition!==null&&(!competition||!recognition.boundTo?.(w)||typeof recognition.assess!=="function"||typeof recognition.configuration!=="function"))throw Error("Invalid rest recognition binding");
  if(typeof immediateInterruptions!=="boolean"||immediateInterruptions&&(!competition||typeof ledger?.restInterruption!=="function"))throw Error("Invalid immediate rest interruption policy");
  if(!ledger?.boundTo(w)||!commitments||(competition===null?typeof decision?.configuration!=="function"||typeof decision?.decide!=="function":decision!==null||!Array.isArray(homes)||!Number.isSafeInteger(priority+1))||typeof first!=="bigint"||first<0n||seed&&first<w.time||typeof every!=="bigint"||every<=0n||!Number.isSafeInteger(priority)||typeof seed!=="boolean")throw Error("Invalid effort recovery schedule");
  const profiles=new Map((ledger.configuration.effort??[]).map(p=>[p.actor,p]));
  if(!profiles.size)throw Error("Missing effort recovery profiles");
+ for(const p of profiles.values())for(const s of p.restSites??[])if(s.discovery?.report&&(!reports||!same(s.discovery.report,reports.policy())))throw Error("Incompatible rest report policy");
  const locations=new Map();
  if(competition){
   for(const {actor,region} of homes){
@@ -21,7 +23,7 @@ function installEffortRecovery(scheduler,{ledger,commitments,decision=null,compe
   }
   if(locations.size!==profiles.size)throw Error("Missing competitive rest location");
  }
- const config={version:1,...(immediateInterruptions?{immediateInterruptions:true}:{}),...(recognition?{recognition:recognition.configuration()}:{}),...(discovery?{discovery:discovery.configuration()}:{}),profiles:[...profiles.values()].sort((a,b)=>cmp(a.actor,b.actor)),first,every,priority,decision:competition?{version:1,homes:[...locations]}:structuredClone(decision.configuration())};
+ const config={version:1,...(immediateInterruptions?{immediateInterruptions:true}:{}),...(recognition?{recognition:recognition.configuration()}:{}),...(discovery?{discovery:discovery.configuration()}:{}),...(reports?{reports:reports.policy()}:{}),profiles:[...profiles.values()].sort((a,b)=>cmp(a.actor,b.actor)),first,every,priority,decision:competition?{version:1,homes:[...locations]}:structuredClone(decision.configuration())};
  const localSite=(actor,region)=>{const p=profiles.get(actor);if(!p)return null;const site=p.restSites?restTerms(p,region):region===locations.get(actor)?restTerms(p,region):null;return site&&inspectSituatedAffordance(w,{actor,region,requirements:site.condition?[{region,id:site.condition,value:true}]:[]}).available?site:null};
  const task=(actor,at,phase,start=null)=>({key:phase+":"+actor,at,priority:competition&&phase==="finish"?priority+1:priority,payload:{actor,phase,start}});
  if(competition)competition.registerSource(id,(task,actor)=>{
@@ -33,9 +35,11 @@ function installEffortRecovery(scheduler,{ledger,commitments,decision=null,compe
   const gap=s.capacity-s.available,site=localSite(actor,person.region),recognized=recognition?.assess({actor,expectedRevision:w.revision});
   if(recognition&&!recognized)return null;
   const remembered=site.discovery?discovery?.known(actor,site.discovery.site):null;
-  if(site.discovery&&(!remembered||remembered.profile!==site.discovery.profile))return null;
+  if(remembered&&remembered.profile!==site.discovery.profile)return null;
+  const reported=!remembered&&site.discovery?.report?reports.familiarity(actor,{profile:site.discovery.profile,site:site.discovery.site,region:site.region,kind:"rest"}):null;
+  if(site.discovery&&!remembered&&!reported)return null;
   return {owner:id+":"+actor,actor,duration:site.duration+1n,weight:1,
-   context:{kind:"rest",region:person.region,prior:s.lastEvent,recovery:gap<site.recovery?gap:site.recovery,...(recognized?{recognition:recognized}:{}),...(remembered?{discovery:remembered}:{})}};
+   context:{kind:"rest",region:person.region,prior:s.lastEvent,recovery:gap<site.recovery?gap:site.recovery,...(recognized?{recognition:recognized}:{}),...(remembered?{discovery:remembered}:{}),...(reported?{siteReport:reported}:{})}};
  },priority);
  scheduler.register({id,saveState:()=>structuredClone(config),loadState:s=>{if(!same(s,config))throw Error("Incompatible effort recovery checkpoint")},execute({time,activation,schedule}){
   const {actor,phase,start}=activation.payload,p=profiles.get(actor),owner=id+":"+actor;
