@@ -20,6 +20,8 @@ import {encodeCheckpoint} from "./checkpoint-codec.mjs";
 import {createSituatedRecognition,physicalAction,restCapability} from "./situated-recognition.mjs";
 import {SituatedDiscovery,installSituatedDiscovery} from "./situated-discovery.mjs";
 import {installSituatedReports} from "./situated-reports.mjs";
+import {installDestinationTravel} from "./destination-travel.mjs";
+import {restTerms} from "./activity-effort.mjs";
 
 const topologyVersion="town.local.v1",mode="walk";
 const road=h=>"approach."+h.home,returnRoad=h=>"return."+h.home;
@@ -87,6 +89,16 @@ function createAgencyTown({corpus,confidence=850000n,capacity=12n,inspectionCost
    const siteReports=siteKnowledge?installSituatedReports(scheduler,{exchange,knowledge}):null;
    if(siteKnowledge)installSituatedDiscovery(scheduler,{discovery:siteKnowledge,actors:layout.homes.map(h=>h.actor)});
    daily?.install({scheduler,ledger,competition,commitments,layout,seed,recognition,discovery:siteKnowledge,reports:daily?.reportPlanning?siteReports:null});
+   if(daily?.destinationTravel){
+    const profiles=new Map(ledger.configuration.effort.map(p=>[p.actor,p]));
+    installDestinationTravel(scheduler,{ledger,commitments,competition,navigation:discovery,discovery:siteKnowledge,reports:daily.reportPlanning?siteReports:null,recognition,seed,every:1n,
+     journeys:layout.homes.map(h=>({id:"rest-"+h.actor,actor:h.actor,edge:road(h),mode,profile:"town.rest-sites",site:"public-rest."+h.area,kind:"rest"})),
+     forecast({actor,destination,balance,travelEffort}){
+      const site=restTerms(profiles.get(actor),destination.region);if(!site?.discovery||site.discovery.site!==destination.site)return null;
+      const gap=balance.capacity-balance.available+travelEffort,recovery=gap<site.recovery?gap:site.recovery;
+      return {duration:site.duration+1n,minimum:{},delta:{effort:recovery},successBps:10000};
+     }});
+   }
    const concerns=installNavigationConcerns(scheduler,{id:"town.approach",from:0,initialDelay:1n,priority:3,
     competition,commitments,memory,beliefs,recallWindow:8n,appraisalProfile:"town.information",informationValuation:{repeatInspection:250000n,...informationValuation},
     effort:{ledger,defaultCost:1n,costs:{"he.navigation.inspect-connection":inspectionCost}},

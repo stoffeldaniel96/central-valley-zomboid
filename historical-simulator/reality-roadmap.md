@@ -48,6 +48,8 @@ The [daily-life development handoff](r3-daily-life-handoff.md) covers the opt-in
 
 **R4 destination-conditioned instrumental projection:** GitHub Actions run 49245047573 verifies 1,135/1,135 at `6f935c80`; owner confirmation remains pending. A sparse actor-owned destination identity view and bounded perceived-route-to-activity graph adapter preserve source provenance and keep travel separate from hypothetical downstream benefit. Four new tests await execution (1,139 expected consolidated). See [R4 destination journey projection](r4-destination-journey.md). Actual ranked travel admission and movement are not yet connected.
 
+**Owner verification:** destination projection checkpoint `574e33ba` reported all green (1,139 expected). R4 now adds opt-in direct destination travel with native joint competition, timed commitments, historical decision witnesses, physical arrival and ledger leg accounting. Destination activity remains an independent selection. Three new native cases await execution (1,142 expected). See [R4 direct destination travel](r4-direct-destination-travel.md). Multi-edge travel and adaptive replanning remain open.
+
 **Priorities at the preceding milestone** were to let new experiences during ordinary trips reopen concerns, extend effort accounting through travel, shifts and follow-up communication, and let rest compete with these activities. Connect actual local contacts and institutional obligations to the same town. Measure coverage and scheduler costs across multiple residents, including those outside purchasing roles. H9E, H10 and game integration remain deferred.
 
 ## Earlier R1–R3 implementation record

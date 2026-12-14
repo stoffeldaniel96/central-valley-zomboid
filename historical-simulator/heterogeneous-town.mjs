@@ -95,12 +95,16 @@ function createTown({controls={},checkpoint=null,agencyModel=null,branch=checkpo
  const shop=(id,m,ticks,balance,requires)=>{const quantity=min(h.size>food?h.size-food:1n,balance/m.price)||1n;add(id,ticks,{cash:quantity*m.price},{cash:-quantity*m.price,food:quantity},requires,experience.expectation(actor,m.id).probabilityBps)};
  for(const [i,x] of alternatives.entries()){const id="choice-"+i;roots[x.owner]=id;
  if(x.context.kind==="rest")add(id,Number(x.duration),{},{effort:x.context.recovery});
+ else if(x.context.kind==="destination"){
+  const [travel,activity]=x.context.actions;
+  actions.push({...travel,id,delta:{...travel.delta,...(agencyModel.daily.strandedReturns&&world.locate(actor).region===h.home?{atHome:-1n}:{})}}, {...activity,id:id+"-activity",requires:[id]});
+ }
  else if(x.context.kind==="return"){const carried=x.context.cargo??0n;add(id,Number(x.duration),carried?{cargo:carried}:{},{atHome:1n,...(carried?{cargo:-carried,food:carried}:{})});}
  else if(x.context.kind==="employment"){add(id,Number(x.duration),{},{});add(id+"-pay",1,{},{cash:x.context.rate},[id],8000);for(const m of destinations(l,h))if(food<h.size)shop(id+"-"+m.id,m,2*deliveryStops(l,h,m).length+1,cash+x.context.rate,[id+"-pay"])}
  else{const m=merchants.get(x.context.merchant),carried=sum(ledger.deliveryState(m.id,actor).stocks.slice(0,-1),s=>s.amount);if(carried>0n)add(id,Number(x.duration),{cargo:carried},{cargo:-carried,food:carried});else shop(id,m,Number(x.duration),cash,[])}}
  if(agency){
   const probability=agency.routeExpectation(actor);
-  const departures=new Set(alternatives.filter(x=>x.context.kind!=="rest").map(x=>roots[x.owner]));
+  const departures=new Set(alternatives.filter(x=>!["rest","destination"].includes(x.context.kind)).map(x=>roots[x.owner]));
   const returns=new Set(alternatives.filter(x=>x.context.kind==="return").map(x=>roots[x.owner]));
   for(const action of actions)if(departures.has(action.id))action.successBps=Math.floor(action.successBps*(returns.has(action.id)?agency.routeExpectation(actor,"return"):probability)/10000);
  }
