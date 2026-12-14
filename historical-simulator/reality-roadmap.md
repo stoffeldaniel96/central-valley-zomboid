@@ -20,7 +20,9 @@ Previous local native verification at implementation commit `c5af5593` on Linux 
 
 See [choosing how to check a route](r3-navigation-acquisition.md) for wiring, valuation assumptions, negative controls and checkpoint scope.
 
-**Next work** is to let new experiences during ordinary trips reopen concerns, extend effort accounting through travel, shifts and follow-up communication, and let rest compete with these activities. Connect actual local contacts and institutional obligations to the same town. Measure coverage and scheduler costs across multiple residents, including those outside purchasing roles. H9E, H10 and game integration remain deferred.
+The [daily-life development handoff](r3-daily-life-handoff.md) covers the opt-in integration of travel and shift effort, ranked rest, homecoming concerns and household inquiry. The focused native gate passed 82/82 on Linux with Node v24.24.0, including four new daily-life cases. The consolidated gate for this checkpoint is pending, with 1,093 expected. The owner-confirmed baseline above remains the last full verification.
+
+**Priorities at the preceding milestone** were to let new experiences during ordinary trips reopen concerns, extend effort accounting through travel, shifts and follow-up communication, and let rest compete with these activities. Connect actual local contacts and institutional obligations to the same town. Measure coverage and scheduler costs across multiple residents, including those outside purchasing roles. H9E, H10 and game integration remain deferred.
 
 ## Earlier R1–R3 implementation record
 

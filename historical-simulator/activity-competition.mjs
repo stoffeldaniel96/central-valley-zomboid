@@ -1,6 +1,6 @@
 // Exact-person competition over simultaneously due departure opportunities.
 // A forecast is neither an occurrence nor permission to bypass domain checks.
-import {departure,departureIntent,departureChoices,combineActivityChoices} from "./activity-choice.mjs";
+import {departure,restIntent,scheduled,departureIntent,departureChoices,combineActivityChoices} from "./activity-choice.mjs";
 import {encodeCheckpoint} from "./checkpoint-codec.mjs";
 import {compileMotivation} from "./motivation-template.mjs";
 import {rankIndividualChoices} from "./individual-decision.mjs";
@@ -11,13 +11,15 @@ const token=x=>typeof x==="string"&&x.length>0&&x.length<=200&&x.trim()===x;
 const cmp=(a,b)=>a<b?-1:a>b?1:0;
 const same=(a,b)=>JSON.stringify(a,(_,v)=>typeof v==="bigint"?String(v)+"n":v)===JSON.stringify(b,(_,v)=>typeof v==="bigint"?String(v)+"n":v);
 const identical=(a,b)=>encodeCheckpoint(a)===encodeCheckpoint(b);
-function installActivityCompetition(scheduler,{commitments,motivation,measure,instrumental=null,plan=null,exploration=null,evidence=null,individualResources=null,rule="activity.competition"}){
+function installActivityCompetition(scheduler,{commitments,motivation,measure,instrumental=null,plan=null,exploration=null,evidence=null,individualResources=null,effortLedger=null,rule="activity.competition"}){
  if(!commitments||!token(rule)||instrumental===null&&typeof measure!=="function"||instrumental!==null&&typeof plan!=="function")throw Error("Invalid activity competition");
  if(exploration!==null&&typeof evidence!=="function")throw Error("Exploration requires an evidence adapter");
  // The generic ranker has no legacy allocation or exploration weighting.
  // Its explicit resources and common graph define the decision contract.
  if(individualResources!==null&&(!Array.isArray(individualResources)||individualResources.length>128||new Set(individualResources).size!==individualResources.length||!individualResources.includes("time")||individualResources.some(k=>typeof k!=="string"||!k.length)||instrumental===null||exploration!==null))throw Error("Invalid individual activity resource binding");
  const resources=individualResources===null?null:[...individualResources].sort(cmp);
+ const sharedEffort=effortLedger!==null;
+ if(sharedEffort&&(!resources?.includes("effort")||!effortLedger.boundTo(scheduler.world)))throw Error("Invalid shared activity ledger");
  const explorationPolicy=exploration===null?null:normalizeExploration(exploration);
  const model=compileMotivation(motivation),limits=instrumental===null?null:normalizeInstrumental(instrumental),sources=new Map(),decisions=new Map();
  const priorities=new Map();
@@ -32,6 +34,7 @@ function installActivityCompetition(scheduler,{commitments,motivation,measure,in
  }
  function individual(actor,alternatives,graph){
   const {template,state}=scheduler.world.locate(actor);
+  if(sharedEffort&&graph.initial.effort!==effortLedger.effortState(actor).available)throw Error("Invalid shared effort opening");
   return {actor,subject:{template,state,tags:["scope:activity-choice"]},
    opening:{actor,revision:scheduler.world.revision,at:epoch,quantities:graph.initial},
    resources,motivation:model.definition,graph,limits,choices:departureChoices(graph,alternatives,resources)};
@@ -51,48 +54,53 @@ function installActivityCompetition(scheduler,{commitments,motivation,measure,in
   }
   return {options,ids,alternatives:options.slice().sort((a,b)=>cmp(a.owner,b.owner))};
  }
- function bindConcerns({scheduler:clock,commitments:shared,id,priority,duration,replay}){
-  if(binding||!resources||shared!==commitments||clock!==scheduler||!shared?.boundTo(clock.world)||
+ function scheduledOffers(actor,alternatives,graph){
+  const input=individual(actor,alternatives,graph);
+  return {sharedEffort,
+   offers:alternatives.map(x=>({id:x.owner,operation:x.context.kind==="rest"?restIntent:departure,input:{...x,at:epoch},view:{kind:x.context.kind},causes:[]})),
+   compose:cognitive=>combineActivityChoices(input,cognitive,binding.configuration.duration,sharedEffort),
+   remember({record,decision}){decisions.set(actor,{...summarizeRanking(decision),jointEvent:record.id})}
+  };
+ }
+ function bindConcerns({scheduler:clock,commitments:shared,id,priority,duration,replay,record,ledger}){
+  if(binding||!resources||sharedEffort&&ledger!==effortLedger||shared!==commitments||clock!==scheduler||!shared?.boundTo(clock.world)||
      [...priorities.values()].some(p=>!Number.isSafeInteger(p)||p<=priority))throw Error("Incompatible joint activity boundary");
-  const configuration={rule,id,priority,duration};
+  const configuration={rule,id,priority,duration,...(sharedEffort?{sharedEffort:true}:{})};
   function frontier(){
    refresh();
    return [...decisions.values()].filter(d=>d.jointEvent).map(d=>d.jointEvent).sort(cmp);
   }
-  binding={configuration,replay};
-  return {operation:departureIntent(configuration),frontier,decided(actor){refresh();return decisions.has(actor)},open(actor){
+  binding={configuration,replay,record};
+  const operations=[departureIntent(configuration)];
+  if(sharedEffort)operations.push(departureIntent(configuration,restIntent));
+  return {operations,frontier,decided(actor){refresh();return decisions.has(actor)},open(actor){
    refresh();
    if(decisions.has(actor))throw Error("Duplicate joint activity decision");
    const {alternatives}=collect(actor);
    if(!alternatives.length)return null;
    if(decisions.size>=4096)throw Error("Activity competition exceeds detailed decision budget");
    const world=scheduler.world,graph=plan({world,actor,alternatives:structuredClone(alternatives)});
-   const input=individual(actor,alternatives,graph);
-   return {
-    offers:alternatives.map(x=>({id:x.owner,operation:departure,input:{...x,at:epoch},view:{kind:x.context.kind},causes:[]})),
-    compose:cognitive=>combineActivityChoices(input,cognitive,duration),
-    remember({record,decision}){decisions.set(actor,{...summarizeRanking(decision),jointEvent:record.id})}
-   };
+   return scheduledOffers(actor,alternatives,graph);
   }};
  }
  function history(id,actor,at=epoch){
   if(!Number.isSafeInteger(id)||id<1||id>scheduler.world.eventCount)throw Error("Invalid joint activity witness");
   const e=scheduler.world.events(id-1,1)[0],d=e?.evidence?.cognitiveChoice;
   if(!binding||e?.id!==id||e.at!==at||d?.profile!==binding.configuration.id||d.actor!==actor||
-     !d.offers.some(o=>o.operation===departure))throw Error("Invalid joint activity witness");
+     !d.offers.some(o=>scheduled(o.operation)))throw Error("Invalid joint activity witness");
   return d;
  }
  function stillEligible(current,id){
   const {actor,owner}=current,world=scheduler.world,revision=world.revision,d=history(id,actor);
-  const alternatives=d.offers.filter(o=>o.operation===departure).map(({input:{at,...x}})=>x);
-  if(d.selectedOperation!==departure||d.decision.selected!==owner||!identical(current,alternatives.find(x=>x.owner===owner))||
+  const alternatives=d.offers.filter(o=>scheduled(o.operation)).map(({input:{at,...x}})=>x);
+  if(!scheduled(d.selectedOperation)||d.decision.selected!==owner||!identical(current,alternatives.find(x=>x.owner===owner))||
      world.locate(actor).state!==d.input.subject.state)return false;
   // Changes to another resident's journal need not invalidate this choice.
   // Rebuild this person's forecast with the original set of options.
   const g=plan({world,actor,alternatives}),prior=d.input.graph;
   if(world.revision!==revision||world.time!==epoch)throw Error("Activity measurement mutated world");
   return ["initial","metrics","roots"].every(k=>Object.entries(g[k]).every(([key,value])=>identical(value,prior[k][key])))&&
-   identical(g.actions,prior.actions.filter(a=>!d.offers.some(o=>o.operation!==departure&&o.id===a.id)));
+   identical(g.actions,prior.actions.filter(a=>!d.offers.some(o=>!scheduled(o.operation)&&o.id===a.id)));
  }
  function authorize(task,actor,owner){
   if(typeof actor!=="bigint"||actor<0n||!token(owner)||!sources.has(task.rule)||task.at!==scheduler.time)throw Error("Invalid activity arbitration request");
@@ -107,8 +115,8 @@ function installActivityCompetition(scheduler,{commitments,motivation,measure,in
    const result=decisions.get(actor);
    if(result.selected!==owner)return false;
    if(!binding)return true;
-   const admitted=preview(task,actor);
-   if(world.revision!==rev||world.time!==epoch)throw Error("Activity admission mutated world");
+   const beforeAdmission=world.revision,admitted=preview(task,actor);
+   if(world.revision!==beforeAdmission||world.time!==epoch)throw Error("Activity admission mutated world");
    return identical(admitted,current)&&(!result.jointEvent||stillEligible(current,result.jointEvent));
   }
   if(!decisions.has(actor)){
@@ -116,6 +124,12 @@ function installActivityCompetition(scheduler,{commitments,motivation,measure,in
    const {options,ids,alternatives}=collect(actor,current);
    const person=world.locate(actor),subject={template:person.template,state:person.state,tags:["scope:activity-choice"]};
    const graph=limits===null?null:plan({world,actor,alternatives:structuredClone(alternatives)});
+   if(sharedEffort){
+    if(!binding||world.revision!==rev||world.time!==epoch)throw Error("Invalid scheduled effort boundary");
+    const scheduled=scheduledOffers(actor,alternatives,graph);
+    scheduled.remember(binding.record(actor,scheduled));
+    return allowed();
+   }
    if(resources!==null){
     const decision=rankIndividualChoices(individual(actor,alternatives,graph));
     if(world.revision!==rev||world.time!==epoch)throw Error("Activity measurement mutated world");
@@ -158,6 +172,7 @@ function installActivityCompetition(scheduler,{commitments,motivation,measure,in
     if(!identical(x,actual))throw Error("Invalid joint activity checkpoint");
     decisions.set(x.actor,actual);continue;
    }
+   if(sharedEffort)throw Error("Missing scheduled effort decision");
    decisions.set(x.actor,{actor:x.actor,selected:x.selected,...(limits?{projections:structuredClone(x.projections??[])}:{}),...(resources?{complete:x.complete===true}:{}),...(explorationPolicy?{exploration:structuredClone(x.exploration??[])}:{})})}
  }});
  return {registerSource(id,provider,priority){

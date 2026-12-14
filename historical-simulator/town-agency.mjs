@@ -1,5 +1,8 @@
 // Opt-in detailed single-market town. Contracts, groceries, travel,
 // service credit, pay and meals remain with the existing town providers.
+import {homecoming,conversation,expression,trust,intake} from "./town-homecoming.mjs";
+import {installNavigationIntake} from "./navigation-intake.mjs";
+import {townDailyLife} from "./town-daily-life.mjs";
 import {createTown} from "./heterogeneous-town.mjs";
 import {ActorSemanticKnowledge} from "./actor-semantic-knowledge.mjs";
 import {createReferenceActionRuntime} from "./reference-shared-actions.mjs";
@@ -29,49 +32,55 @@ function localRoads(world,layout,route,confidence){
  });
  return new NavigationDiscovery({world,globalGraph,topologyVersion,nodes,candidates});
 }
-function createAgencyTown({corpus,confidence=850000n,capacity=12n,inspectionCost=2n,informationValuation={},...options}){
- const agencyModel={
+function createAgencyTown({corpus,confidence=850000n,capacity=12n,inspectionCost=2n,informationValuation={},dailyLife=null,...options}){
+ const daily=dailyLife===null?null:townDailyLife(dailyLife,capacity);
+ const communication=dailyLife?.communication??!!daily,householdObservations=dailyLife?.householdObservations??communication;
+ if(typeof communication!=="boolean"||typeof householdObservations!=="boolean"||householdObservations&&!communication)throw Error("Invalid household communication policy");
+ const agencyModel={daily,
   effort(layout){
    if(layout.connected)throw Error("Town agency requires direct single-market routes");
+   if(daily)return layout.homes.map(({actor})=>daily.profile(actor));
    return layout.homes.map(({actor})=>({actor,capacity,initial:capacity,restDuration:1n,restRecovery:1n}));
   },
-  install({scheduler,ledger,competition,commitments,layout,route,seed}){
+  install({scheduler,ledger,competition,commitments,households,layout,route,seed}){
    const world=scheduler.world,discovery=localRoads(world,layout,route,confidence);
    const homes=new Map(layout.homes.map(h=>[h.actor,h]));
    const capabilities=["communication.speak_local",perceptionCapability,navigationObservationCapability];
    const knowledge=new ActorSemanticKnowledge({world,corpus,id:"town.residents",capabilities,
-    cohorts:[{id:"residents",ranges:layout.homes.map(h=>({start:h.actor,end:h.actor+1n})),
-     knowledge:[observeAction,...informationSchemas()[0].concepts],capabilities:[perceptionCapability,navigationObservationCapability]}]});
+    cohorts:[{id:"residents",ranges:layout.homes.map(h=>({start:h.actor,end:h.actor+(communication?h.size:1n)})),
+     knowledge:[observeAction,...informationSchemas()[0].concepts,...(communication?conversation:[])],capabilities:communication?capabilities:[perceptionCapability,navigationObservationCapability]}]});
    const {runtime}=createReferenceActionRuntime({world,corpus,actorKnowledge:knowledge,discovery,speechProjectionTicks:1,informationReports:true});
    const exchange=new LocalSemanticExchange({world,corpus,actorKnowledge:knowledge,informationReports:true});
    const reports=new NavigationReports({world,knowledge,exchange,topologyVersion,credibilityProfile:"reference.source-credibility"});
    const credibility=createNavigationCredibility({world,reports,discovery});
    const memory=createNavigationMemory({world,reports}),beliefs=createNavigationBeliefs({world,discovery,reports,memory});
    const observe=()=>({perceived:true,permission:true}),gate=createSemanticOpportunityGate({runtime,observe});
-   const pin=encodeCheckpoint({version:1,knowledge:knowledge.configuration(),discovery:discovery.configuration()});
+   const pin=encodeCheckpoint({version:1,...(daily?{communication,householdObservations}:{}),knowledge:knowledge.configuration(),discovery:discovery.configuration()});
    scheduler.register({id:"town.local-awareness",saveState:()=>pin,loadState:value=>{
     if(value!==pin)throw Error("Incompatible town awareness profile");
    },execute:()=>{throw Error("Town profile has no direct activation")}});
    // Initial experience is explicit, actor-owned and restricted to the
    // person's home approach. No further observation or admission is seeded.
-   if(seed)for(const h of layout.homes){
+   if(seed)for(const h of layout.homes)for(let actor=h.actor;actor<h.actor+(householdObservations?h.size:1n);actor++){
     sync(knowledge);sync(discovery);
-    const actor=h.actor;
     const r=gate.commit({world,actor,time:world.time,revision:world.revision,projectionTicks:1},
      {action:observeAction,inputs:{actor,node:h.home,edge:road(h),mode},fidelity:"reference-exact-person"});
     if(!r.result?.id)throw Error("Missing local opening experience");
+    if(actor!==h.actor)continue;
     sync(beliefs);
     beliefs.ingest({actor,binding:firsthandNavigationBelief,sourceEvent:r.result.id,expectedRevision:world.revision});
    }
-   // This cohort recognizes local observation only. It has no speech
-   // capability or request concept and cannot invent a contact.
+   const arrivals=daily?homecoming({world,knowledge,discovery,households,homes,road,communication}):null;
+   if(communication)installNavigationIntake(scheduler,{id:"town.intake",from:0,memory,beliefs,reports,
+    appraisalProfile:"town.usage.v1",appraise:intake,commitments,channels:["encoding"]});
    const unavailable=()=>{throw Error("No town communication model installed")};
+   daily?.install({scheduler,ledger,competition,commitments,layout,seed});
    const concerns=installNavigationConcerns(scheduler,{id:"town.approach",from:0,initialDelay:1n,priority:3,
     competition,commitments,memory,beliefs,recallWindow:8n,appraisalProfile:"town.information",informationValuation:{repeatInspection:250000n,...informationValuation},
     effort:{ledger,defaultCost:1n,costs:{"he.navigation.inspect-connection":inspectionCost}},
-    acquisition:{runtime,knowledge,exchange,reports,discovery,profile:"town.local",observe,
-     perceiveSubject:()=>true,attend:()=>false,appraise:unavailable,
-     rankedTrust:{credibility,profile:"town.trust",appraise:unavailable}}});
+    acquisition:{runtime,knowledge,exchange,reports,discovery,arrivals,profile:"town.local",observe,
+     perceiveSubject:()=>true,attend:()=>communication,appraise:communication?expression:unavailable,
+     rankedTrust:{credibility,profile:"town.trust",appraise:communication?trust:unavailable}}});
    function routeExpectation(actor){
     const h=homes.get(actor);if(!h)throw Error("Unknown resident");
     sync(beliefs);
@@ -82,7 +91,7 @@ function createAgencyTown({corpus,confidence=850000n,capacity=12n,inspectionCost
     const support=value=>b.scores.find(x=>x.value===value).support;
     return 5000+Number((support(true)-support(false))/200n);
    }
-   return {concerns,beliefs,discovery,knowledge,routeExpectation};
+   return {concerns,beliefs,discovery,knowledge,routeExpectation,...(daily?{arrivals,reports,memory,exchange,credibility}:{})};
   }
  };
  return createTown({...options,agencyModel});

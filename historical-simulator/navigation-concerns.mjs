@@ -1,5 +1,5 @@
-// Discover actor-known route cues only from committed memory encoding or
-// belief ingestion. The cue retains identity, never the original content.
+// Discover actor-known route cues from encoding, belief ingestion or
+// opt-in recognized arrivals. The cue retains identity, never the original content.
 import {createNavigationAcquisition,navigationInformationAppraisal} from "./navigation-acquisition.mjs";
 import {installCognitiveConcerns} from "./cognitive-concerns.mjs";
 import {navigationCognitionOperations,navigationTopicOffers} from "./navigation-cognition.mjs";
@@ -15,11 +15,14 @@ function installNavigationConcerns(scheduler,{id,from,memory,beliefs,appraisalPr
  const world=scheduler.world,operations=navigationCognitionOperations({world,memory,beliefs}),mp=memory.configuration(),bp=beliefs.configuration();
  if(!Number.isSafeInteger(syncBudget)||syncBudget<1||syncBudget>100000||!Number.isSafeInteger(maxRevisions)||maxRevisions<0||maxRevisions>4||typeof recallWindow!=="bigint"||recallWindow<1n||typeof appraisalProfile!=="string"||!appraisalProfile.length||typeof appraise!=="function")throw Error("Invalid navigation concern model");
  const modelProfile={id:appraisalProfile,version:1,kind:"navigation-concerns",...(valuation?{valuation:valuation.configuration}:{}),syncBudget,maxRevisions,recallWindow};
+ const arrivals=acquisition?.arrivals;
+ if(arrivals)modelProfile.arrivals=arrivals.profile;
  const sources=acquisition===null?null:createNavigationAcquisition(scheduler,{id,memory,beliefs,commitments:options.commitments,
   channels:options.channels??["attention"],recallWindow,syncBudget,acquisition});
  if(sources)operations.push(...sources.operations);
- const controller=installCognitiveConcerns(scheduler,{...options,id,from,modelProfile,activities:[memoryActivity,beliefActivity],operations,appraise,
+ const controller=installCognitiveConcerns(scheduler,{...options,id,from,modelProfile,activities:[memoryActivity,beliefActivity,...(arrivals?[arrivals.profile.activity]:[])],operations,appraise,
  identify({actor,event}){
+  if(arrivals&&event.activityId===arrivals.profile.activity)return arrivals.identify(actor,event);
   if(event.activityId===memoryActivity){
    const r=event.evidence?.typedMemory;
    if(r?.profile!==mp.id||r.kind!=="encode"||r.binding!==navigationReportMemory)return null;

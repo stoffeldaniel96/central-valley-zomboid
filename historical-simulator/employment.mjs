@@ -31,7 +31,7 @@ function normalizeEmployment(raw){
  }
  return structuredClone({...raw,inputs,outputs,requires,...(commute?{commute}:{})});
 }
-function installEmployment(scheduler,{ledger,jobs,payment,commitments=null,competition=null},{rule="employment",workPriority=5,payPriority=6,seed=true}={}){
+function installEmployment(scheduler,{ledger,jobs,payment,onReturn=null,commitments=null,competition=null},{rule="employment",workPriority=5,payPriority=6,seed=true}={}){
  if(competition&&!commitments)throw Error("Activity competition requires commitments");
  if(!token(rule)||!Array.isArray(jobs)||!jobs.length||jobs.length>4096||typeof payment!=="function"||!Number.isSafeInteger(workPriority)||!Number.isSafeInteger(payPriority)||typeof seed!=="boolean")throw Error("Invalid bounded employment provider");
  const world=scheduler.world,specs=new Map(),workers=new Map(),contracts=new Set(),policies=ledger.configuration.settlement?.deferred?.services??[];
@@ -82,7 +82,7 @@ function installEmployment(scheduler,{ledger,jobs,payment,commitments=null,compe
     const next=p.workAt+c.workEvery;
     if(next<s.until)schedule(rule,commuteTask(s,next-s.travel-q.shiftTicks,"depart",next));
     // The next departure is a distinct key while a current commute is active.
-    if(commitments.owner(s.worker)!==null||!valid||index!==0||c.competitive&&!competition.authorize(activation,s.worker,s.owner)||!c.requires.every(q=>world.condition(q.region,q.id)?.value===q.value)||!commitments.acquire(s.worker,s.owner,s.duration))return;
+    if(commitments.owner(s.worker)!==null||!valid||index!==0||c.competitive&&!competition.authorize(activation,s.worker,s.owner)||!c.requires.every(q=>world.condition(q.region,q.id)?.value===q.value)||ledger.canFundActivity?.(s.worker,2n*BigInt(end),1n)===false||!commitments.acquire(s.worker,s.owner,s.duration))return;
     schedule(rule,edgeTask(s,time+q.edgeTicks,"out",p.workAt,c.competitive?competition.witness?.(s.worker,s.owner)??null:null));return;
    }
    if(commitments.owner(s.worker)!==s.owner)return;
@@ -98,10 +98,11 @@ function installEmployment(scheduler,{ledger,jobs,payment,commitments=null,compe
     if(p.phase==="out"&&index===0){finish();return}
     schedule(rule,edgeTask(s,time+q.edgeTicks,"return",p.workAt,p.last));return;
    }
+   if(ledger.canFundActivity?.(s.worker,1n,0n)===false){finish();return}
    const event=world.transferRanges({expectedRevision:world.revision,from:person.region,to:q.route[to].region,template:"human",state:person.state,ranges:[{start:s.worker,end:s.worker+1n}],movementId:"employment.commute.v1",reason:p.phase==="out"?"Travel to contracted workplace":"Return from contracted workplace",causes:links([contract.id,p.last,...checks.map(x=>x.actual?.lastEvent)]),evidence:{version:1,employment:c.id,contract:c.contract,phase:p.phase,workAt:p.workAt,checks}}).id;
    if(p.phase==="out"&&to===end){
     schedule(rule,{...workTask(s,p.workAt),payload:{kind:"work",config:c,commuteEvent:event}});
-   }else if(p.phase==="return"&&to===0)finish();
+   }else if(p.phase==="return"&&to===0){finish();onReturn?.(s.worker,event)}
    else schedule(rule,edgeTask(s,time+q.edgeTicks,p.phase,p.workAt,event));
    return;
   }
@@ -109,7 +110,7 @@ function installEmployment(scheduler,{ledger,jobs,payment,commitments=null,compe
    if(activation.key!==workKey(c.id)||time<c.firstAt||(time-c.firstAt)%c.workEvery!==0n||time>=s.until)throw Error("Invalid employment work boundary");
    const person=world.locate(s.worker),member=c.group===undefined?true:world.groupMembershipBefore(c.group,s.worker).member;
    const ready=(!commitments||c.commute?(!c.commute||commitments.owner(s.worker)===s.owner):commitments.owner(s.worker)===null)&&person.template==="human"&&eligible.has(person.state)&&person.region===s.region&&member&&c.requires.every(q=>world.condition(q.region,q.id)?.value===q.value)&&c.inputs.every(x=>world.resource(x.region,x.id)?.amount>=x.amount);
-   if(ready){
+   if(ready&&ledger.canFundActivity?.(s.worker,BigInt(c.commute?c.commute.route.length-1:0),1n)!==false){
     const e=world.commitResourceFlow({expectedRevision:world.revision,flowId:s.mechanism,kind:"production",inputs:c.inputs,outputs:c.outputs,requirements:c.requires,workers:{region:s.region,template:"human",state:person.state,count:1n,ranges:[{start:s.worker,end:s.worker+1n}],...(c.group===undefined?{}:{group:c.group})},reason:"Contracted individual performs finite productive work",causes:links([contract.id,contract.lastEvent,p.commuteEvent]),evidence:{version:1,employment:c.id,contract:c.contract,workBoundary:time}});
     const after=ledger.serviceContract(c.contract);
     if(after.credited===contract.credited+1)schedule(rule,payTask(s,e.id,time+c.payDelay,1));

@@ -27,7 +27,7 @@ function nextProvisioningEncounter(c,time){
  for(const offset of c.departureOffsets??[0n])if(base+offset>time)return base+offset;
  return base+c.departureEvery;
 }
-function installProvisioningJourneys(scheduler,{households,ledger,journeys,offers=null,commitments=null,competition=null,observeArrival=null,reserveFor=null},{rule="household.provision",priority=10,seed=true}={}){
+function installProvisioningJourneys(scheduler,{households,ledger,journeys,offers=null,commitments=null,competition=null,observeArrival=null,onReturn=null,reserveFor=null},{rule="household.provision",priority=10,seed=true}={}){
  if(reserveFor!==null&&typeof reserveFor!=="function")throw Error("Invalid purchase reserve provider");
  if(observeArrival!==null&&typeof observeArrival!=="function")throw Error("Invalid arrival observation provider");
  if(competition&&!commitments)throw Error("Activity competition requires commitments");
@@ -61,12 +61,14 @@ function installProvisioningJourneys(scheduler,{households,ledger,journeys,offer
   };
   function move(to,mode,amount=0n){
    const checks=edge(index,to);if(!checks)return next(mode);
+   if(ledger.canFundActivity?.(b.buyer,1n,0n)===false)return next(mode);
    let eventId;
    if(amount){
     eventId=ledger.carryPurchase({merchant:b.merchant,buyer:b.buyer,to:route.stops[to].region,quantity:amount},{expectedRevision:world.revision}).eventId;
    }else{
     eventId=world.transferRanges({expectedRevision:world.revision,from:person.region,to:route.stops[to].region,template:"human",state:person.state,ranges:[{start:b.buyer,end:b.buyer+1n}],movementId:"household.provisioning-travel.v1",reason:mode==="out"?"Travel toward configured household supplier":"Return along configured provisioning route",causes:links([p.mode==="home"?competition?.witness?.(b.buyer,owner)??p.last:p.last,hh.lastMembershipEvent,...checks.map(x=>x.lastEvent)]),evidence:{version:1,journey:c.id,merchant:b.merchant,buyer:b.buyer,household:b.household,mode,checks}}).id;
    }
+   if(to===home)onReturn?.(b.buyer,eventId);
    return to===home?idle():next(mode,eventId);
   }
   if(p.mode==="home"){
@@ -76,7 +78,7 @@ function installProvisioningJourneys(scheduler,{households,ledger,journeys,offer
    const pending=(q.routeOutstanding??q.outstanding)>0n;
    if(!pending&&(!q.complete||!q.shortfall||ledger.account(c.tenderAccount).balance<route.quote.perLot))return idle();
    if(competition&&!competition.authorize(activation,b.buyer,owner))return idle();
-   if(!edge(index,index-1))return idle();
+   if(!edge(index,index-1)||ledger.canFundActivity?.(b.buyer,2n*BigInt(home),0n)===false)return idle();
    if(commitments&&!commitments.acquire(b.buyer,owner,(BigInt(2*home+1)*c.stepTicks+(c.encounterWaitTicks??0n))))return idle();
    return move(index-1,"out");
   }

@@ -29,7 +29,7 @@ function verifiedSurvey(w,actor,id,subject){
 }
 function createNavigationAcquisition(scheduler,{id,memory,beliefs,commitments,channels,recallWindow,syncBudget,acquisition}){
  const w=scheduler.world;
- const {runtime,knowledge,exchange,reports,discovery,observe,perceiveSubject,attend,appraise,rankedTrust,
+ const {runtime,knowledge,exchange,reports,discovery,arrivals,observe,perceiveSubject,attend,appraise,rankedTrust,
   profile,limit=4,maximumPending=256,every=1n}=acquisition;
  if(["constructor","prototype"].includes(profile)||!commitments?.boundTo(w)||!channels.includes("attention")||!knowledge?.boundTo(w)||!discovery?.boundTo(w)||
     !exchange?.boundTo(w,knowledge)||!reports?.boundTo(w,exchange)||!runtime?.boundTo(w)||
@@ -48,7 +48,7 @@ function createNavigationAcquisition(scheduler,{id,memory,beliefs,commitments,ch
     rp.topologyVersion!==topologyVersion||!bp.sources.some(s=>s.id===firsthandNavigationBelief&&s.configuration.topologyVersion===topologyVersion)||
     !compare||encodeCheckpoint(compare.configuration.reportProfile)!==encodeCheckpoint(rp)||
     runtime.lifecycleDefinitions().some(x=>[speech,observeAction].includes(x.action)))throw Error("Incompatible navigation acquisition authorities");
- const configuration={version:1,profile,limit,maximumPending,every,contracts,enabled,knowledge:{id:kp.id,source:kp.source},trust:trust.configuration};
+ const configuration={version:1,profile,...(arrivals?{arrivals:arrivals.profile}:{}),limit,maximumPending,every,contracts,enabled,knowledge:{id:kp.id,source:kp.source},trust:trust.configuration};
  const gate=createSemanticOpportunityGate({runtime,observe});
  function perceived(actor,target){
   const value=perceiveSubject({actor,...target,at:w.time,revision:w.revision,id});
@@ -111,6 +111,7 @@ function createNavigationAcquisition(scheduler,{id,memory,beliefs,commitments,ch
  }
  function knownContact(actor,input,at){
   const e=event(w,input.witness),signal=e.evidence.localSignal;
+  if(arrivals&&e.activityId===arrivals.profile.activity)return arrivals.contact(actor,e,at,input)===input.person;
   if(signal)return e.at===at&&e.activityId==="shared.local-signal.v1"&&signal.profile===exchange.configuration().id&&signal.phase==="interpretation"&&
    signal.information?.status==="understood"&&signal.recipient===actor&&signal.sender===input.person;
   if(e.evidence.typedMemory){
@@ -151,6 +152,7 @@ function createNavigationAcquisition(scheduler,{id,memory,beliefs,commitments,ch
    offers.push({id:"inspect.route",operation:inspect,input:target,view:{...view,source:{kind:"local",node:target.node}},causes:[]});
   }
   if(!canAsk||pending.has(actor)||pending.size>=maximumPending||!knowledge.inspect(actor,"concept",requestMeaning).known)return offers;
+  if(arrivals)add(arrivals.contact(actor,event(w,concern.source),at,subject),concern.source);
   for(const c of reports.currentContacts({actor,expectedRevision:revision,limit:8}))add(c.person,c.witness);
   if(previous?.operation==="he.cognition.recall-navigation"&&previous.result.status==="selected"&&recent(previous.result.effect,at)){
    const r=memory.readRecall(actor,previous.result.effect).content;
@@ -277,10 +279,10 @@ function navigationInformationAppraisal({inspection=850000n,recall=300000n,repea
  if([inspection,recall,repeatSource,evaluation,comparison,repeatInspection].some(v=>typeof v!=="bigint"||v<0n||v>U)||
     !Number.isFinite(effortWeight)||effortWeight<0||effortWeight>1)throw Error("Invalid information valuation");
  const configuration={version:1,inspection,recall,repeatSource,evaluation,comparison,effortWeight,...(repeatInspection!==U?{repeatInspection}:{})};
- function appraise({alternatives,effort}){
+ function appraise({alternatives,effort,sharedReserve=false}){
   const forces=[{id:"uncertainty",metric:"information",unit:"ratio",channel:"information",lower:1,scale:1}];
   const metrics={information:{quantity:"information",unit:"ratio",scale:U}},channelWeights={information:1};
-  if(effort&&effortWeight>0){
+  if(effort&&!sharedReserve&&effortWeight>0){
    metrics.reserve={quantity:"effort",unit:"ratio",scale:effort.capacity};
    forces.push({id:"conserve",metric:"reserve",unit:"ratio",channel:"reserve",lower:1,scale:1});
    channelWeights.reserve=effortWeight;

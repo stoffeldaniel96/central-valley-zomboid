@@ -10,20 +10,44 @@ const restActivity="activity.effort-rest.v1";
 function normalizeEffort(raw,recipes=[]){
  if(!Array.isArray(raw)||!raw.length||raw.length>4096)throw Error("Invalid effort configuration");
  const seen=new Set(),profiles=raw.map(p=>{
-  plain(p,["actor","capacity","initial","restDuration","restRecovery","valuation","metric"]);
+  plain(p,["actor","capacity","initial","restDuration","restRecovery","valuation","metric","scheduled"]);
   if(!tick(p.actor)||seen.has(p.actor)||!pos(p.capacity)||!tick(p.initial)||p.initial>p.capacity||!pos(p.restDuration)||!pos(p.restRecovery)||p.restRecovery>p.capacity)throw Error("Invalid effort profile");
+  if(p.scheduled!==undefined){
+   plain(p.scheduled,["leg","shift"]);
+   if(!pos(p.scheduled.leg)||!pos(p.scheduled.shift)||p.valuation!==undefined)throw Error("Invalid scheduled effort costs");
+  }
   const valuation=p.valuation===undefined?null:compileSubjectiveValuation(p.valuation).definition;
   if(valuation&&(valuation.temporal?.version!==2||typeof p.metric!=="string"||!valuation.motivation.forces.some(f=>f.metric===p.metric))||!valuation&&p.metric!==undefined)throw Error("Invalid effort valuation policy");
-  seen.add(p.actor);return {...p,...(valuation?{valuation}:{})};
+  seen.add(p.actor);return {...p,...(p.scheduled?{scheduled:{...p.scheduled}}:{}),...(valuation?{valuation}:{})};
  }).sort((a,b)=>cmp(a.actor,b.actor));
  const byActor=new Map(profiles.map(p=>[p.actor,p]));
  for(const r of recipes){const p=byActor.get(r.actor);if(p?(!pos(r.effort)||r.effort>p.capacity):r.effort!==undefined)throw Error("Invalid recipe effort binding")}
  return profiles;
 }
 class ActivityEffort{
- #profiles;#states=new Map();
- constructor(profiles){this.#profiles=new Map(profiles.map(p=>[p.actor,p]))}
+ #profiles;#states=new Map();#scheduled;
+ constructor(profiles){this.#scheduled=profiles.some(p=>p.scheduled);this.#profiles=new Map(profiles.map(p=>[p.actor,p]))}
  has(actor){return this.#profiles.has(actor)}
+ get scheduled(){return this.#scheduled}
+ // Project costs from the actual authoritative occurrence. A service
+ // obligation and its payment are never counted as two shifts.
+ canFund(actor,legs,shifts,at){
+  const costs=this.#profiles.get(actor)?.scheduled;
+  if(!costs)return true;
+  if(!tick(legs)||!tick(shifts))throw Error("Invalid scheduled effort quantities");
+  const s=this.state(actor,at);
+  return !s.busy&&s.available>=legs*costs.leg+shifts*costs.shift;
+ }
+ applyLeg(e){
+  const actor=e.ranges?.[0]?.start,cost=this.#profiles.get(actor)?.scheduled?.leg;
+  if(!cost)return;
+  if(e.kind!=="transfer"||e.template!=="human"||e.count!==1n||e.ranges.length!==1||e.ranges[0].end!==actor+1n||e.from===e.to)throw Error("Invalid effort journey");
+  this.apply(this.spend(actor,cost,e.at),e.id);
+ }
+ applyShift(worker,e){
+  const cost=this.#profiles.get(worker)?.scheduled?.shift;
+  if(cost)this.apply(this.spend(worker,cost,e.at),e.id);
+ }
  #get(actor){const p=this.#profiles.get(actor);if(!p)throw Error("Unknown effort actor");return this.#states.get(actor)??{available:p.initial,lastEvent:null,busy:null}}
  state(actor,at){
   if(!tick(at))throw Error("Invalid effort time");
@@ -47,7 +71,7 @@ class ActivityEffort{
   return {version:1,actor,kind:"spend",before:s.available,after:s.available-amount,prior:s.lastEvent};
  }
  rest(request,region,at){
-  plain(request,["actor","phase","start","assent","valuation"]);
+  plain(request,["actor","phase","start","assent","valuation","decision"]);
   const {actor,phase,start,assent}=request,p=this.#profiles.get(actor),s=this.#get(actor),b=s.busy;
   if(phase==="finish"&&request.valuation!==undefined)throw Error("Unexpected rest valuation proof");
   if(!tick(at)||typeof region!=="string"||!region.length||assent!==true||!["start","finish"].includes(phase))throw Error("Invalid rest request");

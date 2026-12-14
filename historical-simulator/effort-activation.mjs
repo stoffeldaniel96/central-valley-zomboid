@@ -3,13 +3,31 @@
 const eligible=new Set(["susceptible","resistant","incubating"]);
 const cmp=(a,b)=>a<b?-1:a>b?1:0;
 const same=(a,b)=>JSON.stringify(a,(_,v)=>typeof v==="bigint"?["bigint",String(v)]:v)===JSON.stringify(b,(_,v)=>typeof v==="bigint"?["bigint",String(v)]:v);
-function installEffortRecovery(scheduler,{ledger,commitments,decision,first=1n,every=1n,priority=-2,id="activity.effort-recovery",seed=true}){
+function installEffortRecovery(scheduler,{ledger,commitments,decision=null,competition=null,homes=null,first=1n,every=1n,priority=-2,id="activity.effort-recovery",seed=true}){
  const w=scheduler.world;
- if(!ledger?.boundTo(w)||!commitments||typeof decision?.configuration!=="function"||typeof decision?.decide!=="function"||typeof first!=="bigint"||first<0n||seed&&first<w.time||typeof every!=="bigint"||every<=0n||!Number.isSafeInteger(priority)||typeof seed!=="boolean")throw Error("Invalid effort recovery schedule");
+ if(!ledger?.boundTo(w)||!commitments||(competition===null?typeof decision?.configuration!=="function"||typeof decision?.decide!=="function":decision!==null||!Array.isArray(homes)||!Number.isSafeInteger(priority+1))||typeof first!=="bigint"||first<0n||seed&&first<w.time||typeof every!=="bigint"||every<=0n||!Number.isSafeInteger(priority)||typeof seed!=="boolean")throw Error("Invalid effort recovery schedule");
  const profiles=new Map((ledger.configuration.effort??[]).map(p=>[p.actor,p]));
  if(!profiles.size)throw Error("Missing effort recovery profiles");
- const config={version:1,profiles:[...profiles.values()].sort((a,b)=>cmp(a.actor,b.actor)),first,every,priority,decision:structuredClone(decision.configuration())};
- const task=(actor,at,phase,start=null)=>({key:phase+":"+actor,at,priority,payload:{actor,phase,start}});
+ const locations=new Map();
+ if(competition){
+  for(const {actor,region} of homes){
+   if(!profiles.get(actor)?.scheduled||locations.has(actor)||typeof region!=="string"||!region.length)throw Error("Invalid competitive rest binding");
+   w.summary(region);locations.set(actor,region);
+  }
+  if(locations.size!==profiles.size)throw Error("Missing competitive rest location");
+ }
+ const config={version:1,profiles:[...profiles.values()].sort((a,b)=>cmp(a.actor,b.actor)),first,every,priority,decision:competition?{version:1,homes:[...locations]}:structuredClone(decision.configuration())};
+ const task=(actor,at,phase,start=null)=>({key:phase+":"+actor,at,priority:competition&&phase==="finish"?priority+1:priority,payload:{actor,phase,start}});
+ if(competition)competition.registerSource(id,(task,actor)=>{
+  const p=profiles.get(actor),person=w.locate(actor);
+  if(!p||task.key!=="start:"+actor||task.payload?.actor!==actor||task.payload.phase!=="start"||task.payload.start!==null||
+     task.at<first||(task.at-first)%every!==0n||person.region!==locations.get(actor)||person.template!=="human"||!eligible.has(person.state))return null;
+  const s=ledger.effortState(actor);
+  if(s.busy||s.available===s.capacity)return null;
+  const gap=s.capacity-s.available;
+  return {owner:id+":"+actor,actor,duration:p.restDuration+1n,weight:1,
+   context:{kind:"rest",region:person.region,prior:s.lastEvent,recovery:gap<p.restRecovery?gap:p.restRecovery}};
+ },priority);
  scheduler.register({id,saveState:()=>structuredClone(config),loadState:s=>{if(!same(s,config))throw Error("Incompatible effort recovery checkpoint")},execute({time,activation,schedule}){
   const {actor,phase,start}=activation.payload,p=profiles.get(actor),owner=id+":"+actor;
   if(!p||!["start","finish"].includes(phase)||activation.key!==phase+":"+actor||phase==="start"&&(start!==null||time<first||(time-first)%every!==0n)||phase==="finish"&&(!Number.isSafeInteger(start)||start<1))throw Error("Invalid rest activation");
@@ -17,6 +35,16 @@ function installEffortRecovery(scheduler,{ledger,commitments,decision,first=1n,e
   if(phase==="start"){
    schedule(id,task(actor,time+every,"start"));
    if(person.template!=="human"||!eligible.has(person.state)||state.busy||state.available===state.capacity||commitments.owner(actor)!==null||!commitments.canAcquire(actor,owner,p.restDuration+1n))return;
+   if(competition){
+    if(!competition.authorize(activation,actor,owner))return;
+    const witness=competition.witness(actor,owner);
+    if(!witness||!commitments.acquire(actor,owner,p.restDuration+1n))throw Error("Invalid competitive rest admission");
+    try{
+     const x=ledger.rest({actor,phase,start,assent:true,decision:witness},{expectedRevision:w.revision});
+     schedule(id,task(actor,x.due,"finish",x.eventId));
+    }catch(e){commitments.release(actor,owner);throw e}
+    return;
+   }
    const revision=w.revision,choice=decision.decide({actor,at:time,state:structuredClone(state),profile:structuredClone(p)});
    if(w.revision!==revision)throw Error("Invalid rest decision");
    const request={actor,phase,start,assent:true};
@@ -28,6 +56,7 @@ function installEffortRecovery(scheduler,{ledger,commitments,decision,first=1n,e
    if(!assent||!commitments.acquire(actor,owner,p.restDuration+1n))return;
    try{const x=ledger.rest(request,{expectedRevision:revision});schedule(id,task(actor,x.due,"finish",x.eventId))}catch(e){commitments.release(actor,owner);throw e}
   }else{
+   if(competition&&(commitments.owner(actor)!==owner||state.busy?.kind!=="rest"||state.busy.event!==start||state.busy.due!==time))throw Error("Invalid competitive rest completion");
    if(commitments.owner(actor)!==owner)return;
    try{
     if(person.template==="human"&&eligible.has(person.state)&&state.busy?.kind==="rest"&&state.busy.event===start&&state.busy.region===person.region&&state.busy.due===time)ledger.rest({actor,phase,start,assent:true},{expectedRevision:w.revision});

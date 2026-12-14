@@ -44,10 +44,12 @@ function installCognitiveConcerns(scheduler,{id,from,modelProfile,activities,ope
  const w=scheduler.world;
  if(!nat(initialDelay)||initialDelay>=lifetime||!token(id)||!Number.isSafeInteger(from)||from<0||from>w.eventCount||!token(modelProfile?.id)||modelProfile.version!==1||!Array.isArray(activities)||!activities.length||activities.length>64||new Set(activities).size!==activities.length||activities.some(x=>!token(x))||!Array.isArray(operations)||!operations.length||operations.length>32||[identify,discover,appraise,settle,prepare].some(f=>typeof f!=="function")||!Number.isSafeInteger(priority)||!Number.isSafeInteger(priority+1)||!Number.isSafeInteger(releasePriority)||releasePriority>=priority||!Number.isSafeInteger(pageSize)||pageSize<1||pageSize>2048||!Number.isSafeInteger(maxPerActor)||maxPerActor<1||maxPerActor>32||!Number.isSafeInteger(maxActors)||maxActors<1||maxActors>100000||!Number.isSafeInteger(choiceWidth)||choiceWidth<1||choiceWidth>3||!Number.isSafeInteger(maxAttempts)||maxAttempts<1||maxAttempts>64||![duration,retry,maxRetry,lifetime].every(x=>nat(x)&&x>0n)||maxRetry<retry||!Array.isArray(channels)||!channels.length||channels.length>32||new Set(channels).size!==channels.length||channels.some(x=>!token(x))||commitments!==null&&!commitments.boundTo(w))throw Error("Invalid cognitive concern profile");
  const budget=effort===null?null:bindEffort(w,effort,operations,commitments);
- const joint=competition?.bindConcerns({scheduler,commitments,id,priority:priority+1,duration,replay:n=>replayCognitiveChoice(w,n,operations)});
+ const joint=competition?.bindConcerns({scheduler,commitments,id,priority:priority+1,duration,ledger:effort?.ledger,
+  record:(actor,departures)=>chooseCognitiveOperation({world:w,actor,profile:id,operations,departures,discover:()=>[],appraise,expectedRevision:w.revision}),
+  replay:n=>replayCognitiveChoice(w,n,operations)});
  if(joint){
-  if(operations.length>=32||operations.some(o=>o.id===joint.operation.id))throw Error("Invalid joint operation registry");
-  operations=[...operations,joint.operation];
+  if(operations.length+joint.operations.length>32||operations.some(o=>joint.operations.some(d=>d.id===o.id)))throw Error("Invalid joint operation registry");
+  operations=[...operations,...joint.operations];
  }
  const rule="shared.cognitive-concerns."+id,owner=rule,watched=new Set(activities),channelSet=[...channels].sort(cmp),config={version:1,id,from,...(initialDelay?{initialDelay}:{}),...(budget?{effort:budget.profile}:{}),modelProfile:clone(modelProfile),activities:[...watched].sort(cmp),operations:operations.map(({id,version,configuration})=>({id,version,configuration:clone(configuration)})).sort((a,b)=>cmp(a.id,b.id)),priority,releasePriority,pageSize,maxPerActor,maxActors,choiceWidth,maxAttempts,retry,maxRetry,lifetime,commitment:commitments===null?null:{channels:channelSet,duration}},pin=fp(config);
  let state={cursor:from,continuing:false,lastDecision:null,...Object.fromEntries(counters.map(k=>[k,0]))};
@@ -116,7 +118,7 @@ function installCognitiveConcerns(scheduler,{id,from,modelProfile,activities,ope
    const previous=summary(actor,r),context={actor,at:time,revision,concern:clone(r),previous},raw=pure(()=>discover(context));
    if(!Array.isArray(raw)||raw.length>16||new Set(raw.map(o=>o?.id)).size!==raw.length)throw Error("Invalid concern alternatives");
    for(const o of raw){
-    if(!exact(o,["id","operation","input","view","causes"])||!token(o.id)||joint&&o.operation===joint.operation.id||!Array.isArray(o.causes))throw Error("Invalid concern offer");
+    if(!exact(o,["id","operation","input","view","causes"])||!token(o.id)||joint?.operations.some(d=>d.id===o.operation)||!Array.isArray(o.causes))throw Error("Invalid concern offer");
     const offerId="c"+r.source+"."+o.id;
     const offer={...clone(o),id:offerId,view:{concern:{cue:clone(r.cue),age:time-r.renewedAt,attempts:r.attempts},alternative:clone(o.view)},causes:links([r.source,...(r.lastChoice===null?[]:[r.lastChoice]),...o.causes])};
     offers.push(offer);byOffer.set(offerId,{key,r});
@@ -126,7 +128,7 @@ function installCognitiveConcerns(scheduler,{id,from,modelProfile,activities,ope
   if(offers.length){
    const departures=joint?pure(()=>joint.open(actor)):null;
    if(commitments!==null&&!commitments.acquireChannels(actor,owner,duration,channelSet))throw Error("Concern admission changed");
-   try{choice=chooseCognitiveOperation({world:w,actor,profile:id,operations,departures,discover:()=>offers,appraise:budget?x=>budget.price(x,balance,appraise):appraise,expectedRevision:revision})}
+   try{choice=chooseCognitiveOperation({world:w,actor,profile:id,operations,departures,discover:()=>offers,appraise:budget?x=>budget.price(departures?.sharedEffort?{...x,sharedReserve:true}:x,balance,appraise):appraise,expectedRevision:revision})}
    catch(e){commitments?.releaseChannels(actor,owner);throw e}
    departures?.remember(choice);
    const cognitive=byOffer.has(choice?.decision.selected);
