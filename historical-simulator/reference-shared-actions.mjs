@@ -14,7 +14,7 @@ const parameters={actor:"quantity",recipient:"quantity",meaning:"id"};
 const binding={id:"he.semantic.local-expression",version:1},speechReader={id:"he.semantic.local-expression-available",version:1};
 const living=new Set(["susceptible","resistant","incubating","ill"]);
 const meaningsFor=reports=>reports?{...baseMeanings,[reportMeaning]:"report"}:baseMeanings;
-function registerReferenceSpeech(registry,world,{objectiveAvailability=false,informationReports=false}={}){
+function registerReferenceSpeech(registry,world,{objectiveAvailability=false,informationReports=false,situatedReports=false}={}){
  const meanings=meaningsFor(informationReports);
  if(objectiveAvailability)registry.register({...speechReader,kind:"reader",authority:"reference.local-expression-availability",inputs:parameters,outputs:{available:"boolean"},run:({actor,recipient},{expectedRevision,time})=>{
   if(world.revision!==expectedRevision||world.time!==time)throw Error("Stale local expression reader");
@@ -22,7 +22,7 @@ function registerReferenceSpeech(registry,world,{objectiveAvailability=false,inf
   const a=world.locate(actor),b=world.locate(recipient);
   return {available:a.region===b.region&&[a,b].every(p=>p.template==="human"&&living.has(p.state))};
  }});
- registry.register({...binding,kind:"effect",authority:"commitSemanticUtterance",inputs:parameters,configuration:{meanings,received:null,...(informationReports?{informationSchemas:informationSchemas()}:{})},run:({actor,recipient,meaning},{expectedRevision,time,sharedAction=null})=>{
+ registry.register({...binding,kind:"effect",authority:"commitSemanticUtterance",inputs:parameters,configuration:{meanings,received:null,...(informationReports?{informationSchemas:informationSchemas({situated:situatedReports})}:{})},run:({actor,recipient,meaning},{expectedRevision,time,sharedAction=null})=>{
   if(!Object.hasOwn(meanings,meaning)||world.revision!==expectedRevision||world.time!==time)throw Error("Invalid local expression boundary");
   return commitSemanticUtterance(world,{expectedRevision,actor,recipient,frame:{meaning:meanings[meaning],other:recipient,stance:"intention"},received:null,sharedAction});
  }});
@@ -31,12 +31,13 @@ function referenceSpeechContract({projectionTicks=null,informationReports=false}
  const meanings=meaningsFor(informationReports);
  return {version:projectionTicks===null?1:2,action:speech,binding:{...binding},parameters:{...parameters},roles:{actor:"actor",target:"recipient"},conceptParameters:["meaning"],conceptValues:{meaning:Object.keys(meanings)},capabilities:["communication.speak_local"],fidelities:["reference-exact-person"],limitations:["legacy-meaning-token-projection","no-modeled-reception","no-acoustic-or-lexical-realization","no-resource-or-turn-taking-model"],...(projectionTicks===null?{}:{affordance:{id:"he.semantic.local-expression",version:1,reader:{...speechReader}},timing:{effect:"instant",projectionMinTicks:projectionTicks,projectionMaxTicks:projectionTicks}})};
 }
-function createReferenceActionRuntime({world,corpus,discovery=null,actorKnowledge=null,semanticSha256=null,observationProjectionTicks=1,speechProjectionTicks=null,informationReports=false,enabled=discovery===null?[speech]:[speech,observeAction]}){
+function createReferenceActionRuntime({world,corpus,discovery=null,actorKnowledge=null,semanticSha256=null,observationProjectionTicks=1,speechProjectionTicks=null,informationReports=false,situatedReports=false,enabled=discovery===null?[speech]:[speech,observeAction]}){
+ if(typeof situatedReports!=="boolean"||situatedReports&&!informationReports)throw Error("Invalid situated report configuration");
  if(typeof informationReports!=="boolean"||informationReports&&(!actorKnowledge||speechProjectionTicks===null))throw Error("Information reports require persistent actor knowledge and objective speech affordance");
- const registry=createBindingRegistry(),contracts=[referenceSpeechContract({projectionTicks:speechProjectionTicks,informationReports})];registerReferenceSpeech(registry,world,{objectiveAvailability:speechProjectionTicks!==null,informationReports});
+ const registry=createBindingRegistry(),contracts=[referenceSpeechContract({projectionTicks:speechProjectionTicks,informationReports})];registerReferenceSpeech(registry,world,{objectiveAvailability:speechProjectionTicks!==null,informationReports,situatedReports});
  if(discovery!==null){registerReferenceNavigationObservation(registry,world,discovery);contracts.push(referenceNavigationObservationContract({projectionTicks:observationProjectionTicks}))}
  registry.seal();
- const runtime=compileActionContracts({world,corpus,registry,contracts,enabled,actorKnowledge,semanticSha256});
+ const runtime=compileActionContracts({world,corpus,registry,contracts,enabled,actorKnowledge,semanticSha256,situatedReports});
  return {registry,runtime:Object.freeze({...runtime,usesNavigationAuthorities:(knowledge,projection)=>knowledge===actorKnowledge&&projection===discovery})};
 }
 // A dormant configuration rule pins semantics and bindings in the existing

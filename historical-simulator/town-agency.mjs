@@ -19,6 +19,7 @@ import {installNavigationConcerns} from "./navigation-concerns.mjs";
 import {encodeCheckpoint} from "./checkpoint-codec.mjs";
 import {createSituatedRecognition,physicalAction,restCapability} from "./situated-recognition.mjs";
 import {SituatedDiscovery,installSituatedDiscovery} from "./situated-discovery.mjs";
+import {installSituatedReports} from "./situated-reports.mjs";
 
 const topologyVersion="town.local.v1",mode="walk";
 const road=h=>"approach."+h.home,returnRoad=h=>"return."+h.home;
@@ -56,8 +57,8 @@ function createAgencyTown({corpus,confidence=850000n,capacity=12n,inspectionCost
    const knowledge=new ActorSemanticKnowledge({world,corpus,id:"town.residents",capabilities,
     cohorts:[{id:"residents",ranges:layout.homes.map(h=>({start:h.actor,end:h.actor+(communication?h.size:1n)})),
      knowledge:[observeAction,...informationSchemas()[0].concepts,...(communication?conversation:[]),...(daily?.restRecognition?[physicalAction]:[])],capabilities:communication?capabilities:[perceptionCapability,navigationObservationCapability,...(daily?.restRecognition?[restCapability]:[])]}]});
-   const {runtime}=createReferenceActionRuntime({world,corpus,actorKnowledge:knowledge,discovery,speechProjectionTicks:1,informationReports:true});
-   const exchange=new LocalSemanticExchange({world,corpus,actorKnowledge:knowledge,informationReports:true});
+   const {runtime}=createReferenceActionRuntime({world,corpus,actorKnowledge:knowledge,discovery,speechProjectionTicks:1,informationReports:true,situatedReports:daily?.siteDiscovery??false});
+   const exchange=new LocalSemanticExchange({world,corpus,actorKnowledge:knowledge,informationReports:true,situatedReports:daily?.siteDiscovery??false});
    const reports=new NavigationReports({world,knowledge,exchange,topologyVersion,credibilityProfile:"reference.source-credibility"});
    const credibility=createNavigationCredibility({world,reports,discovery});
    const memory=createNavigationMemory({world,reports}),beliefs=createNavigationBeliefs({world,discovery,reports,memory});
@@ -83,6 +84,7 @@ function createAgencyTown({corpus,confidence=850000n,capacity=12n,inspectionCost
    const unavailable=()=>{throw Error("No town communication model installed")};
    const recognition=daily?.restRecognition?createSituatedRecognition({world,knowledge,id:"town.rest-recognition",requirements:{knowledge:[physicalAction],capabilities:[restCapability]}}):null;
    const siteKnowledge=daily?.siteDiscovery?new SituatedDiscovery({world,corpus,knowledge,id:"town.rest-sites",sites:[...new Set(layout.homes.map(h=>h.area))].map(region=>({id:"public-rest."+region,region,kind:"rest",visible:true})),requirements:{knowledge:[observeAction,physicalAction],capabilities:[perceptionCapability,restCapability]}}):null;
+   const siteReports=siteKnowledge?installSituatedReports(scheduler,{exchange,knowledge}):null;
    if(siteKnowledge)installSituatedDiscovery(scheduler,{discovery:siteKnowledge,actors:layout.homes.map(h=>h.actor)});
    daily?.install({scheduler,ledger,competition,commitments,layout,seed,recognition,discovery:siteKnowledge});
    const concerns=installNavigationConcerns(scheduler,{id:"town.approach",from:0,initialDelay:1n,priority:3,
@@ -104,7 +106,7 @@ function createAgencyTown({corpus,confidence=850000n,capacity=12n,inspectionCost
     const support=value=>b.scores.find(x=>x.value===value).support;
     return 5000+Number((support(true)-support(false))/200n);
    }
-   return {concerns,beliefs,discovery,knowledge,routeExpectation,...(siteKnowledge?{siteKnowledge}:{}),...(daily?{arrivals,reports,memory,exchange,credibility}:{})};
+   return {concerns,beliefs,discovery,knowledge,routeExpectation,...(siteKnowledge?{siteKnowledge,siteReports}:{}),...(daily?{arrivals,reports,memory,exchange,credibility}:{})};
   }
  };
  return createTown({...options,agencyModel});

@@ -10,10 +10,12 @@ const ratio=x=>nat(x)&&x<=1000000n,pos=x=>nat(x)&&x>0n;
 const reportMeaning="cogr.common-person/concept/report",requestMeaning="cogr.common-communication/concept/request",navigationReportSchema="he.information.navigation-observation",navigationQuestionSchema="he.information.navigation-question";
 const definition=Object.freeze({id:navigationReportSchema,version:1,intent:reportMeaning,concepts:["cogr.common-local-movement/concept/direct-route","cogr.common-spatial/concept/location"],sourceActivity:"reference.navigation-discovery.v1",relayPolicy:{payloadVersions:[1,2],maximumHops:8,attribution:["named","withheld"],alterable:["available","expectedTicks"],confidence:"nonincreasing"},fields:{topologyVersion:"id",node:"id",edge:"id",mode:"id",available:"boolean",expectedTicks:"positive",effort:"ratio",risk:"ratio",confidence:"ratio",pathKind:"path-kind",observedAt:"tick"}});
 const questionDefinition=Object.freeze({id:navigationQuestionSchema,version:1,intent:requestMeaning,concepts:[...definition.concepts],sourceActivity:null,fields:{topologyVersion:"id",node:"id",edge:"id",mode:"id"}});
+const situatedReportSchema="he.information.situated-site";
+const situatedDefinition=Object.freeze({id:situatedReportSchema,version:1,intent:reportMeaning,concepts:["cogr.common-spatial/concept/location"],sourceActivity:"shared.situated-discovery.v1",fields:{profile:"id",site:"id",region:"id",kind:"id",observedAt:"tick"}});
 const validators={id:token,boolean:x=>typeof x==="boolean",positive:pos,ratio,tick:nat,"path-kind":x=>["established","constructed","improvised"].includes(x)};
 const definitions=new Map([[definition.id,definition],[questionDefinition.id,questionDefinition]]);
-function informationSchemas(){return [...definitions.values()].map(clone)}
-function informationSchema(id,version){const d=definitions.get(id);return d?.version===version?clone(d):null}
+function informationSchemas({situated=false}={}){return [...definitions.values(),...(situated?[situatedDefinition]:[])].map(clone)}
+function informationSchema(id,version){const d=id===situatedReportSchema?situatedDefinition:definitions.get(id);return d?.version===version?clone(d):null}
 function validateFields(def,values){
  if(!exact(values,Object.keys(def.fields))||Object.entries(def.fields).some(([k,t])=>!validators[t]?.(values[k])))throw Error("Invalid typed information fields");
  return clone(values);
@@ -22,6 +24,7 @@ function event(world,id){if(!eid(id)||id>world.eventCount)throw Error("Invalid i
 function owned(e,actor){return e?.kind==="activity"&&e.template==="human"&&e.count===1n&&e.ranges?.length===1&&e.ranges[0].start===actor&&e.ranges[0].end===actor+1n}
 function sourceValues(world,actor,sourceEvent,def){
  const e=event(world,sourceEvent),d=e.evidence?.discovery;
+ if(def.id===situatedReportSchema){const s=e.evidence?.situatedDiscovery;if(!owned(e,actor)||!e.assessment||e.activityId!==def.sourceActivity||s?.version!==1||s.actor!==actor||s.region!==e.region)throw Error("Information source is not an actor-owned situated discovery");return validateFields(def,{profile:s.profile,site:s.site,region:s.region,kind:s.kind,observedAt:e.at});}
  if(def.id!==navigationReportSchema||!owned(e,actor)||e.assessment||e.activityId!==def.sourceActivity||d?.version!==1)throw Error("Information source is not an actor-owned navigation observation");
  return validateFields(def,Object.fromEntries(Object.keys(def.fields).map(k=>[k,k==="observedAt"?e.at:d[k]])));
 }
@@ -74,6 +77,15 @@ function prepareNavigationReport({world,knowledge,discovery,actor,edge,mode,expe
  const links=validateKnowledgeRows(world,actor,recognition,required,world.eventCount+1);
  const informationPayload={version:1,schema:def.id,schemaVersion:def.version,actor,corpusRevision:knowledge.configuration().source.revision,sourceEvent,values,recognition};
  return world.recordAssessment({expectedRevision,region:person.region,activityId:"shared.information-payload.v1",template:person.template,state:person.state,ranges:[{start:actor,end:actor+1n}],reason:"Prepared source-linked navigation report",causes:[...new Set([sourceEvent,...links])].sort((a,b)=>a-b),evidence:{informationPayload}});
+}
+function prepareSituatedReport({world,knowledge,discovery,actor,site,expectedRevision}){
+ if(world.revision!==expectedRevision||!knowledge?.boundTo(world)||!discovery?.boundTo(world))throw Error("Invalid situated report boundary");
+ const person=world.locate(actor),known=discovery.known(actor,site);
+ if(!known)throw Error("No actor-owned situated discovery");
+ if(person.template!=="human"||!["susceptible","resistant","incubating","ill"].includes(person.state))throw Error("Ineligible information author");
+ const def=situatedDefinition,sourceEvent=known.event,values=sourceValues(world,actor,sourceEvent,def),required=[def.intent,...def.concepts],recognition=knowledge.evidence(actor,{knowledge:required}).rows;
+ const links=validateKnowledgeRows(world,actor,recognition,required,world.eventCount+1),informationPayload={version:1,schema:def.id,schemaVersion:1,actor,corpusRevision:knowledge.configuration().source.revision,sourceEvent,values,recognition};
+ return world.recordAssessment({expectedRevision,region:person.region,activityId:"shared.information-payload.v1",template:person.template,state:person.state,ranges:[{start:actor,end:actor+1n}],reason:"Prepared source-linked situated site report",causes:[...new Set([sourceEvent,...links])].sort(cmp),evidence:{informationPayload}});
 }
 // A query identifies a locally perceived candidate, without observing its
 // state. The configured model supplies attention to that candidate; the
@@ -139,4 +151,4 @@ function informationContext(world,actor,contextEvents,corpusRevision,meaning){
  return p;
 }
 const reportContext=(world,actor,contextEvents,corpusRevision)=>informationContext(world,actor,contextEvents,corpusRevision,reportMeaning);
-export {informationSchemas,informationSchema,reportMeaning,requestMeaning,navigationReportSchema,navigationQuestionSchema,prepareNavigationReport,prepareNavigationQuestion,prepareNavigationRelay,navigationReportLineage,projectInformationPayload,informationContext,reportContext};
+export {situatedReportSchema,prepareSituatedReport,informationSchemas,informationSchema,reportMeaning,requestMeaning,navigationReportSchema,navigationQuestionSchema,prepareNavigationReport,prepareNavigationQuestion,prepareNavigationRelay,navigationReportLineage,projectInformationPayload,informationContext,reportContext};

@@ -15,7 +15,8 @@ const lessonKey=(actor,teacher,concept)=>JSON.stringify([String(actor),String(te
 const canonical=x=>Array.isArray(x)?x.map(canonical):x&&typeof x==="object"?Object.fromEntries(Object.keys(x).sort(cmp).map(k=>[k,canonical(x[k])])):x;
 class LocalSemanticExchange{
  #world;#corpus;#knowledge;#profile;#lessons=new Map();#chains=new Map();#cursor=0;
- constructor({world,corpus,actorKnowledge,id="reference.local-semantic-exchange",lessons=[],informationReports=false}){
+ constructor({world,corpus,actorKnowledge,id="reference.local-semantic-exchange",lessons=[],informationReports=false,situatedReports=false}){
+  if(typeof situatedReports!=="boolean"||situatedReports&&!informationReports)throw Error("Invalid situated report medium");
   if(!actorKnowledge?.boundTo(world)||!actorKnowledge.compatible(corpus)||typeof informationReports!=="boolean"||!token(id)||!actorKnowledge.configuration().capabilities.includes(perceptionCapability)||!Array.isArray(lessons)||lessons.length>4096)throw Error("Invalid local semantic exchange configuration");
   this.#world=world;this.#corpus=corpus;this.#knowledge=actorKnowledge;
   const rows=lessons.map(l=>{
@@ -23,8 +24,8 @@ class LocalSemanticExchange{
    const k=lessonKey(l.learner,l.instructor,l.concept);if(this.#lessons.has(k))throw Error("Duplicate instructional profile");
    const row=clone(l);this.#lessons.set(k,row);return row;
   }).sort((a,b)=>cmp(lessonKey(a.learner,a.instructor,a.concept),lessonKey(b.learner,b.instructor,b.concept)));
-  this.#profile={version:1,id,source:corpus.pin(),knowledgeProfile:actorKnowledge.configuration().id,medium:"local-labeled-signal-zero-delay",lessons:rows,...(informationReports?{informationSchemas:informationSchemas()}:{})};
-  if(informationReports&&informationSchemas().some(d=>[d.intent,...d.concepts].some(c=>!corpus.recognizes(c))))throw Error("Unknown information schema concept");
+  this.#profile={version:1,id,source:corpus.pin(),knowledgeProfile:actorKnowledge.configuration().id,medium:"local-labeled-signal-zero-delay",lessons:rows,...(informationReports?{informationSchemas:informationSchemas({situated:situatedReports})}:{})};
+  if(informationReports&&informationSchemas({situated:situatedReports}).some(d=>[d.intent,...d.concepts].some(c=>!corpus.recognizes(c))))throw Error("Unknown information schema concept");
  }
  boundTo(world,knowledge){return world===this.#world&&knowledge===this.#knowledge}
  configuration(){return clone(this.#profile)}

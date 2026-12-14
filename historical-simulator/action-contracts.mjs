@@ -15,7 +15,7 @@ function typed(v,t){
  if(t==="boolean")return typeof v==="boolean";
  return typeof v==="bigint"&&(t==="integer"||(["quantity","tick"].includes(t)&&v>=0n));
 }
-function compileActionContracts({corpus,registry,world=null,actorKnowledge=null,semanticSha256=null,contracts=[],enabled=[]}){
+function compileActionContracts({corpus,registry,world=null,actorKnowledge=null,semanticSha256=null,contracts=[],enabled=[],situatedReports=false}){
  if(actorKnowledge!==null&&(!actorKnowledge.boundTo(world)||!actorKnowledge.compatible(corpus)))throw Error("Foreign semantic knowledge authority");
  if(semanticSha256!==null&&!/^[a-f0-9]{64}$/.test(semanticSha256))throw Error("Invalid semantic digest");
  const corpusRevision=corpus.pin().revision;
@@ -76,6 +76,7 @@ function compileActionContracts({corpus,registry,world=null,actorKnowledge=null,
    try{p=informationContext(world,inputs[c.roles.actor],request.contextEvents,corpusRevision,inputs.meaning)}catch{return {...base,status:"invalid-report-payload"}}
    if(p){
     if(!world||!actorKnowledge||!c.conceptValues.meaning.includes(reportMeaning))return {...base,status:"information-authority-unexamined"};
+    if(!informationSchemas({situated:situatedReports}).some(d=>d.id===p.schema&&d.version===p.schemaVersion))return {...base,status:"invalid-report-payload"};
     extra=informationSchema(p.schema,p.schemaVersion).concepts;
    }
   }
@@ -147,6 +148,6 @@ function compileActionContracts({corpus,registry,world=null,actorKnowledge=null,
   for(const [id,route] of local)lifecycleRoutes.set(id,route);
   return Object.freeze({inspect:request=>{if(!local.has(request.action))throw Error("Unbound lifecycle continuation");return inspectBase(request)},complete:(request,boundary)=>{if(!local.has(request.action))throw Error("Unbound lifecycle completion");return dispatchInternal(request,boundary,true)}});
  }
- return Object.freeze({preflight,recognize,inspect,dispatch,bindLifecycle,informationDefinitions:()=>{const row=byId.get("cogr.common-person/concept/speak-action");return row?.contract.conceptValues.meaning?.includes(reportMeaning)?informationSchemas():[]},lifecycleDefinitions:()=>[...lifecycleRoutes.entries()].sort(([a],[b])=>cmp(a,b)).map(([,r])=>structuredClone(r.profile)),boundTo:actual=>world!==null&&actual===world,definitions:()=>[...byId.keys()].sort(cmp).map(id=>copy(byId.get(id).contract)),enabled:()=>[...enabledIds].sort(cmp)});
+ return Object.freeze({preflight,recognize,inspect,dispatch,bindLifecycle,informationDefinitions:()=>{const row=byId.get("cogr.common-person/concept/speak-action");return row?.contract.conceptValues.meaning?.includes(reportMeaning)?informationSchemas({situated:situatedReports}):[]},lifecycleDefinitions:()=>[...lifecycleRoutes.entries()].sort(([a],[b])=>cmp(a,b)).map(([,r])=>structuredClone(r.profile)),boundTo:actual=>world!==null&&actual===world,definitions:()=>[...byId.keys()].sort(cmp).map(id=>copy(byId.get(id).contract)),enabled:()=>[...enabledIds].sort(cmp)});
 }
 export {compileActionContracts};
