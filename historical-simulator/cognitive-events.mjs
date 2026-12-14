@@ -69,7 +69,7 @@ function installCognitiveEvents(scheduler,{id,from,operations,triggerProfile,act
    if(!exact(x,["actor","due"])||!nat(x.actor)||!nat(x.due)||x.due<w.time||!c||c.expectedUntil!==x.due||!same(c.channels,configuredChannels))throw Error("Invalid cognitive channel commitment checkpoint");
   }
  }
- scheduler.register({id:rule,wakeOnRevision:true,
+ scheduler.register({id:rule,
   plan:({world,time})=>!state.continuing&&state.cursor<world.eventCount?[task("journal",time,priority,{phase:"journal"})]:[],
   saveState:()=>({pin,state:clone(state),active:[...active].sort((a,b)=>cmp(a[0],b[0])).map(([actor,due])=>({actor,due}))}),
   loadState:s=>{if(s?.pin!==pin)throw Error("Incompatible cognitive event profile");validate({state:s.state,active:s.active});state=clone(s.state);active.clear();for(const x of s.active)active.set(x.actor,x.due)},

@@ -17,20 +17,20 @@ function fixture({w=world(),from=0,profile="event-model",pageSize=1,useCommitmen
  return {w,scheduler,router,commitments};
 }
 function run(f,target,budget=1){let i=0,r;do{r=f.scheduler.advance(target,{budget});if(++i>10000)throw Error("Event router stalled")}while(!r.complete);return f.router.state()}
-function cooperative(f,target){let i=0,r;do{r=f.scheduler.advanceCooperative(target,{maxUnits:1,reconcileBatch:1,planBatch:1});if(++i>10000)throw Error("Cooperative event router stalled")}while(!r.complete);return f.router.state()}
-test("revision-only event wake admits new exact-person concerns, not periodic population scans or own effects",()=>{
+function cooperative(f,target){let i=0,r;do{r=f.scheduler.advanceCooperative(target,{workBudget:1,reconcileBatch:1,planBatch:1});if(++i>10000)throw Error("Cooperative event router stalled")}while(!r.complete);return f.router.state()}
+test("journal event wake admits new exact-person concerns, not periodic population scans or own effects",()=>{
  const f=fixture({useCommitments:false});const idle=f.scheduler.advance(100n);assert.equal(idle.activations,0);assert.equal(f.router.state().cursor,0);
  const e=write(f.w,99999999n,"first"),a=run(f,100n);assert.equal(a.choices,1);assert.equal(a.cursor,f.w.eventCount);assert.equal(f.router.replay(a.lastDecision).actor,99999999n);
  assert.ok(f.w.events(a.lastDecision-1,1)[0].causes.includes(e.id));
- const before=f.w.effectRevision;write(f.w,1n,"second");assert.equal(f.w.effectRevision,before);const b=run(f,100n);assert.equal(b.choices,2);assert.equal(b.cursor,f.w.eventCount);
+ const before=f.w.effectRevision;write(f.w,1n,"second");assert.equal(f.w.effectRevision,before+1);const b=run(f,100n);assert.equal(b.choices,2);assert.equal(b.cursor,f.w.eventCount);
  const quiet=f.scheduler.advance(1000n);assert.equal(quiet.activations,0);assert.equal(f.router.state().choices,2);
 });
-test("legacy effect-only planned blocking is unchanged while opt-in revision wake is pinned",()=>{
- const w=world(),s=new ActivationScheduler({world:w});let legacy=0,opt=0;
- function register(s,revision=true){s.register({id:"legacy",plan:({time})=>[{key:"k",at:time}],execute:()=>{legacy++},saveState:()=>null,loadState:()=>{}});s.register({id:"revision",wakeOnRevision:revision,plan:({time})=>[{key:"k",at:time}],execute:()=>{opt++},saveState:()=>null,loadState:()=>{}})}
- register(s);s.advance(0n);assert.equal(legacy,1);assert.equal(opt,1);
- write(w,0n,"ignored");s.advance(0n);assert.equal(legacy,1);assert.equal(opt,2);
- const cp=s.checkpoint(),copy=new ActivationScheduler({world:MacroWorld.fromCheckpoint(w.checkpoint())});register(copy,false);assert.throws(()=>copy.restoreCheckpoint(cp),/Incompatible saved rule/);
+test("a dormant planned journal wake restores and responds to subsequent assessment events",()=>{
+ const a=fixture({useCommitments:false});write(a.w,0n,"ignore");run(a,0n);assert.equal(a.router.state().choices,0);assert.equal(a.router.state().cursor,a.w.eventCount);
+ const cp=a.scheduler.checkpoint(),wp=a.w.checkpoint(),b=fixture({w:MacroWorld.fromCheckpoint(wp),useCommitments:false});b.scheduler.restoreCheckpoint(cp);
+ assert.equal(a.scheduler.advance(5n).activations,0);assert.equal(b.scheduler.advance(5n).activations,0);
+ write(a.w,1n,"new");write(b.w,1n,"new");run(a,5n);cooperative(b,5n);
+ assert.equal(a.router.state().choices,1);assert.deepEqual(a.w.checkpoint(),b.w.checkpoint());assert.deepEqual(a.scheduler.checkpoint(),b.scheduler.checkpoint());
 });
 test("attention commitment blocks competing cognition and whole-person activities while allowing distinct channels",()=>{
  const f=fixture(),a=write(f.w,0n,"first");const s=run(f,0n);assert.equal(s.choices,1);assert.deepEqual(s.active,[{actor:0n,due:2n}]);
