@@ -7,7 +7,9 @@ import {townSummary} from "./heterogeneous-town.mjs";
 
 const corpus=resolveCorpus(JSON.parse(readFileSync(new URL("./corpus/cogr-source.v1.json",import.meta.url))));
 const actor=0n,home="home-000",market="market",job="employment:0-grower",recovery=job+":recover";
-const options={corpus,capacity:5n,inspectionCost:2n,controls:{households:4,days:4},
+// Preserve the ordinary work-to-purchase forecast (six effort across both trips).
+// A deliberately costly inspection exhausts the remaining reserve after work.
+const options={corpus,capacity:12n,inspectionCost:9n,controls:{households:4,days:4},
  dailyLife:{restEvery:8n,weight:0.05,awayRestRecovery:4n},
  informationValuation:{inspection:650000n,repeatInspection:0n,recall:0n,evaluation:0n,comparison:0n,repeatSource:0n}};
 const town=(checkpoint=null)=>createAgencyTown({...options,checkpoint});
@@ -27,23 +29,23 @@ function pair(a,b,at){
 function opening(){
  const a=town();a.scheduler.advance(1n);
  assert.equal(a.competition.decision(actor).selected,job);
- assert.equal(effort(a).available,5n);
+ assert.equal(effort(a).available,12n);
  a.scheduler.advance(6n);
  assert.equal(a.world.locate(actor).region,market);
- assert.equal(effort(a).available,2n);
+ assert.equal(effort(a).available,9n);
  assert.equal(contract(a).credited,1);
  assert.equal(a.ledger.account("cash.0").balance,6n);
  const closure=condition(a,home,"route-open",false),b=town(a.checkpoint());
  pair(a,b,7n);
  const blocked=blockage(a);assert.ok(blocked?.causes.includes(closure.id));
- assert.equal(a.commitments.owner(actor),null);assert.equal(effort(a).available,2n);
+ assert.equal(a.commitments.owner(actor),null);assert.equal(effort(a).available,9n);
  assert.equal(returns(a).length,0);assert.equal(pending(a).at,11n);
  pair(a,b,8n);
  const inspection=history(a).find(e=>e.evidence?.cognitiveChoice?.selectedOperation==="he.navigation.inspect-connection"&&e.at===8n);
  assert.ok(inspection,"expected ordinary selected return-route inspection");
  const d=inspection.evidence.cognitiveChoice,observation=event(a,d.result.effect);
  assert.equal(observation.evidence.discovery.edge,"return.home-000");assert.equal(observation.evidence.discovery.available,false);
- assert.equal(d.decision.candidates.find(c=>c.id===d.decision.selected).costs.effort,2n);
+ assert.equal(d.decision.candidates.find(c=>c.id===d.decision.selected).costs.effort,9n);
  assert.equal(effort(a).available,0n);
  assert.equal(a.world.locate(actor).region,market);assert.equal(returns(a).length,0);
  return {a,b,blocked,inspection,observation};
