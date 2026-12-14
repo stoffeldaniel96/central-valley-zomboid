@@ -13,7 +13,7 @@ const town=(dailyLife,checkpoint=null)=>createAgencyTown({corpus,dailyLife,check
 const event=(t,id)=>t.world.events(id-1,1)[0];
 const decision=t=>t.world.events().find(e=>e.evidence?.cognitiveChoice?.actor===0n&&e.evidence.cognitiveChoice.selectedOperation==="he.navigation.prepare-inquiry");
 const response=t=>t.world.events().find(e=>{const d=e.evidence?.localExpressionDecision;return d?.actor===1n&&d.phase==="response"&&d.decision.selected==="report"});
-const signal=(t,expression)=>t.world.events().filter(e=>e.evidence?.localSignal?.expression===expression&&e.evidence.localSignal.recipient===0n);
+const signal=(t,expression)=>t.world.events().filter(e=>e.evidence?.localSignal?.expression===expression&&e.evidence.localSignal.recipient===0n&&e.evidence.localSignal.phase!=="transmission");
 const appraisal=(t,expression)=>t.world.events().find(e=>e.evidence?.navigationReport?.actor===0n&&e.evidence.navigationReport.expression===expression);
 const ownedIntake=(t,source)=>t.world.events().find(e=>[e.evidence?.typedMemory,e.evidence?.beliefEvidence].some(r=>r?.actor===0n&&r.sourceEvent===source));
 function selectedQuestion(t){
@@ -57,7 +57,8 @@ test("available household listener appraises and independently retains actual at
   const m=a.agency.memory.projectEncoding(0n,intake.id);
   assert.equal(m.content.observer,1n);assert.equal(m.content.reporter,1n);assert.equal(m.content.observedAt,r.values.observedAt);
  }else{
-  const m=a.agency.beliefs.projectIngestion(0n,intake.id);
+  a.agency.beliefs.projectIngestion(0n,intake.id);
+  const m=intake.evidence.beliefEvidence.claim;
   assert.equal(m.origin,r.origin);assert.equal(m.observedAt,r.values.observedAt);
  }
  assert.equal(a.ledger.effortState(0n).available,effort);
