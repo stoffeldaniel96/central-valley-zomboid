@@ -3,8 +3,9 @@
 const eligible=new Set(["susceptible","resistant","incubating"]);
 const cmp=(a,b)=>a<b?-1:a>b?1:0;
 const same=(a,b)=>JSON.stringify(a,(_,v)=>typeof v==="bigint"?["bigint",String(v)]:v)===JSON.stringify(b,(_,v)=>typeof v==="bigint"?["bigint",String(v)]:v);
-function installEffortRecovery(scheduler,{ledger,commitments,decision=null,competition=null,homes=null,first=1n,every=1n,priority=-2,id="activity.effort-recovery",seed=true}){
+function installEffortRecovery(scheduler,{ledger,commitments,decision=null,competition=null,homes=null,first=1n,every=1n,priority=-2,id="activity.effort-recovery",seed=true,immediateInterruptions=false}){
  const w=scheduler.world;
+ if(typeof immediateInterruptions!=="boolean"||immediateInterruptions&&(!competition||typeof ledger?.restInterruption!=="function"))throw Error("Invalid immediate rest interruption policy");
  if(!ledger?.boundTo(w)||!commitments||(competition===null?typeof decision?.configuration!=="function"||typeof decision?.decide!=="function":decision!==null||!Array.isArray(homes)||!Number.isSafeInteger(priority+1))||typeof first!=="bigint"||first<0n||seed&&first<w.time||typeof every!=="bigint"||every<=0n||!Number.isSafeInteger(priority)||typeof seed!=="boolean")throw Error("Invalid effort recovery schedule");
  const profiles=new Map((ledger.configuration.effort??[]).map(p=>[p.actor,p]));
  if(!profiles.size)throw Error("Missing effort recovery profiles");
@@ -16,7 +17,7 @@ function installEffortRecovery(scheduler,{ledger,commitments,decision=null,compe
   }
   if(locations.size!==profiles.size)throw Error("Missing competitive rest location");
  }
- const config={version:1,profiles:[...profiles.values()].sort((a,b)=>cmp(a.actor,b.actor)),first,every,priority,decision:competition?{version:1,homes:[...locations]}:structuredClone(decision.configuration())};
+ const config={version:1,...(immediateInterruptions?{immediateInterruptions:true}:{}),profiles:[...profiles.values()].sort((a,b)=>cmp(a.actor,b.actor)),first,every,priority,decision:competition?{version:1,homes:[...locations]}:structuredClone(decision.configuration())};
  const task=(actor,at,phase,start=null)=>({key:phase+":"+actor,at,priority:competition&&phase==="finish"?priority+1:priority,payload:{actor,phase,start}});
  if(competition)competition.registerSource(id,(task,actor)=>{
   const p=profiles.get(actor),person=w.locate(actor);
@@ -68,6 +69,35 @@ function installEffortRecovery(scheduler,{ledger,commitments,decision=null,compe
    }finally{commitments.release(actor,owner)}
   }
  }});
+ // Derive pending work from the existing completion task and effort
+ // ledger, not a second active-rest table. The snapshot planner is pure
+ // with respect to world history; only execution can cancel and commit.
+ if(immediateInterruptions){
+  const guard=id+".interruption",guardPriority=1;
+  const interruption=({actor,start},due,time)=>{
+   const p=profiles.get(actor),person=w.locate(actor);
+   if(!p?.scheduled||time>=due||person.template!=="human"||!eligible.has(person.state)||commitments.owner(actor)!==id+":"+actor)return null;
+   const b=ledger.effortState(actor).busy;
+   if(b?.kind!=="rest"||b.event!==start||b.due!==due)throw Error("Invalid pending rest interruption");
+   return ledger.restInterruption(actor,start);
+  };
+  scheduler.register({id:guard,saveState:()=>({version:1,owner:id,priority:guardPriority}),loadState:s=>{
+   if(!same(s,{version:1,owner:id,priority:guardPriority}))throw Error("Incompatible rest interruption profile");
+  },plan({time}){
+   return scheduler.pendingExplicit(id).filter(t=>t.payload?.phase==="finish").flatMap(t=>{
+    const cause=interruption(t.payload,t.at,time);
+    return cause===null?[]:[{key:t.key,at:time,priority:guardPriority,payload:{actor:t.payload.actor,start:t.payload.start,due:t.at,cause}}];
+   });
+  },execute({time,activation}){
+   const {actor,start,due,cause}=activation.payload;
+   const pending=scheduler.pendingExplicit(id).find(t=>t.key==="finish:"+actor);
+   if(activation.key!=="finish:"+actor||activation.priority!==guardPriority||pending?.at!==due||
+      pending.payload?.phase!=="finish"||pending.payload.actor!==actor||pending.payload.start!==start||
+      interruption(pending.payload,due,time)!==cause||cause===null)throw Error("Invalid pending rest interruption");
+   ledger.rest({actor,phase:"interrupt",start,assent:true},{expectedRevision:w.revision});
+   if(!scheduler.cancel(id,pending.key)||!commitments.release(actor,id+":"+actor))throw Error("Missing interrupted rest commitment");
+  }});
+ }
  if(seed)for(const actor of profiles.keys())scheduler.schedule(id,task(actor,first,"start"));
  return {configuration:()=>structuredClone(config)};
 }

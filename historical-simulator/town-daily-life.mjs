@@ -1,12 +1,13 @@
 // Direct single-market approaches. A forecast includes both legs and
 // any credited shift. Actual expenditure follows committed events only.
 import {installEffortRecovery} from "./effort-activation.mjs";
-function townDailyLife({leg=1n,shift=2n,restDuration=2n,restRecovery=5n,restEvery=4n,weight=0.4,initial=null},capacity){
+function townDailyLife({leg=1n,shift=2n,restDuration=2n,restRecovery=5n,restEvery=4n,weight=0.4,initial=null,immediateInterruptions=true},capacity){
  const positive=x=>typeof x==="bigint"&&x>0n;
  if(![leg,shift,restDuration,restRecovery,restEvery,capacity].every(positive)||restDuration>999999n||
-    !Number.isFinite(weight)||weight<=0||initial!==null&&(typeof initial!=="bigint"||initial<0n||initial>capacity))throw Error("Invalid town daily effort policy");
+    typeof immediateInterruptions!=="boolean"||!Number.isFinite(weight)||weight<=0||initial!==null&&(typeof initial!=="bigint"||initial<0n||initial>capacity))throw Error("Invalid town daily effort policy");
  const roundTrip=2n*leg;
  return {
+  immediateInterruptions,
   profile(actor){return {actor,initial:initial??capacity,capacity,restDuration,restRecovery:restRecovery>capacity?capacity:restRecovery,scheduled:{leg,shift}}},
   motivation(base){
    const m=structuredClone(base);
@@ -29,7 +30,7 @@ function townDailyLife({leg=1n,shift=2n,restDuration=2n,restRecovery=5n,restEver
   },
   install({scheduler,ledger,commitments,competition,layout,seed}){
    installEffortRecovery(scheduler,{ledger,commitments,competition,homes:layout.homes.map(h=>({actor:h.actor,region:h.home})),
-    priority:11,first:1n,every:restEvery,seed});
+    priority:11,first:1n,every:restEvery,seed,immediateInterruptions});
   }
  };
 }

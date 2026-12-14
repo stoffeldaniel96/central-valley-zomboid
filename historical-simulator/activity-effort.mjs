@@ -81,7 +81,7 @@ class ActivityEffort{
    return {version:1,actor,kind:"rest-start",region,before:s.available,after:s.available,due:at+p.restDuration,prior:s.lastEvent,start:null};
   }
   if(phase==="interrupt"){
-   if(!p.scheduled||!b||b.kind!=="rest"||b.event!==start||at!==b.due)throw Error("Invalid rest interruption");
+   if(!p.scheduled||!b||b.kind!=="rest"||b.event!==start||at<b.due-p.restDuration||at>b.due)throw Error("Invalid rest interruption");
    return {version:1,actor,kind:"rest-interrupt",region:b.region,before:s.available,after:s.available,due:b.due,prior:s.lastEvent,start};
   }
   if(!b||b.kind!=="rest"||b.event!==start||b.region!==region||at!==b.due)throw Error("Invalid rest completion");

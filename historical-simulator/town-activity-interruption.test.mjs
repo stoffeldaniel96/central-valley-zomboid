@@ -5,7 +5,7 @@ import {resolveCorpus} from "./shared-corpus.mjs";
 import {createAgencyTown} from "./town-agency.mjs";
 
 const corpus=resolveCorpus(JSON.parse(readFileSync(new URL("./corpus/cogr-source.v1.json",import.meta.url))));
-const town=(dailyLife={},checkpoint=null)=>createAgencyTown({corpus,dailyLife,checkpoint,controls:{households:4,days:4},informationValuation:{inspection:650000n}});
+const town=(dailyLife={},checkpoint=null)=>createAgencyTown({corpus,dailyLife:{immediateInterruptions:false,...dailyLife},checkpoint,controls:{households:4,days:4},informationValuation:{inspection:650000n}});
 const actor=0n,home="home-000",market="market",owner="employment:0-grower";
 const event=(t,n)=>t.world.events(n-1,1)[0];
 const effort=t=>t.ledger.effortState(actor);
