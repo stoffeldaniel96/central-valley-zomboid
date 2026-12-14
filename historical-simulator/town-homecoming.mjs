@@ -8,8 +8,8 @@ const mechanisms=new Set(["employment.commute.v1","household.provisioning-travel
 const concepts=informationSchemas()[0].concepts;
 const includes=(e,actor)=>e.ranges.some(r=>r.start<=actor&&r.end>actor);
 const range=actor=>({start:actor,end:actor+1n});
-function homecoming({world,knowledge,discovery,households,homes,road,communication}){
- const profile={version:1,activity,communication,topologyVersion:discovery.topologyVersion()};
+function homecoming({world,knowledge,discovery,households,homes,road,communication,returnRoad=null}){
+ const profile={version:1,activity,communication,topologyVersion:discovery.topologyVersion(),...(returnRoad?{blockedActivity:"employment.return-blocked.v1"}:{})};
  const read=n=>world.events(n-1,1)[0];
  function arrival(actor,id){
   const event=read(id),h=homes.get(actor);
@@ -43,6 +43,11 @@ function homecoming({world,knowledge,discovery,households,homes,road,communicati
    evidence:{homecoming:{version:1,actor,arrival:id,recognition,contact}}});
  }
  function identify(actor,event){
+  if(returnRoad&&event.activityId===profile.blockedActivity){
+   const h=homes.get(actor),r=event.evidence;
+   if(!h||!event.assessment||event.template!=="human"||event.count!==1n||!includes(event,actor)||event.region!==h.area||r?.actor!==actor||r.from!==h.area||r.to!==h.home||r.version!==1||!event.causes.includes(r.contract)||r.checks.length!==1||r.checks[0].region!==h.home||r.checks[0].id!=="route-open"||r.checks[0].value!==true||r.checks[0].actual?.value!==false||!event.causes.includes(r.checks[0].actual.lastEvent)||world.conditionBefore(h.home,"route-open",event.id).lastEvent!==r.checks[0].actual.lastEvent)throw Error("Invalid witnessed return obstruction");
+   return {topologyVersion:profile.topologyVersion,edge:returnRoad(h),mode:"walk"};
+  }
   const r=event.evidence?.homecoming;
   if(event.activityId!==activity||!event.assessment||event.count!==1n||!includes(event,actor)||r?.version!==1||
      r.actor!==actor||r.arrival>=event.id||!event.causes.includes(r.arrival)||read(r.arrival).at!==event.at||

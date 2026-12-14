@@ -94,15 +94,18 @@ function createTown({controls={},checkpoint=null,agencyModel=null,branch=checkpo
  const shop=(id,m,ticks,balance,requires)=>{const quantity=min(h.size>food?h.size-food:1n,balance/m.price)||1n;add(id,ticks,{cash:quantity*m.price},{cash:-quantity*m.price,food:quantity},requires,experience.expectation(actor,m.id).probabilityBps)};
  for(const [i,x] of alternatives.entries()){const id="choice-"+i;roots[x.owner]=id;
  if(x.context.kind==="rest")add(id,Number(x.duration),{},{effort:x.context.recovery});
+ else if(x.context.kind==="return")add(id,Number(x.duration),{},{atHome:1n});
  else if(x.context.kind==="employment"){add(id,Number(x.duration),{},{});add(id+"-pay",1,{},{cash:x.context.rate},[id],8000);for(const m of destinations(l,h))if(food<h.size)shop(id+"-"+m.id,m,2*deliveryStops(l,h,m).length+1,cash+x.context.rate,[id+"-pay"])}
  else{const m=merchants.get(x.context.merchant),carried=sum(ledger.deliveryState(m.id,actor).stocks.slice(0,-1),s=>s.amount);if(carried>0n)add(id,Number(x.duration),{cargo:carried},{cargo:-carried,food:carried});else shop(id,m,Number(x.duration),cash,[])}}
  if(agency){
   const probability=agency.routeExpectation(actor);
   const departures=new Set(alternatives.filter(x=>x.context.kind!=="rest").map(x=>roots[x.owner]));
-  for(const action of actions)if(departures.has(action.id))action.successBps=Math.floor(action.successBps*probability/10000);
+  const returns=new Set(alternatives.filter(x=>x.context.kind==="return").map(x=>roots[x.owner]));
+  for(const action of actions)if(departures.has(action.id))action.successBps=Math.floor(action.successBps*(returns.has(action.id)?agency.routeExpectation(actor,"return"):probability)/10000);
  }
  const reserve=l.financial?liquidityBudget({world,ledger},{actor,account:acct(actor),agreements:expenses.filter(x=>x.debtor===actor).map(x=>x.agreement),through:world.time+day,expectedRevision:world.revision}).reserve:0n;
  const graph={initial,roots,actions,metrics:{cash:{quantity:"cash",unit:"ratio",scale:h.size*3n+2n+reserve},food:{quantity:"food",unit:"ratio",scale:h.size}}};
+ if(agencyModel?.daily?.strandedReturns){graph.initial.atHome=world.locate(actor).region===h.home?1n:0n;graph.metrics.atHome={quantity:"atHome",unit:"ratio",scale:1n};}
  if(agencyModel?.daily)agencyModel.daily.price(graph,alternatives,ledger.effortState(actor));
  return graph;
  }
@@ -111,7 +114,7 @@ function createTown({controls={},checkpoint=null,agencyModel=null,branch=checkpo
  const consumption=new HouseholdConsumption({world,households,bindings:l.residences.map(h=>({id:h.id,household:{home:h.home,index:h.index},delivery:{region:h.home,stock:h.pantry},requirements,firstAt:day}))});
  installHouseholdConsumption(scheduler,consumption,{seed,execution:consumptionExecution});
  const onReturn=daily?(actor,id)=>agency.arrivals.recognize(actor,id):null;
- installEmployment(scheduler,{ledger,commitments,competition,onReturn,immediateInterruptions:daily?.immediateInterruptions??false,jobs:contracts.map(c=>{const h=homes.get(c.actor),e=employers.get(c.employer),route=commuteRoute(l,h,e);return {id:String(c.actor)+"-"+e.id,contract:c.id,firstAt:h.startAt+BigInt(route.length-1)+e.shift,workEvery:day,competitive:true,commute:{route,edgeTicks:1n,shiftTicks:e.shift},inputs:[stock(raw(e),2n,e.region)],outputs:[stock(supplier(e),2n,e.region)],requires:[cond(e.region,"work-"+e.id)],payDelay:1n,retryEvery:day,maxPayAttempts:4}}),payment:({contract,obligation})=>{const amount=min(obligation.remaining,ledger.account(acct(contract.debtor)).balance);return amount>0n?{id:obligation.id,reduction:amount,debtorAssent:true,offer:offer(contract.debtor,contract.worker,amount,"town earned compensation")}:null}},{seed});
+ installEmployment(scheduler,{ledger,commitments,competition,onReturn,immediateInterruptions:daily?.immediateInterruptions??false,strandedReturns:daily?.strandedReturns??false,jobs:contracts.map(c=>{const h=homes.get(c.actor),e=employers.get(c.employer),route=commuteRoute(l,h,e);return {id:String(c.actor)+"-"+e.id,contract:c.id,firstAt:h.startAt+BigInt(route.length-1)+e.shift,workEvery:day,competitive:true,commute:{route,edgeTicks:1n,shiftTicks:e.shift},inputs:[stock(raw(e),2n,e.region)],outputs:[stock(supplier(e),2n,e.region)],requires:[cond(e.region,"work-"+e.id)],payDelay:1n,retryEvery:day,maxPayAttempts:4}}),payment:({contract,obligation})=>{const amount=min(obligation.remaining,ledger.account(acct(contract.debtor)).balance);return amount>0n?{id:obligation.id,reduction:amount,debtorAssent:true,offer:offer(contract.debtor,contract.worker,amount,"town earned compensation")}:null}},{seed});
  if(!l.financial)installCompetingProcurement(scheduler,{ledger,policies:l.merchants.map(m=>({id:m.id,buyer:m.actor,account:acct(m.actor),target:BigInt(l.controls.households)*2n,maxQuantity:BigInt(l.controls.households)*2n,firstAt:10n,every:day,suppliers:suppliersFor(l,m).map(e=>({procurement:m.id+"-"+e.id,seller:e.actor}))})),offer:({policy,supplier,state,quantity})=>({procurement:supplier.procurement,quantity,buyerAssent:true,offer:offer(policy.buyer,supplier.seller,quantity*state.quote.perLot,"town wholesale")}),score:({state,quantity})=>Number(quantity)/Number(state.quote.perLot)},{seed});
  const capital=new Map();
  if(l.financial){

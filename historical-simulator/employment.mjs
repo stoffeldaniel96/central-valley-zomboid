@@ -31,8 +31,9 @@ function normalizeEmployment(raw){
  }
  return structuredClone({...raw,inputs,outputs,requires,...(commute?{commute}:{})});
 }
-function installEmployment(scheduler,{ledger,jobs,payment,onReturn=null,commitments=null,competition=null,immediateInterruptions=false},{rule="employment",workPriority=5,payPriority=6,seed=true}={}){
+function installEmployment(scheduler,{ledger,jobs,payment,onReturn=null,commitments=null,competition=null,immediateInterruptions=false,strandedReturns=false},{rule="employment",workPriority=5,payPriority=6,seed=true}={}){
  if(competition&&!commitments)throw Error("Activity competition requires commitments");
+ if(typeof strandedReturns!=="boolean"||strandedReturns&&(!competition||!commitments))throw Error("Invalid stranded return policy");
  if(typeof immediateInterruptions!=="boolean"||immediateInterruptions&&!commitments)throw Error("Invalid immediate employment interruption policy");
  if(!token(rule)||!Array.isArray(jobs)||!jobs.length||jobs.length>4096||typeof payment!=="function"||!Number.isSafeInteger(workPriority)||!Number.isSafeInteger(payPriority)||typeof seed!=="boolean")throw Error("Invalid bounded employment provider");
  const world=scheduler.world,specs=new Map(),workers=new Map(),contracts=new Set(),policies=ledger.configuration.settlement?.deferred?.services??[];
@@ -85,12 +86,32 @@ function installEmployment(scheduler,{ledger,jobs,payment,onReturn=null,commitme
    evidence:{version:1,employment:s.c.id,contract:s.c.contract,workBoundary,arrival:arrival.id,interruptions}});
  }
  const workKey=id=>"work:"+id,payKey=(id,event)=>"pay:"+id+":"+event;
+ const blockedActivity="employment.return-blocked.v1",recoveryEvery=4n;
  const workTask=(s,at)=>({key:workKey(s.c.id),at,priority:workPriority,payload:{kind:"work",config:s.c}});
  const commuteTask=(s,at,phase,workAt,last=null)=>({key:"commute:"+s.c.id,at,priority:phase==="return"?payPriority+1:workPriority,payload:{kind:"commute",config:s.c,phase,workAt,last}});
  const edgeTask=(s,at,phase,workAt,last)=>({...commuteTask(s,at,phase,workAt,last),key:"edge:"+s.c.id});
+ const recoveryTask=(s,at,blocked)=>({key:"recover:"+s.c.id,at,priority:payPriority+1,payload:{kind:"recover",config:s.c,blocked}});
+ const recoverable=s=>strandedReturns&&scheduledEffort.has(s.worker)&&s.c.competitive&&s.c.commute?.route.length===2;
+ function obstruction(s,checks,previous){
+  const p=world.locate(s.worker),q=s.c.commute;
+  if(p.region!==s.region||!checks.some(x=>x.actual?.value!==x.value))throw Error("Invalid blocked local return");
+  return world.recordAssessment({expectedRevision:world.revision,region:p.region,template:p.template,state:p.state,ranges:[{start:s.worker,end:s.worker+1n}],activityId:blockedActivity,reason:"Resident encounters obstructed return approach",causes:links([s.c.contract,previous,...checks.map(x=>x.actual?.lastEvent)]),evidence:{version:1,employment:s.c.id,contract:s.c.contract,actor:s.worker,from:s.region,to:q.route[0].region,checks,previous}});
+ }
+ function recoveryWitness(s,n){
+  const e=Number.isSafeInteger(n)&&n>0&&n<=world.eventCount?world.events(n-1,1)[0]:null,d=e?.evidence;
+  if(!recoverable(s)||e?.activityId!==blockedActivity||!e.assessment||e.template!=="human"||e.count!==1n||e.ranges[0].start!==s.worker||e.region!==s.region||d?.version!==1||d.employment!==s.c.id||d.contract!==s.c.contract||d.actor!==s.worker||d.from!==s.region||d.to!==s.c.commute.route[0].region||!e.causes.includes(s.c.contract)||!same(d.checks.map(({actual,...r})=>r),s.c.commute.route[1].requires)||!d.checks.some(r=>r.actual?.value!==r.value)||d.checks.some(r=>!same(r.actual,world.conditionBefore(r.region,r.id,n))||r.actual.lastEvent!==null&&!e.causes.includes(r.actual.lastEvent)))throw Error("Invalid stranded return witness");
+  return e;
+ }
  const payTask=(s,event,at,attempt)=>({key:payKey(s.c.id,event),at,priority:payPriority,payload:{kind:"pay",config:s.c,event,attempt}});
  if(competition)competition.registerSource(rule,(task,actor,prospective)=>{
-  const p=task.payload,s=specs.get(p?.config?.id);if(!s||s.worker!==actor||!s.c.competitive||p.kind!=="commute"||p.phase!=="depart"||!same(p.config,s.c))return null;
+  const p=task.payload,s=specs.get(p?.config?.id);
+  if(s&&s.worker===actor&&p.kind==="recover"&&recoverable(s)){
+   const e=recoveryWitness(s,p.blocked),person=world.locate(actor);
+   if(task.key!=="recover:"+s.c.id||!same(p.config,s.c)||task.at<e.at+recoveryEvery||(task.at-e.at)%recoveryEvery!==0n)throw Error("Invalid recovery opportunity");
+   if(person.template!=="human"||!eligible.has(person.state)||person.region!==s.region)return null;
+   return {actor,owner:s.owner+":recover",duration:s.c.commute.edgeTicks,weight:1,context:{kind:"return",home:s.c.commute.route[0].region,blocked:e.id,travelTicks:s.c.commute.edgeTicks}};
+  }
+  if(!s||s.worker!==actor||!s.c.competitive||p.kind!=="commute"||p.phase!=="depart"||!same(p.config,s.c))return null;
   const c=s.c,person=world.locate(actor),q=c.commute;
   if(person.template!=="human"||!eligible.has(person.state)||person.region!==q.route[0].region||world.time!==p.workAt-s.travel-q.shiftTicks||!prospective&&(!c.requires.every(q=>world.condition(q.region,q.id)?.value===q.value)||!q.route[1].requires.every(q=>world.condition(q.region,q.id)?.value===q.value))||c.group!==undefined&&!world.groupMembershipBefore(c.group,actor).member)return null;
   return {actor,owner:s.owner,duration:s.duration,weight:1,context:{kind:"employment",contract:c.contract,workplace:s.region,workAt:p.workAt,rate:ledger.serviceContract(c.contract).rate,unit:ledger.serviceContract(c.contract).unit,shiftTicks:q.shiftTicks,travelTicks:s.travel*2n}};
@@ -99,6 +120,22 @@ function installEmployment(scheduler,{ledger,jobs,payment,onReturn=null,commitme
   const p=activation.payload,s=specs.get(p?.config?.id);
   if(!s||!same(p.config,s.c))throw Error("Invalid employment activation binding");
   const c=s.c,contract=ledger.serviceContract(c.contract);
+  if(p.kind==="recover"){
+   const e=recoveryWitness(s,p.blocked),q=c.commute,person=world.locate(s.worker),owner=s.owner+":recover";
+   if(activation.key!=="recover:"+c.id||time<e.at+recoveryEvery||(time-e.at)%recoveryEvery!==0n)throw Error("Invalid stranded return activation");
+   if(person.template!=="human"||!eligible.has(person.state)||person.region!==s.region)return;
+   // Do not keep the old commitment while waiting. Each opportunity is
+   // independently ranked against the current actor-owned alternatives.
+   const retry=(n=e.id)=>schedule(rule,recoveryTask(s,time+recoveryEvery,n));
+   if(!competition.authorize(activation,s.worker,owner)||ledger.canFundActivity?.(s.worker,1n,0n)===false){retry();return}
+   const checks=q.route[1].requires.map(r=>({...r,actual:world.condition(r.region,r.id)}));
+   if(checks.some(r=>r.actual?.value!==r.value)){retry(obstruction(s,checks,e.id).id);return}
+   const witness=competition.witness(s.worker,owner);
+   if(!witness||!commitments.acquire(s.worker,owner,q.edgeTicks))throw Error("Invalid stranded return admission");
+   let moved;
+   try{moved=world.transferRanges({expectedRevision:world.revision,from:person.region,to:q.route[0].region,template:"human",state:person.state,ranges:[{start:s.worker,end:s.worker+1n}],movementId:"employment.commute.v1",reason:"Independently selected return after obstruction",causes:links([contract.id,e.id,witness,...checks.map(r=>r.actual.lastEvent)]),evidence:{version:1,employment:c.id,contract:c.contract,phase:"return",recovery:e.id,decision:witness,checks}})}finally{commitments.release(s.worker,owner)}
+   onReturn?.(s.worker,moved.id);return;
+  }
   if(p.kind==="commute"){
    const q=c.commute;
    if(!q||activation.key!==(p.phase==="depart"?"commute:":"edge:")+c.id||!["depart","out","return"].includes(p.phase)||typeof p.workAt!=="bigint"||p.workAt<c.firstAt||(p.workAt-c.firstAt)%c.workEvery!==0n||p.workAt>=s.until||!(p.last===null||Number.isSafeInteger(p.last)&&p.last>0&&p.last<=world.eventCount))throw Error("Invalid commute activation");
@@ -123,6 +160,9 @@ function installEmployment(scheduler,{ledger,jobs,payment,onReturn=null,commitme
    if(to<0||to>end){finish();return}
    const checks=q.route[Math.max(index,to)].requires.map(r=>({...r,actual:world.condition(r.region,r.id)}));
    if(checks.some(r=>r.actual?.value!==r.value)){
+    if(p.phase==="return"&&recoverable(s)){
+     const e=obstruction(s,checks,p.last);finish();schedule(rule,recoveryTask(s,time+recoveryEvery,e.id));return;
+    }
     if(p.phase==="out"&&index===0){finish();return}
     schedule(rule,edgeTask(s,time+q.edgeTicks,"return",p.workAt,p.last));return;
    }

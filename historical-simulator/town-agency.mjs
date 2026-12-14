@@ -19,9 +19,9 @@ import {installNavigationConcerns} from "./navigation-concerns.mjs";
 import {encodeCheckpoint} from "./checkpoint-codec.mjs";
 
 const topologyVersion="town.local.v1",mode="walk";
-const road=h=>"approach."+h.home;
+const road=h=>"approach."+h.home,returnRoad=h=>"return."+h.home;
 const sync=p=>{while(!p.sync({budget:2048}).complete){}};
-function localRoads(world,layout,route,confidence){
+function localRoads(world,layout,route,confidence,strandedReturns=false){
  const nodes=[...layout.homes.map(h=>h.home),layout.merchants[0].region].map(id=>({id,region:id}));
  const globalGraph={version:1,id:topologyVersion,scopes:[{id:"town",parent:null,kind:"region"}],
   nodes:nodes.map(({id})=>({id,scope:"town",kind:"point"})),
@@ -30,6 +30,11 @@ function localRoads(world,layout,route,confidence){
   const {region,id}=route(h);
   return {edge:road(h),visible:true,pathKind:"established",effort:0n,risk:0n,confidence,condition:{region,id},engineering:null};
  });
+ if(strandedReturns)for(const h of layout.homes){
+  const edge=returnRoad(h),{region,id}=route(h);
+  globalGraph.edges.push({id:edge,from:h.area,to:h.home,kind:"link",ticks:1n,capacity:layout.population,modes:[mode],requires:[]});
+  candidates.push({edge,visible:true,pathKind:"established",effort:0n,risk:0n,confidence,condition:{region,id},engineering:null});
+ }
  return new NavigationDiscovery({world,globalGraph,topologyVersion,nodes,candidates});
 }
 function createAgencyTown({corpus,confidence=850000n,capacity=12n,inspectionCost=2n,informationValuation={},dailyLife=null,...options}){
@@ -43,7 +48,7 @@ function createAgencyTown({corpus,confidence=850000n,capacity=12n,inspectionCost
    return layout.homes.map(({actor})=>({actor,capacity,initial:capacity,restDuration:1n,restRecovery:1n}));
   },
   install({scheduler,ledger,competition,commitments,households,layout,route,seed}){
-   const world=scheduler.world,discovery=localRoads(world,layout,route,confidence);
+   const world=scheduler.world,discovery=localRoads(world,layout,route,confidence,daily?.strandedReturns??false);
    const homes=new Map(layout.homes.map(h=>[h.actor,h]));
    const capabilities=["communication.speak_local",perceptionCapability,navigationObservationCapability];
    const knowledge=new ActorSemanticKnowledge({world,corpus,id:"town.residents",capabilities,
@@ -70,7 +75,7 @@ function createAgencyTown({corpus,confidence=850000n,capacity=12n,inspectionCost
     sync(beliefs);
     beliefs.ingest({actor,binding:firsthandNavigationBelief,sourceEvent:r.result.id,expectedRevision:world.revision});
    }
-   const arrivals=daily?homecoming({world,knowledge,discovery,households,homes,road,communication}):null;
+   const arrivals=daily?homecoming({world,knowledge,discovery,households,homes,road,communication,...(daily.strandedReturns?{returnRoad}:{})}):null;
    if(communication)installNavigationIntake(scheduler,{id:"town.intake",from:0,memory,beliefs,reports,
     appraisalProfile:"town.usage.v1",appraise:intake,commitments,channels:["encoding"]});
    const unavailable=()=>{throw Error("No town communication model installed")};
@@ -84,10 +89,10 @@ function createAgencyTown({corpus,confidence=850000n,capacity=12n,inspectionCost
      ...(daily?{responsePriority:13}:{}),
      perceiveSubject:()=>true,attend:()=>communication,appraise:communication?expression:unavailable,
      rankedTrust:{credibility,profile:"town.trust",appraise:communication?trust:unavailable}}});
-   function routeExpectation(actor){
+   function routeExpectation(actor,direction="out"){
     const h=homes.get(actor);if(!h)throw Error("Unknown resident");
     sync(beliefs);
-    const subject={topologyVersion,edge:road(h),mode};
+    const subject={topologyVersion,edge:direction==="return"?returnRoad(h):road(h),mode};
     const b=beliefs.inspect({actor,predicate:navigationBeliefPredicate,subject,expectedRevision:world.revision});
     // Unknown approaches have a neutral prior. Retained support shifts it
     // toward either extreme. Never consult the current road condition.
