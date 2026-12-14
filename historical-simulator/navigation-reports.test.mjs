@@ -18,6 +18,8 @@ import {installNavigationRelay} from "./navigation-relay.mjs";
 import {installNavigationInquiry} from "./navigation-inquiry.mjs";
 import {createNavigationBeliefs,installNavigationBeliefs,navigationBeliefPredicate,firsthandNavigationBelief,reportedNavigationBelief,navigationBeliefSource} from "./navigation-beliefs.mjs";
 import {chooseNavigationReportTrust,replayNavigationReportTrust} from "./navigation-trust-choice.mjs";
+import {installNavigationIntake} from "./navigation-intake.mjs";
+import {installActivityCommitments} from "./activity-commitments.mjs";
 import {installNavigationCognition} from "./navigation-cognition.mjs";
 import {createNavigationMemory,navigationReportMemory,recalledNavigationBelief} from "./navigation-memory.mjs";
 import {createNavigationCredibility,navigationCredibilityComparison,navigationCredibilityDomain} from "./navigation-credibility.mjs";
@@ -424,4 +426,40 @@ test("ranked trust rejects stale and foreign credibility without mutating the ac
  assert.throws(()=>chooseTrust(f,e,foreign,"trust.760000"),/actor-owned/);
  const other=credibilityFixture();assert.throws(()=>chooseNavigationReportTrust({...f,exchange:other.exchange,actor:1n,expression:e.id,trustEvidence:trust.id,profile:"reference.trust-choice",appraise:trustChoiceAppraisal("trust.760000"),...current(f)}),/Invalid navigation trust choice/);assert.deepEqual(f.world.checkpoint(),before);
  f.world.advanceLifecycle(1n);sync(f);const cp=f.world.checkpoint();assert.throws(()=>chooseTrust(f,e,trust,"trust.760000"),/actor-owned/);assert.deepEqual(f.world.checkpoint(),cp);
+});
+
+function intakeFixture({world,from,policy="encode.1000000",thirdActor=false,commit=true}={}){
+ const f=memoryFixture({...(world?{world}:{}),thirdActor}),scheduler=new ActivationScheduler({world:f.world}),commitments=commit?installActivityCommitments(scheduler):null;
+ from??=f.world.eventCount;
+ const intake=installNavigationIntake(scheduler,{...f,id:"intake-episode",from,commitments,channels:["attention"],appraisalProfile:policy,syncBudget:1,pageSize:2,appraise:x=>{
+  assert.ok(x.alternatives.every(o=>o.view.report.origin===undefined&&o.view.report.hops===undefined&&o.view.report.fidelity===undefined));return trustChoiceAppraisal(policy)(x);
+ }});
+ return {...f,scheduler,commitments,intake,from};
+}
+function runIntake(f,target=f.world.time,budget=1){let i=0;while(!f.scheduler.advance(target,{budget}).complete)if(++i>10000)throw Error("Intake did not settle");return f.intake.state()}
+const intakeRecord=f=>f.world.events(f.intake.state().lastDecision-1,1)[0].evidence.cognitiveChoice;
+test("new accepted report awakens exact recipient's motivated memory encoding without automatic belief formation",()=>{
+ const f=intakeFixture();survey(f);const ab=sendTo(f,prepare(f),0n,1n);const s=runIntake(f);assert.equal(s.choices,1);const d=intakeRecord(f);
+ assert.equal(d.decision.selected,"encode.1000000");assert.equal(d.result.status,"encoded");assert.ok(d.offers.some(o=>o.id==="admit"));assert.equal(f.intake.replay(s.lastDecision).result.effect,d.result.effect);
+ memorySync(f);const m=f.memory.projectEncoding(1n,d.result.effect);assert.equal(m.sourceEvent,ab.a.id);assert.equal(m.strength,U);assert.equal(inspectBelief(f).status,"unknown");
+ assert.equal(f.commitments.canAcquireChannels(1n,"other-attention",1n,["attention"]),false);assert.equal(f.commitments.canAcquireChannels(1n,"movement",1n,["locomotion"]),true);
+ runIntake(f,1n);assert.equal(f.commitments.owner(1n),null);
+});
+test("same received report supports independently chosen direct belief admission, weaker encoding or inaction",()=>{
+ for(const policy of ["admit","encode.500000","none"]){
+  const f=intakeFixture({policy});survey(f);sendTo(f,prepare(f),0n,1n);runIntake(f);const d=intakeRecord(f);
+  assert.equal(d.decision.selected,policy==="none"?null:policy);assert.equal(inspectBelief(f).status,policy==="admit"?"supported":"unknown");
+  memorySync(f);assert.equal(f.memory.stats().activeEncodings,policy==="encode.500000"?1:0);
+  if(policy==="encode.500000")assert.equal(f.memory.projectEncoding(1n,d.result.effect).strength,500000n);
+  if(policy==="none")assert.equal(f.commitments.owner(1n),null);
+ }
+});
+test("withheld report can motivate encoding but not named belief intake; busy or declined reports do not create memories",()=>{
+ const f=intakeFixture({thirdActor:true,commit:false});survey(f);const a=sendTo(f,prepare(f),0n,1n),b=sendTo(f,relay(f,1n,a.e.id,{attribution:"withheld",available:false}),1n,2n);runIntake(f);const d=intakeRecord(f);
+ assert.equal(d.actor,2n);assert.ok(!d.offers.some(o=>o.id==="admit"));const r=f.memory.projectEncoding(2n,d.result.effect);assert.equal(r.sourceEvent,b.a.id);assert.equal(r.content.observer,null);assert.equal(r.content.available,false);
+ const g=intakeFixture();assert.equal(g.commitments.acquire(1n,"work",10n),true);survey(g);sendTo(g,prepare(g),0n,1n);sendTo(g,prepare(g),0n,1n,U,false);const s=runIntake(g);assert.equal(s.choices,0);assert.equal(s.blocked,1);memorySync(g);assert.equal(g.memory.stats().activeEncodings,0);
+});
+test("event-driven report intake restores committed memory and channel release at the same journal frontier",()=>{
+ const a=intakeFixture();survey(a);sendTo(a,prepare(a),0n,1n);runIntake(a);const sp=a.scheduler.checkpoint(),wp=a.world.checkpoint(),b=intakeFixture({world:MacroWorld.fromCheckpoint(wp),from:a.from});b.scheduler.restoreCheckpoint(sp);
+ runIntake(a,2n,7);runIntake(b,2n,1);assert.deepEqual(a.world.checkpoint(),b.world.checkpoint());assert.deepEqual(a.scheduler.checkpoint(),b.scheduler.checkpoint());assert.deepEqual(a.intake.state(),b.intake.state());memorySync(a);memorySync(b);assert.deepEqual(a.memory.stats(),b.memory.stats());
 });
