@@ -63,3 +63,12 @@ test("scheduler profile pin covers binding schema, forgetting policy and memory 
  const same=new ActivationScheduler({world:MacroWorld.fromCheckpoint(f.world.checkpoint())});installTypedMemory(same,{bindings});same.restoreCheckpoint(cp);assert.deepEqual(same.checkpoint(),cp);
  const changed=new ActivationScheduler({world:MacroWorld.fromCheckpoint(f.world.checkpoint())});installTypedMemory(changed,{bindings:[{...bindings[0],forget:{observer:1n}}]});assert.throws(()=>changed.restoreCheckpoint(cp),/Incompatible typed memory profile/);
 });
+
+test("prospective encoding validates actor-owned sources without mutation or repeated-source resurrection",()=>{
+ const f=fixture(),a=report(f);sync(f);const before=f.world.checkpoint();
+ const request={actor:0n,binding,sourceEvent:a.id,...cur(f)};
+ assert.deepEqual(f.memory.previewEncoding(request),{status:"available",content:{site:"market",stock:10n,reporter:1n,observer:2n},confidence:800000n});
+ assert.throws(()=>f.memory.previewEncoding({...request,actor:3n}),/actor-owned/);assert.deepEqual(f.world.checkpoint(),before);
+ const e=encode(f,a),after=f.world.checkpoint();assert.deepEqual(f.memory.previewEncoding({...request,...cur(f)}),{status:"already-encoded-or-superseded",content:null,confidence:null});
+ assert.equal(f.memory.projectEncoding(0n,e.id).sourceEvent,a.id);assert.throws(()=>f.memory.projectEncoding(3n,e.id),/Invalid typed memory encoding/);assert.deepEqual(f.world.checkpoint(),after);
+});

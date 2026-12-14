@@ -23,7 +23,7 @@ function installCognitiveEvents(scheduler,{id,from,operations,triggerProfile,act
   const page=w.events(state.cursor,Math.min(pageSize,w.eventCount-state.cursor));
   for(const e of page){
    if(e.id!==state.cursor+1)throw Error("Cognitive event journal gap");
-   if(!single(e)||!watched.has(e.activityId)){state.cursor=e.id;continue}
+   if(!single(e)||!watched.has(e.activityId)||e.activityId==="shared.cognitive-choice.v1"&&e.evidence?.cognitiveChoice?.profile===id){state.cursor=e.id;continue}
    const actor=e.ranges[0].start,p=w.locate(actor);
    // No retroactive cognitive action. Delayed media is a separate arrival
    // event, not a reason to rewrite an earlier actor's subjective history.

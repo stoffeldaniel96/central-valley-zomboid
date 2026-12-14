@@ -463,3 +463,9 @@ test("event-driven report intake restores committed memory and channel release a
  const a=intakeFixture();survey(a);sendTo(a,prepare(a),0n,1n);runIntake(a);const sp=a.scheduler.checkpoint(),wp=a.world.checkpoint(),b=intakeFixture({world:MacroWorld.fromCheckpoint(wp),from:a.from});b.scheduler.restoreCheckpoint(sp);
  runIntake(a,2n,7);runIntake(b,2n,1);assert.deepEqual(a.world.checkpoint(),b.world.checkpoint());assert.deepEqual(a.scheduler.checkpoint(),b.scheduler.checkpoint());assert.deepEqual(a.intake.state(),b.intake.state());memorySync(a);memorySync(b);assert.deepEqual(a.memory.stats(),b.memory.stats());
 });
+
+test("intake respects an already encoded source and does not create a second memory",()=>{
+ const f=intakeFixture({policy:"admit"});survey(f);const a=sendTo(f,prepare(f),0n,1n),existing=encodeReport(f,a.a);
+ runIntake(f);const d=intakeRecord(f);assert.deepEqual(d.offers.map(o=>o.id),["admit"]);assert.equal(d.result.status,"ingested");assert.equal(inspectBelief(f).status,"supported");
+ memorySync(f);assert.equal(f.memory.stats().activeEncodings,1);assert.equal(f.memory.projectEncoding(1n,existing.id).sourceEvent,a.a.id);
+});
