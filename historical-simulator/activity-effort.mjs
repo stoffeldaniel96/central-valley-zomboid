@@ -73,12 +73,16 @@ class ActivityEffort{
  rest(request,region,at){
   plain(request,["actor","phase","start","assent","valuation","decision"]);
   const {actor,phase,start,assent}=request,p=this.#profiles.get(actor),s=this.#get(actor),b=s.busy;
-  if(phase==="finish"&&request.valuation!==undefined)throw Error("Unexpected rest valuation proof");
-  if(!tick(at)||typeof region!=="string"||!region.length||assent!==true||!["start","finish"].includes(phase))throw Error("Invalid rest request");
+  if(phase!=="start"&&request.valuation!==undefined)throw Error("Unexpected rest valuation proof");
+  if(!tick(at)||typeof region!=="string"||!region.length||assent!==true||!["start","finish","interrupt"].includes(phase))throw Error("Invalid rest request");
   if(phase==="start"){
    if(start!==null||b&&at<=b.due)throw Error("Effort activity already committed");
    if(s.available===p.capacity)throw Error("No effort recovery needed");
    return {version:1,actor,kind:"rest-start",region,before:s.available,after:s.available,due:at+p.restDuration,prior:s.lastEvent,start:null};
+  }
+  if(phase==="interrupt"){
+   if(!p.scheduled||!b||b.kind!=="rest"||b.event!==start||at!==b.due)throw Error("Invalid rest interruption");
+   return {version:1,actor,kind:"rest-interrupt",region:b.region,before:s.available,after:s.available,due:b.due,prior:s.lastEvent,start};
   }
   if(!b||b.kind!=="rest"||b.event!==start||b.region!==region||at!==b.due)throw Error("Invalid rest completion");
   return {version:1,actor,kind:"rest-finish",region,before:s.available,after:min(p.capacity,s.available+p.restRecovery),due:b.due,prior:s.lastEvent,start};

@@ -59,7 +59,12 @@ function installEffortRecovery(scheduler,{ledger,commitments,decision=null,compe
    if(competition&&(commitments.owner(actor)!==owner||state.busy?.kind!=="rest"||state.busy.event!==start||state.busy.due!==time))throw Error("Invalid competitive rest completion");
    if(commitments.owner(actor)!==owner)return;
    try{
-    if(person.template==="human"&&eligible.has(person.state)&&state.busy?.kind==="rest"&&state.busy.event===start&&state.busy.region===person.region&&state.busy.due===time)ledger.rest({actor,phase,start,assent:true},{expectedRevision:w.revision});
+    if(person.template==="human"&&eligible.has(person.state)&&state.busy?.kind==="rest"&&state.busy.event===start&&state.busy.due===time){
+     // A later return is not continuous recovery. Scheduled profiles use
+     // the same ledger authority to record interruption without a credit.
+     const interrupted=p.scheduled&&ledger.restInterruption(actor,start)!==null;
+     if(interrupted||state.busy.region===person.region)ledger.rest({actor,phase:interrupted?"interrupt":phase,start,assent:true},{expectedRevision:w.revision});
+    }
    }finally{commitments.release(actor,owner)}
   }
  }});

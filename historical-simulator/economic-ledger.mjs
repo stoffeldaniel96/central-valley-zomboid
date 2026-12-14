@@ -902,10 +902,26 @@ class EconomicLedger{
      offer.input.duration!==profile.restDuration+1n||action?.delta.effort!==recovery||action.delta.time!==-offer.input.duration||
      this.#effort.state(actor,at).lastEvent!==offer.input.context.prior)throw Error("Invalid ranked rest projection");
  }
+ // Only actual actor-owned history can interrupt a scheduled rest.
+ #restInterruption(actor,start,before){
+  return this.#world.entityHistory(actor,start).find(e=>e.id<before&&(e.kind==="transfer"||e.kind==="transition"&&!eligible.includes(e.to)))?.id??null;
+ }
+ restInterruption(actor,start){
+  this.#sync();const s=this.#effort?.state(actor,this.#world.time);
+  if(s?.busy?.kind!=="rest"||s.busy.event!==start)throw Error("Invalid rest interruption query");
+  return this.#restInterruption(actor,start,this.#world.eventCount+1);
+ }
  #restPlan(request,region,at,before,subject){
   if(!this.#effort)throw Error("Effort not enabled");
   const change=this.#effort.rest(request,region,at);
   const profile=this.#config.effort.find(p=>p.actor===request.actor),causes=change.prior===null?[]:[change.prior];
+  if(profile.scheduled&&request.phase!=="start"){
+   const interruption=this.#restInterruption(request.actor,request.start,before);
+   if(request.phase==="interrupt"){
+    if(interruption===null)throw Error("Rest interruption requires actual discontinuity");
+    causes.push(interruption);
+   }else if(interruption!==null)throw Error("Interrupted rest cannot recover effort");
+  }
   if(request.phase==="start"&&profile.scheduled){
    this.#verifyRestChoice(request,profile,region,at,before,change);
    causes.push(request.decision);
@@ -967,7 +983,7 @@ class EconomicLedger{
   this.#sync();const actor=request?.actor,p=w.locate(actor);
   if(p.template!=="human"||!eligible.includes(p.state))throw Error("Invalid resting individual");
   const plan=this.#restPlan(request,p.region,w.time,w.eventCount+1,this.#subject(p.template,p.state));
-  const e=w.recordParticipation({expectedRevision,region:p.region,activityId:restActivity,template:"human",state:p.state,ranges:[{start:actor,end:actor+1n}],reason:"Individual "+(request.phase==="start"?"commits to rest":"completes rest"),causes:plan.causes,evidence:plan.evidence});
+  const e=w.recordParticipation({expectedRevision,region:p.region,activityId:restActivity,template:"human",state:p.state,ranges:[{start:actor,end:actor+1n}],reason:"Individual "+(request.phase==="start"?"commits to rest":request.phase==="interrupt"?"ends interrupted rest":"completes rest"),causes:plan.causes,evidence:plan.evidence});
   this.#sync();return {eventId:e.id,due:plan.evidence.change.due};
  }
  productionEstimate(actor,recipe){this.#sync();if(!this.#production)throw Error("Physical production not enabled");return this.#production.estimate(integer(actor),recipe,this.#world.time)}
