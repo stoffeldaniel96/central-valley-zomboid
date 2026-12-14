@@ -57,6 +57,15 @@ class TypedMemory{
   const best=candidates[0],rival=best&&candidates.find(c=>!same(c.content,best.content)),status=!best?"no-match":best.strength<this.#profile.minimumStrength?"below-threshold":rival&&rival.strength>0n&&(best.strength===rival.strength||best.strength-rival.strength<this.#profile.minimumMargin)?"ambiguous":"selected";
   return {version:1,profile:this.#profile.id,kind:"retrieve",actor,binding,at,cue:clone(cue),status,selected:status==="selected"?best.encoding:null,candidates};
  }
+ // Read-only preview of an already actor-owned contemporaneous source.
+ // A repeated source is not a new encoding opportunity, even if evicted.
+ previewEncoding({actor,binding,sourceEvent,expectedRevision}){
+  this.#ready(expectedRevision);this.#actor(actor,true);
+  const s=this.#source(actor,binding,sourceEvent,this.#world.time,this.#world.eventCount+1);
+  if(sourceEvent<=(this.#state(actor)?.last.get(binding)??0))return {status:"already-encoded-or-superseded",content:null,confidence:null};
+  return {status:"available",...s};
+ }
+ projectEncoding(actor,eventId){return this.#encoding(this.#event(eventId),actor)}
  encode({actor,binding,sourceEvent,strength=U,expectedRevision}){
   this.#ready(expectedRevision);const w=this.#world,p=this.#actor(actor,true);
   if(!ratio(strength)||strength===0n)throw Error("Invalid typed memory strength");

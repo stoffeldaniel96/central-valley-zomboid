@@ -51,7 +51,7 @@ function drainPlanner(factory,input){
   for(;;){const n=plannerNext(iterator);if(n.done)return n.value}
 }
 class ActivationScheduler {
-  #world; #rules=new Map(); #explicit=new Map(); #queue=new ActivationHeap(); #queueStats={refreshes:0,upserts:0,removals:0,legacyTasks:0,deltaTasks:0,deltaRemovals:0,deltaCalls:0}; #blocked=new Map(); #revisit=new Map(); #cacheRevision=null; #effectRevision=null; #dirty=true; #running=false; #lastSettled=null; #refreshPhase=null; #plannerToken={}; #plannerReading=false; #cooperativeTarget=null; #optionalReading=false;
+  #world; #rules=new Map(); #explicit=new Map(); #queue=new ActivationHeap(); #queueStats={refreshes:0,upserts:0,removals:0,legacyTasks:0,deltaTasks:0,deltaRemovals:0,deltaCalls:0}; #blocked=new Map(); #revisionBlocked=new Map(); #revisit=new Map(); #cacheRevision=null; #effectRevision=null; #dirty=true; #running=false; #lastSettled=null; #refreshPhase=null; #plannerToken={}; #plannerReading=false; #cooperativeTarget=null; #optionalReading=false;
   constructor({world}){if(!world||typeof world.nextLifecycleDeadline!=="function")throw new Error("Macro world required");this.#world=world}
   get time(){return this.#world.time}
   get world(){return this.#world}
@@ -137,7 +137,7 @@ class ActivationScheduler {
     // A dormant key may outlive its last desired task, preserving prior wake semantics.
     for(const {rule,state,planned} of staged){if(rule.loadState)rule.loadState(state);rule.planned=planned;for(const t of planned.values())if(!blocked.has(this.#key(t)))this.#put(this.#key(t),t)}
     this.#explicit=explicit;for(const [k,t] of explicit)this.#put(k,t);
-    this.#blocked=blocked;this.#cacheRevision=this.#world.revision;this.#effectRevision=this.#world.effectRevision;this.#dirty=false;
+    this.#blocked=blocked;this.#revisionBlocked=new Map([...blocked].filter(([,t])=>this.#rules.get(t.rule).wakeOnRevision));this.#cacheRevision=this.#world.revision;this.#effectRevision=this.#world.effectRevision;this.#dirty=false;
     return this;
   }
   #task(rule,raw,source){
@@ -161,7 +161,7 @@ class ActivationScheduler {
     this.#explicit.set(k,t);this.#put(k,t);this.#dirty=true;return simCopy(t);
   }
   cancel(rule,key){this.#assertSchedulerBoundary();const k=JSON.stringify([rule,key]),removed=this.#explicit.delete(k);if(removed){this.#drop(k);this.#dirty=true}return removed}
-  wake(rule,key){this.#assertSchedulerBoundary();if(!this.#rules.has(rule))throw new Error("Unknown activation rule");const k=JSON.stringify([rule,key]),t=this.#blocked.get(k);if(t){this.#blocked.delete(k);this.#mark(t)}this.#dirty=true;return !!t}
+  wake(rule,key){this.#assertSchedulerBoundary();if(!this.#rules.has(rule))throw new Error("Unknown activation rule");const k=JSON.stringify([rule,key]),t=this.#blocked.get(k);if(t){this.#blocked.delete(k);this.#revisionBlocked.delete(k);this.#mark(t)}this.#dirty=true;return !!t}
   #refreshNeeded(){return this.#refreshPhase!==null||this.#world.lifecyclePending===true||this.#dirty||this.#cacheRevision!==this.#world.revision}
   #deltaResult(delta,revisit){
     delta??={};
@@ -211,7 +211,7 @@ class ActivationScheduler {
     const rev=this.#world.revision;
     if(!this.#refreshNeeded())return;
     const effectRev=this.#world.effectRevision;
-    if(this.#effectRevision!==effectRev||this.#cacheRevision!==rev){for(const [key,t] of this.#blocked)if(this.#effectRevision!==effectRev||this.#rules.get(t.rule)?.wakeOnRevision){this.#mark(t);this.#blocked.delete(key)}}
+    if(this.#effectRevision!==effectRev||this.#cacheRevision!==rev){const wake=this.#effectRevision!==effectRev?this.#blocked:this.#revisionBlocked;for(const [key,t] of wake){this.#mark(t);this.#blocked.delete(key);this.#revisionBlocked.delete(key)}}
     // Stage all validated deltas before changing the queue.
     const staged=[];
     for(const rule of this.#rules.values()){
@@ -240,7 +240,7 @@ class ActivationScheduler {
     if(this.#refreshPhase===null){
       const rev=this.#world.revision,effectRev=this.#world.effectRevision;
       this.#world.beginPlannerReconciliation(this.#plannerToken);
-      this.#refreshPhase={rev,effectRev,stage:"wake",wake:this.#effectRevision!==effectRev||this.#cacheRevision!==rev?this.#blocked.entries():null,wakeAll:this.#effectRevision!==effectRev,
+      this.#refreshPhase={rev,effectRev,stage:"wake",wake:this.#effectRevision!==effectRev?this.#blocked.entries():this.#cacheRevision!==rev?this.#revisionBlocked.entries():null,
         rules:this.#rules.values(),current:null,staged:[],applyIndex:0,applying:null,failed:false};
     }
     const p=this.#refreshPhase;
@@ -251,7 +251,7 @@ class ActivationScheduler {
         if(p.stage==="wake"){
           const n=p.wake?.next();
           if(!n||n.done){p.stage="plan";continue}
-          const [key,t]=n.value;if(p.wakeAll||this.#rules.get(t.rule)?.wakeOnRevision){this.#mark(t);this.#blocked.delete(key)}items++;continue;
+          const [key,t]=n.value;this.#mark(t);this.#blocked.delete(key);this.#revisionBlocked.delete(key);items++;continue;
         }
         if(p.stage==="plan"){
           if(p.current===null){
@@ -339,7 +339,7 @@ class ActivationScheduler {
     if(t.source==="explicit")this.#explicit.delete(key);else this.#mark(t);
     try{rule.execute({world:this.#world,time:this.time,activation:simCopy(t),schedule:(id,raw)=>this.schedule(id,raw),wake:(id,key)=>this.wake(id,key)});}
     catch(e){this.#dirty=true;throw e}
-    if(this.#world.revision===rev&&t.source==="planned")this.#blocked.set(key,t);
+    if(this.#world.revision===rev&&t.source==="planned"){this.#blocked.set(key,t);if(rule.wakeOnRevision)this.#revisionBlocked.set(key,t)}
     work.commits+=this.#world.eventCount-before;work.activations++;work.units++;this.#dirty=true;
   }
   #checkCooperativeTarget(target){if(this.#cooperativeTarget!==null&&this.#cooperativeTarget!==target)throw Error("Finish the accepted cooperative target before changing logical boundary")}
