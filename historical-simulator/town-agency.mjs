@@ -17,6 +17,7 @@ import {createNavigationBeliefs,navigationBeliefPredicate,firsthandNavigationBel
 import {createNavigationCredibility} from "./navigation-credibility.mjs";
 import {installNavigationConcerns} from "./navigation-concerns.mjs";
 import {encodeCheckpoint} from "./checkpoint-codec.mjs";
+import {createSituatedRecognition,physicalAction,restCapability} from "./situated-recognition.mjs";
 
 const topologyVersion="town.local.v1",mode="walk";
 const road=h=>"approach."+h.home,returnRoad=h=>"return."+h.home;
@@ -50,10 +51,10 @@ function createAgencyTown({corpus,confidence=850000n,capacity=12n,inspectionCost
   install({scheduler,ledger,competition,commitments,households,layout,route,seed}){
    const world=scheduler.world,discovery=localRoads(world,layout,route,confidence,daily?.strandedReturns??false);
    const homes=new Map(layout.homes.map(h=>[h.actor,h]));
-   const capabilities=["communication.speak_local",perceptionCapability,navigationObservationCapability];
+   const capabilities=["communication.speak_local",perceptionCapability,navigationObservationCapability,...(daily?.restRecognition?[restCapability]:[])];
    const knowledge=new ActorSemanticKnowledge({world,corpus,id:"town.residents",capabilities,
     cohorts:[{id:"residents",ranges:layout.homes.map(h=>({start:h.actor,end:h.actor+(communication?h.size:1n)})),
-     knowledge:[observeAction,...informationSchemas()[0].concepts,...(communication?conversation:[])],capabilities:communication?capabilities:[perceptionCapability,navigationObservationCapability]}]});
+     knowledge:[observeAction,...informationSchemas()[0].concepts,...(communication?conversation:[]),...(daily?.restRecognition?[physicalAction]:[])],capabilities:communication?capabilities:[perceptionCapability,navigationObservationCapability,...(daily?.restRecognition?[restCapability]:[])]}]});
    const {runtime}=createReferenceActionRuntime({world,corpus,actorKnowledge:knowledge,discovery,speechProjectionTicks:1,informationReports:true});
    const exchange=new LocalSemanticExchange({world,corpus,actorKnowledge:knowledge,informationReports:true});
    const reports=new NavigationReports({world,knowledge,exchange,topologyVersion,credibilityProfile:"reference.source-credibility"});
@@ -79,7 +80,8 @@ function createAgencyTown({corpus,confidence=850000n,capacity=12n,inspectionCost
    if(communication)installNavigationIntake(scheduler,{id:"town.intake",from:0,memory,beliefs,reports,
     appraisalProfile:"town.usage.v1",appraise:intake,commitments,channels:["encoding"]});
    const unavailable=()=>{throw Error("No town communication model installed")};
-   daily?.install({scheduler,ledger,competition,commitments,layout,seed});
+   const recognition=daily?.restRecognition?createSituatedRecognition({world,knowledge,id:"town.rest-recognition",requirements:{knowledge:[physicalAction],capabilities:[restCapability]}}):null;
+   daily?.install({scheduler,ledger,competition,commitments,layout,seed,recognition});
    const concerns=installNavigationConcerns(scheduler,{id:"town.approach",from:0,initialDelay:1n,priority:3,
     competition,commitments,memory,beliefs,recallWindow:8n,appraisalProfile:"town.information",informationValuation:{repeatInspection:250000n,...informationValuation},
     effort:{ledger,defaultCost:1n,costs:{"he.navigation.inspect-connection":inspectionCost}},

@@ -912,6 +912,11 @@ class EconomicLedger{
   const rank=rankIndividualChoices(d.input),offer=d.offers.find(o=>o.id===rank.selected);
   const action=d.input.graph.actions.find(a=>a.id===d.input.graph.roots[rank.selected]);
   const site=restTerms(profile,region),recovery=profile.capacity-change.before<site.recovery?profile.capacity-change.before:site.recovery;
+  const recognized=offer?.input?.context?.recognition;
+  if(recognized){
+   if(!Array.isArray(recognized.rows)||!recognized.rows.length||recognized.rows.some(r=>r.known!==true||r.sourceEvent!==null&&(!Number.isSafeInteger(r.sourceEvent)||r.sourceEvent>=n||!offer.causes.includes(r.sourceEvent))))throw Error("Invalid rest recognition witness");
+   for(const r of recognized.rows)if(r.sourceEvent!==null){const source=this.#world.events(r.sourceEvent-1,1)[0],k=source?.evidence?.semanticKnowledge;if(source?.activityId!=="shared.semantic-knowledge.v1"||source.ranges[0].start!==actor||k?.actor!==actor||k.profile!==recognized.knowledgeProfile||k.kind!==r.kind||k.id!==r.id||k.known!==true)throw Error("Invalid rest recognition witness");}
+  }
   if(!exactTerms(rank,d.decision)||offer?.operation!==restIntent||offer.input.actor!==actor||offer.input.at!==at||
      offer.input.owner!==rank.selected||offer.input.context.kind!=="rest"||offer.input.context.region!==region||
      offer.input.duration!==site.duration+1n||offer.input.context.recovery!==recovery||action?.delta.effort!==recovery||action.delta.time!==-offer.input.duration||
