@@ -3,6 +3,7 @@ import {ArrangementState,verifyTransferAppraisals} from "./arrangement-state.mjs
 import {IntentionState} from "./intention-state.mjs";
 import {scheduled,restIntent} from "./activity-choice.mjs";
 import {normalizeEffort,ActivityEffort,restActivity,restTerms} from "./activity-effort.mjs";
+import {inspectConditions,conditionDiscontinuities} from "./situated-affordances.mjs";
 import {verifyProductionValuation,verifyRestValuation} from "./production-valuation.mjs";
 import {normalizePhysicalProduction,PhysicalProduction,startActivity,finishActivity} from "./physical-production.mjs";
 // H6I-B1: exact sparse quantity accounting, independent of geography and host.
@@ -921,12 +922,8 @@ class EconomicLedger{
   const w=this.#world,moved=w.entityHistory(actor,start).find(e=>e.id<before&&(e.kind==="transfer"||e.kind==="transition"&&!eligible.includes(e.to)))?.id??null;
   const opening=w.events(start-1,1)[0],profile=this.#config.effort.find(p=>p.actor===actor),site=restTerms(profile,opening.region);
   if(!site?.condition)return moved;
-  const initial=w.conditionBefore(site.region,site.condition,start),current=w.conditionBefore(site.region,site.condition,before);
-  if(initial?.value!==true||!current)throw Error("Invalid rest site opening");
-  // A changed binary condition necessarily ceased to be open at some
-  // point, including a closure followed by reopening.
-  const changed=current.lastEvent!==null&&current.lastEvent>start?current.lastEvent:null;
-  return [moved,changed].filter(Number.isSafeInteger).sort(cmp)[0]??null;
+  const changed=conditionDiscontinuities(w,[{region:site.region,id:site.condition,value:true}],start,before);
+  return [moved,...changed].filter(Number.isSafeInteger).sort(cmp)[0]??null;
  }
  restInterruption(actor,start){
   this.#sync();const s=this.#effort?.state(actor,this.#world.time);
@@ -939,7 +936,7 @@ class EconomicLedger{
   const profile=this.#config.effort.find(p=>p.actor===request.actor),causes=change.prior===null?[]:[change.prior];
   if(request.phase==="start"&&profile.restSites){
    const site=restTerms(profile,region);
-   if(site.condition){const actual=this.#world.conditionBefore(region,site.condition,before);if(actual?.value!==true)throw Error("Local rest site unavailable");if(actual.lastEvent!==null)causes.push(actual.lastEvent);}
+   if(site.condition){const result=inspectConditions(this.#world,[{region,id:site.condition,value:true}],before);if(!result.available)throw Error("Local rest site unavailable");causes.push(...result.causes);}
   }
   if(profile.scheduled&&request.phase!=="start"){
    const interruption=this.#restInterruption(request.actor,request.start,before);

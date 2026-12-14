@@ -1,6 +1,7 @@
 // A reusable scheduled rest policy; decision provider is explicit and
 // independent from authoritative effort accounting in EconomicLedger.
 import {restTerms} from "./activity-effort.mjs";
+import {inspectSituatedAffordance} from "./situated-affordances.mjs";
 const eligible=new Set(["susceptible","resistant","incubating"]);
 const cmp=(a,b)=>a<b?-1:a>b?1:0;
 const same=(a,b)=>JSON.stringify(a,(_,v)=>typeof v==="bigint"?["bigint",String(v)]:v)===JSON.stringify(b,(_,v)=>typeof v==="bigint"?["bigint",String(v)]:v);
@@ -19,7 +20,7 @@ function installEffortRecovery(scheduler,{ledger,commitments,decision=null,compe
   if(locations.size!==profiles.size)throw Error("Missing competitive rest location");
  }
  const config={version:1,...(immediateInterruptions?{immediateInterruptions:true}:{}),profiles:[...profiles.values()].sort((a,b)=>cmp(a.actor,b.actor)),first,every,priority,decision:competition?{version:1,homes:[...locations]}:structuredClone(decision.configuration())};
- const localSite=(actor,region)=>{const p=profiles.get(actor);if(!p)return null;const site=p.restSites?restTerms(p,region):region===locations.get(actor)?restTerms(p,region):null;return site&&(!site.condition||w.condition(region,site.condition)?.value===true)?site:null};
+ const localSite=(actor,region)=>{const p=profiles.get(actor);if(!p)return null;const site=p.restSites?restTerms(p,region):region===locations.get(actor)?restTerms(p,region):null;return site&&inspectSituatedAffordance(w,{actor,region,requirements:site.condition?[{region,id:site.condition,value:true}]:[]}).available?site:null};
  const task=(actor,at,phase,start=null)=>({key:phase+":"+actor,at,priority:competition&&phase==="finish"?priority+1:priority,payload:{actor,phase,start}});
  if(competition)competition.registerSource(id,(task,actor)=>{
   const p=profiles.get(actor),person=w.locate(actor);

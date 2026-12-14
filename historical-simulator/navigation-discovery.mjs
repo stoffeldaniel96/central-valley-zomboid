@@ -3,6 +3,7 @@ import {validateSharedAction} from "./shared-semantic-evidence.mjs";
 // Only local candidate connections can be surveyed. A discovery is an
 // observed planning fact, not evidence of completed traversal.
 import {NavigationGraph} from "./navigation.mjs";
+import {inspectSituatedAffordance} from "./situated-affordances.mjs";
 const U=1000000n,cmp=(a,b)=>a<b?-1:a>b?1:0;
 const nat=x=>typeof x==="bigint"&&x>=0n,ratio=x=>nat(x)&&x<=U,pos=x=>nat(x)&&x>0n;
 const token=x=>typeof x==="string"&&/^[a-zA-Z][a-zA-Z0-9._:-]{0,127}$/.test(x)&&!["constructor","prototype","__proto__"].includes(x);
@@ -70,8 +71,8 @@ class NavigationDiscovery{
   this.#ready(expectedRevision);
   const w=this.#world,e=this.#edges.get(edge),c=this.#candidates.get(edge);
   if(!nat(actor)||actor>=w.total||!this.#nodes.has(node)||!e||!c?.visible||e.from!==node||!token(mode))return {available:false};
-  const p=w.locate(actor);
-  return {available:p.template==="human"&&living.has(p.state)&&p.region===this.#nodes.get(node)};
+  // The survey itself is locally available even when traversal is blocked.
+  return {available:inspectSituatedAffordance(w,{actor,region:this.#nodes.get(node),states:[...living],expectedRevision}).available};
  }
  observe({actor,node,edge,mode,expectedRevision,sharedAction=null}){
   this.#ready(expectedRevision);const w=this.#world,p=this.#actor(actor,node),e=this.#edges.get(edge),c=this.#candidates.get(edge);
