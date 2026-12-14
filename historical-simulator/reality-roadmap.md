@@ -2,7 +2,21 @@
 
 Status: governing architectural direction and prospective delivery plan, 2026-12-10. H1–H8 reference acceptance remains closed; H9A–D reference implementation and focused native evidence are retained. H9E is explicitly parked by project owner direction at fdabceee0409e74494f55ff072e05d4a27de747f. Standalone HE development takes priority until the engine is self-sustaining. This is not a claim of implemented reality-track capabilities.
 
-## Active R1 implementation status
+## Current standalone work — R3 and initial R4 connections
+
+The owner confirmed the corrected 1,061-test baseline at `76220632`. The latest work builds on the existing persistent concern, individual ranking, communication and action authorities.
+
+- **Motivated acquisition.** A navigation concern can rank a perceived local survey, an inquiry directed to a known person, recall, evidence handling and inaction together. Contact discovery uses current conversations, named active evidence and actually retrieved identities. A selected survey produces an actor-owned shared observation. A later decision may admit it or compare it with a report from the same observation tick to update directed credibility. No observed condition is supplied to the prospective appraisal.
+- **Communication.** A selected question enters a bounded scheduler continuation using the existing inquiry stages. Inquiry and relay can now rank trust against the actual receiver's evaluated credibility. Acceptance, intake and belief evaluation are separate on this path. Repetition of an attributed observation still cannot create independent support.
+- **Shared capacity.** Persistent concerns can charge the same finite effort balance as productive work. A controlled production run shows how a different information choice can affect a later opportunity to consume flour and produce bread. The route integration also verifies a causal planning decision in open and disrupted conditions. These tests exercise dependencies. They do not establish ordinary-day acceptance.
+
+Local native verification at implementation commit `c5af5593` on Linux with Node v24.24.0 passed 78/78 focused tests and 1,078/1,078 consolidated tests. The full run took 193.8 seconds, with zero failures, skips, cancellations or todos. The 17 additional tests use the repository's native world, scheduler, ranker and authority modules. No adapted harness or remote CI result is counted.
+
+See [choosing how to check a route](r3-navigation-acquisition.md) for wiring, valuation assumptions, negative controls and checkpoint scope.
+
+**Next work** is to put due work and travel departures in the same motivational decision as information acquisition, extend shared costs through follow-up communication, and exercise a recurring household, work and travel scenario with independent actor selection. Extend contact discovery beyond local report witnesses, then measure coverage and scheduler costs. H9E, H10 and game integration remain deferred.
+
+## Earlier R1–R3 implementation record
 
 R1A–E implementation continues; initial seven focused native tests were reported passing. See [R1 shared semantics audit and implementation](r1-shared-semantics.md). COGR master is unchanged at 758d81c; 21 non-harness packages, 480 artifacts, 200 concepts, 26 action concepts and seven upstream actuator mappings are resolved. Optional local Git source auditing verifies immutable upstream documents, reports semantic/provenance drift and exports a candidate pin without adoption. Upstream portable v1 loader does not expose a Tier A provider, so its exact identity remains unresolved rather than invented.
 
@@ -144,4 +158,4 @@ R3 event-driven cognition increment: opt-in bounded journal-trigger router using
 
 R3 persistent concerns: owner confirmed 47691e5f green (expected 1,048 consolidated). New sparse cue controller retains/coalesces actor-owned witnessed topics, bounded cross-concern motivational ranking, blocked/inaction retry with finite backoff/expiry, shared channel release, capacity including active-only actors and exact restore. Navigation discovers cues from real memory encoding and belief admission, then independently ranks recall/admission/revision/evaluation; no authored route topic or recovered content from mere concern retention. Twelve additional native cases (1,060 consolidated expected); eight generic bodies passed adapted scheduler harness, four of those passed independently using real ranker modules, three navigation integration checks passed with declared fixtures. Full native gate pending. See [R3 persistent concerns](r3-cognitive-concerns.md). Next motivated information source discovery/verification, unified physical/cognitive competition, ranked trust in inquiry and relay; H9E/H10 remain deferred.
 
-Persistent concern native follow-up: corrected the fixture's order-dependent reconsideration preference and added opposite-outcome coverage, demonstrating subjective evaluation can disagree with physical reality. Production modules unchanged. Expected consolidated native total 1,061, pending confirmation.
+Persistent concern native follow-up: corrected the fixture's order-dependent reconsideration preference and added opposite-outcome coverage, demonstrating subjective evaluation can disagree with physical reality. Production modules unchanged in that correction. The owner subsequently confirmed the 1,061-test baseline at `76220632`.
