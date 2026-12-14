@@ -477,7 +477,7 @@ function concernFixture({world,from,policy="resolve",memoryPolicy={},commit=true
  const concerns=installNavigationConcerns(scheduler,{...f,id:"route-concerns",from,commitments,appraisalProfile:policy,pageSize:2,syncBudget:1,...options,appraise:x=>{
   const alternatives=x.alternatives;let preferred;
   if(policy==="silent")preferred=null;
-  else if(policy==="reconsider")preferred=alternatives.find(o=>o.id.includes(".revise."))??alternatives.find(o=>o.id.includes(".evaluate."));
+  else if(policy==="reconsider"||policy==="reconsider-open")preferred=alternatives.find(o=>o.id.includes(".revise.")&&o.view.alternative.after.status==="supported"&&o.view.alternative.after.value===(policy==="reconsider-open"))??alternatives.find(o=>o.id.includes(".evaluate."));
   else preferred=alternatives.find(o=>o.id.endsWith(".admit.route"))??alternatives.find(o=>o.id.endsWith(".evaluate.route"))??alternatives.find(o=>o.id.endsWith(".recall.route"));
   assert.ok(alternatives.every(o=>o.view.concern.cue.available===undefined&&o.view.concern.cue.observer===undefined&&o.view.concern.cue.origin===undefined));
   return trustChoiceAppraisal(preferred?.id??"none")(x);
@@ -501,9 +501,18 @@ test("a busy actor can later recall a retained cue, without resurrecting a forgo
 test("admitted contrary evidence renews a cue and motivates revision before supported evaluation",()=>{
  const f=concernFixture({policy:"reconsider"});survey(f);const r=sendTo(f,prepare(f),0n,1n);const a=admit(f,r.a).event;
  f.world.setCondition({region:"a",id:"open",value:false,reason:"Contrary observation"});const own=survey(f,"ab",1n),b=admit(f,own,firsthandNavigationBelief).event;
- assert.equal(inspectBelief(f).status,"contested");runConcerns(f);assert.ok(concernRecord(f).decision.selected.startsWith("c"+b.id+".revise.route."));assert.equal(f.concerns.state().state.renewed,1);
+ assert.equal(inspectBelief(f).status,"contested");runConcerns(f);const revision=concernRecord(f);assert.equal(revision.decision.selected,"c"+b.id+".revise.route."+a.id);assert.equal(revision.result.status,"revised");assert.equal(inspectBelief(f).value,false);assert.equal(f.concerns.state().state.renewed,1);
  runConcerns(f,1n);const d=concernRecord(f);assert.equal(d.decision.selected,"c"+b.id+".evaluate.route");assert.equal(f.concerns.state().state.resolved,1);beliefSync(f);assert.equal(beliefSource(f,{id:d.result.effect}).observation.available,false);
  assert.equal(f.beliefs.projectIngestion(1n,a.id).subject.edge,"ab");assert.throws(()=>f.beliefs.projectIngestion(0n,b.id),/Invalid belief ingestion witness/);
+});
+test("the same contested route can instead motivate retaining the reported open belief without changing physical truth",()=>{
+ const f=concernFixture({policy:"reconsider-open"});survey(f);const r=sendTo(f,prepare(f),0n,1n),a=admit(f,r.a).event;
+ f.world.setCondition({region:"a",id:"open",value:false,reason:"Contrary observation"});const own=survey(f,"ab",1n),b=admit(f,own,firsthandNavigationBelief).event;
+ assert.equal(inspectBelief(f).status,"contested");runConcerns(f);const revision=concernRecord(f);
+ assert.equal(revision.decision.selected,"c"+b.id+".revise.route."+b.id);assert.equal(revision.result.status,"revised");assert.equal(inspectBelief(f).value,true);
+ assert.equal(revision.offers.find(o=>o.id==="c"+b.id+".revise.route."+a.id).view.alternative.after.value,false);
+ runConcerns(f,1n);const d=concernRecord(f);assert.equal(d.decision.selected,"c"+b.id+".evaluate.route");assert.equal(f.concerns.state().state.resolved,1);
+ beliefSync(f);assert.equal(beliefSource(f,{id:d.result.effect}).observation.available,true);assert.equal(f.world.condition("a","open").value,false);
 });
 test("sparse navigation concern checkpoint preserves actual recall witness and releases attention",()=>{
  const a=concernFixture();survey(a);const r=sendTo(a,prepare(a),0n,1n);encodeReport(a,r.a);runConcerns(a);

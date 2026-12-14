@@ -27,3 +27,7 @@ Optional shared ActivityCommitments channel admission checks protected windows, 
 ## Remaining work
 
 Persistent concern retention and finite retries are now available. Next: independently motivated information source discovery and verification (ask, inspect, test), shared action arbitration and actual consumable effort budgets; ranked credibility in scheduled inquiry and relay. Generic triggers are trusted bindings, not yet a full agent-known goal/concern ontology or an indexed journal subscription system. The current concern controller is opt-in and does not integrate every physical or cognitive operation. Concern resolution is a trusted model predicate, not proof of an objective problem's resolution. H9E/H10 and game-host integration remain deferred.
+
+## Native regression correction
+
+Owner reported one native failure in the contrary-evidence concern test at 1b7f20e9: the fixture selected the first revision alternative by identifier, but expected withdrawal of the reported open belief. Both withdrawals are valid modeled alternatives, and identifier ordering does not encode preference. The test-only appraisal now explicitly selects a supported counterfactual with the intended value, asserts the exact withdrawn evidence, and adds the opposite preference as a separate regression: a subjectively open belief can be supported while the actual route remains closed. No production behavior or freshness/ownership safeguards changed. Expected consolidated total is now 1,061; corrected full native gate pending.
