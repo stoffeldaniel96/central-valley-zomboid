@@ -61,3 +61,17 @@ test("paged journal continuation checkpoint preserves pending actor work and nev
  const sp=a.scheduler.checkpoint(),wp=a.w.checkpoint(),b=fixture({w:MacroWorld.fromCheckpoint(wp),useCommitments:false});b.scheduler.restoreCheckpoint(sp);
  run(a,2n,7);run(b,2n);assert.deepEqual(a.w.checkpoint(),b.w.checkpoint());assert.deepEqual(a.scheduler.checkpoint(),b.scheduler.checkpoint());assert.equal(a.concerns.state().state.resolved,2);
 });
+
+test("tracked capacity includes settled actors with unreleased channels and is freed only at release",()=>{
+ const f=fixture({maxActors:1,duration:3n});write(f.w,0n,"ordinary");run(f,0n);assert.equal(f.concerns.state().state.resolved,1);assert.equal(f.concerns.state().actors.length,0);assert.equal(f.concerns.state().active.length,1);
+ write(f.w,1n,"urgent");run(f,0n);assert.equal(f.concerns.state().state.overflow,1);assert.equal(f.concerns.state().state.opened,1);
+ const sp=f.scheduler.checkpoint(),wp=f.w.checkpoint(),g=fixture({w:MacroWorld.fromCheckpoint(wp),maxActors:1,duration:3n});g.scheduler.restoreCheckpoint(sp);
+ for(const x of [f,g]){run(x,3n);write(x.w,1n,"urgent");run(x,3n);assert.equal(x.concerns.state().state.resolved,2);assert.equal(x.concerns.state().state.opened,2)}
+ assert.deepEqual(f.w.checkpoint(),g.w.checkpoint());assert.deepEqual(f.scheduler.checkpoint(),g.scheduler.checkpoint());
+});
+test("choice width bounds each ranking while additional cues receive later turns",()=>{
+ const f=fixture({choiceWidth:2,useCommitments:false});for(const cue of ["a","b","urgent","d","e"])write(f.w,0n,cue);
+ run(f,0n);assert.equal(record(f).offers.length,2);assert.equal(f.concerns.state().state.resolved,1);
+ run(f,1n);assert.equal(record(f).offers.length,2);assert.equal(f.concerns.state().state.resolved,2);
+ run(f,8n);assert.equal(f.concerns.state().state.resolved,5);assert.equal(f.concerns.concerns(0n).length,0);assert.equal(f.concerns.state().state.opened,5);
+});

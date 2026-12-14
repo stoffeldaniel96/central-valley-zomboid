@@ -50,6 +50,10 @@ class ActorBeliefs{
   if(e.kind!=="activity"||e.activityId!==mechanism||!e.assessment||e.template!=="human"||!living.has(e.state)||e.count!==1n||e.ranges?.length!==1||e.ranges[0].start!==actor||e.ranges[0].end!==actor+1n||!exact(r,["version","profile","kind","actor","binding","sourceEvent","claim","confidence","retained","previous","reason","contextEvents"])||r.version!==1||r.profile!==this.#profile.id||r.actor!==actor||r.kind!=="ingest"||r.reason!=="source-admitted"||r.retained!==true||!same(r.contextEvents,[])||!same(e.causes,[...new Set([r.sourceEvent,...(r.previous===null?[]:[r.previous])])].sort(cmp)))throw Error("Invalid belief ingestion witness");
   const c=this.#source(actor,r.binding,r.sourceEvent,e.id);
   if(!same(c,r.claim)||r.confidence!==c.confidence)throw Error("Invalid belief ingestion claim");
+  if(r.previous!==null){
+   const prior=this.#event(r.previous),p=prior.evidence?.beliefEvidence;
+   if(prior.id>=e.id||prior.kind!=="activity"||prior.activityId!==mechanism||!prior.assessment||prior.template!=="human"||prior.count!==1n||prior.ranges?.length!==1||prior.ranges[0].start!==actor||prior.ranges[0].end!==actor+1n||p?.profile!==this.#profile.id||p.actor!==actor||!["ingest","revise"].includes(p.kind)||p.claim?.key!==c.key||p.claim?.lineage!==c.lineage||p.claim.origin===c.origin||p.claim.observedAt>c.observedAt||p.claim.observedAt===c.observedAt&&p.claim.origin>c.origin)throw Error("Invalid belief ingestion predecessor");
+  }
   return {actor,predicate:c.predicate,subject:clone(c.subject),eventId:e.id};
  }
  ingest({actor,binding,sourceEvent,expectedRevision}){

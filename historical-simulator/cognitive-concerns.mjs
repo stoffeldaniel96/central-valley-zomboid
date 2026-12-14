@@ -13,10 +13,10 @@ const eligible=p=>p.template==="human"&&living.has(p.state);
 const counters=["opened","renewed","overflow","expired","exhausted","ineligible","blocked","choices","resolved"];
 function installCognitiveConcerns(scheduler,{id,from,modelProfile,activities,operations,identify,discover,appraise,settle=()=>false,prepare=()=>true,commitments=null,channels=["attention"],duration=1n,priority=6,releasePriority=0,pageSize=64,maxPerActor=8,maxActors=4096,choiceWidth=3,maxAttempts=6,retry=1n,maxRetry=8n,lifetime=32n}){
  const w=scheduler.world;
- if(!token(id)||!Number.isSafeInteger(from)||from<0||from>w.eventCount||!token(modelProfile?.id)||modelProfile.version!==1||!Array.isArray(activities)||!activities.length||activities.length>64||new Set(activities).size!==activities.length||activities.some(x=>!token(x))||!Array.isArray(operations)||!operations.length||operations.length>32||[identify,discover,appraise,settle,prepare].some(f=>typeof f!=="function")||!Number.isSafeInteger(priority)||!Number.isSafeInteger(releasePriority)||releasePriority>=priority||!Number.isSafeInteger(pageSize)||pageSize<1||pageSize>2048||!Number.isSafeInteger(maxPerActor)||maxPerActor<1||maxPerActor>32||!Number.isSafeInteger(maxActors)||maxActors<1||maxActors>100000||!Number.isSafeInteger(choiceWidth)||choiceWidth<1||choiceWidth>3||!Number.isSafeInteger(maxAttempts)||maxAttempts<1||maxAttempts>64||![duration,retry,maxRetry,lifetime].every(x=>nat(x)&&x>0n)||maxRetry<retry||!Array.isArray(channels)||!channels.length||channels.length>32||new Set(channels).size!==channels.length||channels.some(x=>!token(x))||commitments!==null&&!commitments.boundTo(w))throw Error("Invalid cognitive concern profile");
+ if(!token(id)||!Number.isSafeInteger(from)||from<0||from>w.eventCount||!token(modelProfile?.id)||modelProfile.version!==1||!Array.isArray(activities)||!activities.length||activities.length>64||new Set(activities).size!==activities.length||activities.some(x=>!token(x))||!Array.isArray(operations)||!operations.length||operations.length>32||[identify,discover,appraise,settle,prepare].some(f=>typeof f!=="function")||!Number.isSafeInteger(priority)||!Number.isSafeInteger(priority+1)||!Number.isSafeInteger(releasePriority)||releasePriority>=priority||!Number.isSafeInteger(pageSize)||pageSize<1||pageSize>2048||!Number.isSafeInteger(maxPerActor)||maxPerActor<1||maxPerActor>32||!Number.isSafeInteger(maxActors)||maxActors<1||maxActors>100000||!Number.isSafeInteger(choiceWidth)||choiceWidth<1||choiceWidth>3||!Number.isSafeInteger(maxAttempts)||maxAttempts<1||maxAttempts>64||![duration,retry,maxRetry,lifetime].every(x=>nat(x)&&x>0n)||maxRetry<retry||!Array.isArray(channels)||!channels.length||channels.length>32||new Set(channels).size!==channels.length||channels.some(x=>!token(x))||commitments!==null&&!commitments.boundTo(w))throw Error("Invalid cognitive concern profile");
  const rule="shared.cognitive-concerns."+id,owner=rule,watched=new Set(activities),channelSet=[...channels].sort(cmp),config={version:1,id,from,modelProfile:clone(modelProfile),activities:[...watched].sort(cmp),operations:operations.map(({id,version,configuration})=>({id,version,configuration:clone(configuration)})).sort((a,b)=>cmp(a.id,b.id)),priority,releasePriority,pageSize,maxPerActor,maxActors,choiceWidth,maxAttempts,retry,maxRetry,lifetime,commitment:commitments===null?null:{channels:channelSet,duration}},pin=fp(config);
  let state={cursor:from,continuing:false,lastDecision:null,...Object.fromEntries(counters.map(k=>[k,0]))};
- const actors=new Map(),active=new Map();
+ const actors=new Map(),active=new Map(),tracked=new Set();
  const task=(key,at,priority,payload)=>({key,at,priority,payload}),actorKey=a=>"actor."+a,releaseKey=a=>"release."+a;
  function event(n){if(!eid(n)||n>w.eventCount)throw Error("Invalid concern witness");const e=w.events(n-1,1)[0];if(e?.id!==n)throw Error("Missing concern witness");return e}
  function pure(fn){const r=w.revision,t=w.time,n=w.eventCount,x=fn();if(w.revision!==r||w.time!==t||w.eventCount!==n)throw Error("Concern adapter mutated world");return x}
@@ -27,14 +27,14 @@ function installCognitiveConcerns(scheduler,{id,from,modelProfile,activities,ope
   const next=s.rows.size?[...s.rows.values()].reduce((a,r)=>a===null||r.nextAt<a?r.nextAt:a,null):null;
   if(s.due!==null&&s.due!==next){if(!scheduler.cancel(rule,actorKey(actor)))throw Error("Missing scheduled concern");s.due=null}
   if(next!==null&&s.due===null){if(next<time)throw Error("Concern due in past");scheduler.schedule(rule,task(actorKey(actor),next,priority+1,{phase:"actor",actor}));s.due=next}
-  if(next===null)actors.delete(actor);
+  if(next===null){actors.delete(actor);if(!active.has(actor))tracked.delete(actor)}
  }
  function open(actor,e,cue,time){
   if(!eligible(w.locate(actor))){state.ineligible++;return}
   const key=fp(cue);let s=actors.get(actor),old=s?.rows.get(key);
-  if(!old&&((s?.rows.size??0)>=maxPerActor||!s&&actors.size>=maxActors)){state.overflow++;return}
-  if(!s){s={due:null,rows:new Map()};actors.set(actor,s)}
-  // New independent evidence renews an existing cue, not another actor task.
+  if(!old&&((s?.rows.size??0)>=maxPerActor||!tracked.has(actor)&&tracked.size>=maxActors)){state.overflow++;return}
+  if(!s){s={due:null,rows:new Map()};actors.set(actor,s);tracked.add(actor)}
+  // A new witnessed source renews an existing cue, not another actor task.
   s.rows.set(key,{cue,source:e.id,openedAt:old?.openedAt??time,renewedAt:time,expiresAt:time+lifetime,nextAt:time,attempts:0,lastChoice:null});
   state[old?"renewed":"opened"]++;arm(actor,s,time);
  }
@@ -64,7 +64,7 @@ function installCognitiveConcerns(scheduler,{id,from,modelProfile,activities,ope
  }
  function runActor(actor,time,schedule){
   const s=actors.get(actor);if(!s||s.due!==time)throw Error("Invalid concern actor activation");s.due=null;
-  if(!eligible(w.locate(actor))){state.ineligible+=s.rows.size;actors.delete(actor);return}
+  if(!eligible(w.locate(actor))){state.ineligible+=s.rows.size;actors.delete(actor);if(!active.has(actor))tracked.delete(actor);return}
   for(const [key,r] of s.rows)if(r.expiresAt<=time){s.rows.delete(key);state.expired++}
   const due=[...s.rows].filter(([,r])=>r.nextAt<=time).sort((a,b)=>cmp(a[1].nextAt,b[1].nextAt)||cmp(a[1].source,b[1].source)).slice(0,choiceWidth);
   if(!due.length){arm(actor,s,time);return}
@@ -108,8 +108,8 @@ function installCognitiveConcerns(scheduler,{id,from,modelProfile,activities,ope
    }else r.lastChoice=null; // an unselected recollection is not indefinitely available
    postpone(s,key,r,time);
   }
-  // At most one decision for an actor in this tick, even without channel
-  // commitments. Extra due concerns remain sparse and get a later turn.
+  // Extra due concerns get a later turn, even without channel commitments.
+  // A newly witnessed trigger can still reopen work at the current tick.
   for(const r of s.rows.values())if(r.nextAt<=time)r.nextAt=time+1n;
   arm(actor,s,time);
  }
@@ -133,12 +133,13 @@ function installCognitiveConcerns(scheduler,{id,from,modelProfile,activities,ope
    staged.set(a.actor,{due:a.due,rows});
   }
   for(const r of saved.active){const c=commitments?.channelCommitment(r.actor,owner);if(!exact(r,["actor","due"])||!nat(r.actor)||!nat(r.due)||r.due<w.time||reservations.has(r.actor)||!c||c.expectedUntil!==r.due||!same(c.channels,channelSet))throw Error("Invalid concern reservation checkpoint");reservations.set(r.actor,r.due)}
-  state=clone(saved.state);actors.clear();active.clear();for(const [a,s] of staged)actors.set(a,s);for(const [a,d] of reservations)active.set(a,d);
+  const union=new Set([...staged.keys(),...reservations.keys()]);if(union.size>maxActors)throw Error("Concern actor capacity exceeded in checkpoint");
+  state=clone(saved.state);actors.clear();active.clear();tracked.clear();for(const [a,s] of staged)actors.set(a,s);for(const [a,d] of reservations)active.set(a,d);for(const a of union)tracked.add(a);
  }
  scheduler.register({id:rule,plan:({world,time})=>!state.continuing&&state.cursor<world.eventCount?[task("journal",time,priority,{phase:"journal"})]:[],saveState:snapshot,loadState:restore,
  execute({world,time,activation,schedule}){
   if(world!==w)throw Error("Foreign concern scheduler");const {phase,actor}=activation.payload??{};
-  if(phase==="release"){if(activation.key!==releaseKey(actor)||active.get(actor)!==time||!commitments?.releaseChannels(actor,owner))throw Error("Invalid concern release");active.delete(actor);return}
+  if(phase==="release"){if(activation.key!==releaseKey(actor)||active.get(actor)!==time||!commitments?.releaseChannels(actor,owner))throw Error("Invalid concern release");active.delete(actor);if(!actors.has(actor))tracked.delete(actor);return}
   if(phase==="actor"){if(activation.key!==actorKey(actor))throw Error("Invalid concern key");runActor(actor,time,schedule);return}
   if(phase==="journal"){if(activation.key!=="journal"||state.continuing||state.cursor>=w.eventCount)throw Error("Invalid concern journal wake")}
   else if(phase==="continue"){if(activation.key!=="continue"||!state.continuing)throw Error("Invalid concern continuation");state.continuing=false}
