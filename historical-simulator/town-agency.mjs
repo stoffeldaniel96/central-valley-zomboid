@@ -44,7 +44,7 @@ function createAgencyTown({corpus,confidence=850000n,capacity=12n,inspectionCost
  const agencyModel={daily,
   effort(layout){
    if(layout.connected)throw Error("Town agency requires direct single-market routes");
-   if(daily)return layout.homes.map(({actor})=>daily.profile(actor));
+   if(daily)return layout.homes.map(({actor,home,area})=>daily.profile(actor,home,area));
    return layout.homes.map(({actor})=>({actor,capacity,initial:capacity,restDuration:1n,restRecovery:1n}));
   },
   install({scheduler,ledger,competition,commitments,households,layout,route,seed}){

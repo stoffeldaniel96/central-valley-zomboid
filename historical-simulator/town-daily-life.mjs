@@ -1,14 +1,17 @@
 // Direct single-market approaches. A forecast includes both legs and
 // any credited shift. Actual expenditure follows committed events only.
 import {installEffortRecovery} from "./effort-activation.mjs";
-function townDailyLife({leg=1n,shift=2n,restDuration=2n,restRecovery=5n,restEvery=4n,weight=0.4,initial=null,immediateInterruptions=true,strandedReturns=true,cargoReturns=strandedReturns},capacity){
+function townDailyLife({leg=1n,shift=2n,restDuration=2n,restRecovery=5n,restEvery=4n,weight=0.4,initial=null,immediateInterruptions=true,strandedReturns=true,cargoReturns=strandedReturns,awayRecovery=strandedReturns,awayRestDuration=3n,awayRestRecovery=2n},capacity){
  const positive=x=>typeof x==="bigint"&&x>0n;
- if(![leg,shift,restDuration,restRecovery,restEvery,capacity].every(positive)||restDuration>999999n||
+ if(![leg,shift,restDuration,restRecovery,restEvery,capacity,awayRestDuration,awayRestRecovery].every(positive)||restDuration>999999n||awayRestDuration>999999n||typeof awayRecovery!=="boolean"||
     typeof cargoReturns!=="boolean"||cargoReturns&&!strandedReturns||typeof strandedReturns!=="boolean"||typeof immediateInterruptions!=="boolean"||!Number.isFinite(weight)||weight<=0||initial!==null&&(typeof initial!=="bigint"||initial<0n||initial>capacity))throw Error("Invalid town daily effort policy");
  const roundTrip=2n*leg;
  return {
-  immediateInterruptions,strandedReturns,cargoReturns,
-  profile(actor){return {actor,initial:initial??capacity,capacity,restDuration,restRecovery:restRecovery>capacity?capacity:restRecovery,scheduled:{leg,shift}}},
+  immediateInterruptions,strandedReturns,cargoReturns,awayRecovery,
+  profile(actor,home,area){
+   const homeRecovery=restRecovery>capacity?capacity:restRecovery;
+   return {actor,initial:initial??capacity,capacity,restDuration,restRecovery:homeRecovery,scheduled:{leg,shift},...(awayRecovery?{restSites:[{region:home,duration:restDuration,recovery:homeRecovery,condition:null},{region:area,duration:awayRestDuration,recovery:awayRestRecovery>capacity?capacity:awayRestRecovery,condition:"public-rest-open"}]}:{})};
+  },
   motivation(base){
    const m=structuredClone(base);
    m.forces.push({id:"recover",metric:"energy",channel:"energy",unit:"ratio",lower:1,scale:1});

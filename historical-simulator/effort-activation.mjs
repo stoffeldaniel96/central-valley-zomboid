@@ -1,5 +1,6 @@
 // A reusable scheduled rest policy; decision provider is explicit and
 // independent from authoritative effort accounting in EconomicLedger.
+import {restTerms} from "./activity-effort.mjs";
 const eligible=new Set(["susceptible","resistant","incubating"]);
 const cmp=(a,b)=>a<b?-1:a>b?1:0;
 const same=(a,b)=>JSON.stringify(a,(_,v)=>typeof v==="bigint"?["bigint",String(v)]:v)===JSON.stringify(b,(_,v)=>typeof v==="bigint"?["bigint",String(v)]:v);
@@ -18,16 +19,17 @@ function installEffortRecovery(scheduler,{ledger,commitments,decision=null,compe
   if(locations.size!==profiles.size)throw Error("Missing competitive rest location");
  }
  const config={version:1,...(immediateInterruptions?{immediateInterruptions:true}:{}),profiles:[...profiles.values()].sort((a,b)=>cmp(a.actor,b.actor)),first,every,priority,decision:competition?{version:1,homes:[...locations]}:structuredClone(decision.configuration())};
+ const localSite=(actor,region)=>{const p=profiles.get(actor);if(!p)return null;const site=p.restSites?restTerms(p,region):region===locations.get(actor)?restTerms(p,region):null;return site&&(!site.condition||w.condition(region,site.condition)?.value===true)?site:null};
  const task=(actor,at,phase,start=null)=>({key:phase+":"+actor,at,priority:competition&&phase==="finish"?priority+1:priority,payload:{actor,phase,start}});
  if(competition)competition.registerSource(id,(task,actor)=>{
   const p=profiles.get(actor),person=w.locate(actor);
   if(!p||task.key!=="start:"+actor||task.payload?.actor!==actor||task.payload.phase!=="start"||task.payload.start!==null||
-     task.at<first||(task.at-first)%every!==0n||person.region!==locations.get(actor)||person.template!=="human"||!eligible.has(person.state))return null;
+     task.at<first||(task.at-first)%every!==0n||!localSite(actor,person.region)||person.template!=="human"||!eligible.has(person.state))return null;
   const s=ledger.effortState(actor);
   if(s.busy||s.available===s.capacity)return null;
-  const gap=s.capacity-s.available;
-  return {owner:id+":"+actor,actor,duration:p.restDuration+1n,weight:1,
-   context:{kind:"rest",region:person.region,prior:s.lastEvent,recovery:gap<p.restRecovery?gap:p.restRecovery}};
+  const gap=s.capacity-s.available,site=localSite(actor,person.region);
+  return {owner:id+":"+actor,actor,duration:site.duration+1n,weight:1,
+   context:{kind:"rest",region:person.region,prior:s.lastEvent,recovery:gap<site.recovery?gap:site.recovery}};
  },priority);
  scheduler.register({id,saveState:()=>structuredClone(config),loadState:s=>{if(!same(s,config))throw Error("Incompatible effort recovery checkpoint")},execute({time,activation,schedule}){
   const {actor,phase,start}=activation.payload,p=profiles.get(actor),owner=id+":"+actor;
@@ -35,11 +37,12 @@ function installEffortRecovery(scheduler,{ledger,commitments,decision=null,compe
   const person=w.locate(actor),state=ledger.effortState(actor);
   if(phase==="start"){
    schedule(id,task(actor,time+every,"start"));
-   if(person.template!=="human"||!eligible.has(person.state)||state.busy||state.available===state.capacity||commitments.owner(actor)!==null||!commitments.canAcquire(actor,owner,p.restDuration+1n))return;
+   const site=competition?localSite(actor,person.region):restTerms(p,person.region);
+   if(!site||person.template!=="human"||!eligible.has(person.state)||state.busy||state.available===state.capacity||commitments.owner(actor)!==null||!commitments.canAcquire(actor,owner,site.duration+1n))return;
    if(competition){
     if(!competition.authorize(activation,actor,owner))return;
     const witness=competition.witness(actor,owner);
-    if(!witness||!commitments.acquire(actor,owner,p.restDuration+1n))throw Error("Invalid competitive rest admission");
+    if(!witness||!commitments.acquire(actor,owner,site.duration+1n))throw Error("Invalid competitive rest admission");
     try{
      const x=ledger.rest({actor,phase,start,assent:true,decision:witness},{expectedRevision:w.revision});
      schedule(id,task(actor,x.due,"finish",x.eventId));
@@ -54,7 +57,7 @@ function installEffortRecovery(scheduler,{ledger,commitments,decision=null,compe
     if(!choice||typeof choice.assent!=="boolean"||Object.keys(choice).some(k=>!["assent","valuation"].includes(k))||choice.assent&&choice.valuation?.eligible!==true)throw Error("Invalid valued rest decision");
     assent=choice.assent;if(assent)request.valuation=choice.valuation;
    }else{if(typeof choice!=="boolean")throw Error("Invalid rest decision");assent=choice}
-   if(!assent||!commitments.acquire(actor,owner,p.restDuration+1n))return;
+   if(!assent||!commitments.acquire(actor,owner,site.duration+1n))return;
    try{const x=ledger.rest(request,{expectedRevision:revision});schedule(id,task(actor,x.due,"finish",x.eventId))}catch(e){commitments.release(actor,owner);throw e}
   }else{
    if(competition&&(commitments.owner(actor)!==owner||state.busy?.kind!=="rest"||state.busy.event!==start||state.busy.due!==time))throw Error("Invalid competitive rest completion");

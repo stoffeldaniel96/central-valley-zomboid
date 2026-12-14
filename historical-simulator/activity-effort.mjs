@@ -7,18 +7,29 @@ const cmp=(a,b)=>a<b?-1:a>b?1:0;
 const min=(a,b)=>a<b?a:b;
 const plain=(x,keys)=>{if(!x||typeof x!=="object"||Array.isArray(x)||Object.keys(x).some(k=>!keys.includes(k)))throw Error("Invalid effort configuration or request")};
 const restActivity="activity.effort-rest.v1";
+// Site terms are authored affordances; actual availability remains a world condition.
+function restTerms(profile,region){return profile.restSites?profile.restSites.find(s=>s.region===region)??null:{region,duration:profile.restDuration,recovery:profile.restRecovery,condition:null}}
 function normalizeEffort(raw,recipes=[]){
  if(!Array.isArray(raw)||!raw.length||raw.length>4096)throw Error("Invalid effort configuration");
  const seen=new Set(),profiles=raw.map(p=>{
-  plain(p,["actor","capacity","initial","restDuration","restRecovery","valuation","metric","scheduled"]);
+  plain(p,["actor","capacity","initial","restDuration","restRecovery","valuation","metric","scheduled","restSites"]);
   if(!tick(p.actor)||seen.has(p.actor)||!pos(p.capacity)||!tick(p.initial)||p.initial>p.capacity||!pos(p.restDuration)||!pos(p.restRecovery)||p.restRecovery>p.capacity)throw Error("Invalid effort profile");
   if(p.scheduled!==undefined){
    plain(p.scheduled,["leg","shift"]);
    if(!pos(p.scheduled.leg)||!pos(p.scheduled.shift)||p.valuation!==undefined)throw Error("Invalid scheduled effort costs");
   }
+  let restSites;
+  if(p.restSites!==undefined){
+   if(!p.scheduled||!Array.isArray(p.restSites)||!p.restSites.length||p.restSites.length>32)throw Error("Invalid rest sites");
+   const regions=new Set();restSites=p.restSites.map(s=>{
+    plain(s,["region","duration","recovery","condition"]);
+    if(typeof s.region!=="string"||!s.region.length||regions.has(s.region)||!pos(s.duration)||!pos(s.recovery)||s.recovery>p.capacity||s.condition!==null&&(typeof s.condition!=="string"||!s.condition.length))throw Error("Invalid rest site");
+    regions.add(s.region);return {...s};
+   }).sort((a,b)=>cmp(a.region,b.region));
+  }
   const valuation=p.valuation===undefined?null:compileSubjectiveValuation(p.valuation).definition;
   if(valuation&&(valuation.temporal?.version!==2||typeof p.metric!=="string"||!valuation.motivation.forces.some(f=>f.metric===p.metric))||!valuation&&p.metric!==undefined)throw Error("Invalid effort valuation policy");
-  seen.add(p.actor);return {...p,...(p.scheduled?{scheduled:{...p.scheduled}}:{}),...(valuation?{valuation}:{})};
+  seen.add(p.actor);return {...p,...(p.scheduled?{scheduled:{...p.scheduled}}:{}),...(restSites?{restSites}:{}),...(valuation?{valuation}:{})};
  }).sort((a,b)=>cmp(a.actor,b.actor));
  const byActor=new Map(profiles.map(p=>[p.actor,p]));
  for(const r of recipes){const p=byActor.get(r.actor);if(p?(!pos(r.effort)||r.effort>p.capacity):r.effort!==undefined)throw Error("Invalid recipe effort binding")}
@@ -78,14 +89,15 @@ class ActivityEffort{
   if(phase==="start"){
    if(start!==null||b&&at<=b.due)throw Error("Effort activity already committed");
    if(s.available===p.capacity)throw Error("No effort recovery needed");
-   return {version:1,actor,kind:"rest-start",region,before:s.available,after:s.available,due:at+p.restDuration,prior:s.lastEvent,start:null};
+   const site=restTerms(p,region);if(!site)throw Error("No configured local rest site");
+   return {version:1,actor,kind:"rest-start",region,before:s.available,after:s.available,due:at+site.duration,prior:s.lastEvent,start:null};
   }
   if(phase==="interrupt"){
-   if(!p.scheduled||!b||b.kind!=="rest"||b.event!==start||at<b.due-p.restDuration||at>b.due)throw Error("Invalid rest interruption");
+   if(!p.scheduled||!b||b.kind!=="rest"||b.event!==start||at<b.due-restTerms(p,b.region).duration||at>b.due)throw Error("Invalid rest interruption");
    return {version:1,actor,kind:"rest-interrupt",region:b.region,before:s.available,after:s.available,due:b.due,prior:s.lastEvent,start};
   }
   if(!b||b.kind!=="rest"||b.event!==start||b.region!==region||at!==b.due)throw Error("Invalid rest completion");
-  return {version:1,actor,kind:"rest-finish",region,before:s.available,after:min(p.capacity,s.available+p.restRecovery),due:b.due,prior:s.lastEvent,start};
+  return {version:1,actor,kind:"rest-finish",region,before:s.available,after:min(p.capacity,s.available+restTerms(p,b.region).recovery),due:b.due,prior:s.lastEvent,start};
  }
  apply(change,event){
   const c=change;this.#get(c.actor);
@@ -93,4 +105,4 @@ class ActivityEffort{
   this.#states.set(c.actor,{available:c.after,lastEvent:event,busy});
  }
 }
-export {normalizeEffort,ActivityEffort,restActivity};
+export {normalizeEffort,ActivityEffort,restActivity,restTerms};

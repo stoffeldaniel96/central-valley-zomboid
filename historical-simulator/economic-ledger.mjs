@@ -2,7 +2,7 @@ import {verifySupplyAdvance} from "./supply-advance-valuation.mjs";
 import {ArrangementState,verifyTransferAppraisals} from "./arrangement-state.mjs";
 import {IntentionState} from "./intention-state.mjs";
 import {scheduled,restIntent} from "./activity-choice.mjs";
-import {normalizeEffort,ActivityEffort,restActivity} from "./activity-effort.mjs";
+import {normalizeEffort,ActivityEffort,restActivity,restTerms} from "./activity-effort.mjs";
 import {verifyProductionValuation,verifyRestValuation} from "./production-valuation.mjs";
 import {normalizePhysicalProduction,PhysicalProduction,startActivity,finishActivity} from "./physical-production.mjs";
 // H6I-B1: exact sparse quantity accounting, independent of geography and host.
@@ -910,15 +910,23 @@ class EconomicLedger{
      d.selectedOperation!==restIntent||d.result?.status!=="pending-admission"||d.result.effect!==null)throw Error("Invalid scheduled rest decision");
   const rank=rankIndividualChoices(d.input),offer=d.offers.find(o=>o.id===rank.selected);
   const action=d.input.graph.actions.find(a=>a.id===d.input.graph.roots[rank.selected]);
-  const recovery=profile.capacity-change.before<profile.restRecovery?profile.capacity-change.before:profile.restRecovery;
+  const site=restTerms(profile,region),recovery=profile.capacity-change.before<site.recovery?profile.capacity-change.before:site.recovery;
   if(!exactTerms(rank,d.decision)||offer?.operation!==restIntent||offer.input.actor!==actor||offer.input.at!==at||
      offer.input.owner!==rank.selected||offer.input.context.kind!=="rest"||offer.input.context.region!==region||
-     offer.input.duration!==profile.restDuration+1n||action?.delta.effort!==recovery||action.delta.time!==-offer.input.duration||
+     offer.input.duration!==site.duration+1n||offer.input.context.recovery!==recovery||action?.delta.effort!==recovery||action.delta.time!==-offer.input.duration||
      this.#effort.state(actor,at).lastEvent!==offer.input.context.prior)throw Error("Invalid ranked rest projection");
  }
  // Only actual actor-owned history can interrupt a scheduled rest.
  #restInterruption(actor,start,before){
-  return this.#world.entityHistory(actor,start).find(e=>e.id<before&&(e.kind==="transfer"||e.kind==="transition"&&!eligible.includes(e.to)))?.id??null;
+  const w=this.#world,moved=w.entityHistory(actor,start).find(e=>e.id<before&&(e.kind==="transfer"||e.kind==="transition"&&!eligible.includes(e.to)))?.id??null;
+  const opening=w.events(start-1,1)[0],profile=this.#config.effort.find(p=>p.actor===actor),site=restTerms(profile,opening.region);
+  if(!site?.condition)return moved;
+  const initial=w.conditionBefore(site.region,site.condition,start),current=w.conditionBefore(site.region,site.condition,before);
+  if(initial?.value!==true||!current)throw Error("Invalid rest site opening");
+  // A changed binary condition necessarily ceased to be open at some
+  // point, including a closure followed by reopening.
+  const changed=current.lastEvent!==null&&current.lastEvent>start?current.lastEvent:null;
+  return [moved,changed].filter(Number.isSafeInteger).sort(cmp)[0]??null;
  }
  restInterruption(actor,start){
   this.#sync();const s=this.#effort?.state(actor,this.#world.time);
@@ -929,6 +937,10 @@ class EconomicLedger{
   if(!this.#effort)throw Error("Effort not enabled");
   const change=this.#effort.rest(request,region,at);
   const profile=this.#config.effort.find(p=>p.actor===request.actor),causes=change.prior===null?[]:[change.prior];
+  if(request.phase==="start"&&profile.restSites){
+   const site=restTerms(profile,region);
+   if(site.condition){const actual=this.#world.conditionBefore(region,site.condition,before);if(actual?.value!==true)throw Error("Local rest site unavailable");if(actual.lastEvent!==null)causes.push(actual.lastEvent);}
+  }
   if(profile.scheduled&&request.phase!=="start"){
    const interruption=this.#restInterruption(request.actor,request.start,before);
    if(request.phase==="interrupt"){
