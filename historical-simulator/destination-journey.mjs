@@ -1,0 +1,63 @@
+// Destination-conditioned instrumental forecasts. No world writes, movement
+// admission, capacity reservation, or actual downstream activity.
+const cmp=(a,b)=>a<b?-1:a>b?1:0;
+const token=x=>typeof x==="string"&&/^[a-zA-Z][a-zA-Z0-9._:-]{0,127}$/.test(x)&&!["constructor","prototype","__proto__"].includes(x);
+const nat=x=>typeof x==="bigint"&&x>=0n;
+const event=x=>Number.isSafeInteger(x)&&x>0;
+const bps=x=>Number.isSafeInteger(x)&&x>=0&&x<=10000;
+const links=xs=>[...new Set(xs)].sort(cmp);
+const duration=x=>nat(x)&&x>0n&&x<=1000000n;
+
+// Identity, not present usability. Query the actor's own sparse discovery
+// index and accepted-report projection. Firsthand wins for the same identity;
+// otherwise the report authority's deterministic trust/age order wins.
+function knownDestinations({world,actor,discovery,reports=null,kind=null}){
+ if(!discovery?.boundTo(world)||reports!==null&&!reports.boundTo(world)||!nat(actor)||actor>=world.total||kind!==null&&!token(kind))throw Error("Invalid destination knowledge binding");
+ const person=world.locate(actor),at=world.time,revision=world.revision,bySite=new Map();
+ const remember=(r,source)=>{
+  const v=r.values,key=JSON.stringify([v.profile,v.site]);
+  if(bySite.has(key)){
+   const prior=bySite.get(key);
+   if(prior.region!==v.region||prior.kind!==v.kind)throw Error("Conflicting destination identity");
+   return;
+  }
+  bySite.set(key,{version:1,actor,at,revision,origin:person.region,profile:v.profile,site:v.site,region:v.region,kind:v.kind,observedAt:v.observedAt,
+   source:{kind:source,event:r.eventId,...(source==="report"?{profile:r.profile,trust:r.trust,reporter:r.reporter,firsthandEvent:r.sourceEvent}:{})}});
+ };
+ for(const r of discovery.planningSources(actor))remember(r,"firsthand");
+ for(const r of reports?.planningSources(actor)??[])remember(r,"report");
+ if(world.revision!==revision||world.time!==at)throw Error("Destination knowledge projection mutated world");
+ return [...bySite.values()].filter(x=>x.region!==person.region&&(kind===null||x.kind===kind)).sort((a,b)=>cmp(a.profile,b.profile)||cmp(a.site,b.site));
+}
+
+// Compile one remote opportunity into the native instrumental graph shape.
+// Node/region bindings and exact travel effort are provided by the navigation
+// adapter; perceived resistance is not an exact physical effort quantity.
+// The destination activity's effects are conditional on reaching the root.
+// This is not an admission contract: all bindings require authority checks
+// again before actual travel and at the destination.
+function destinationJourneyProjection({id,owner,destination,route,binding,travelEffort,routeSuccessBps,activity}){
+ if(!token(id)||id.length>118||typeof owner!=="string"||!owner.length||owner.length>200||["constructor","prototype","__proto__"].includes(owner)||
+    destination?.version!==1||!nat(destination.actor)||!nat(destination.at)||!Number.isSafeInteger(destination.revision)||!event(destination.source?.event)||
+    !["firsthand","report"].includes(destination.source.kind)||destination.origin===destination.region||
+    !token(destination.site)||!token(destination.profile)||!token(destination.kind)||
+    route?.classification!=="perceived-route-decision"||route.status!=="found"||route.actor!==destination.actor||route.at!==destination.at||route.revision!==destination.revision||
+    binding?.from?.region!==destination.origin||binding?.to?.region!==destination.region||binding.from.node!==route.from||binding.to.node!==route.to||
+    route.from===route.to||!Array.isArray(route.nodes)||route.nodes[0]!==route.from||route.nodes.at(-1)!==route.to||
+    !Array.isArray(route.edges)||!route.edges.length||route.edges.length!==route.nodes.length-1||!Array.isArray(route.sourceEvents)||!route.sourceEvents.every(event)||
+    !duration(route.expectedTravelTicks)||!nat(travelEffort)||!bps(routeSuccessBps)||
+    !activity||!duration(activity.duration)||!bps(activity.successBps))throw Error("Invalid destination journey projection");
+ const quantities=(x,minimum)=>x&&typeof x==="object"&&!Array.isArray(x)&&Object.entries(x).every(([k,v])=>token(k)&&k!=="time"&&typeof v==="bigint"&&(!minimum||v>=0n));
+ if(!quantities(activity.minimum,true)||!quantities(activity.delta,false))throw Error("Invalid destination activity quantities");
+ const root=id+"-travel",next=id+"-activity",ticks=route.expectedTravelTicks,after=activity.duration;
+ return {
+  descriptor:{version:1,owner,destination:structuredClone(destination),route:structuredClone(route),binding:structuredClone(binding),travelEffort,routeSuccessBps,activity:structuredClone(activity),
+   causes:links([destination.source.event,...route.sourceEvents])},
+  roots:{[owner]:root},
+  actions:[
+   {id:root,ticks:Number(ticks),requires:[],minimum:{time:ticks,effort:travelEffort},delta:{time:-ticks,effort:-travelEffort},successBps:routeSuccessBps},
+   {id:next,ticks:Number(after),requires:[root],minimum:{...activity.minimum,time:after},delta:{...activity.delta,time:-after},successBps:activity.successBps}
+  ]
+ };
+}
+export {knownDestinations,destinationJourneyProjection};

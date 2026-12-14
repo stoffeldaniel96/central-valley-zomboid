@@ -27,7 +27,6 @@ class SituatedDiscovery{
  }
  boundTo(w){return w===this.#world}
  configuration(){return structuredClone(this.#profile)}
- #key(actor,site){return JSON.stringify([String(actor),site])}
  #recognition(actor,history=false,n=null){
   const k=history?this.#historyKnowledge:this.#knowledge;
   while(!k.sync({budget:2048,...(history?{through:n-1}:{})}).complete){}
@@ -39,11 +38,11 @@ class SituatedDiscovery{
   for(const e of events){
    if(e.id!==this.#cursor+1)throw Error("Situated discovery event gap");
    if(e.activityId===mechanism&&e.evidence?.situatedDiscovery?.profile===this.#profile.id){
-    const d=e.evidence.situatedDiscovery,s=this.#sites.get(d.site),actor=d.actor,key=this.#key(actor,d.site);
-    if(d.version!==1||!nat(actor)||actor>=w.total||!s?.visible||d.region!==s.region||d.kind!==s.kind||e.region!==s.region||e.kind!=="activity"||!e.assessment||e.template!=="human"||e.count!==1n||e.ranges?.length!==1||e.ranges[0].start!==actor||e.ranges[0].end!==actor+1n||!["susceptible","resistant","incubating"].includes(e.state)||this.#seen.has(key))throw Error("Invalid situated discovery history");
+    const d=e.evidence.situatedDiscovery,s=this.#sites.get(d.site),actor=d.actor,seen=this.#seen.get(actor)??new Map();
+    if(d.version!==1||!nat(actor)||actor>=w.total||!s?.visible||d.region!==s.region||d.kind!==s.kind||e.region!==s.region||e.kind!=="activity"||!e.assessment||e.template!=="human"||e.count!==1n||e.ranges?.length!==1||e.ranges[0].start!==actor||e.ranges[0].end!==actor+1n||!["susceptible","resistant","incubating"].includes(e.state)||seen.has(d.site))throw Error("Invalid situated discovery history");
     const rows=this.#recognition(actor,true,e.id);
     if(!rows.every(r=>r.known)||!same(rows,d.recognition)||!same(e.causes,links(rows.map(r=>r.sourceEvent))))throw Error("Invalid situated discovery recognition");
-    this.#seen.set(key,e.id);
+    seen.set(d.site,e.id);this.#seen.set(actor,seen);
    }
    this.#cursor=e.id;
   }
@@ -52,7 +51,16 @@ class SituatedDiscovery{
  #ready(){while(!this.sync().complete){}}
  known(actor,site){
   if(!nat(actor)||actor>=this.#world.total||!this.#sites.has(site))throw Error("Invalid situated discovery query");
-  this.#ready();const n=this.#seen.get(this.#key(actor,site));return n===undefined?null:{profile:this.#profile.id,site,event:n};
+  this.#ready();const n=this.#seen.get(actor)?.get(site);return n===undefined?null:{profile:this.#profile.id,site,event:n};
+ }
+ // Enumerate only retained actor-owned encounters, not configured unseen sites.
+ planningSources(actor){
+  if(!nat(actor)||actor>=this.#world.total)throw Error("Invalid situated discovery query");
+  this.#ready();
+  return [...(this.#seen.get(actor)?.entries()??[])].map(([site,eventId])=>{
+   const e=this.#world.events(eventId-1,1)[0],s=this.#sites.get(site);
+   return {eventId,values:{profile:this.#profile.id,site,region:s.region,kind:s.kind,observedAt:e.at}};
+  }).sort((a,b)=>cmp(a.values.site,b.values.site));
  }
  preview({actor,site,expectedRevision=this.#world.revision}){
   const w=this.#world,s=this.#sites.get(site);

@@ -5,6 +5,7 @@ import {MacroWorld} from "./macro-world.mjs";
 import {resolveCorpus} from "./shared-corpus.mjs";
 import {ActorSemanticKnowledge} from "./actor-semantic-knowledge.mjs";
 import {SituatedDiscovery} from "./situated-discovery.mjs";
+import {knownDestinations} from "./destination-journey.mjs";
 import {SituatedReports} from "./situated-reports.mjs";
 import {createReferenceActionRuntime} from "./reference-shared-actions.mjs";
 import {LocalSemanticExchange,perceptionCapability} from "./local-semantic-exchange.mjs";
@@ -57,4 +58,24 @@ test("site report schema is opt-in and existing navigation schema inventory stay
  const {payload}=report(f);sync(f);
  const req={action:speech,inputs:{actor:0n,recipient:1n,meaning:reportMeaning},fidelity:"reference-exact-person",projectionTicks:1,perceived:true,permission:true,contextEvents:[payload.id]};
  assert.equal(legacy.inspect(req).status,"invalid-report-payload");assert.equal(legacy.informationDefinitions().length,2);
+});
+
+test("remote destination identities come from the actor's retained encounters or accepted reports, not the site inventory",()=>{
+ const f=fixture();
+ const read=(actor)=>knownDestinations({world:f.world,actor,discovery:f.discovery,reports:f.reports,kind:"rest"});
+ assert.deepEqual(read(1n),[]);
+ const {seen,expression}=report(f);deliver(f,expression);
+ assert.deepEqual(read(1n),[]);
+ const accepted=accept(f,expression),first=read(0n)[0],second=read(1n)[0];
+ assert.equal(first.region,"market");assert.deepEqual(first.source,{kind:"firsthand",event:seen.id});
+ assert.equal(second.site,site);assert.equal(second.source.kind,"report");assert.equal(second.source.event,accepted.id);
+ assert.equal(second.source.firsthandEvent,seen.id);assert.deepEqual(read(2n),[]);
+ const before=f.world.checkpoint();read(1n);assert.deepEqual(f.world.checkpoint(),before);
+ const b=fixture(MacroWorld.fromCheckpoint(before));sync(b);
+ assert.deepEqual(knownDestinations({world:b.world,actor:1n,discovery:b.discovery,reports:b.reports,kind:"rest"}),[second]);
+ f.world.transferEntity({ordinal:1n,to:"market",reason:"External fixture encounter",...current(f)});
+ const discovered=f.discovery.observe({actor:1n,site,...current(f)});
+ assert.deepEqual(read(1n),[]);
+ f.world.transferEntity({ordinal:1n,to:"home",reason:"External fixture return",...current(f)});
+ assert.deepEqual(read(1n)[0].source,{kind:"firsthand",event:discovered.id});
 });
