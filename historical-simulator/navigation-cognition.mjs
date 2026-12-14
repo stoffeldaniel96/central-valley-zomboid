@@ -55,15 +55,12 @@ function navigationCognitionOperations({world,memory,beliefs}){
   }}
  ];
 }
-function installNavigationCognition(scheduler,{memory,beliefs,id,actor,topics,firstAt,every=1n,priority=4,seed=true,appraisalProfile,appraise,syncBudget=2048,maxRevisions=4}){
- const w=scheduler.world,operations=navigationCognitionOperations({world:w,memory,beliefs});
- if(!Array.isArray(topics)||!topics.length||topics.length>8||new Set(topics.map(t=>t?.id)).size!==topics.length||topics.some(t=>!exact(t,["id","subject"])||!token(t.id)||!exact(t.subject,["topologyVersion","edge","mode"])||Object.values(t.subject).some(v=>!token(v)))||new Set(topics.map(t=>encodeCheckpoint(canonical(t.subject)))).size!==topics.length||!token(appraisalProfile)||typeof appraise!=="function"||!Number.isSafeInteger(syncBudget)||syncBudget<1||syncBudget>100000||!Number.isSafeInteger(maxRevisions)||maxRevisions<0||maxRevisions>4)throw Error("Invalid navigation cognition profile");
- const ordered=clone(topics).sort((a,b)=>cmp(a.id,b.id)),modelProfile={id:appraisalProfile,version:1,kind:"navigation-cognition",topics:ordered,maxRevisions,syncBudget};
- function prepare(){const a=memory.sync({budget:syncBudget}),b=beliefs.sync({budget:syncBudget});return a.complete&&b.complete}
- function discover({at,revision,previous}){
-  const offers=[];
-  for(const t of ordered){
-   const subject=t.subject,r=beliefs.inspect({actor,predicate:navigationBeliefPredicate,subject,expectedRevision:revision}),causes=r.evidence.map(x=>x.eventId),view={topic:t.id,subject:clone(subject),belief:summary(r)};
+// Shared actor-facing discovery for periodic and sparse concern providers.
+// The recall opportunity never reads the memory index prospectively.
+function navigationTopicOffers({actor,subject,topic,revision,previous,allowRecallAdmission,memory,beliefs,maxRevisions=4}){
+ const offers=[];
+ const t={id:topic,subject};
+   const r=beliefs.inspect({actor,predicate:navigationBeliefPredicate,subject,expectedRevision:revision}),causes=r.evidence.map(x=>x.eventId),view={topic:t.id,subject:clone(subject),belief:summary(r)};
    // Merely considering recall does not consult the memory index or expose
    // a prediction of what would be recalled. Cue is an authored known topic.
    offers.push({id:"recall."+t.id,operation:recalled,input:{cue:clone(subject)},view:clone(view),causes});
@@ -80,13 +77,22 @@ function installNavigationCognition(scheduler,{memory,beliefs,id,actor,topics,fi
    // The most recent selected successful recall can be considered once at
    // the next cadence. Declining admission is legitimate; new recall must
    // be selected to reopen the opportunity. Never expose hidden provenance.
-   if(previous?.operation===recalled&&previous.result?.status==="selected"&&previous.result.effect!==null&&previous.at+every===at&&previous.selected==="recall."+t.id){
+   if(previous?.operation===recalled&&previous.result?.status==="selected"&&previous.result.effect!==null&&allowRecallAdmission&&previous.selected==="recall."+t.id){
     const r=memory.readRecall(actor,previous.result.effect),v=r.content;
     if(v.observer!==null&&Object.entries(subject).every(([k,x])=>v[k]===x))offers.push({id:"admit."+t.id,operation:admit,input:{recall:previous.result.effect},view:{...clone(view),recall:r},causes:links([...causes,previous.result.effect])});
    }
-  }
+ return offers;
+}
+function installNavigationCognition(scheduler,{memory,beliefs,id,actor,topics,firstAt,every=1n,priority=4,seed=true,appraisalProfile,appraise,syncBudget=2048,maxRevisions=4}){
+ const w=scheduler.world,operations=navigationCognitionOperations({world:w,memory,beliefs});
+ if(!Array.isArray(topics)||!topics.length||topics.length>8||new Set(topics.map(t=>t?.id)).size!==topics.length||topics.some(t=>!exact(t,["id","subject"])||!token(t.id)||!exact(t.subject,["topologyVersion","edge","mode"])||Object.values(t.subject).some(v=>!token(v)))||new Set(topics.map(t=>encodeCheckpoint(canonical(t.subject)))).size!==topics.length||!token(appraisalProfile)||typeof appraise!=="function"||!Number.isSafeInteger(syncBudget)||syncBudget<1||syncBudget>100000||!Number.isSafeInteger(maxRevisions)||maxRevisions<0||maxRevisions>4)throw Error("Invalid navigation cognition profile");
+ const ordered=clone(topics).sort((a,b)=>cmp(a.id,b.id)),modelProfile={id:appraisalProfile,version:1,kind:"navigation-cognition",topics:ordered,maxRevisions,syncBudget};
+ function prepare(){const a=memory.sync({budget:syncBudget}),b=beliefs.sync({budget:syncBudget});return a.complete&&b.complete}
+ function discover({at,revision,previous}){
+  const offers=[];
+  for(const t of ordered)offers.push(...navigationTopicOffers({actor,subject:t.subject,topic:t.id,revision,previous,allowRecallAdmission:previous!==null&&previous.at+every===at,memory,beliefs,maxRevisions}));
   return offers;
  }
  return installCognitiveCycle(scheduler,{id,actor,firstAt,every,priority,seed,operations,modelProfile,prepare,discover,appraise});
 }
-export {navigationCognitionOperations,installNavigationCognition};
+export {navigationCognitionOperations,navigationTopicOffers,installNavigationCognition};

@@ -43,6 +43,15 @@ class ActorBeliefs{
  }
  #topic(actor,key,create=false){let topics=this.#actors.get(actor);if(!topics&&create){topics=new Map();this.#actors.set(actor,topics)}let rows=topics?.get(key);if(!rows&&create){rows=new Map();topics.set(key,rows)}return rows}
  #append(actor,record,causes){const w=this.#world,p=this.#actor(actor,true);const e=w.recordAssessment({expectedRevision:w.revision,region:p.region,activityId:mechanism,template:p.template,state:p.state,ranges:[{start:actor,end:actor+1n}],reason:"Modeled belief evidence "+record.kind,causes:[...new Set(causes)].sort(cmp),evidence:{beliefEvidence:record}});this.sync({budget:1});return e}
+ // Historical local witness for a newly admitted cue, not proof that the
+ // lineage remains current. Full chronology is validated by sync().
+ projectIngestion(actor,eventId){
+  const e=this.#event(eventId),r=e.evidence?.beliefEvidence;
+  if(e.kind!=="activity"||e.activityId!==mechanism||!e.assessment||e.template!=="human"||!living.has(e.state)||e.count!==1n||e.ranges?.length!==1||e.ranges[0].start!==actor||e.ranges[0].end!==actor+1n||!exact(r,["version","profile","kind","actor","binding","sourceEvent","claim","confidence","retained","previous","reason","contextEvents"])||r.version!==1||r.profile!==this.#profile.id||r.actor!==actor||r.kind!=="ingest"||r.reason!=="source-admitted"||r.retained!==true||!same(r.contextEvents,[])||!same(e.causes,[...new Set([r.sourceEvent,...(r.previous===null?[]:[r.previous])])].sort(cmp)))throw Error("Invalid belief ingestion witness");
+  const c=this.#source(actor,r.binding,r.sourceEvent,e.id);
+  if(!same(c,r.claim)||r.confidence!==c.confidence)throw Error("Invalid belief ingestion claim");
+  return {actor,predicate:c.predicate,subject:clone(c.subject),eventId:e.id};
+ }
  ingest({actor,binding,sourceEvent,expectedRevision}){
   this.#ready(expectedRevision);this.#actor(actor,true);
   const c=this.#source(actor,binding,sourceEvent,this.#world.eventCount+1),rows=this.#topic(actor,c.key),old=rows?.get(c.lineage);
