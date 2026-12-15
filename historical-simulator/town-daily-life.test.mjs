@@ -76,7 +76,7 @@ test("opt-in persistent food preparedness enters ordinary ranked activity decisi
 });
 
 const localActor=0n,localRegion="market",localHome="home-000",localStart="employment.local-shift-start.v1";
-const localEvents=(t,id)=>t.world.entityHistory(localActor).filter(e=>e.activityId===id||e.movementId===id);
+const localEvents=(t,id)=>t.world.entityHistory(localActor).filter(e=>e.activityId===id||e.movementId===id||e.interactionId===id);
 const localAt=(t,to)=>t.world.transferEntity({ordinal:localActor,to,reason:"Authored opening workplace location",expectedRevision:t.world.revision});
 const localCondition=(t,region,id,value)=>t.world.setCondition({region,id,value,reason:"Authored local work availability"});
 const localTown=(options={},checkpoint=null)=>town({localWork:true,initial:12n,...options},checkpoint);
@@ -167,7 +167,12 @@ test("a co-located buyer can rank and settle a purchase into actual collection s
  const a=purchaseOpening(),b=purchaseTown({},a.checkpoint());
  let sale;
  for(let at=1n;at<=17n&&!sale;at++){localPair(a,b,at);sale=localSales(a)[0];}
- assert.ok(sale);assert.equal(sale.region,localRegion);
+ assert.ok(sale,JSON.stringify(a.world.entityHistory(localActor).flatMap(e=>{
+  const d=e.evidence?.cognitiveChoice;
+  if(d?.offers.some(o=>o.input.context?.localPurchase===true))return [{at:e.at,selected:d.decision.selected,candidates:d.decision.candidates.map(({id,eligible,score,reason})=>({id,eligible,score,reason}))}];
+  if(e.activityId==="experience.availability.v1"||e.interactionId===localCheckout)return [{at:e.at,mechanism:e.activityId??e.interactionId,evidence:e.evidence}];
+  return [];
+ }),(_,v)=>typeof v==="bigint"?String(v)+"n":v));assert.equal(sale.region,localRegion);
  const {request}=sale.evidence,decision=request.localDecision;
  assert.ok(Number.isSafeInteger(decision)&&sale.causes.includes(decision));assert.equal(request.journeyEvent,undefined);
  const d=a.world.events(decision-1,1)[0].evidence.cognitiveChoice,o=d.offers.find(o=>o.id===d.decision.selected),root=d.input.graph.actions.find(x=>x.id===d.input.graph.roots[o.id]);
