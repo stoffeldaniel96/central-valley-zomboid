@@ -364,3 +364,84 @@ test("merchant destination travel does not remotely infer seller presence or gra
  assert.equal(a.world.resource(localHome,"pantry").amount,0n);
  assert.ok(Object.values(townSummary(a).checks).every(Boolean));
 });
+
+const workDestinationOptions={siteDiscovery:true,destinationTravel:true,destinationDetours:true,localWork:true,workDestinations:true,initial:12n};
+const workSite="workplace.grower",workDestinationOwner="activity.destination-travel:work-0-grower";
+const workDestinationTown=(checkpoint=null)=>createAgencyTown({corpus,checkpoint,controls:{households:4,days:4},confidence:1000000n,dailyLife:workDestinationOptions,informationValuation:{inspection:0n,recall:0n,evaluation:0n,comparison:0n,repeatSource:0n}});
+function workDestinationOpening({site=workSite,knownRoute=true,closedWork=false}={}){
+ const a=workDestinationTown();
+ if(site!==null){
+  localAt(a,localRegion);a.agency.siteKnowledge.observe({actor:localActor,site,expectedRevision:a.world.revision});
+ }
+ localAt(a,"journey-junction");
+ if(knownRoute){
+  const nav=a.agency.discovery;while(!nav.sync({budget:2048}).complete){}
+  nav.observe({actor:localActor,node:"journey-junction",edge:"junction.market",mode:"walk",expectedRevision:a.world.revision});
+ }
+ for(const h of a.layout.homes)localCondition(a,h.home,"route-open",false);
+ if(closedWork)localCondition(a,localRegion,"work-grower",false);
+ return a;
+}
+const workStarts=t=>localEvents(t,destinationStart).filter(e=>e.evidence.destinationTravel.owner===workDestinationOwner);
+function workArrivals(t){
+ const starts=new Set(workStarts(t).map(e=>e.id));
+ return localEvents(t,destinationMovement).filter(e=>starts.has(e.evidence.destinationTravel.start));
+}
+test("a recognized contracted workplace ranks from an intermediate origin with a timed shift and independent actual production",()=>{
+ const a=workDestinationOpening(),b=workDestinationTown(a.checkpoint()),contract=a.contracts.find(c=>c.actor===localActor&&c.employer==="grower").id;
+ let start;
+ for(let at=1n;at<=9n&&!start;at++){localPair(a,b,at);start=workStarts(a)[0];}
+ assert.ok(start,"Expected a ranked contracted workplace journey");
+ const {context,decision}=start.evidence.destinationTravel,j=context.journey,d=a.world.events(decision-1,1)[0].evidence.cognitiveChoice;
+ assert.equal(j.destination.kind,"workplace");assert.equal(j.destination.site,workSite);assert.deepEqual(j.route.nodes,["journey-junction",localRegion]);
+ const arrivalAt=start.at+j.route.expectedTravelTicks,shiftStart=2n+((arrivalAt-2n)/24n+1n)*24n;
+ assert.deepEqual(j.activity,{duration:shiftStart+3n+1n-arrivalAt,minimum:{effort:2n},delta:{effort:-2n,cash:3n},successBps:8000});
+ const root=d.input.graph.actions.find(x=>x.id===d.input.graph.roots[workDestinationOwner]),suffix=d.input.graph.actions.find(x=>x.requires.includes(root.id));
+ assert.equal(root.delta.cash,undefined);assert.equal(root.delta.effort,-1n);assert.equal(suffix.delta.cash,3n);assert.equal(suffix.delta.effort,-2n);
+ assert.equal(a.ledger.serviceContract(contract).credited,0);assert.equal(a.ledger.account("cash.0").balance,3n);
+ const restored=workDestinationTown(a.checkpoint());
+ localPair(a,b,arrivalAt);localPair(b,restored,arrivalAt);
+ const arrival=workArrivals(a)[0];assert.ok(arrival);assert.equal(arrival.from,"journey-junction");assert.equal(arrival.to,localRegion);
+ assert.equal(a.ledger.serviceContract(contract).credited,0);assert.equal(a.ledger.account("cash.0").balance,3n);
+ let shift=localEvents(a,localStart)[0];
+ for(let at=a.world.time+1n;at<=shiftStart&&!shift;at++){localPair(a,b,at);localPair(b,restored,at);shift=localEvents(a,localStart)[0];}
+ assert.ok(shift,"Expected separately selected local work");
+ assert.equal(shift.evidence.contract,contract);assert.ok(shift.evidence.decision>decision);assert.ok(shift.id>arrival.id);
+ assert.equal(a.ledger.serviceContract(contract).credited,0);
+ localPair(a,b,shift.evidence.workAt);localPair(b,restored,shift.evidence.workAt);
+ assert.equal(a.ledger.serviceContract(contract).credited,1);
+ const production=a.world.events().find(e=>e.kind==="resource-flow"&&e.evidence?.localStart===shift.id);
+ assert.ok(production&&production.causes.includes(shift.id));assert.equal(a.ledger.account("cash.0").balance,3n);
+ localPair(a,b,shift.evidence.workAt+1n);localPair(b,restored,shift.evidence.workAt+1n);
+ assert.equal(a.ledger.account("cash.0").balance,6n);assert.equal(localEvents(a,"employment.commute.v1").length,0);
+ assert.ok(Object.values(townSummary(a).checks).every(Boolean));
+});
+test("workplace travel does not infer unseen production closure or grant a shift on arrival",()=>{
+ const a=workDestinationOpening({closedWork:true}),b=workDestinationTown(a.checkpoint()),contract=a.contracts.find(c=>c.actor===localActor&&c.employer==="grower").id;
+ let arrival;
+ for(let at=1n;at<=10n&&!arrival;at++){localPair(a,b,at);arrival=workArrivals(a)[0];}
+ assert.ok(arrival,"Unseen workplace closure must not erase a known route or contract");
+ localPair(a,b,31n);
+ assert.equal(localEvents(a,localStart).length,0);assert.equal(a.ledger.serviceContract(contract).credited,0);
+ assert.equal(a.ledger.account("cash.0").balance,3n);assert.equal(a.world.locate(localActor).region,localRegion);
+ assert.ok(Object.values(townSummary(a).checks).every(Boolean));
+});
+test("workplace routes require known site, route and matching actual contracted job",()=>{
+ for(const options of [{site:null},{knownRoute:false},{site:"workplace.packer"}]){
+  const a=workDestinationOpening(options),b=workDestinationTown(a.checkpoint());localPair(a,b,9n);
+  assert.equal(workStarts(a).length,0);assert.equal(localEvents(a,localStart).length,0);
+  assert.equal(a.world.locate(localActor).region,"journey-junction");
+  assert.ok(!a.world.entityHistory(localActor).some(e=>e.evidence?.cognitiveChoice?.offers.some(o=>o.input.context?.journey?.destination?.kind==="workplace")));
+ }
+});
+test("a route to a recognized workplace cannot forecast compensation beyond the last viable shift",()=>{
+ const a=workDestinationOpening({knownRoute:false});
+ a.scheduler.advance(74n);
+ assert.equal(a.world.locate(localActor).region,"journey-junction");
+ const nav=a.agency.discovery;while(!nav.sync({budget:2048}).complete){}
+ nav.observe({actor:localActor,node:"journey-junction",edge:"junction.market",mode:"walk",expectedRevision:a.world.revision});
+ const b=workDestinationTown(a.checkpoint());localPair(a,b,80n);
+ assert.equal(workStarts(a).length,0);
+ assert.ok(!a.world.entityHistory(localActor).some(e=>e.at>=74n&&e.evidence?.cognitiveChoice?.offers.some(o=>o.id===workDestinationOwner)));
+ assert.equal(a.world.locate(localActor).region,"journey-junction");
+});

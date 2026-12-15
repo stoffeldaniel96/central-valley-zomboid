@@ -128,7 +128,8 @@ function createTown({controls={},checkpoint=null,agencyModel=null,branch=checkpo
  const consumption=new HouseholdConsumption({world,households,trackNeeds:daily?.persistentFoodPressure??false,bindings:l.residences.map(h=>({id:h.id,household:{home:h.home,index:h.index},delivery:{region:h.home,stock:h.pantry},requirements,firstAt:day}))});
  installHouseholdConsumption(scheduler,consumption,{seed,execution:consumptionExecution});
  const onReturn=daily?(actor,id)=>agency.arrivals.recognize(actor,id):null;
- installEmployment(scheduler,{ledger,commitments,competition,onReturn,immediateInterruptions:daily?.immediateInterruptions??false,strandedReturns:daily?.strandedReturns??false,jobs:contracts.map(c=>{const h=homes.get(c.actor),e=employers.get(c.employer),route=commuteRoute(l,h,e);return {id:String(c.actor)+"-"+e.id,contract:c.id,firstAt:h.startAt+BigInt(route.length-1)+e.shift,workEvery:day,competitive:true,...(daily?.localWork?{localWork:true}:{}),commute:{route,edgeTicks:1n,shiftTicks:e.shift},inputs:[stock(raw(e),2n,e.region)],outputs:[stock(supplier(e),2n,e.region)],requires:[cond(e.region,"work-"+e.id)],payDelay:1n,retryEvery:day,maxPayAttempts:4}}),payment:({contract,obligation})=>{const amount=min(obligation.remaining,ledger.account(acct(contract.debtor)).balance);return amount>0n?{id:obligation.id,reduction:amount,debtorAssent:true,offer:offer(contract.debtor,contract.worker,amount,"town earned compensation")}:null}},{seed});
+ const employmentJobs=contracts.map(c=>{const h=homes.get(c.actor),e=employers.get(c.employer),route=commuteRoute(l,h,e);return {id:String(c.actor)+"-"+e.id,contract:c.id,firstAt:h.startAt+BigInt(route.length-1)+e.shift,workEvery:day,competitive:true,...(daily?.localWork?{localWork:true}:{}),commute:{route,edgeTicks:1n,shiftTicks:e.shift},inputs:[stock(raw(e),2n,e.region)],outputs:[stock(supplier(e),2n,e.region)],requires:[cond(e.region,"work-"+e.id)],payDelay:1n,retryEvery:day,maxPayAttempts:4}});
+ installEmployment(scheduler,{ledger,commitments,competition,onReturn,immediateInterruptions:daily?.immediateInterruptions??false,strandedReturns:daily?.strandedReturns??false,jobs:employmentJobs,payment:({contract,obligation})=>{const amount=min(obligation.remaining,ledger.account(acct(contract.debtor)).balance);return amount>0n?{id:obligation.id,reduction:amount,debtorAssent:true,offer:offer(contract.debtor,contract.worker,amount,"town earned compensation")}:null}},{seed});
  if(!l.financial)installCompetingProcurement(scheduler,{ledger,policies:l.merchants.map(m=>({id:m.id,buyer:m.actor,account:acct(m.actor),target:BigInt(l.controls.households)*2n,maxQuantity:BigInt(l.controls.households)*2n,firstAt:10n,every:day,suppliers:suppliersFor(l,m).map(e=>({procurement:m.id+"-"+e.id,seller:e.actor}))})),offer:({policy,supplier,state,quantity})=>({procurement:supplier.procurement,quantity,buyerAssent:true,offer:offer(policy.buyer,supplier.seller,quantity*state.quote.perLot,"town wholesale")}),score:({state,quantity})=>Number(quantity)/Number(state.quote.perLot)},{seed});
  const capital=new Map();
  if(l.financial){
@@ -168,7 +169,24 @@ function createTown({controls={},checkpoint=null,agencyModel=null,branch=checkpo
   if(travelTicks+duration>48n||encounter>=l.duration)return null;
   return {duration,minimum:{cash:cost},delta:{cash:-cost,cargo:quantity},successBps:experience.expectation(actor,merchant).probabilityBps};
  }
- const agency=agencyModel?.install({scheduler,ledger,competition,commitments,households,layout:l,route:h=>routeCondition(l,h),seed,...(daily?.purchaseDestinations?{purchaseForecast}:{})});
+ // Forecast a reachable contracted shift from the very same job schedule
+ // used for local admission. The forecast neither starts work nor reads
+ // remote production conditions, employer presence, funds or raw stock.
+ const workBindings=new Map(employmentJobs.map(c=>[c.id,c])),effortProfiles=new Map((ledger.configuration.effort??[]).map(p=>[p.actor,p]));
+ function workForecast({actor,destination,travelTicks}){
+  if(!daily?.workDestinations||destination.kind!=="workplace"||typeof travelTicks!=="bigint"||travelTicks<=0n)return null;
+  const employer=destination.site.slice("workplace.".length),c=workBindings.get(String(actor)+"-"+employer);
+  if(!c?.localWork||destination.site!=="workplace."+employer)return null;
+  const contract=ledger.serviceContract(c.contract),effort=effortProfiles.get(actor)?.scheduled?.shift;
+  if(contract.worker!==actor||contract.region!==destination.region||contract.accrual!=="automatic"||typeof effort!=="bigint"||effort<=0n)return null;
+  const arrival=world.time+travelTicks,first=c.firstAt-c.commute.shiftTicks;
+  // Strictly later: arrival does not reserve a same-tick shift boundary.
+  const shiftStart=arrival<first?first:first+((arrival-first)/c.workEvery+1n)*c.workEvery;
+  const workAt=shiftStart+c.commute.shiftTicks,paidAt=workAt+c.payDelay,duration=paidAt-arrival;
+  if(workAt>=contract.until||paidAt>=l.duration||travelTicks+duration>48n)return null;
+  return {duration,minimum:{effort},delta:{effort:-effort,cash:contract.rate},successBps:8000};
+ }
+ const agency=agencyModel?.install({scheduler,ledger,competition,commitments,households,layout:l,route:h=>routeCondition(l,h),seed,...(daily?.purchaseDestinations?{purchaseForecast}:{}),...(daily?.workDestinations?{workForecast}:{})});
  if(checkpoint)scheduler.restoreCheckpoint(checkpoint.scheduler);
  const citizenHistory=new CitizenHistory({world,ledger,households,branch,contextPolicy:{id:"synthetic-town-context-v1",source:"authored illustrative name and age pools; not empirical calibration",seed:"town-context-v1",adult:[18,85],minor:[0,17],givenNames:["Alex","Jordan","Morgan","Casey","Jamie","Taylor","Robin","Sam","Avery","Riley","Cameron","Drew"],familyNames:["Rivera","Lee","Martin","Patel","Brown","Garcia","Wilson","Chen","Reed","Santos","Clark","Nguyen"]}});
  return {...(agency?{agency}:{}),world,ledger,scheduler,households,commitments,competition,experience,consumption,citizenHistory,layout:l,contracts,expenses,checkpoint:()=>({version:1,...(branch==="town"?{}:{branch}),...(consumptionExecution==="legacy"?{}:{consumptionExecution}),controls:l.controls,contracts:structuredClone(contracts),...(l.financial?{expenses:structuredClone(expenses)}:{}),world:world.checkpoint(),scheduler:scheduler.checkpoint()})};
