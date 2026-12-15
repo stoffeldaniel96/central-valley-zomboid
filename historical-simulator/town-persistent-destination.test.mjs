@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import {resolveCorpus} from "./shared-corpus.mjs";
 import {createAgencyTown} from "./town-agency.mjs";
-import {destinationTravelMovement,destinationTravelStart,destinationTravelBlocked,createDestinationObstructionCue,createDestinationSurveyOptions,createExploratoryArrivalCue,destinationExploratoryArrival,destinationHomeArrival,destinationObjectiveActivity,deferObjective,abandonObjective,readoptObjective} from "./destination-travel.mjs";
+import {destinationTravelMovement,destinationTravelStart,destinationTravelBlocked,createDestinationObstructionCue,createDestinationSurveyOptions,createExploratoryArrivalCue,createHomeArrivalCue,destinationExploratoryArrival,destinationHomeArrival,destinationObjectiveActivity,deferObjective,abandonObjective,readoptObjective} from "./destination-travel.mjs";
 const corpus=resolveCorpus(JSON.parse(readFileSync(new URL("./corpus/cogr-source.v1.json",import.meta.url))));
 const actor=0n,home="home-000",junction="journey-junction",alternate="journey-alternate",market="market",site="public-rest.market",owner="activity.destination-travel:rest-0";
 const town=(checkpoint=null,inquiry=false,exploration=null,walkWeight=0,arrivalInquiry=false,inspectionCost=2n,hopLimit=1,longDetour=false,backtrackWeight=0,backtrackFixture=false,review=null,alternativeRestSite=false,readoption=null)=>createAgencyTown({corpus,checkpoint,confidence:1000000n,inspectionCost,controls:{households:4,days:4},
@@ -560,7 +560,16 @@ test("ordinary destination arrival opens ranked local inquiry for a separately r
  const proof=cue.evidence.homeArrival;
  assert.equal(event(a,proof.arrival).to,alternate);
  assert.equal(event(a,proof.homeDiscovery).evidence.situatedDiscovery.site,homeSite);
+ while(!a.agency.discovery.sync({budget:2048}).complete){}
  assert.equal(a.agency.discovery.knownObservation(actor,{edge:"alternate.market",mode:"walk"}),null);
+ const homeArrivals=a.layout.homes.map(h=>({actor:h.actor,node:h.home,region:h.home,site:"residence."+h.home,profile:"town.rest-sites"}));
+ const topic=createHomeArrivalCue({world:a.world,navigation:a.agency.discovery,homeArrivals})(actor,cue);
+ const options=createDestinationSurveyOptions({world:a.world,navigation:a.agency.discovery,homeArrivals});
+ const query=subject=>options({actor,source:cue.id,subject,revision:a.world.revision});
+ const expected=[{topologyVersion:topic.topologyVersion,node:alternate,edge:"alternate.market",mode:"walk"}];
+ assert.deepEqual(query(topic),expected);
+ assert.deepEqual(query({edge:topic.edge,mode:topic.mode,topologyVersion:topic.topologyVersion}),expected);
+ assert.deepEqual(query({...topic,edge:"return."+home}),[]);
  assert.ok(!events(a,destinationTravelStart).some(e=>e.evidence.destinationTravel.owner===homeOwner));
  const restored=ordinaryArrivalTown(value,a.checkpoint());
  let survey,arrival;

@@ -258,7 +258,10 @@ function createDestinationSurveyOptions({world,navigation,homeArrivals=null}){
   if(e.activityId===homeArrival){
    if(!homeCue)return [];
    const topic=homeCue(actor,e),v=e.evidence.homeArrival;
-   if(!same(topic,subject)||world.locate(actor).region!==e.region||world.entityHistory(actor,v.arrival).some(x=>x.id>v.arrival&&x.kind==="transfer"))return [];
+   // The concern controller canonicalizes object keys; topic identity is
+   // semantic, not checkpoint serialization order.
+   if(!subject||topic.topologyVersion!==subject.topologyVersion||topic.edge!==subject.edge||topic.mode!==subject.mode||
+      world.locate(actor).region!==e.region||world.entityHistory(actor,v.arrival).some(x=>x.id>v.arrival&&x.kind==="transfer"))return [];
    const {d}=startWitness(world,event(world,v.arrival).evidence.destinationTravel.start),node=legOf(d.context.journey).to;
    const known=encounteredObservations(world,actor,navigation.knowledge(actor,{mode:topic.mode}),topic.mode);
    const route=planner.choose({actor,at:world.time,revision,from:node,to:v.home.node,mode:topic.mode,observations:known.map(k=>k.observation)});
