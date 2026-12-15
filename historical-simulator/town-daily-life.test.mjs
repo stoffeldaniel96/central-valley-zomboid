@@ -285,7 +285,7 @@ test("a selected delivery encountering an actual closure preserves collection st
 test("local cargo delivery cannot be offered without stock or while the buyer is absent from its collection site",()=>{
  const {a,b,sale}=deliveryOpening(),{merchant,quantity}=sale.evidence.request;
  assert.ok(!a.world.entityHistory(localActor).some(e=>e.id<sale.id&&e.evidence?.cognitiveChoice?.offers.some(o=>o.input.context?.localDelivery===true)));
- for(const t of [a,b]){localAt(t,localHome);cargoRoute(t,false);}
+ for(const t of [a,b]){assert.equal(t.world.condition(localHome,"route-open").value,false);localAt(t,localHome);}
  localPair(a,b,41n);
  assert.equal(localEvents(a,cargoDelivery).length,0);assert.equal(localEvents(a,blockedCargo).length,0);
  assert.equal(selectedDeliveries(a).length,0);

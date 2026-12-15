@@ -63,3 +63,21 @@ test("cognitive offers admit earlier exact-person movement context but reject fo
  assert.equal(r.decision.selected,"a");assert.deepEqual(r.record.causes,[own.id]);
  assert.deepEqual(replayCognitiveChoice(w,r.record.id,operations).decision,r.decision);
 });
+
+test("observed exact-person encounters are legitimate cognitive context only for their participants",()=>{
+ const w=world(),role=(id,start,end=start+1n)=>({id,template:"human",state:"susceptible",count:end-start,ranges:[{start,end}]});
+ const encounter=(roles,observation=true)=>w.commitInteraction({...cur(w),region:"world",interactionId:"test.encounter",batches:1n,roles,observation,reason:"Historical encounter"});
+ const own=encounter([role("buyer",0n),role("seller",1n)]),
+ foreign=encounter([role("buyer",1n),role("seller",2n)]),
+ grouped=encounter([role("buyer",0n),role("sellers",1n,3n)]),
+ unobserved=encounter([role("buyer",0n),role("seller",1n)],false);
+ const cp=w.checkpoint();
+ for(const e of [foreign,grouped,unobserved])assert.throws(()=>choose(w,()=>[offer("a",[e.id])]),/actor-owned/);
+ assert.throws(()=>choose(w,()=>[offer("a")],appraise,own.id),/actor-owned/);
+ assert.deepEqual(w.checkpoint(),cp);
+ const r=choose(w,()=>[offer("a",[own.id],"noop")]);
+ assert.equal(r.decision.selected,"a");assert.deepEqual(r.record.causes,[own.id]);
+ assert.deepEqual(replayCognitiveChoice(w,r.record.id,operations).decision,r.decision);
+ const restored=MacroWorld.fromCheckpoint(w.checkpoint());
+ assert.deepEqual(replayCognitiveChoice(restored,r.record.id,operations).decision,r.decision);
+});

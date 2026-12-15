@@ -14,9 +14,14 @@ const links=ids=>[...new Set(ids)].sort(cmp);
 function event(w,id){if(!eid(id)||id>w.eventCount)throw Error("Invalid cognitive event");const e=w.events(id-1,1)[0];if(e?.id!==id)throw Error("Missing cognitive event");return e}
 function ownedEvent(w,actor,id,before,{context=false}={}){
  const e=event(w,id);
- // A person's completed exact transfer is legitimate historical context.
+ // Completed exact transfers and directly participated observed encounters
+ // are legitimate historical context. A participant's private interpretation
+ // is not conveyed by this identity check; operation adapters own semantics.
  // Selected effects and previous cognitive choices remain activity-only.
- if(id>=before||!(owned(e,actor)||context&&e.kind==="transfer"&&exactPerson(e,actor)))throw Error("Cognitive context must be actor-owned and earlier");
+ const encounter=e.kind==="interaction"&&e.observation===true&&e.batches===1n&&Array.isArray(e.participants)&&
+  e.participants.every(p=>p.count===1n&&p.ranges?.length===1&&p.ranges[0].end===p.ranges[0].start+1n)&&
+  e.participants.some(p=>exactPerson(p,actor));
+ if(id>=before||!(owned(e,actor)||context&&(e.kind==="transfer"&&exactPerson(e,actor)||encounter)))throw Error("Cognitive context must be actor-owned and earlier");
  return e;
 }
 function operationRegistry(operations){
