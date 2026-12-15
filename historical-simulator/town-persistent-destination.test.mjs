@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import {resolveCorpus} from "./shared-corpus.mjs";
 import {createAgencyTown} from "./town-agency.mjs";
-import {destinationTravelMovement,destinationTravelStart,destinationTravelBlocked,createDestinationObstructionCue,createDestinationSurveyOptions,createExploratoryArrivalCue,destinationExploratoryArrival,destinationObjectiveActivity,deferObjective,abandonObjective,readoptObjective} from "./destination-travel.mjs";
+import {destinationTravelMovement,destinationTravelStart,destinationTravelBlocked,createDestinationObstructionCue,createDestinationSurveyOptions,createExploratoryArrivalCue,destinationExploratoryArrival,destinationHomeArrival,destinationObjectiveActivity,deferObjective,abandonObjective,readoptObjective} from "./destination-travel.mjs";
 const corpus=resolveCorpus(JSON.parse(readFileSync(new URL("./corpus/cogr-source.v1.json",import.meta.url))));
 const actor=0n,home="home-000",junction="journey-junction",alternate="journey-alternate",market="market",site="public-rest.market",owner="activity.destination-travel:rest-0";
 const town=(checkpoint=null,inquiry=false,exploration=null,walkWeight=0,arrivalInquiry=false,inspectionCost=2n,hopLimit=1,longDetour=false,backtrackWeight=0,backtrackFixture=false,review=null,alternativeRestSite=false,readoption=null)=>createAgencyTown({corpus,checkpoint,confidence:1000000n,inspectionCost,controls:{households:4,days:4},
@@ -534,4 +534,55 @@ test("home familiarity does not grant an unknown return path from a recovered al
  // Local recovery may repeat, but no fabricated reverse connection or return.
  assert.ok(!events(a,destinationTravelStart).some(e=>e.evidence.destinationTravel.owner===homeOwner));
  assert.ok(!a.world.entityHistory(actor).some(e=>e.evidence?.cognitiveChoice?.offers.some(o=>o.id===homeOwner)));
+});
+
+function ordinaryArrivalTown(value,checkpoint=null){
+ return createAgencyTown({corpus,checkpoint,confidence:1000000n,inspectionCost:1n,controls:{households:4,days:4},
+  informationValuation:{inspection:0n,recall:0n,evaluation:0n,comparison:0n,repeatSource:0n,exploration:value},
+  dailyLife:{initial:5n,siteDiscovery:true,destinationTravel:true,destinationDetours:true,alternativeRestSite:true,
+   homeDestination:true,homeArrivalInquiry:true,restEvery:1n,awayRestDuration:1n,weight:0.4}});
+}
+function ordinaryArrivalOpening(value){
+ const a=ordinaryArrivalTown(value);
+ a.agency.siteKnowledge.observe({actor,site:homeSite,expectedRevision:a.world.revision});
+ move(a,market);observe(a,market,"return."+home);
+ move(a,alternate);a.agency.siteKnowledge.observe({actor,site:alternativeSite,expectedRevision:a.world.revision});
+ move(a,junction);observe(a,junction,"junction.alternate");
+ // The approach to the alternative site and the later market-to-home
+ // segment are known; the connection from the site is not.
+ return a;
+}
+test("ordinary destination arrival opens ranked local inquiry for a separately recognized home",()=>{
+ const value=1000000n,a=ordinaryArrivalOpening(value),b=ordinaryArrivalTown(value,a.checkpoint());
+ let cue;
+ for(let at=1n;at<=8n&&!cue;at++){pair(a,b,at);cue=events(a,destinationHomeArrival)[0];}
+ assert.ok(cue);assert.equal(cue.region,alternate);
+ const proof=cue.evidence.homeArrival;
+ assert.equal(event(a,proof.arrival).to,alternate);
+ assert.equal(event(a,proof.homeDiscovery).evidence.situatedDiscovery.site,homeSite);
+ assert.equal(a.agency.discovery.knownObservation(actor,{edge:"alternate.market",mode:"walk"}),null);
+ assert.ok(!events(a,destinationTravelStart).some(e=>e.evidence.destinationTravel.owner===homeOwner));
+ const restored=ordinaryArrivalTown(value,a.checkpoint());
+ let survey,arrival;
+ for(let at=a.world.time+1n;at<=24n&&!arrival;at++){
+  pair(a,b,at);pair(b,restored,at);
+  survey??=events(a,"reference.navigation-discovery.v1").find(e=>e.id>cue.id&&e.evidence.discovery.edge==="alternate.market");
+  arrival=events(a,destinationTravelMovement).find(e=>e.to===home);
+ }
+ assert.ok(survey&&arrival);
+ const choice=a.world.entityHistory(actor).find(e=>e.evidence?.cognitiveChoice?.result?.effect===survey.id);
+ assert.equal(choice.evidence.cognitiveChoice.selectedOperation,"he.navigation.inspect-connection");
+ assert.ok(choice.causes.includes(cue.id));assert.equal(a.agency.concerns.replay(choice.id).result.effect,survey.id);
+ const starts=events(a,destinationTravelStart).filter(e=>e.evidence.destinationTravel.owner===homeOwner);
+ assert.equal(starts.length,2);assert.ok(starts[0].id>choice.id);
+ assert.ok(starts[0].evidence.destinationTravel.context.journey.route.sourceEvents.includes(survey.id));
+ assert.deepEqual(events(a,destinationTravelMovement).map(e=>e.to),[alternate,market,home]);
+});
+test("ordinary arrival does not automatically survey an unknown home connection without information value",()=>{
+ const value=0n,a=ordinaryArrivalOpening(value),b=ordinaryArrivalTown(value,a.checkpoint());pair(a,b,16n);
+ const [cue]=events(a,destinationHomeArrival);assert.ok(cue);
+ assert.ok(a.world.entityHistory(actor).some(e=>e.evidence?.cognitiveChoice?.offers.some(o=>o.operation==="he.navigation.inspect-connection"&&o.input.edge==="alternate.market"&&o.causes.includes(cue.id))));
+ assert.ok(!events(a,"reference.navigation-discovery.v1").some(e=>e.id>cue.id&&e.evidence.discovery.edge==="alternate.market"));
+ assert.equal(a.world.locate(actor).region,alternate);
+ assert.ok(!events(a,destinationTravelStart).some(e=>e.evidence.destinationTravel.owner===homeOwner));
 });

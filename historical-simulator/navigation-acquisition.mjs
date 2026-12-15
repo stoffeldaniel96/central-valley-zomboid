@@ -31,7 +31,7 @@ function verifiedSurvey(w,actor,id,subject){
 function createNavigationAcquisition(scheduler,{id,memory,beliefs,commitments,channels,recallWindow,syncBudget,acquisition}){
  const w=scheduler.world;
  const {runtime,knowledge,exchange,reports,discovery,arrivals,observe,perceiveSubject,attend,appraise,rankedTrust,
-  profile,limit=4,maximumPending=256,every=1n,responsePriority=4,destinationExploration=false}=acquisition;
+  profile,limit=4,maximumPending=256,every=1n,responsePriority=4,destinationExploration=false,homeArrivals=null}=acquisition;
  if(typeof destinationExploration!=="boolean"||["constructor","prototype"].includes(profile)||!commitments?.boundTo(w)||!channels.includes("attention")||!knowledge?.boundTo(w)||!discovery?.boundTo(w)||
     !exchange?.boundTo(w,knowledge)||!reports?.boundTo(w,exchange)||!runtime?.boundTo(w)||
     !runtime.usesNavigationAuthorities?.(knowledge,discovery)||!rankedTrust||
@@ -49,8 +49,8 @@ function createNavigationAcquisition(scheduler,{id,memory,beliefs,commitments,ch
     rp.topologyVersion!==topologyVersion||!bp.sources.some(s=>s.id===firsthandNavigationBelief&&s.configuration.topologyVersion===topologyVersion)||
     !compare||encodeCheckpoint(compare.configuration.reportProfile)!==encodeCheckpoint(rp)||
     runtime.lifecycleDefinitions().some(x=>[speech,observeAction].includes(x.action)))throw Error("Incompatible navigation acquisition authorities");
- const surveyOptions=destinationExploration?createDestinationSurveyOptions({world:w,navigation:discovery}):null;
- const configuration={version:1,profile,...(destinationExploration?{destinationExploration:true}:{}),...(arrivals?{arrivals:arrivals.profile}:{}),limit,maximumPending,every,...(responsePriority!==4?{responsePriority}:{}),contracts,enabled,knowledge:{id:kp.id,source:kp.source},trust:trust.configuration};
+ const surveyOptions=destinationExploration||homeArrivals?createDestinationSurveyOptions({world:w,navigation:discovery,homeArrivals}):null;
+ const configuration={version:1,profile,...(destinationExploration?{destinationExploration:true}:{}),...(homeArrivals?{homeArrivals:structuredClone(homeArrivals)}:{}),...(arrivals?{arrivals:arrivals.profile}:{}),limit,maximumPending,every,...(responsePriority!==4?{responsePriority}:{}),contracts,enabled,knowledge:{id:kp.id,source:kp.source},trust:trust.configuration};
  const gate=createSemanticOpportunityGate({runtime,observe});
  function perceived(actor,target){
   const value=perceiveSubject({actor,...target,at:w.time,revision:w.revision,id});

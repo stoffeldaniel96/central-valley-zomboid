@@ -5,9 +5,9 @@ import {installCognitiveConcerns} from "./cognitive-concerns.mjs";
 import {navigationCognitionOperations,navigationTopicOffers} from "./navigation-cognition.mjs";
 import {navigationBeliefPredicate} from "./navigation-beliefs.mjs";
 import {navigationReportMemory} from "./navigation-memory.mjs";
-import {createDestinationObstructionCue,createExploratoryArrivalCue,destinationExploratoryArrival,destinationTravelBlocked} from "./destination-travel.mjs";
+import {createDestinationObstructionCue,createExploratoryArrivalCue,createHomeArrivalCue,destinationHomeArrival,destinationExploratoryArrival,destinationTravelBlocked} from "./destination-travel.mjs";
 const memoryActivity="shared.typed-memory.v1",beliefActivity="shared.belief-evidence.v1";
-function installNavigationConcerns(scheduler,{id,from,memory,beliefs,appraisalProfile,appraise,syncBudget=2048,maxRevisions=4,recallWindow=4n,acquisition=null,informationValuation=null,destinationObstructions=false,destinationExploration=false,exploratoryArrivalInquiry=false,objectivePolicy=null,...options}){
+function installNavigationConcerns(scheduler,{id,from,memory,beliefs,appraisalProfile,appraise,syncBudget=2048,maxRevisions=4,recallWindow=4n,acquisition=null,informationValuation=null,destinationObstructions=false,destinationExploration=false,exploratoryArrivalInquiry=false,homeArrivals=null,objectivePolicy=null,...options}){
  const valuation=informationValuation===null?null:navigationInformationAppraisal(informationValuation);
  if(valuation){
   if(appraise!==undefined||!acquisition)throw Error("Use one acquisition appraisal");
@@ -23,15 +23,19 @@ function installNavigationConcerns(scheduler,{id,from,memory,beliefs,appraisalPr
  if(destinationExploration)modelProfile.destinationExploration=true;
  const waypointCue=exploratoryArrivalInquiry?createExploratoryArrivalCue({world,navigation:acquisition.discovery}):null;
  if(waypointCue)modelProfile.exploratoryArrivalInquiry=true;
+ if(homeArrivals&&!acquisition)throw Error("Home arrival inquiry requires acquisition");
+ const homeCue=homeArrivals?createHomeArrivalCue({world,navigation:acquisition.discovery,homeArrivals}):null;
+ if(homeCue)modelProfile.homeArrivals=structuredClone(homeArrivals);
  if(objectivePolicy!==null&&(!destinationObstructions||!objectivePolicy.boundTo(world)))throw Error("Invalid destination objective concern binding");
  if(objectivePolicy){modelProfile.objectivePolicy=objectivePolicy.configuration();operations.push(...objectivePolicy.operations);}
  if(arrivals)modelProfile.arrivals=arrivals.profile;
  const sources=acquisition===null?null:createNavigationAcquisition(scheduler,{id,memory,beliefs,commitments:options.commitments,
-  channels:options.channels??["attention"],recallWindow,syncBudget,acquisition:destinationExploration?{...acquisition,destinationExploration:true}:acquisition});
+  channels:options.channels??["attention"],recallWindow,syncBudget,acquisition:{...acquisition,...(destinationExploration?{destinationExploration:true}:{}),...(homeArrivals?{homeArrivals}:{})}});
  if(sources)operations.push(...sources.operations);
- const controller=installCognitiveConcerns(scheduler,{...options,id,from,modelProfile,activities:[memoryActivity,beliefActivity,...(obstructionCue?[destinationTravelBlocked]:[]),...(waypointCue?[destinationExploratoryArrival]:[]),...(objectivePolicy?.configuration().readoption?["reference.navigation-discovery.v1"]:[]),...(arrivals?[arrivals.profile.activity,...(arrivals.profile.blockedActivity?[arrivals.profile.blockedActivity]:[]),...(arrivals.profile.cargoBlockedActivity?[arrivals.profile.cargoBlockedActivity]:[])]:[])],operations,appraise,
+ const controller=installCognitiveConcerns(scheduler,{...options,id,from,modelProfile,activities:[memoryActivity,beliefActivity,...(obstructionCue?[destinationTravelBlocked]:[]),...(waypointCue?[destinationExploratoryArrival]:[]),...(homeCue?[destinationHomeArrival]:[]),...(objectivePolicy?.configuration().readoption?["reference.navigation-discovery.v1"]:[]),...(arrivals?[arrivals.profile.activity,...(arrivals.profile.blockedActivity?[arrivals.profile.blockedActivity]:[]),...(arrivals.profile.cargoBlockedActivity?[arrivals.profile.cargoBlockedActivity]:[])]:[])],operations,appraise,
  identify({actor,event}){
   if(event.activityId==="reference.navigation-discovery.v1")return objectivePolicy?.identifyReadoption(actor,event)??null;
+  if(homeCue&&event.activityId===destinationHomeArrival)return homeCue(actor,event);
   if(waypointCue&&event.activityId===destinationExploratoryArrival)return waypointCue(actor,event);
   if(obstructionCue&&event.activityId===destinationTravelBlocked)return obstructionCue(actor,event);
   if(arrivals&&(event.activityId===arrivals.profile.activity||event.activityId===arrivals.profile.blockedActivity||event.activityId===arrivals.profile.cargoBlockedActivity))return arrivals.identify(actor,event);
@@ -49,6 +53,10 @@ function installNavigationConcerns(scheduler,{id,from,memory,beliefs,appraisalPr
   const a=memory.sync({budget:syncBudget}),b=beliefs.sync({budget:syncBudget});return a.complete&&b.complete&&(!sources||sources.prepare());
  },
  discover({actor,at,revision,concern,previous}){
+  if(homeCue&&world.events(concern.source-1,1)[0].activityId===destinationHomeArrival){
+   const [base]=navigationTopicOffers({actor,subject:concern.cue,topic:"route",revision,previous:null,allowRecallAdmission:false,memory,beliefs,maxRevisions});
+   return sources.explore({actor,revision,concern},base.view,2);
+  }
   if(concern.cue.objectiveReadoption){
    const {objectiveReadoption,...subject}=concern.cue;
    const [base]=navigationTopicOffers({actor,subject,topic:"route",revision,previous:null,allowRecallAdmission:false,memory,beliefs,maxRevisions});

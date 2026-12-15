@@ -101,10 +101,11 @@ function createAgencyTown({corpus,confidence=850000n,capacity=12n,inspectionCost
    const siteReports=siteKnowledge?installSituatedReports(scheduler,{exchange,knowledge}):null;
    if(siteKnowledge)installSituatedDiscovery(scheduler,{discovery:siteKnowledge,actors:layout.homes.map(h=>h.actor)});
    daily?.install({scheduler,ledger,competition,commitments,layout,seed,recognition,discovery:siteKnowledge,reports:daily?.reportPlanning?siteReports:null});
+   const homeArrivals=daily?.homeArrivalInquiry?layout.homes.map(h=>({actor:h.actor,node:h.home,region:h.home,site:"residence."+h.home,profile:"town.rest-sites"})):null;
    const objectivePolicy=daily?.objectiveReview?createDestinationObjectivePolicy({world,navigation:discovery,deferTicks:daily.objectiveDeferTicks,readoption:daily.objectiveReadoption}):null;
    if(daily?.destinationTravel){
     const profiles=new Map(ledger.configuration.effort.map(p=>[p.actor,p]));
-    installDestinationTravel(scheduler,{ledger,commitments,competition,navigation:discovery,discovery:siteKnowledge,reports:daily.reportPlanning?siteReports:null,recognition,seed,every:1n,exploratoryWalk:daily.exploratoryWalkWeight>0,exploratoryArrivalInquiry:daily.exploratoryArrivalInquiry,exploratoryHopLimit:daily.exploratoryHopLimit,backtracking:daily.backtrackWeight>0,objectivePolicy,
+    installDestinationTravel(scheduler,{ledger,commitments,competition,navigation:discovery,discovery:siteKnowledge,reports:daily.reportPlanning?siteReports:null,recognition,seed,every:1n,exploratoryWalk:daily.exploratoryWalkWeight>0,exploratoryArrivalInquiry:daily.exploratoryArrivalInquiry,exploratoryHopLimit:daily.exploratoryHopLimit,backtracking:daily.backtrackWeight>0,homeArrivalInquiry:daily.homeArrivalInquiry,objectivePolicy,
      journeys:layout.homes.flatMap(h=>[
       {id:"rest-"+h.actor,actor:h.actor,...(daily.destinationDetours?{destinationNode:h.area}:{edge:road(h)}),mode,profile:"town.rest-sites",site:"public-rest."+h.area,kind:"rest"},
       ...(daily.alternativeRestSite?(profiles.get(h.actor).restSites??[]).filter(s=>s.discovery&&s.region!==h.area).map(s=>({id:"rest-"+h.actor+"-alternate",actor:h.actor,destinationNode:s.region,mode,profile:s.discovery.profile,site:s.discovery.site,kind:"rest"})):[]),
@@ -118,7 +119,7 @@ function createAgencyTown({corpus,confidence=850000n,capacity=12n,inspectionCost
      }});
    }
    const concerns=installNavigationConcerns(scheduler,{id:"town.approach",from:0,initialDelay:1n,priority:3,
-    competition,commitments,memory,beliefs,destinationObstructions:daily?.destinationInquiry??false,destinationExploration:daily?.destinationExploration??false,exploratoryArrivalInquiry:daily?.exploratoryArrivalInquiry??false,objectivePolicy,recallWindow:8n,appraisalProfile:"town.information",informationValuation:{repeatInspection:250000n,...informationValuation},
+    competition,commitments,memory,beliefs,destinationObstructions:daily?.destinationInquiry??false,destinationExploration:daily?.destinationExploration??false,exploratoryArrivalInquiry:daily?.exploratoryArrivalInquiry??false,homeArrivals,objectivePolicy,recallWindow:8n,appraisalProfile:"town.information",informationValuation:{repeatInspection:250000n,...informationValuation},
     effort:{ledger,defaultCost:1n,costs:{"he.navigation.inspect-connection":inspectionCost}},
     acquisition:{runtime,knowledge,exchange,reports,discovery,arrivals,profile:"town.local",observe,
      // Daily rest starts at priority 11 and completes at 12. Deliver the
