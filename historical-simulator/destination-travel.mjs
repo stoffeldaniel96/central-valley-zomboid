@@ -75,6 +75,39 @@ function priorBoundary(world,actor,owner,site){
  }
  return null;
 }
+// A genuine local obstruction may identify a question for the existing
+// navigation concern system. Neither a new observation nor a belief is
+// created by this projection. Historical reads remain at the witness boundary.
+function createDestinationObstructionCue({world,navigation}){
+ if(!navigation?.boundTo(world))throw Error("Foreign destination obstruction authority");
+ const nav=navigation.configuration(),edges=new Map(nav.globalGraph.edges.map(e=>[e.id,e])),nodes=new Map(nav.nodes.map(n=>[n.id,n.region])),candidates=new Map(nav.candidates.map(c=>[c.edge,c]));
+ return (actor,e)=>{
+  const v=e?.evidence?.destinationTravel;
+  if(e?.activityId!==blockedActivity||!v?.site||!v.edge)return null; // persistent journey evidence only
+  if(e.kind!=="activity"||!e.assessment||!owned(e,actor)||v.version!==1||v.actor!==actor||!same(event(world,e.id),e))throw Error("Invalid destination obstruction witness");
+  if(!Array.isArray(v.checks)||!v.checks.some(c=>c.actual?.value!==c.value))return null; // interruption is not a closed road
+  const edge=edges.get(v.edge),candidate=candidates.get(v.edge);
+  if(!edge||!candidate?.condition)throw Error("Invalid destination obstruction edge");
+  // A person displaced during a leg did not necessarily perceive the road.
+  if(nodes.get(edge.from)!==e.region)return null;
+  const requirements=[{...candidate.condition,value:true}],checks=inspectConditions(world,requirements,e.id);
+  if(checks.available||!same(checks.checks,v.checks))throw Error("Invalid destination obstruction condition");
+  let context;
+  if(v.start===null){
+   context=event(world,v.decision).evidence?.cognitiveChoice?.offers.find(o=>o.id===v.owner)?.input.context;
+   if(!context||v.decision>=e.id||!same(e.causes,links([v.decision,...checks.causes])))throw Error("Invalid destination obstruction decision");
+   selectedOffer(world,actor,v.owner,v.decision,e.at,context);
+  }else{
+   const start=startWitness(world,v.start),{d}=start,changes=disruptions(world,start,e.id);
+   context=d.context;
+   if(v.start>=e.id||d.actor!==actor||d.owner!==v.owner||d.decision!==v.decision||d.due!==e.at||!same(d.requirements,requirements)||
+      !same(v.disruptions,changes)||!same(e.causes,links([v.start,...changes,...checks.causes])))throw Error("Invalid interrupted destination obstruction");
+  }
+  const j=context.journey,leg=legOf(j),mode=j.route.mode;
+  if(j.destination.site!==v.site||j.route.graph!==nav.globalGraph.id||!edge.modes.includes(mode)||leg.edge!==edge.id||leg.from!==edge.from||leg.to!==edge.to||leg.origin!==e.region)throw Error("Invalid destination obstruction context");
+  return {topologyVersion:nav.topologyVersion,edge:edge.id,mode};
+ };
+}
 // A locally encountered closed edge supersedes an older observation.
 // A newer actual survey supersedes the obstruction; no remote reads.
 function encounteredObservations(world,actor,owner,known){
@@ -188,4 +221,4 @@ function installDestinationTravel(scheduler,{ledger,commitments,competition,navi
  }});
  if(seed)for(const j of specs.values())scheduler.schedule(id,task(j,first,"start"));
 }
-export {installDestinationTravel,verifyDestinationTravel,movement as destinationTravelMovement,startActivity as destinationTravelStart,blockedActivity as destinationTravelBlocked};
+export {installDestinationTravel,verifyDestinationTravel,createDestinationObstructionCue,movement as destinationTravelMovement,startActivity as destinationTravelStart,blockedActivity as destinationTravelBlocked};
