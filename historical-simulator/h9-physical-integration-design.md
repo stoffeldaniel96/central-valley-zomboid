@@ -8,6 +8,8 @@ acceptance section for verified scope and residual resource risks.
 
 **Target-first host initialization (2026-12-14):** See [HE initialization and authored reality](target-first-initialization.md). Hosts commonly request a seeded target-date world and its preceding history before participating in live authority. Generic initialization, anchor-event inputs, configurable reverse horizon and reconciliation are standalone HE work; authored map interpretation, overlay, conditional native distributions and residue realization are later adapter work. H9E/H10 remain parked. No native hooks selected by this planning update.
 
+**Scenario preset boundary (owner decision, 2026-12-14):** Zomboid supplies versioned scenario presets and a physical adapter, never a special HE execution mode. Knox is an optional event/model package with a scheduled or conditional introduction and aspirational black-swan designation; its realized consequences are not guaranteed. Sandbox settings resolve into generic manifest parameters, explicit constraints/interventions or host-only options with documented authority. Ordinary, pre-event and alternative-event worlds remain valid. See [target-first preset contract](target-first-initialization.md#2a-host-presets-and-event-packages--zomboid-is-not-an-he-mode). Native package mappings and implementation remain deferred with H9E/H10.
+
 ## Objective
 
 Integrate an independent macro-first Historical Engine with a
