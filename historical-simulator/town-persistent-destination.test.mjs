@@ -3,20 +3,20 @@ import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import {resolveCorpus} from "./shared-corpus.mjs";
 import {createAgencyTown} from "./town-agency.mjs";
-import {destinationTravelMovement,destinationTravelStart,destinationTravelBlocked,createDestinationObstructionCue} from "./destination-travel.mjs";
+import {destinationTravelMovement,destinationTravelStart,destinationTravelBlocked,createDestinationObstructionCue,createDestinationSurveyOptions} from "./destination-travel.mjs";
 const corpus=resolveCorpus(JSON.parse(readFileSync(new URL("./corpus/cogr-source.v1.json",import.meta.url))));
 const actor=0n,home="home-000",junction="journey-junction",alternate="journey-alternate",market="market",site="public-rest.market",owner="activity.destination-travel:rest-0";
-const town=(checkpoint=null,inquiry=false)=>createAgencyTown({corpus,checkpoint,confidence:1000000n,controls:{households:4,days:4},
- ...(inquiry?{informationValuation:{inspection:1000000n,recall:0n,evaluation:0n,comparison:0n,repeatSource:0n}}:{}),
- dailyLife:{initial:5n,siteDiscovery:true,destinationTravel:true,destinationDetours:true,destinationInquiry:inquiry,restEvery:1n,restRecovery:1n,awayRestRecovery:12n,awayRestDuration:1n,weight:40}});
+const town=(checkpoint=null,inquiry=false,exploration=null)=>createAgencyTown({corpus,checkpoint,confidence:1000000n,controls:{households:4,days:4},
+ ...(inquiry?{informationValuation:{inspection:exploration===null||exploration===0n?1000000n:100000n,recall:0n,evaluation:0n,comparison:0n,repeatSource:0n,...(exploration===null?{}:{exploration})}}:{}),
+ dailyLife:{initial:5n,siteDiscovery:true,destinationTravel:true,destinationDetours:true,destinationInquiry:inquiry,destinationExploration:exploration!==null,restEvery:1n,restRecovery:1n,awayRestRecovery:12n,awayRestDuration:1n,weight:40}});
 const events=(t,id)=>t.world.entityHistory(actor).filter(e=>e.activityId===id||e.movementId===id);
 const effort=t=>t.ledger.effortState(actor);
 const event=(t,id)=>t.world.events(id-1,1)[0];
 const move=(t,to)=>t.world.transferEntity({ordinal:actor,to,reason:"Authored opening route and site experience",expectedRevision:t.world.revision});
 const condition=(t,region,id,value)=>t.world.setCondition({region,id,value,reason:"External road condition"});
 function observe(t,node,edge){const d=t.agency.discovery;while(!d.sync({budget:2048}).complete){}return d.observe({actor,node,edge,mode:"walk",expectedRevision:t.world.revision});}
-function setup(alternative=true,inquiry=false){
- const t=town(null,inquiry);condition(t,home,"route-open",false);observe(t,home,"approach."+home);observe(t,home,"detour."+home);
+function setup(alternative=true,inquiry=false,exploration=null){
+ const t=town(null,inquiry,exploration);condition(t,home,"route-open",false);observe(t,home,"approach."+home);observe(t,home,"detour."+home);
  move(t,junction);observe(t,junction,"junction.market");if(alternative){observe(t,junction,"junction.alternate");move(t,alternate);observe(t,alternate,"alternate.market");}
  move(t,market);t.agency.siteKnowledge.observe({actor,site,expectedRevision:t.world.revision});move(t,home);return t;
 }
@@ -121,4 +121,45 @@ test("reopening an obstructed route does not inform the traveler until a ranked 
  const j=starts[1].evidence.destinationTravel.context.journey;
  assert.equal(j.previous,blocked.id);assert.ok(j.route.sourceEvents.includes(observation.id));
  assert.ok(starts[1].id>choice.id);assert.notEqual(starts[1].evidence.destinationTravel.decision,choice.id);
+});
+
+function explorationOpening(value){
+ const a=setup(false,true,value);a.scheduler.advance(1n);condition(a,junction,"market-open",false);a.scheduler.advance(2n);
+ const [blocked]=events(a,destinationTravelBlocked);assert.ok(blocked);
+ const subject={topologyVersion:"town.local.v1",edge:"junction.market",mode:"walk"},nav=a.agency.discovery;
+ while(!nav.sync({budget:2048}).complete){}
+ const before=a.world.checkpoint(),discover=createDestinationSurveyOptions({world:a.world,navigation:nav});
+ assert.deepEqual(discover({actor,source:blocked.id,subject,revision:a.world.revision}),[{...subject,edge:"junction.alternate",node:junction}]);
+ assert.deepEqual(a.world.checkpoint(),before);assert.equal(nav.knownObservation(actor,{edge:"junction.alternate",mode:"walk"}),null);
+ return {a,blocked,subject};
+}
+function alternateChoice(a,blocked){
+ return a.world.entityHistory(actor).find(e=>e.evidence?.cognitiveChoice?.offers.some(o=>o.id.includes(".inspect.alternate.")&&o.causes.includes(blocked.id)));
+}
+test("a stranded traveler can select an unfamiliar locally visible connection survey without discovering remote geometry or moving",()=>{
+ const value=1000000n,{a,blocked}=explorationOpening(value),b=town(a.checkpoint(),true,value);
+ pair(a,b,3n);
+ const choice=alternateChoice(a,blocked);assert.ok(choice);
+ const d=choice.evidence.cognitiveChoice,offer=d.offers.find(o=>o.id===d.decision.selected);
+ assert.ok(offer.id.includes(".inspect.alternate."));assert.equal(offer.input.edge,"junction.alternate");assert.equal(offer.input.node,junction);
+ assert.ok(d.offers.some(o=>o.id.endsWith(".inspect.route")&&o.input.edge==="junction.market"));
+ assert.equal(offer.operation,"he.navigation.inspect-connection");assert.equal(offer.view.alternative.source.kind,"local-unknown");
+ assert.equal(d.result.status,"observed");const observed=event(a,d.result.effect);assert.equal(observed.evidence.discovery.edge,"junction.alternate");
+ const debit=events(a,"activity.effort-choice.v1").find(e=>e.evidence.decision===choice.id);assert.ok(debit);assert.equal(debit.evidence.change.before,4n);assert.equal(debit.evidence.change.after,2n);
+ const nav=a.agency.discovery;while(!nav.sync({budget:2048}).complete){}
+ assert.ok(nav.knownObservation(actor,{edge:"junction.alternate",mode:"walk"}));
+ assert.equal(nav.knownObservation(actor,{edge:"alternate.market",mode:"walk"}),null);
+ pair(a,b,6n);assert.deepEqual(events(a,destinationTravelMovement).map(e=>e.to),[junction]);
+ while(!nav.sync({budget:2048}).complete){}
+ assert.equal(nav.knownObservation(actor,{edge:"alternate.market",mode:"walk"}),null);
+});
+test("unfamiliar connection inspection is a ranked possibility, not compulsory discovery",()=>{
+ const {a,blocked}=explorationOpening(0n),b=town(a.checkpoint(),true,0n);pair(a,b,3n);
+ const choice=alternateChoice(a,blocked);assert.ok(choice);
+ const d=choice.evidence.cognitiveChoice,offer=d.offers.find(o=>o.id===d.decision.selected);
+ assert.equal(offer.input.edge,"junction.market");assert.ok(!offer.id.includes(".inspect.alternate."));
+ const nav=a.agency.discovery;while(!nav.sync({budget:2048}).complete){}
+ assert.equal(nav.knownObservation(actor,{edge:"junction.alternate",mode:"walk"}),null);
+ assert.equal(nav.knownObservation(actor,{edge:"alternate.market",mode:"walk"}),null);
+ assert.deepEqual(events(a,destinationTravelMovement).map(e=>e.to),[junction]);
 });

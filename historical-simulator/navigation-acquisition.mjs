@@ -12,6 +12,7 @@ import {createScheduledNavigationTrust} from "./navigation-trust-choice.mjs";
 import {replayLocalExpressionDecision} from "./local-expression-choice.mjs";
 import {createNavigationInquiryEpisode} from "./navigation-inquiry.mjs";
 import {encodeCheckpoint} from "./checkpoint-codec.mjs";
+import {createDestinationSurveyOptions} from "./destination-travel.mjs";
 
 const inspect="he.navigation.inspect-connection",ask="he.navigation.prepare-inquiry",
  admit="he.cognition.admit-survey",learn="he.cognition.compare-survey",
@@ -30,8 +31,8 @@ function verifiedSurvey(w,actor,id,subject){
 function createNavigationAcquisition(scheduler,{id,memory,beliefs,commitments,channels,recallWindow,syncBudget,acquisition}){
  const w=scheduler.world;
  const {runtime,knowledge,exchange,reports,discovery,arrivals,observe,perceiveSubject,attend,appraise,rankedTrust,
-  profile,limit=4,maximumPending=256,every=1n,responsePriority=4}=acquisition;
- if(["constructor","prototype"].includes(profile)||!commitments?.boundTo(w)||!channels.includes("attention")||!knowledge?.boundTo(w)||!discovery?.boundTo(w)||
+  profile,limit=4,maximumPending=256,every=1n,responsePriority=4,destinationExploration=false}=acquisition;
+ if(typeof destinationExploration!=="boolean"||["constructor","prototype"].includes(profile)||!commitments?.boundTo(w)||!channels.includes("attention")||!knowledge?.boundTo(w)||!discovery?.boundTo(w)||
     !exchange?.boundTo(w,knowledge)||!reports?.boundTo(w,exchange)||!runtime?.boundTo(w)||
     !runtime.usesNavigationAuthorities?.(knowledge,discovery)||!rankedTrust||
     !Number.isSafeInteger(limit)||limit<1||limit>6||!Number.isSafeInteger(maximumPending)||maximumPending<1||maximumPending>4096||
@@ -48,7 +49,8 @@ function createNavigationAcquisition(scheduler,{id,memory,beliefs,commitments,ch
     rp.topologyVersion!==topologyVersion||!bp.sources.some(s=>s.id===firsthandNavigationBelief&&s.configuration.topologyVersion===topologyVersion)||
     !compare||encodeCheckpoint(compare.configuration.reportProfile)!==encodeCheckpoint(rp)||
     runtime.lifecycleDefinitions().some(x=>[speech,observeAction].includes(x.action)))throw Error("Incompatible navigation acquisition authorities");
- const configuration={version:1,profile,...(arrivals?{arrivals:arrivals.profile}:{}),limit,maximumPending,every,...(responsePriority!==4?{responsePriority}:{}),contracts,enabled,knowledge:{id:kp.id,source:kp.source},trust:trust.configuration};
+ const surveyOptions=destinationExploration?createDestinationSurveyOptions({world:w,navigation:discovery}):null;
+ const configuration={version:1,profile,...(destinationExploration?{destinationExploration:true}:{}),...(arrivals?{arrivals:arrivals.profile}:{}),limit,maximumPending,every,...(responsePriority!==4?{responsePriority}:{}),contracts,enabled,knowledge:{id:kp.id,source:kp.source},trust:trust.configuration};
  const gate=createSemanticOpportunityGate({runtime,observe});
  function perceived(actor,target){
   const value=perceiveSubject({actor,...target,at:w.time,revision:w.revision,id});
@@ -131,7 +133,10 @@ function createNavigationAcquisition(scheduler,{id,memory,beliefs,commitments,ch
   const known=new Map(),add=(person,witness)=>{if(person!==null&&person!==actor&&!known.has(person))known.set(person,witness)};
   // Only the immediately preceding selected survey is available for
   // deliberation. No historical search for unadmitted observations.
-  if(previous?.operation===inspect&&previous.result.status==="observed"&&recent(previous.result.effect,at)){
+  // A survey of a different visible connection is a discovery, not an
+  // admission about this concern's original edge.
+  if(previous?.operation===inspect&&previous.result.status==="observed"&&recent(previous.result.effect,at)&&
+     !(destinationExploration&&previous.selected.startsWith("inspect.alternate."))){
    const check=previous.result.effect,e=event(w,check),d=e.evidence.discovery;
    const input={...subject,node:d.node,check};
    verifiedSurvey(w,actor,check,input);
@@ -171,6 +176,22 @@ function createNavigationAcquisition(scheduler,{id,memory,beliefs,commitments,ch
    const source={kind:"person",person,credibility:{score,samples},alreadyAttributed:named.has(person)};
    offers.push({id:"ask."+count++,operation:ask,input:{...target,person,witness},view:{...view,source},causes:last===null?[witness]:[witness,last]});
    if(count===limit)break;
+  }
+  return offers;
+ }
+
+ // A small extra set of candidate surveys can compete with ordinary
+ // inspection, recall, inquiry, or physical work. No novel route is
+ // projected as usable and no observation is performed here.
+ function explore({actor,revision,concern},view,maximum){
+  if(!surveyOptions||!canSurvey||maximum<1||!knowledge.evidence(actor,{knowledge:concepts}).rows.every(x=>x.known))return [];
+  const targets=surveyOptions({actor,source:concern.source,subject:concern.cue,revision,limit:Math.min(2,maximum)}),offers=[];
+  for(const target of targets){
+   if(!perceived(actor,target)||gate.assess(scope(w,actor),survey(actor,target),"root").status!=="eligible")continue;
+   const {node,...subject}=target,b=beliefs.inspect({actor,predicate:navigationBeliefPredicate,subject,expectedRevision:revision});
+   offers.push({id:"inspect.alternate."+offers.length,operation:inspect,input:target,
+    view:{...view,subject,belief:{status:b.status,value:b.value,scores:b.scores},source:{kind:"local-unknown",node}},
+    causes:b.evidence.map(e=>e.eventId)});
   }
   return offers;
  }
@@ -269,7 +290,7 @@ function createNavigationAcquisition(scheduler,{id,memory,beliefs,commitments,ch
  function prepare(){
   return [knowledge,discovery,exchange,reports,credibility].every(p=>p.sync({budget:syncBudget}).complete);
  }
- return {operations,prepare,discover,start,install};
+ return {operations,prepare,discover,explore,start,install};
 }
 export {createNavigationAcquisition};
 
@@ -277,11 +298,11 @@ export {createNavigationAcquisition};
 // point scale. No engine condition, memory contents or answer probability
 // from another person is available here. The individual ranker adjudicates.
 function navigationInformationAppraisal({inspection=850000n,recall=300000n,repeatSource=300000n,
- evaluation=150000n,comparison=250000n,effortWeight=0.25,repeatInspection=1000000n}={}){
+ evaluation=150000n,comparison=250000n,effortWeight=0.25,repeatInspection=1000000n,exploration=0n}={}){
  const U=1000000n;
- if([inspection,recall,repeatSource,evaluation,comparison,repeatInspection].some(v=>typeof v!=="bigint"||v<0n||v>U)||
+ if([inspection,recall,repeatSource,evaluation,comparison,repeatInspection,exploration].some(v=>typeof v!=="bigint"||v<0n||v>U)||
     !Number.isFinite(effortWeight)||effortWeight<0||effortWeight>1)throw Error("Invalid information valuation");
- const configuration={version:1,inspection,recall,repeatSource,evaluation,comparison,effortWeight,...(repeatInspection!==U?{repeatInspection}:{})};
+ const configuration={version:1,inspection,recall,repeatSource,evaluation,comparison,effortWeight,...(repeatInspection!==U?{repeatInspection}:{}),...(exploration!==0n?{exploration}:{})};
  function appraise({alternatives,effort,sharedReserve=false}){
   const forces=[{id:"uncertainty",metric:"information",unit:"ratio",channel:"information",lower:1,scale:1}];
   const metrics={information:{quantity:"information",unit:"ratio",scale:U}},channelWeights={information:1};
@@ -299,7 +320,8 @@ function navigationInformationAppraisal({inspection=850000n,recall=300000n,repea
    const margin=belief.scores[0].support-belief.scores[1].support;
    const gap=U-margin;
    let benefit=0n;
-   if(operation===inspect)benefit=gap*inspection/U*(recent.some(s=>matches(s,view.alternative.subject))?repeatInspection:U)/U;
+   if(operation===inspect&&source?.kind==="local-unknown")benefit=gap*exploration/U;
+   else if(operation===inspect)benefit=gap*inspection/U*(recent.some(s=>matches(s,view.alternative.subject))?repeatInspection:U)/U;
    else if(operation===ask)benefit=gap*source.credibility.score/U*(source.alreadyAttributed?repeatSource:U)/U;
    else if(operation===admit)benefit=gap*observation.confidence/U;
    else if(operation===learn)benefit=comparison;

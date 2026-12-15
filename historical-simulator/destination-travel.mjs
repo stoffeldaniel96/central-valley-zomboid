@@ -125,6 +125,31 @@ function encounteredObservations(world,actor,owner,known){
  }
  return [...byEdge.values()];
 }
+// Only a still-relevant obstruction with no perceived route can motivate
+// local unfamiliar-edge surveys. This projection is read-only, and never
+// exposes the endpoint, condition or usefulness of an unobserved connection.
+function createDestinationSurveyOptions({world,navigation}){
+ const cue=createDestinationObstructionCue({world,navigation}),nav=navigation.configuration(),
+  planner=new PerceivedNavigation({knownGraph:nav.globalGraph});
+ return ({actor,source,subject,revision,limit=2})=>{
+  if(revision!==world.revision||!Number.isSafeInteger(limit)||limit<1||limit>2)throw Error("Invalid destination survey boundary");
+  const e=event(world,source);
+  if(e.activityId!==blockedActivity)return [];
+  const topic=cue(actor,e);
+  if(!topic||topic.topologyVersion!==subject.topologyVersion||topic.edge!==subject.edge||topic.mode!==subject.mode)return [];
+  const v=e.evidence.destinationTravel;
+  if(world.locate(actor).region!==e.region||priorBoundary(world,actor,v.owner,v.site)!==e.id)return [];
+  const context=v.start===null?event(world,v.decision).evidence.cognitiveChoice.offers.find(o=>o.id===v.owner).input.context:startWitness(world,v.start).d.context;
+  const j=context.journey,leg=legOf(j),known=encounteredObservations(world,actor,v.owner,navigation.knowledge(actor,{mode:topic.mode}));
+  const route=planner.choose({actor,at:world.time,revision,from:leg.from,to:j.route.to,mode:topic.mode,observations:known.map(k=>k.observation)});
+  if(route.status==="found")return [];
+  // Bounded local affordance page. No global graph search for novel
+  // edges or hidden paths. Mode support is tested by the actual survey.
+  const page=navigation.local({actor,node:leg.from,expectedRevision:revision,limit:16});
+  return page.candidates.filter(c=>!navigation.knownObservation(actor,{edge:c.edge,mode:topic.mode})).slice(0,limit)
+   .map(c=>({topologyVersion:topic.topologyVersion,node:leg.from,edge:c.edge,mode:topic.mode}));
+ };
+}
 function installDestinationTravel(scheduler,{ledger,commitments,competition,navigation,discovery,reports=null,recognition,journeys,forecast,first=1n,every=4n,priority=9,seed=true,id="activity.destination-travel"}){
  const w=scheduler.world;
  if(!ledger?.boundTo(w)||!commitments?.boundTo(w)||!competition||!navigation?.boundTo(w)||!discovery?.boundTo(w)||
@@ -221,4 +246,4 @@ function installDestinationTravel(scheduler,{ledger,commitments,competition,navi
  }});
  if(seed)for(const j of specs.values())scheduler.schedule(id,task(j,first,"start"));
 }
-export {installDestinationTravel,verifyDestinationTravel,createDestinationObstructionCue,movement as destinationTravelMovement,startActivity as destinationTravelStart,blockedActivity as destinationTravelBlocked};
+export {installDestinationTravel,verifyDestinationTravel,createDestinationObstructionCue,createDestinationSurveyOptions,movement as destinationTravelMovement,startActivity as destinationTravelStart,blockedActivity as destinationTravelBlocked};
