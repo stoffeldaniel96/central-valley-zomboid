@@ -5,6 +5,7 @@ import {PerceivedNavigation} from "./perceived-navigation.mjs";
 import {inspectConditions,conditionDiscontinuities} from "./situated-affordances.mjs";
 import {encodeCheckpoint} from "./checkpoint-codec.mjs";
 import {rankIndividualChoices} from "./individual-decision.mjs";
+import {createObjectiveLifecycle,objectiveTransitionAllowed} from "./objective-lifecycle.mjs";
 const startActivity="activity.destination-travel-start.v1",blockedActivity="activity.destination-travel-blocked.v1",movement="activity.destination-travel.v1",exploratoryArrival="activity.destination-exploratory-arrival.v1";
 const same=(a,b)=>encodeCheckpoint(a)===encodeCheckpoint(b);
 const token=x=>typeof x==="string"&&/^[a-zA-Z][a-zA-Z0-9._:-]{0,127}$/.test(x);
@@ -263,29 +264,10 @@ function createDestinationObjectivePolicy({world,navigation,deferTicks=4n,readop
      !same(input,{source:x.source,owner:x.owner,site:x.site,boundary:x.boundary})||!same(e.causes,links([x.source,x.boundary])))return false;
   return same(v,{version:1,actor,...input,status:result.status,until:result.status==="deferred"?e.at+deferTicks:null});
  }
- function verifyDisposition(e,actor){
-  const v=e.evidence?.destinationObjective,d=event(world,e.id+1),c=d.evidence?.cognitiveChoice,
-   operation=v?.status==="deferred"?deferObjective:v?.status==="readopted"?readoptObjective:abandonObjective;
-  if(d.activityId!=="shared.cognitive-choice.v1"||!d.assessment||!owned(d,actor)||d.at!==e.at||
-     c?.actor!==actor||c.selectedOperation!==operation||c.result?.effect!==e.id||c.result.status!==v?.status||
-     !same(rankIndividualChoices(c.input),c.decision))throw Error("Unselected destination objective disposition");
-  const offer=c.offers.find(o=>o.id===c.decision.selected);
-  if(offer?.operation!==operation||!offer.causes.includes(v.source)||v.status==="readopted"&&(!offer.causes.includes(v.abandonment)||!offer.causes.includes(v.observation))||!effectValid(actor,offer.input,c.result,e.at))
-   throw Error("Invalid destination objective disposition");
-  return v;
- }
- // Journal-derived status. No separate mutable goal state or hidden wakeup.
- // An expired deferral restores eligibility only, not a selected journey.
- function state(actor,owner,site,{before=world.eventCount+1,at=world.time}={}){
-  const rows=world.entityHistory(actor);
-  for(let i=rows.length-1;i>=0;i--){
-   const e=rows[i],v=e.evidence?.destinationObjective;
-   if(e.id>=before||e.activityId!==objectiveActivity||v?.owner!==owner||v.site!==site)continue;
-   const q=verifyDisposition(e,actor);
-   return {status:q.status==="readopted"||q.status==="deferred"&&at>=q.until?"active":q.status,event:e.id,boundary:q.boundary,until:q.until};
-  }
-  return {status:"active",event:null,boundary:null,until:null};
- }
+ const lifecycle=createObjectiveLifecycle({world,activityId:objectiveActivity,evidenceKey:"destinationObjective",
+  operations:{deferred:deferObjective,abandoned:abandonObjective,...(readoption?{readopted:readoptObjective}:{})},
+  identity:v=>[v.owner,v.site],verifyEffect:effectValid});
+ const state=(actor,owner,site,options)=>lifecycle.state(actor,[owner,site],options);
  function current(actor,id){
   const x=source(actor,id,world.eventCount+1);
   if(!x||world.locate(actor).region!==x.region)return null;
@@ -299,7 +281,7 @@ function createDestinationObjectivePolicy({world,navigation,deferTicks=4n,readop
  function operation(id,status){
   return {id,version:1,configuration,execute({actor,input,expectedRevision}){
    const c=current(actor,input.source);
-   if(!c||c.s.status!=="active"||status==="deferred"&&c.s.boundary===c.x.boundary||
+   if(!c||!objectiveTransitionAllowed(c.s,status,c.x.boundary)||
       !same(input,{source:c.x.source,owner:c.x.owner,site:c.x.site,boundary:c.x.boundary})||!routeUnreachable(c.x))throw Error("Objective review is no longer admissible");
    const p=world.locate(actor),e=world.recordAssessment({expectedRevision,region:p.region,template:"human",state:p.state,ranges:[{start:actor,end:actor+1n}],activityId:objectiveActivity,
     reason:status==="deferred"?"Resident defers unresolved destination":"Resident abandons unresolved destination",causes:links([input.source,input.boundary]),
@@ -311,20 +293,13 @@ function createDestinationObjectivePolicy({world,navigation,deferTicks=4n,readop
   const c=current(actor,concern.source);
   if(!c||c.s.status!=="active"||!routeUnreachable(c.x))return [];
   const {x,s}=c,input={source:x.source,owner:x.owner,site:x.site,boundary:x.boundary};
-  return [[deferObjective,"defer",s.boundary!==x.boundary],[abandonObjective,"abandon",true]].filter(([, ,allowed])=>allowed).map(([operation,id])=>({
+  return [[deferObjective,"defer",objectiveTransitionAllowed(s,"deferred",x.boundary)],[abandonObjective,"abandon",objectiveTransitionAllowed(s,"abandoned",x.boundary)]].filter(([, ,allowed])=>allowed).map(([operation,id])=>({
    id:"objective."+id,operation,input:structuredClone(input),view:{...view,objective:{site:x.site,status:"unresolved",disposition:id}},causes:links([x.source,x.boundary])
   }));
  }
  // Re-adoption is deliberately limited to fresh firsthand route evidence
  // at the same unresolved local boundary. Historical projection reads only
  // this actor's survey history, not today's discovery cache or road state.
- function latestDisposition(actor,owner,site,before){
-  const rows=world.entityHistory(actor);
-  for(let i=rows.length-1;i>=0;i--){const e=rows[i],v=e.evidence?.destinationObjective;
-   if(e.id<before&&e.activityId===objectiveActivity&&v?.owner===owner&&v.site===site)return e;
-  }
-  return null;
- }
  function surveyFact(actor,e){
   const v=e?.evidence?.discovery,edge=edges.get(v?.edge),c=candidates.get(v?.edge);
   if(e?.activityId!==objectiveObservation||e.assessment||!owned(e,actor)||v?.version!==1||v.topologyVersion!==nav.topologyVersion||
@@ -351,13 +326,10 @@ function createDestinationObjectivePolicy({world,navigation,deferTicks=4n,readop
   if(!fact?.observation.available)return null;
   // Deterministically select one abandoned objective per local observation.
   // Only the most recent disposition of that identity may be reconsidered.
-  const rows=world.entityHistory(actor),seen=new Set();
-  for(let i=rows.length-1;i>=0;i--){
-   const q=rows[i],d=q.evidence?.destinationObjective;
-   if(q.id>=before||q.activityId!==objectiveActivity||!d)continue;
-   const key=JSON.stringify([d.owner,d.site]);if(seen.has(key))continue;seen.add(key);
+  for(const q of lifecycle.latest(actor,{before})){
+   const d=q.evidence.destinationObjective;
    if(d.status!=="abandoned"||q.id>=observation)continue;
-   verifyDisposition(q,actor);
+   lifecycle.verifyDisposition(q,actor);
    const x=source(actor,d.source,before);
    if(!x||x.boundary!==d.boundary||x.region!==e.region||x.topic.edge!==v.edge||x.topic.mode!==v.mode||x.from!==v.node)continue;
    const route=historicalRoute(x,before,at);
