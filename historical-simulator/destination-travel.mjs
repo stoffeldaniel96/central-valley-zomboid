@@ -189,11 +189,11 @@ function createExploratoryArrivalCue({world,navigation}){
 }
 // A locally encountered closed edge supersedes an older observation.
 // A newer actual survey supersedes the obstruction; no remote reads.
-function encounteredObservations(world,actor,known,mode){
+function encounteredObservations(world,actor,known,mode,before=world.eventCount+1){
  const byEdge=new Map(known.map(k=>[k.observation.edge,structuredClone(k)]));
  for(const e of world.entityHistory(actor)){
   const v=e.evidence?.destinationTravel,k=byEdge.get(v?.edge);
-  if(e.activityId!==blockedActivity||!e.assessment||!owned(e,actor)||!token(v?.owner)||!k||e.id<=k.observation.sourceEvent||
+  if(e.id>=before||e.activityId!==blockedActivity||!e.assessment||!owned(e,actor)||!token(v?.owner)||!k||e.id<=k.observation.sourceEvent||
      !Array.isArray(v.checks)||!v.checks.some(c=>c.actual?.value!==c.value))continue;
   const checks=inspectConditions(world,v.checks.map(({actual,...q})=>q),e.id);
   if(!same(checks.checks,v.checks)||checks.available)throw Error("Invalid encountered destination obstruction");
@@ -235,12 +235,13 @@ function createDestinationSurveyOptions({world,navigation}){
 }
 // Objective disposition is a selected internal operation, not an
 // automatic consequence of failed routing or a change to the need itself.
-const objectiveActivity="activity.destination-objective.v1",deferObjective="he.cognition.defer-destination",abandonObjective="he.cognition.abandon-destination";
-function createDestinationObjectivePolicy({world,navigation,deferTicks=4n}){
- if(!navigation?.boundTo(world)||!pos(deferTicks)||deferTicks>8n)throw Error("Invalid objective review policy");
+const objectiveActivity="activity.destination-objective.v1",deferObjective="he.cognition.defer-destination",abandonObjective="he.cognition.abandon-destination",readoptObjective="he.cognition.readopt-destination",objectiveObservation="reference.navigation-discovery.v1";
+function createDestinationObjectivePolicy({world,navigation,deferTicks=4n,readoption=false}){
+ if(!navigation?.boundTo(world)||!pos(deferTicks)||deferTicks>8n||typeof readoption!=="boolean")throw Error("Invalid objective review policy");
  const nav=navigation.configuration(),planner=new PerceivedNavigation({knownGraph:nav.globalGraph}),
   obstruction=createDestinationObstructionCue({world,navigation}),arrival=createExploratoryArrivalCue({world,navigation});
- const configuration={version:1,topologyVersion:nav.topologyVersion,deferTicks};
+ const configuration={version:1,topologyVersion:nav.topologyVersion,deferTicks,...(readoption?{readoption:true}:{})};
+ const edges=new Map(nav.globalGraph.edges.map(e=>[e.id,e])),candidates=new Map(nav.candidates.map(c=>[c.edge,c])),nodes=new Map(nav.nodes.map(n=>[n.id,n.region]));
  function source(actor,id,before){
   if(!Number.isSafeInteger(id)||id>=before)return null;
   const e=event(world,id),arrived=e.activityId===exploratoryArrival;
@@ -255,6 +256,7 @@ function createDestinationObjectivePolicy({world,navigation,deferTicks=4n}){
   return {actor,owner:v.owner,site:v.site,boundary,source:id,region:e.region,topic,from:arrived?leg.to:leg.from,to:j.route.to};
  }
  function effectValid(actor,input,result,at){
+  if(result.status==="readopted")return readoptEffectValid(actor,input,result,at);
   if(!["deferred","abandoned"].includes(result.status)||!Number.isSafeInteger(result.effect))return false;
   const e=event(world,result.effect),v=e.evidence?.destinationObjective,x=source(actor,input.source,e.id);
   if(!x||e.activityId!==objectiveActivity||!e.assessment||!owned(e,actor)||e.at!==at||e.region!==x.region||
@@ -263,12 +265,12 @@ function createDestinationObjectivePolicy({world,navigation,deferTicks=4n}){
  }
  function verifyDisposition(e,actor){
   const v=e.evidence?.destinationObjective,d=event(world,e.id+1),c=d.evidence?.cognitiveChoice,
-   operation=v?.status==="deferred"?deferObjective:abandonObjective;
+   operation=v?.status==="deferred"?deferObjective:v?.status==="readopted"?readoptObjective:abandonObjective;
   if(d.activityId!=="shared.cognitive-choice.v1"||!d.assessment||!owned(d,actor)||d.at!==e.at||
      c?.actor!==actor||c.selectedOperation!==operation||c.result?.effect!==e.id||c.result.status!==v?.status||
      !same(rankIndividualChoices(c.input),c.decision))throw Error("Unselected destination objective disposition");
   const offer=c.offers.find(o=>o.id===c.decision.selected);
-  if(offer?.operation!==operation||!offer.causes.includes(v.source)||!effectValid(actor,offer.input,c.result,e.at))
+  if(offer?.operation!==operation||!offer.causes.includes(v.source)||v.status==="readopted"&&(!offer.causes.includes(v.abandonment)||!offer.causes.includes(v.observation))||!effectValid(actor,offer.input,c.result,e.at))
    throw Error("Invalid destination objective disposition");
   return v;
  }
@@ -280,7 +282,7 @@ function createDestinationObjectivePolicy({world,navigation,deferTicks=4n}){
    const e=rows[i],v=e.evidence?.destinationObjective;
    if(e.id>=before||e.activityId!==objectiveActivity||v?.owner!==owner||v.site!==site)continue;
    const q=verifyDisposition(e,actor);
-   return {status:q.status==="deferred"&&at>=q.until?"active":q.status,event:e.id,boundary:q.boundary,until:q.until};
+   return {status:q.status==="readopted"||q.status==="deferred"&&at>=q.until?"active":q.status,event:e.id,boundary:q.boundary,until:q.until};
   }
   return {status:"active",event:null,boundary:null,until:null};
  }
@@ -313,11 +315,89 @@ function createDestinationObjectivePolicy({world,navigation,deferTicks=4n}){
    id:"objective."+id,operation,input:structuredClone(input),view:{...view,objective:{site:x.site,status:"unresolved",disposition:id}},causes:links([x.source,x.boundary])
   }));
  }
+ // Re-adoption is deliberately limited to fresh firsthand route evidence
+ // at the same unresolved local boundary. Historical projection reads only
+ // this actor's survey history, not today's discovery cache or road state.
+ function latestDisposition(actor,owner,site,before){
+  const rows=world.entityHistory(actor);
+  for(let i=rows.length-1;i>=0;i--){const e=rows[i],v=e.evidence?.destinationObjective;
+   if(e.id<before&&e.activityId===objectiveActivity&&v?.owner===owner&&v.site===site)return e;
+  }
+  return null;
+ }
+ function surveyFact(actor,e){
+  const v=e?.evidence?.discovery,edge=edges.get(v?.edge),c=candidates.get(v?.edge);
+  if(e?.activityId!==objectiveObservation||e.assessment||!owned(e,actor)||v?.version!==1||v.topologyVersion!==nav.topologyVersion||
+     !edge||!c?.visible||edge.from!==v.node||nodes.get(v.node)!==e.region||!edge.modes.includes(v.mode)||
+     v.expectedTicks!==edge.ticks||v.effort!==c.effort||v.risk!==c.risk||v.pathKind!==c.pathKind||v.confidence!==c.confidence)return null;
+  const check=inspectConditions(world,c.condition?[{...c.condition,value:true}]:[],e.id);
+  if(v.available!==(check.available&&edge.capacity>0n)||!same(check.causes,links([v.conditionEvent])))return null;
+  if(v.conditionEvent!==null&&!e.causes.includes(v.conditionEvent))return null;
+  return {actor,confidence:v.confidence,observation:{edge:v.edge,available:v.available,expectedTicks:v.expectedTicks,effort:v.effort,risk:v.risk,pathKind:v.pathKind,observedAt:e.at,sourceEvent:e.id}};
+ }
+ function historicalRoute(x,before,at){
+  const map=new Map();
+  for(const e of world.entityHistory(x.actor)){
+   if(e.id>=before)break;
+   if(e.activityId!==objectiveObservation||e.evidence?.discovery?.mode!==x.topic.mode)continue;
+   const k=surveyFact(x.actor,e);if(k)map.set(k.observation.edge,k);
+  }
+  const known=encounteredObservations(world,x.actor,[...map.values()],x.topic.mode,before);
+  return planner.choose({actor:x.actor,at,revision:0,from:x.from,to:x.to,mode:x.topic.mode,observations:known.map(k=>k.observation)});
+ }
+ function candidate(actor,observation,before,at){
+  if(!readoption||!Number.isSafeInteger(observation)||observation>=before)return null;
+  const e=event(world,observation),fact=surveyFact(actor,e),v=e.evidence?.discovery;
+  if(!fact?.observation.available)return null;
+  // Deterministically select one abandoned objective per local observation.
+  // Only the most recent disposition of that identity may be reconsidered.
+  const rows=world.entityHistory(actor),seen=new Set();
+  for(let i=rows.length-1;i>=0;i--){
+   const q=rows[i],d=q.evidence?.destinationObjective;
+   if(q.id>=before||q.activityId!==objectiveActivity||!d)continue;
+   const key=JSON.stringify([d.owner,d.site]);if(seen.has(key))continue;seen.add(key);
+   if(d.status!=="abandoned"||q.id>=observation)continue;
+   verifyDisposition(q,actor);
+   const x=source(actor,d.source,before);
+   if(!x||x.boundary!==d.boundary||x.region!==e.region||x.topic.edge!==v.edge||x.topic.mode!==v.mode||x.from!==v.node)continue;
+   const route=historicalRoute(x,before,at);
+   if(route.status!=="found"||!route.sourceEvents.includes(observation))continue;
+   return {x,input:{source:x.source,owner:x.owner,site:x.site,boundary:x.boundary,abandonment:q.id,observation},route};
+  }
+  return null;
+ }
+ function identifyReadoption(actor,e){
+  if(!readoption||e.activityId!==objectiveObservation)return null;
+  const c=candidate(actor,e.id,e.id+1,e.at);
+  return c?{...c.x.topic,objectiveReadoption:true}:null;
+ }
+ function readoptEffectValid(actor,input,result,at){
+  if(!readoption||result.status!=="readopted"||!Number.isSafeInteger(result.effect))return false;
+  const e=event(world,result.effect),c=candidate(actor,input.observation,e.id,at),v=e.evidence?.destinationObjective;
+  if(!c||!same(c.input,input)||e.activityId!==objectiveActivity||!e.assessment||!owned(e,actor)||e.at!==at||e.region!==c.x.region||
+     !same(e.causes,links([input.source,input.boundary,input.abandonment,input.observation,...c.route.sourceEvents])))return false;
+  return same(v,{version:1,actor,...input,status:"readopted",until:null});
+ }
+ const readoptOperation={id:readoptObjective,version:1,configuration,execute({actor,input,expectedRevision}){
+  const c=candidate(actor,input.observation,world.eventCount+1,world.time);
+  if(!c||!same(c.input,input)||world.locate(actor).region!==c.x.region)throw Error("Objective re-adoption is no longer admissible");
+  const p=world.locate(actor),e=world.recordAssessment({expectedRevision,region:p.region,template:"human",state:p.state,ranges:[{start:actor,end:actor+1n}],activityId:objectiveActivity,
+   reason:"Resident re-adopts a destination after newly observed route evidence",causes:links([input.source,input.boundary,input.abandonment,input.observation,...c.route.sourceEvents]),
+   evidence:{destinationObjective:{version:1,actor,...input,status:"readopted",until:null}}});
+  return {status:"readopted",effect:e.id};
+ },verify({actor,input,result,at}){return readoptEffectValid(actor,input,result,at)}};
+ function readoptOffers({actor,concern},view){
+  const c=candidate(actor,concern.source,world.eventCount+1,world.time);
+  if(!c||world.locate(actor).region!==c.x.region)return [];
+  return [{id:"objective.readopt",operation:readoptObjective,input:c.input,
+   view:{...view,objective:{site:c.x.site,status:"abandoned",disposition:"readopt",expectedTravelTicks:c.route.expectedTravelTicks}},
+   causes:links([c.input.source,c.input.boundary,c.input.abandonment,c.input.observation,...c.route.sourceEvents])}];
+ }
  function suppressed(actor,concern){
   const e=event(world,concern.source),v=e.activityId===blockedActivity?e.evidence?.destinationTravel:e.activityId===exploratoryArrival?e.evidence?.exploratoryArrival:null;
   return !!v?.site&&state(actor,v.owner,v.site).status!=="active";
  }
- return Object.freeze({configuration:()=>structuredClone(configuration),boundTo:w=>w===world,state,suppressed,offers,operations:[operation(deferObjective,"deferred"),operation(abandonObjective,"abandoned")]});
+ return Object.freeze({configuration:()=>structuredClone(configuration),boundTo:w=>w===world,state,suppressed,offers,identifyReadoption,readoptOffers,operations:[operation(deferObjective,"deferred"),operation(abandonObjective,"abandoned"),...(readoption?[readoptOperation]:[])]});
 }
 function installDestinationTravel(scheduler,{ledger,commitments,competition,navigation,discovery,reports=null,recognition,journeys,forecast,exploratoryWalk=false,exploratoryArrivalInquiry=false,exploratoryHopLimit=1,backtracking=false,objectivePolicy=null,first=1n,every=4n,priority=9,seed=true,id="activity.destination-travel"}){
  const w=scheduler.world;
@@ -415,7 +495,8 @@ function installDestinationTravel(scheduler,{ledger,commitments,competition,navi
  function offer(j,actor){
   const person=w.locate(actor),balance=ledger.effortState(actor);
   const multi=j.destinationNode!==undefined,from=multi?[...nodes].find(([,region])=>region===person.region)?.[0]:j.from;
-  if(objectivePolicy&&objectivePolicy.state(actor,owner(j),j.site).status!=="active")return null;
+  const disposition=objectivePolicy?.state(actor,owner(j),j.site);
+  if(disposition&&disposition.status!=="active")return null;
   if(!eligible(person)||!from||!multi&&person.region!==j.origin||person.region===j.region||balance.busy||commitments.owner(actor)!==null)return null;
   const recognized=recognition.assess({actor});if(!recognized)return null;
   const destination=knownDestinations({world:w,actor,discovery,reports,kind:j.kind}).find(x=>x.profile===j.profile&&x.site===j.site&&x.region===j.region);
@@ -435,6 +516,7 @@ function installDestinationTravel(scheduler,{ledger,commitments,competition,navi
   const p=multi?firstLegJourneyProjection(input,{leg,remainingSuccessBps:probability(rows.slice(1)),previous:priorBoundary(w,actor,owner(j),j.site)}):destinationJourneyProjection(input);
   // Frontier revisions are checked during projection, but unrelated journal
   // events (including the ranking itself) must not invalidate equal offers.
+  if(disposition?.event&&event(w,disposition.event).evidence?.destinationObjective?.status==="readopted")p.descriptor.causes=links([...p.descriptor.causes,disposition.event]);
   delete p.descriptor.destination.revision;delete p.descriptor.route.revision;
   return {actor,owner:owner(j),duration:leg.ticks,weight:1,context:{kind:"destination",recognition:recognized,journey:p.descriptor,actions:p.actions}};
  }
@@ -488,4 +570,4 @@ function installDestinationTravel(scheduler,{ledger,commitments,competition,navi
  }});
  if(seed)for(const j of specs.values())scheduler.schedule(id,task(j,first,"start"));
 }
-export {installDestinationTravel,verifyDestinationTravel,createDestinationObstructionCue,createExploratoryArrivalCue,createDestinationSurveyOptions,createDestinationObjectivePolicy,objectiveActivity as destinationObjectiveActivity,deferObjective,abandonObjective,exploratoryArrival as destinationExploratoryArrival,movement as destinationTravelMovement,startActivity as destinationTravelStart,blockedActivity as destinationTravelBlocked};
+export {installDestinationTravel,verifyDestinationTravel,createDestinationObstructionCue,createExploratoryArrivalCue,createDestinationSurveyOptions,createDestinationObjectivePolicy,objectiveActivity as destinationObjectiveActivity,deferObjective,abandonObjective,readoptObjective,exploratoryArrival as destinationExploratoryArrival,movement as destinationTravelMovement,startActivity as destinationTravelStart,blockedActivity as destinationTravelBlocked};

@@ -29,8 +29,9 @@ function installNavigationConcerns(scheduler,{id,from,memory,beliefs,appraisalPr
  const sources=acquisition===null?null:createNavigationAcquisition(scheduler,{id,memory,beliefs,commitments:options.commitments,
   channels:options.channels??["attention"],recallWindow,syncBudget,acquisition:destinationExploration?{...acquisition,destinationExploration:true}:acquisition});
  if(sources)operations.push(...sources.operations);
- const controller=installCognitiveConcerns(scheduler,{...options,id,from,modelProfile,activities:[memoryActivity,beliefActivity,...(obstructionCue?[destinationTravelBlocked]:[]),...(waypointCue?[destinationExploratoryArrival]:[]),...(arrivals?[arrivals.profile.activity,...(arrivals.profile.blockedActivity?[arrivals.profile.blockedActivity]:[]),...(arrivals.profile.cargoBlockedActivity?[arrivals.profile.cargoBlockedActivity]:[])]:[])],operations,appraise,
+ const controller=installCognitiveConcerns(scheduler,{...options,id,from,modelProfile,activities:[memoryActivity,beliefActivity,...(obstructionCue?[destinationTravelBlocked]:[]),...(waypointCue?[destinationExploratoryArrival]:[]),...(objectivePolicy?.configuration().readoption?["reference.navigation-discovery.v1"]:[]),...(arrivals?[arrivals.profile.activity,...(arrivals.profile.blockedActivity?[arrivals.profile.blockedActivity]:[]),...(arrivals.profile.cargoBlockedActivity?[arrivals.profile.cargoBlockedActivity]:[])]:[])],operations,appraise,
  identify({actor,event}){
+  if(event.activityId==="reference.navigation-discovery.v1")return objectivePolicy?.identifyReadoption(actor,event)??null;
   if(waypointCue&&event.activityId===destinationExploratoryArrival)return waypointCue(actor,event);
   if(obstructionCue&&event.activityId===destinationTravelBlocked)return obstructionCue(actor,event);
   if(arrivals&&(event.activityId===arrivals.profile.activity||event.activityId===arrivals.profile.blockedActivity||event.activityId===arrivals.profile.cargoBlockedActivity))return arrivals.identify(actor,event);
@@ -48,6 +49,11 @@ function installNavigationConcerns(scheduler,{id,from,memory,beliefs,appraisalPr
   const a=memory.sync({budget:syncBudget}),b=beliefs.sync({budget:syncBudget});return a.complete&&b.complete&&(!sources||sources.prepare());
  },
  discover({actor,at,revision,concern,previous}){
+  if(concern.cue.objectiveReadoption){
+   const {objectiveReadoption,...subject}=concern.cue;
+   const [base]=navigationTopicOffers({actor,subject,topic:"route",revision,previous:null,allowRecallAdmission:false,memory,beliefs,maxRevisions});
+   return objectivePolicy.readoptOffers({actor,concern},base.view);
+  }
   if(objectivePolicy?.suppressed(actor,concern))return [];
   const offers=navigationTopicOffers({actor,subject:concern.cue,topic:"route",revision,previous,allowRecallAdmission:previous!==null&&previous.at<at&&at-previous.at<=recallWindow,memory,beliefs,maxRevisions});
   if(sources)offers.push(...sources.discover({actor,at,revision,concern,previous},offers[0].view));
@@ -59,7 +65,7 @@ function installNavigationConcerns(scheduler,{id,from,memory,beliefs,appraisalPr
  // Disagreement, absent recall and inaction leave finite retries open.
  settle(choice){
   sources?.start(choice);
-  return choice.operation==="he.cognition.abandon-destination"&&choice.result?.status==="abandoned"||choice.operation==="he.cognition.evaluate-navigation"&&choice.result?.status==="supported";
+  return choice.operation==="he.cognition.readopt-destination"&&choice.result?.status==="readopted"||choice.operation==="he.cognition.abandon-destination"&&choice.result?.status==="abandoned"||choice.operation==="he.cognition.evaluate-navigation"&&choice.result?.status==="supported";
  }
  });
  return sources?Object.freeze({...controller,pendingInquiries:sources.install(controller.replay)}):controller;

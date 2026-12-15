@@ -101,7 +101,7 @@ function createAgencyTown({corpus,confidence=850000n,capacity=12n,inspectionCost
    const siteReports=siteKnowledge?installSituatedReports(scheduler,{exchange,knowledge}):null;
    if(siteKnowledge)installSituatedDiscovery(scheduler,{discovery:siteKnowledge,actors:layout.homes.map(h=>h.actor)});
    daily?.install({scheduler,ledger,competition,commitments,layout,seed,recognition,discovery:siteKnowledge,reports:daily?.reportPlanning?siteReports:null});
-   const objectivePolicy=daily?.objectiveReview?createDestinationObjectivePolicy({world,navigation:discovery,deferTicks:daily.objectiveDeferTicks}):null;
+   const objectivePolicy=daily?.objectiveReview?createDestinationObjectivePolicy({world,navigation:discovery,deferTicks:daily.objectiveDeferTicks,readoption:daily.objectiveReadoption}):null;
    if(daily?.destinationTravel){
     const profiles=new Map(ledger.configuration.effort.map(p=>[p.actor,p]));
     installDestinationTravel(scheduler,{ledger,commitments,competition,navigation:discovery,discovery:siteKnowledge,reports:daily.reportPlanning?siteReports:null,recognition,seed,every:1n,exploratoryWalk:daily.exploratoryWalkWeight>0,exploratoryArrivalInquiry:daily.exploratoryArrivalInquiry,exploratoryHopLimit:daily.exploratoryHopLimit,backtracking:daily.backtrackWeight>0,objectivePolicy,

@@ -298,11 +298,11 @@ export {createNavigationAcquisition};
 // point scale. No engine condition, memory contents or answer probability
 // from another person is available here. The individual ranker adjudicates.
 function navigationInformationAppraisal({inspection=850000n,recall=300000n,repeatSource=300000n,
- evaluation=150000n,comparison=250000n,effortWeight=0.25,repeatInspection=1000000n,exploration=0n,objectiveDeferral=0n,objectiveAbandonment=0n,objectiveReliefWeight=1}={}){
+ evaluation=150000n,comparison=250000n,effortWeight=0.25,repeatInspection=1000000n,exploration=0n,objectiveDeferral=0n,objectiveAbandonment=0n,objectiveReliefWeight=1,objectiveReadoption=0n,objectiveOpportunityWeight=1}={}){
  const U=1000000n;
- if([inspection,recall,repeatSource,evaluation,comparison,repeatInspection,exploration,objectiveDeferral,objectiveAbandonment].some(v=>typeof v!=="bigint"||v<0n||v>U)||
-    !Number.isFinite(effortWeight)||effortWeight<0||effortWeight>1||!Number.isFinite(objectiveReliefWeight)||objectiveReliefWeight<0)throw Error("Invalid information valuation");
- const configuration={version:1,inspection,recall,repeatSource,evaluation,comparison,effortWeight,...(repeatInspection!==U?{repeatInspection}:{}),...(exploration!==0n?{exploration}:{}),...(objectiveDeferral!==0n||objectiveAbandonment!==0n?{objectiveDeferral,objectiveAbandonment,objectiveReliefWeight}:{})};
+ if([inspection,recall,repeatSource,evaluation,comparison,repeatInspection,exploration,objectiveDeferral,objectiveAbandonment,objectiveReadoption].some(v=>typeof v!=="bigint"||v<0n||v>U)||
+    !Number.isFinite(effortWeight)||effortWeight<0||effortWeight>1||!Number.isFinite(objectiveReliefWeight)||objectiveReliefWeight<0||!Number.isFinite(objectiveOpportunityWeight)||objectiveOpportunityWeight<0)throw Error("Invalid information valuation");
+ const configuration={version:1,inspection,recall,repeatSource,evaluation,comparison,effortWeight,...(repeatInspection!==U?{repeatInspection}:{}),...(exploration!==0n?{exploration}:{}),...(objectiveDeferral!==0n||objectiveAbandonment!==0n?{objectiveDeferral,objectiveAbandonment,objectiveReliefWeight}:{}),...(objectiveReadoption!==0n?{objectiveReadoption,objectiveOpportunityWeight}:{})};
  function appraise({alternatives,effort,sharedReserve=false}){
   const forces=[{id:"uncertainty",metric:"information",unit:"ratio",channel:"information",lower:1,scale:1}];
   const metrics={information:{quantity:"information",unit:"ratio",scale:U}},channelWeights={information:1};
@@ -313,7 +313,9 @@ function navigationInformationAppraisal({inspection=850000n,recall=300000n,repea
   }
   const objective=objectiveDeferral>0n||objectiveAbandonment>0n;
   if(objective){metrics.objectiveRelief={quantity:"objectiveRelief",unit:"ratio",scale:U};forces.push({id:"objective-relief",metric:"objectiveRelief",unit:"ratio",channel:"objective-relief",lower:1,scale:1});channelWeights["objective-relief"]=objectiveReliefWeight;}
-  const motivation={version:1,id:"navigation.information",forces,activation:[{force:"uncertainty",above:0},...(objective?[{force:"objective-relief",above:0}]:[])],tradeoff:{channelWeights}};
+  const opportunity=objectiveReadoption>0n;
+  if(opportunity){metrics.objectiveOpportunity={quantity:"objectiveOpportunity",unit:"ratio",scale:U};forces.push({id:"objective-opportunity",metric:"objectiveOpportunity",unit:"ratio",channel:"objective-opportunity",lower:1,scale:1});channelWeights["objective-opportunity"]=objectiveOpportunityWeight;}
+  const motivation={version:1,id:"navigation.information",forces,activation:[{force:"uncertainty",above:0},...(objective?[{force:"objective-relief",above:0}]:[]),...(opportunity?[{force:"objective-opportunity",above:0}]:[])],tradeoff:{channelWeights}};
   // A still available observation reduces the expected value of checking
   // exactly the same approach again. This never admits an observation.
   const recent=alternatives.filter(o=>o.operation===admit).map(o=>o.view.alternative.subject);
@@ -331,9 +333,9 @@ function navigationInformationAppraisal({inspection=850000n,recall=300000n,repea
    else if(operation==="he.cognition.recall-navigation")benefit=gap*recall/U;
    else if(operation==="he.cognition.evaluate-navigation")benefit=margin*evaluation/U;
    const relief=operation==="he.cognition.defer-destination"?objectiveDeferral:operation==="he.cognition.abandon-destination"?objectiveAbandonment:0n;
-   return {id,costs:{},delta:{information:benefit,...(objective?{objectiveRelief:relief}:{})}};
+   return {id,costs:{},delta:{information:benefit,...(objective?{objectiveRelief:relief}:{}),...(opportunity?{objectiveOpportunity:operation==="he.cognition.readopt-destination"?objectiveReadoption:0n}:{})}};
   });
-  return {initial:{information:0n,...(objective?{objectiveRelief:0n}:{})},metrics,resources:[],motivation,limits:{horizonTicks:1,discountTicks:1,maxDepth:1,maxNodes:64},candidates};
+  return {initial:{information:0n,...(objective?{objectiveRelief:0n}:{}),...(opportunity?{objectiveOpportunity:0n}:{})},metrics,resources:[],motivation,limits:{horizonTicks:1,discountTicks:1,maxDepth:1,maxNodes:64},candidates};
  }
  return {appraise,configuration};
 }

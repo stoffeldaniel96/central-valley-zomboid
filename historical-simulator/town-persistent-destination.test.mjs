@@ -3,20 +3,20 @@ import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import {resolveCorpus} from "./shared-corpus.mjs";
 import {createAgencyTown} from "./town-agency.mjs";
-import {destinationTravelMovement,destinationTravelStart,destinationTravelBlocked,createDestinationObstructionCue,createDestinationSurveyOptions,createExploratoryArrivalCue,destinationExploratoryArrival,destinationObjectiveActivity,deferObjective,abandonObjective} from "./destination-travel.mjs";
+import {destinationTravelMovement,destinationTravelStart,destinationTravelBlocked,createDestinationObstructionCue,createDestinationSurveyOptions,createExploratoryArrivalCue,destinationExploratoryArrival,destinationObjectiveActivity,deferObjective,abandonObjective,readoptObjective} from "./destination-travel.mjs";
 const corpus=resolveCorpus(JSON.parse(readFileSync(new URL("./corpus/cogr-source.v1.json",import.meta.url))));
 const actor=0n,home="home-000",junction="journey-junction",alternate="journey-alternate",market="market",site="public-rest.market",owner="activity.destination-travel:rest-0";
-const town=(checkpoint=null,inquiry=false,exploration=null,walkWeight=0,arrivalInquiry=false,inspectionCost=2n,hopLimit=1,longDetour=false,backtrackWeight=0,backtrackFixture=false,review=null,alternativeRestSite=false)=>createAgencyTown({corpus,checkpoint,confidence:1000000n,inspectionCost,controls:{households:4,days:4},
- ...(inquiry?{informationValuation:{inspection:exploration===null||exploration===0n?1000000n:100000n,recall:0n,evaluation:0n,comparison:0n,repeatSource:0n,...(exploration===null?{}:{exploration}),...(review?{objectiveDeferral:review==="defer"?1000000n:0n,objectiveAbandonment:review==="abandon"?1000000n:0n,objectiveReliefWeight:100}:{})}}:{}),
- dailyLife:{initial:longDetour||backtrackFixture?9n:5n,siteDiscovery:true,destinationTravel:true,destinationDetours:true,destinationInquiry:inquiry,destinationExploration:exploration!==null,exploratoryWalkWeight:walkWeight,exploratoryArrivalInquiry:arrivalInquiry,exploratoryHopLimit:hopLimit,destinationLongDetour:longDetour,backtrackWeight,destinationBacktrackFixture:backtrackFixture,objectiveReview:review!==null,alternativeRestSite,restEvery:1n,restRecovery:1n,awayRestRecovery:12n,awayRestDuration:1n,weight:40}});
+const town=(checkpoint=null,inquiry=false,exploration=null,walkWeight=0,arrivalInquiry=false,inspectionCost=2n,hopLimit=1,longDetour=false,backtrackWeight=0,backtrackFixture=false,review=null,alternativeRestSite=false,readoption=null)=>createAgencyTown({corpus,checkpoint,confidence:1000000n,inspectionCost,controls:{households:4,days:4},
+ ...(inquiry?{informationValuation:{inspection:exploration===null||exploration===0n?1000000n:100000n,recall:0n,evaluation:0n,comparison:0n,repeatSource:0n,...(exploration===null?{}:{exploration}),...(review?{objectiveDeferral:review==="defer"?1000000n:0n,objectiveAbandonment:review==="abandon"?1000000n:0n,objectiveReliefWeight:100}:{}),...(readoption===null?{}:{objectiveReadoption:readoption,objectiveOpportunityWeight:100})}}:{}),
+ dailyLife:{initial:longDetour||backtrackFixture?9n:5n,siteDiscovery:true,destinationTravel:true,destinationDetours:true,destinationInquiry:inquiry,destinationExploration:exploration!==null,exploratoryWalkWeight:walkWeight,exploratoryArrivalInquiry:arrivalInquiry,exploratoryHopLimit:hopLimit,destinationLongDetour:longDetour,backtrackWeight,destinationBacktrackFixture:backtrackFixture,objectiveReview:review!==null,objectiveReadoption:readoption!==null,alternativeRestSite,restEvery:1n,restRecovery:1n,awayRestRecovery:12n,awayRestDuration:1n,weight:40}});
 const events=(t,id)=>t.world.entityHistory(actor).filter(e=>e.activityId===id||e.movementId===id);
 const effort=t=>t.ledger.effortState(actor);
 const event=(t,id)=>t.world.events(id-1,1)[0];
 const move=(t,to)=>t.world.transferEntity({ordinal:actor,to,reason:"Authored opening route and site experience",expectedRevision:t.world.revision});
 const condition=(t,region,id,value)=>t.world.setCondition({region,id,value,reason:"External road condition"});
 function observe(t,node,edge){const d=t.agency.discovery;while(!d.sync({budget:2048}).complete){}return d.observe({actor,node,edge,mode:"walk",expectedRevision:t.world.revision});}
-function setup(alternative=true,inquiry=false,exploration=null,walkWeight=0,arrivalInquiry=false,inspectionCost=2n,hopLimit=1,longDetour=false,backtrackWeight=0,backtrackFixture=false,review=null,alternativeRestSite=false){
- const t=town(null,inquiry,exploration,walkWeight,arrivalInquiry,inspectionCost,hopLimit,longDetour,backtrackWeight,backtrackFixture,review,alternativeRestSite);condition(t,home,"route-open",false);observe(t,home,"approach."+home);observe(t,home,"detour."+home);
+function setup(alternative=true,inquiry=false,exploration=null,walkWeight=0,arrivalInquiry=false,inspectionCost=2n,hopLimit=1,longDetour=false,backtrackWeight=0,backtrackFixture=false,review=null,alternativeRestSite=false,readoption=null){
+ const t=town(null,inquiry,exploration,walkWeight,arrivalInquiry,inspectionCost,hopLimit,longDetour,backtrackWeight,backtrackFixture,review,alternativeRestSite,readoption);condition(t,home,"route-open",false);observe(t,home,"approach."+home);observe(t,home,"detour."+home);
  move(t,junction);observe(t,junction,"junction.market");if(alternative){observe(t,junction,"junction.alternate");move(t,alternate);observe(t,alternate,"alternate.market");}
  move(t,market);t.agency.siteKnowledge.observe({actor,site,expectedRevision:t.world.revision});move(t,home);return t;
 }
@@ -444,4 +444,47 @@ test("knowledge of a road to an unfamiliar substitute site is not knowledge of a
  assert.equal(events(a,"activity.effort-rest.v1").length,0);
  assert.ok(!a.world.entityHistory(actor).some(e=>e.evidence?.cognitiveChoice?.offers.some(o=>o.id===alternativeOwner)));
  assert.equal(a.agency.objectivePolicy.state(actor,owner,site).status,"abandoned");
+});
+
+function readoptionOpening(value){
+ const args=[true,null,0,false,1n,1,false,0,false,"abandon",false,value],a=setup(false,...args);
+ const restore=t=>town(t.checkpoint(),...args);
+ a.scheduler.advance(1n);condition(a,junction,"market-open",false);a.scheduler.advance(2n);
+ const b=restore(a);pair(a,b,3n);
+ const [abandoned]=events(a,destinationObjectiveActivity);assert.ok(abandoned);
+ assert.equal(abandoned.evidence.destinationObjective.status,"abandoned");
+ condition(a,junction,"market-open",true);condition(b,junction,"market-open",true);
+ pair(a,b,4n);assert.equal(a.agency.objectivePolicy.state(actor,owner,site).status,"abandoned");
+ const survey=observe(a,junction,"junction.market"),other=observe(b,junction,"junction.market");assert.equal(other.id,survey.id);
+ assert.equal(a.agency.objectivePolicy.state(actor,owner,site).status,"abandoned");
+ assert.equal(events(a,destinationTravelStart).length,1);
+ return {a,b,restore,abandoned,survey};
+}
+test("fresh firsthand evidence can motivate explicit re-adoption without erasing abandonment or committing movement",()=>{
+ const {a,b,restore,abandoned,survey}=readoptionOpening(1000000n);
+ pair(a,b,4n);const restored=restore(a);pair(a,restored,5n);pair(b,restored,5n);
+ const dispositions=events(a,destinationObjectiveActivity),adopted=dispositions[1];assert.equal(dispositions.length,2);
+ assert.equal(adopted.evidence.destinationObjective.status,"readopted");
+ assert.equal(adopted.evidence.destinationObjective.abandonment,abandoned.id);
+ assert.equal(adopted.evidence.destinationObjective.observation,survey.id);
+ const choice=event(a,adopted.id+1);assert.equal(choice.evidence.cognitiveChoice.selectedOperation,readoptObjective);
+ assert.equal(a.agency.concerns.replay(choice.id).result.effect,adopted.id);
+ assert.equal(a.agency.objectivePolicy.state(actor,owner,site).status,"active");
+ assert.equal(a.world.locate(actor).region,junction);assert.equal(events(a,destinationTravelStart).length,1);
+ assert.equal(effort(a).available,2n);
+ for(let at=6n;at<=10n&&events(a,destinationTravelMovement).length<2;at++)pair(a,b,at);
+ const starts=events(a,destinationTravelStart);assert.equal(starts.length,2);
+ assert.ok(starts[1].evidence.destinationTravel.context.journey.causes.includes(adopted.id));
+ assert.ok(starts[1].evidence.destinationTravel.context.journey.route.sourceEvents.includes(survey.id));
+ assert.notEqual(starts[1].evidence.destinationTravel.decision,choice.id);
+ assert.deepEqual(events(a,destinationTravelMovement).map(e=>e.to),[junction,market]);
+ assert.equal(a.agency.concerns.replay(choice.id).result.effect,adopted.id);
+});
+test("a newly usable route is an opportunity to reconsider, not compulsory re-adoption",()=>{
+ const {a,b,abandoned,survey}=readoptionOpening(0n);pair(a,b,9n);
+ assert.equal(a.agency.objectivePolicy.state(actor,owner,site).status,"abandoned");
+ assert.equal(a.agency.objectivePolicy.state(actor,owner,site).event,abandoned.id);
+ assert.equal(events(a,destinationObjectiveActivity).length,1);
+ assert.deepEqual(events(a,destinationTravelMovement).map(e=>e.to),[junction]);
+ assert.ok(a.world.entityHistory(actor).some(e=>e.evidence?.cognitiveChoice?.offers.some(o=>o.operation===readoptObjective&&o.causes.includes(survey.id))));
 });
