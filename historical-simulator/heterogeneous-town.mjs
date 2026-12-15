@@ -114,11 +114,12 @@ function createTown({controls={},checkpoint=null,agencyModel=null,branch=checkpo
  const graph={initial,roots,actions,metrics:{cash:{quantity:"cash",unit:"ratio",scale:h.size*3n+2n+reserve},food:{quantity:"food",unit:"ratio",scale:h.size}}};
  if(agencyModel?.daily?.strandedReturns){graph.initial.atHome=world.locate(actor).region===h.home?1n:0n;graph.metrics.atHome={quantity:"atHome",unit:"ratio",scale:1n};}
  if(agencyModel?.daily)agencyModel.daily.price(graph,alternatives,ledger.effortState(actor));
+ if(agencyModel?.daily?.persistentFoodPressure)agencyModel.daily.observedNeed(graph,consumption.needState(actor),h.size);
  return graph;
  }
  const daily=agencyModel?.daily;
  const competition=installActivityCompetition(scheduler,{commitments,motivation:daily?daily.motivation(motivation):motivation,...(daily?{actorMotivations:daily.actorMotivations(motivation,l)}:{}),instrumental:{horizonTicks:48,discountTicks:24,maxDepth:3,maxNodes:128},individualResources:daily?["cash","time","effort"]:["cash","time"],effortLedger:daily?ledger:null,plan});
- const consumption=new HouseholdConsumption({world,households,bindings:l.residences.map(h=>({id:h.id,household:{home:h.home,index:h.index},delivery:{region:h.home,stock:h.pantry},requirements,firstAt:day}))});
+ const consumption=new HouseholdConsumption({world,households,trackNeeds:daily?.persistentFoodPressure??false,bindings:l.residences.map(h=>({id:h.id,household:{home:h.home,index:h.index},delivery:{region:h.home,stock:h.pantry},requirements,firstAt:day}))});
  installHouseholdConsumption(scheduler,consumption,{seed,execution:consumptionExecution});
  const onReturn=daily?(actor,id)=>agency.arrivals.recognize(actor,id):null;
  installEmployment(scheduler,{ledger,commitments,competition,onReturn,immediateInterruptions:daily?.immediateInterruptions??false,strandedReturns:daily?.strandedReturns??false,jobs:contracts.map(c=>{const h=homes.get(c.actor),e=employers.get(c.employer),route=commuteRoute(l,h,e);return {id:String(c.actor)+"-"+e.id,contract:c.id,firstAt:h.startAt+BigInt(route.length-1)+e.shift,workEvery:day,competitive:true,commute:{route,edgeTicks:1n,shiftTicks:e.shift},inputs:[stock(raw(e),2n,e.region)],outputs:[stock(supplier(e),2n,e.region)],requires:[cond(e.region,"work-"+e.id)],payDelay:1n,retryEvery:day,maxPayAttempts:4}}),payment:({contract,obligation})=>{const amount=min(obligation.remaining,ledger.account(acct(contract.debtor)).balance);return amount>0n?{id:obligation.id,reduction:amount,debtorAssent:true,offer:offer(contract.debtor,contract.worker,amount,"town earned compensation")}:null}},{seed});

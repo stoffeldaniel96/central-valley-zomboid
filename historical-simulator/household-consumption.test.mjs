@@ -13,7 +13,7 @@ function fixture(amount=4n){
  w.defineGroup({id:"geography.minors",members:[{start:2n,end:4n}]});
  w.defineResource({region:"home",id:"pantry",unit:"lot",amount});
  const data={localActivity:[{version:2,city:"city",source:"synthetic",homes:["home"]}],regions:[{id:"home",demographics:{groupQuarters:0n,occupiedHousing:1n}}]};
- const provider=(world=w)=>new HouseholdConsumption({world,households:new HouseholdIndex(world,data),bindings:[binding]});
+ const provider=(world=w,trackNeeds=false)=>new HouseholdConsumption({world,households:new HouseholdIndex(world,data),bindings:[binding],trackNeeds});
  return {w,provider};
 }
 test("finite delivered stock, exact consumers, shortage and replay",()=>{
@@ -45,4 +45,23 @@ test("recurring explicit activations survive bounded advances and checkpoint res
  s.advance(6n);while(!cs.advance(6n,{budget:1}).complete){}
  assert.deepEqual(child.checkpoint(),w.checkpoint());assert.deepEqual(cp.verify(),p.verify());
  assert.equal(w.events().filter(e=>e.activityId==="household.provisioning-shortfall.v1").length,2);
+});
+
+test("verified household food plans project persistent exact-person unmet needs without counting absence or duplicated batch steps",()=>{
+ const {w,provider}=fixture(4n),p=provider(w,true);
+ w.advanceLifecycle(2n);const first=p.consume(binding.id,{expectedRevision:w.revision}),end=first.events.at(-1);
+ assert.deepEqual(p.needState(0n),{event:end,at:2n,observedPeriods:1n,required:2n,allocated:1n,shortfall:1n,shortfallStreak:1n,lastRequired:2n,lastAllocated:1n});
+ assert.equal(p.needState(0n,{before:end}).observedPeriods,0n);
+ assert.equal(p.needState(2n).shortfall,0n);
+ w.transferRanges({expectedRevision:w.revision,from:"home",to:"away",template:"human",state:"susceptible",ranges:[{start:0n,end:1n}],reason:"Absent for next meal"});
+ w.advanceLifecycle(4n);p.consume(binding.id,{expectedRevision:w.revision});
+ assert.equal(p.needState(0n).event,end);assert.equal(p.needState(0n).shortfallStreak,1n);
+ assert.equal(p.needState(1n).shortfallStreak,2n);
+ w.transferRanges({expectedRevision:w.revision,from:"away",to:"home",template:"human",state:"susceptible",ranges:[{start:0n,end:1n}],reason:"Returns for meal"});
+ w.advanceLifecycle(6n);p.consume(binding.id,{expectedRevision:w.revision});
+ const before=w.checkpoint(),restored=provider(MacroWorld.fromCheckpoint(before),true);
+ assert.equal(p.needState(0n).observedPeriods,2n);assert.equal(p.needState(0n).shortfall,3n);
+ assert.equal(p.needState(0n).shortfallStreak,2n);
+ assert.deepEqual(restored.needState(0n),p.needState(0n));assert.deepEqual(restored.needState(1n),p.needState(1n));
+ assert.deepEqual(w.checkpoint(),before);
 });

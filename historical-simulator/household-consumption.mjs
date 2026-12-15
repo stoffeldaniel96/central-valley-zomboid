@@ -1,6 +1,7 @@
 // Bounded household resource consumption. No money, stock creation, inferred
 // dwelling, or consumption of goods which have not arrived.
 import {normalizeRequirements} from "./provisioning-target.mjs";
+import {emptyObservedNeed,advanceObservedNeed} from "./observed-need.mjs";
 import {createBindingRegistry,compileBoundSchedule} from "./model-bindings.mjs";
 const consumeId="household.consumption.v1",shortfallId="household.provisioning-shortfall.v1";
 const plain=(x,keys)=>{if(!x||typeof x!=="object"||Array.isArray(x)||Object.keys(x).some(k=>!keys.includes(k)))throw Error("Invalid consumption contract")};
@@ -52,10 +53,11 @@ function descriptors(plan){
 }
 function idsOf(ranges){const ids=[];for(const r of ranges??[]){if(typeof r.start!=="bigint"||typeof r.end!=="bigint"||r.end<=r.start||r.end-r.start>100n||ids.length+Number(r.end-r.start)>100)throw Error("Invalid consumption participants");for(let id=r.start;id<r.end;id++)ids.push(id)}return ids.sort(cmp)}
 class HouseholdConsumption{
- #world;#households;#bindings=new Map();#last=new Map();#cursor=0;
- constructor({world,households,bindings}){
+ #world;#households;#bindings=new Map();#last=new Map();#cursor=0;#trackNeeds;#needs=new Map();
+ constructor({world,households,bindings,trackNeeds=false}){
   if(!world||!households||!Array.isArray(bindings)||!bindings.length||bindings.length>4096)throw Error("Invalid bounded consumption configuration");
-  this.#world=world;this.#households=households;const stocks=new Set(),householdUnits=new Set();
+  if(typeof trackNeeds!=="boolean")throw Error("Invalid observed need tracking");
+  this.#trackNeeds=trackNeeds;this.#world=world;this.#households=households;const stocks=new Set(),householdUnits=new Set();
   for(const raw of bindings){const b=normalizeConsumption(raw),s=key(b.delivery.region,b.delivery.stock),h=key(b.household.home,b.household.index,b.requirements.unit);
    if(this.#bindings.has(b.id)||stocks.has(s)||householdUnits.has(h))throw Error("Duplicate household consumption binding");
    stocks.add(s);householdUnits.add(h);this.#bindings.set(b.id,b);
@@ -71,7 +73,7 @@ class HouseholdConsumption{
   if(!(e?.activityId==="household.membership.v1"||e?.interactionId==="household.membership.v1")||!(matches(p?.from)||matches(p?.to)))throw Error("Invalid consumption membership predecessor");
  }
  #sync(){
-  const w=this.#world,{events,next}=w.mechanismEvents(this.#cursor,[consumeId,shortfallId]),staged=new Map(this.#last);
+  const w=this.#world,{events,next}=w.mechanismEvents(this.#cursor,[consumeId,shortfallId]),staged=new Map(this.#last),observed=[];
   for(let i=0;i<events.length;){
    const e=events[i],p=e.evidence,b=this.#binding(p?.binding?.id);
    if(p?.version!==1||!equal(p.binding,b)||p.firstEvent!==e.id||p.sequence!==0||p.at!==e.at||p.period!==this.#period(b,e.at))throw Error("Invalid consumption journal boundary");
@@ -92,9 +94,25 @@ class HouseholdConsumption{
      for(let k=0;k<roles.length;k++){const role=roles[k],m=d.rows[k];if(role.id!=="consumer."+k||role.template!=="human"||role.state!==m.state||role.count!==1n||!equal(idsOf(role.ranges),[m.ordinal]))throw Error("Consumption participant replay mismatch")}
     }else if(x.kind!=="activity"||x.activityId!==shortfallId||x.assessment!==true||x.template!=="human"||x.state!==d.state||x.count!==BigInt(d.rows.length)||!equal(idsOf(x.ranges),d.rows.map(m=>m.ordinal)))throw Error("Shortfall assessment replay mismatch");
    }
-   staged.set(b.id,{period:p.period,event:e.id+steps.length-1});i+=steps.length;
+   const last=e.id+steps.length-1;
+   if(this.#trackNeeds)for(const m of plan.rows)if(m.present&&m.required>0n)observed.push({actor:m.ordinal,event:last,at:e.at,required:m.required,allocated:m.allocated});
+   staged.set(b.id,{period:p.period,event:last});i+=steps.length;
   }
+  // Stage derived records only after complete batch verification. No
+  // consumption outcome is applied a second time or inferred for absentees.
+  const suffix=new Map();
+  for(const {actor,...sample} of observed){
+   const rows=suffix.get(actor)??[],prior=rows.at(-1)??this.#needs.get(actor)?.at(-1);
+   rows.push(advanceObservedNeed(prior,sample));suffix.set(actor,rows);
+  }
+  for(const [actor,rows] of suffix){let history=this.#needs.get(actor);if(!history){history=[];this.#needs.set(actor,history)}for(const row of rows)history.push(row);}
   this.#last=staged;this.#cursor=next;
+ }
+ needState(actor,{before=this.#world.eventCount+1}={}){
+  if(!this.#trackNeeds||typeof actor!=="bigint"||actor<0n||actor>=this.#world.total||!Number.isSafeInteger(before)||before<1||before>this.#world.eventCount+1)throw Error("Invalid observed need query");
+  this.#sync();const rows=this.#needs.get(actor)??[];let lo=0,hi=rows.length;
+  while(lo<hi){const mid=lo+Math.floor((hi-lo)/2);if(rows[mid].event<before)lo=mid+1;else hi=mid;}
+  return lo?structuredClone(rows[lo-1]):emptyObservedNeed();
  }
  verify(){this.#sync();return {bindings:this.#bindings.size,recordedBindings:this.#last.size,last:[...this.#last].map(([id,v])=>({id,...v}))}}
  preview(id,{expectedRevision}={}){

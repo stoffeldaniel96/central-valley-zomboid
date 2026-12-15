@@ -41,3 +41,21 @@ test("four days preserve conservation and exactly restore the daily town",()=>{
  assert.deepEqual(b.checkpoint(),a.checkpoint());
  assert.ok(Object.values(townSummary(a).checks).every(Boolean));
 });
+
+test("opt-in persistent food preparedness enters ordinary ranked activity decisions from verified prior meal records and restores exactly",()=>{
+ const options={persistentFoodPressure:true,initial:12n},a=town(options);
+ a.scheduler.advance(24n);const b=town(options,a.checkpoint());
+ a.scheduler.advance(48n);while(!b.scheduler.advance(48n,{budget:7}).complete){}
+ assert.deepEqual(a.checkpoint(),b.checkpoint());
+ const choices=a.world.events().map(e=>e.evidence?.cognitiveChoice).filter(d=>d?.input?.graph?.metrics?.foodPreparedness&&d.at>=24n);
+ assert.ok(choices.length>0);
+ for(const d of choices){
+  const n=a.consumption.needState(d.actor,{before:d.openingEventCount+1}),g=d.input.graph;
+  assert.equal(g.initial.foodNeedSource,BigInt(n.event??0));assert.equal(g.initial.foodNeedStreak,n.shortfallStreak);
+  const streak=n.shortfallStreak<4n?n.shortfallStreak:4n,target=g.metrics.foodPreparedness.scale/4n;
+  assert.equal(g.initial.foodPreparedness,(4n-streak)*target+g.initial.food*streak);
+ }
+ assert.ok(choices.some(d=>d.input.graph.initial.foodNeedStreak>0n));
+ assert.ok(Object.values(townSummary(a).checks).every(Boolean));
+ assert.throws(()=>town({...options,persistentFoodPressure:false},a.checkpoint()),/checkpoint|profile/i);
+});
