@@ -6,6 +6,8 @@ Status: H9A initial implementation below; no gameplay verification. H8 accepted 
 fa519935ab0c7c38f3e8dfb830cc991a9dba8408. See the final H8
 acceptance section for verified scope and residual resource risks.
 
+**Target-first host initialization (2026-12-14):** See [HE initialization and authored reality](target-first-initialization.md). Hosts commonly request a seeded target-date world and its preceding history before participating in live authority. Generic initialization, anchor-event inputs, configurable reverse horizon and reconciliation are standalone HE work; authored map interpretation, overlay, conditional native distributions and residue realization are later adapter work. H9E/H10 remain parked. No native hooks selected by this planning update.
+
 ## Objective
 
 Integrate an independent macro-first Historical Engine with a
