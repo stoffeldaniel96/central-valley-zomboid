@@ -26,7 +26,7 @@ import {restTerms} from "./activity-effort.mjs";
 const topologyVersion="town.local.v1",mode="walk";
 const road=h=>"approach."+h.home,returnRoad=h=>"return."+h.home;
 const sync=p=>{while(!p.sync({budget:2048}).complete){}};
-function localRoads(world,layout,route,confidence,strandedReturns=false,destinationDetours=false,destinationLongDetour=false){
+function localRoads(world,layout,route,confidence,strandedReturns=false,destinationDetours=false,destinationLongDetour=false,destinationBacktrackFixture=false){
  const nodes=[...layout.homes.map(h=>h.home),layout.merchants[0].region,...(destinationDetours?["journey-junction","journey-alternate"]:[]),...(destinationLongDetour?["journey-far"]:[])].map(id=>({id,region:id}));
  const globalGraph={version:1,id:topologyVersion,scopes:[{id:"town",parent:null,kind:"region"}],
   nodes:nodes.map(({id})=>({id,scope:"town",kind:"point"})),
@@ -49,6 +49,7 @@ function localRoads(world,layout,route,confidence,strandedReturns=false,destinat
   add("junction.market","journey-junction",layout.merchants[0].region,{region:"journey-junction",id:"market-open"});
   add("junction.alternate","journey-junction","journey-alternate");
   if(destinationLongDetour){add("alternate.far","journey-alternate","journey-far");add("far.market","journey-far",layout.merchants[0].region);}
+  else if(destinationBacktrackFixture)add("alternate.junction","journey-alternate","journey-junction");
   else add("alternate.market","journey-alternate",layout.merchants[0].region);
  }
  return new NavigationDiscovery({world,globalGraph,topologyVersion,nodes,candidates});
@@ -64,7 +65,7 @@ function createAgencyTown({corpus,confidence=850000n,capacity=12n,inspectionCost
    return layout.homes.map(({actor})=>({actor,capacity,initial:capacity,restDuration:1n,restRecovery:1n}));
   },
   install({scheduler,ledger,competition,commitments,households,layout,route,seed}){
-   const world=scheduler.world,discovery=localRoads(world,layout,route,confidence,daily?.strandedReturns??false,daily?.destinationDetours??false,daily?.destinationLongDetour??false);
+   const world=scheduler.world,discovery=localRoads(world,layout,route,confidence,daily?.strandedReturns??false,daily?.destinationDetours??false,daily?.destinationLongDetour??false,daily?.destinationBacktrackFixture??false);
    const homes=new Map(layout.homes.map(h=>[h.actor,h]));
    const capabilities=["communication.speak_local",perceptionCapability,navigationObservationCapability,...(daily?.restRecognition?[restCapability]:[])];
    const knowledge=new ActorSemanticKnowledge({world,corpus,id:"town.residents",capabilities,
@@ -102,7 +103,7 @@ function createAgencyTown({corpus,confidence=850000n,capacity=12n,inspectionCost
    daily?.install({scheduler,ledger,competition,commitments,layout,seed,recognition,discovery:siteKnowledge,reports:daily?.reportPlanning?siteReports:null});
    if(daily?.destinationTravel){
     const profiles=new Map(ledger.configuration.effort.map(p=>[p.actor,p]));
-    installDestinationTravel(scheduler,{ledger,commitments,competition,navigation:discovery,discovery:siteKnowledge,reports:daily.reportPlanning?siteReports:null,recognition,seed,every:1n,exploratoryWalk:daily.exploratoryWalkWeight>0,exploratoryArrivalInquiry:daily.exploratoryArrivalInquiry,exploratoryHopLimit:daily.exploratoryHopLimit,
+    installDestinationTravel(scheduler,{ledger,commitments,competition,navigation:discovery,discovery:siteKnowledge,reports:daily.reportPlanning?siteReports:null,recognition,seed,every:1n,exploratoryWalk:daily.exploratoryWalkWeight>0,exploratoryArrivalInquiry:daily.exploratoryArrivalInquiry,exploratoryHopLimit:daily.exploratoryHopLimit,backtracking:daily.backtrackWeight>0,
      journeys:layout.homes.map(h=>({id:"rest-"+h.actor,actor:h.actor,...(daily.destinationDetours?{destinationNode:h.area}:{edge:road(h)}),mode,profile:"town.rest-sites",site:"public-rest."+h.area,kind:"rest"})),
      forecast({actor,destination,balance,travelEffort}){
       const site=restTerms(profiles.get(actor),destination.region);if(!site?.discovery||site.discovery.site!==destination.site)return null;
