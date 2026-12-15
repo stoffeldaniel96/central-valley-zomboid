@@ -74,3 +74,66 @@ test("opt-in persistent food preparedness enters ordinary ranked activity decisi
  assert.ok(Object.values(townSummary(a).checks).every(Boolean));
  assert.throws(()=>town({...options,persistentFoodPressure:false},a.checkpoint()),/checkpoint|profile/i);
 });
+
+const localActor=0n,localRegion="market",localHome="home-000",localStart="employment.local-shift-start.v1";
+const localEvents=(t,id)=>t.world.entityHistory(localActor).filter(e=>e.activityId===id||e.movementId===id);
+const localAt=(t,to)=>t.world.transferEntity({ordinal:localActor,to,reason:"Authored opening workplace location",expectedRevision:t.world.revision});
+const localCondition=(t,region,id,value)=>t.world.setCondition({region,id,value,reason:"Authored local work availability"});
+const localTown=(options={},checkpoint=null)=>town({localWork:true,initial:12n,...options},checkpoint);
+function localOpening(options={}){
+ const a=localTown(options);
+ localAt(a,localRegion);localCondition(a,localHome,"route-open",false);
+ return a;
+}
+function localPair(a,b,at){
+ a.scheduler.advance(at);while(!b.scheduler.advance(at,{budget:1}).complete){}
+ assert.deepEqual(b.checkpoint(),a.checkpoint());
+}
+test("a co-located contracted worker can select an actual shift without home travel or return credit",()=>{
+ const a=localOpening(),b=localTown({},a.checkpoint());
+ localPair(a,b,2n);
+ const [start]=localEvents(a,localStart);assert.ok(start);
+ assert.equal(start.region,localRegion);assert.equal(start.at,2n);
+ const choice=a.world.events(start.evidence.decision-1,1)[0].evidence.cognitiveChoice;
+ const selected=choice.offers.find(o=>o.id===choice.decision.selected);
+ assert.equal(selected.input.context.localWork,true);assert.equal(selected.input.context.travelTicks,0n);
+ const root=choice.input.graph.actions.find(x=>x.id===choice.input.graph.roots[selected.id]);
+ assert.equal(root.delta.effort,-2n);assert.equal(root.delta.atHome,undefined);
+ assert.equal(root.successBps,10000);assert.equal(a.ledger.effortState(localActor).available,12n);
+ const restored=localTown({},a.checkpoint());
+ localPair(a,b,5n);localPair(b,restored,5n);
+ assert.equal(a.ledger.serviceContract(a.contracts[0].id).credited,1);
+ assert.equal(a.ledger.effortState(localActor).available,10n);
+ const production=a.world.entityHistory(localActor).find(e=>e.kind==="resource-flow"&&e.evidence?.localStart===start.id);
+ assert.ok(production&&production.causes.includes(start.id));
+ localPair(a,b,7n);localPair(b,restored,7n);
+ assert.equal(a.world.locate(localActor).region,localRegion);
+ assert.equal(localEvents(a,"employment.commute.v1").length,0);
+ assert.ok(Object.values(townSummary(a).checks).every(Boolean));
+});
+test("a closed workplace prevents co-located shift admission despite the available contract",()=>{
+ const a=localOpening();localCondition(a,localRegion,"work-grower",false);
+ const b=localTown({},a.checkpoint());localPair(a,b,7n);
+ assert.equal(localEvents(a,localStart).length,0);assert.equal(a.ledger.serviceContract(a.contracts[0].id).credited,0);
+ assert.equal(a.world.locate(localActor).region,localRegion);
+});
+test("an interrupted local shift releases its commitment without wages, work effort or compulsory travel",()=>{
+ const a=localOpening(),b=localTown({},a.checkpoint());localPair(a,b,2n);
+ const [start]=localEvents(a,localStart);assert.ok(start);
+ localCondition(a,localRegion,"work-grower",false);localCondition(b,localRegion,"work-grower",false);
+ localPair(a,b,3n);
+ const [interrupted]=localEvents(a,"employment.shift-interrupted.v1");
+ assert.ok(interrupted);assert.equal(interrupted.evidence.arrival,start.id);
+ assert.notEqual(a.commitments.owner(localActor),"employment:0-grower");
+ localCondition(a,localRegion,"work-grower",true);localCondition(b,localRegion,"work-grower",true);
+ localPair(a,b,7n);assert.equal(a.ledger.serviceContract(a.contracts[0].id).credited,0);
+ assert.equal(a.ledger.effortState(localActor).available,12n);assert.equal(localEvents(a,"employment.commute.v1").length,0);
+ assert.equal(a.world.locate(localActor).region,localRegion);
+});
+test("local work is opt-in and an unrecognized remote location does not receive a shift",()=>{
+ const legacy=town();localAt(legacy,localRegion);legacy.scheduler.advance(7n);
+ assert.equal(legacy.ledger.serviceContract(legacy.contracts[0].id).credited,0);
+ const a=localTown({destinationDetours:true,siteDiscovery:true,destinationTravel:true});
+ localAt(a,"journey-junction");const b=localTown({destinationDetours:true,siteDiscovery:true,destinationTravel:true},a.checkpoint());localPair(a,b,7n);
+ assert.equal(localEvents(a,localStart).length,0);assert.equal(a.ledger.serviceContract(a.contracts[0].id).credited,0);
+});

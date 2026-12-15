@@ -8,7 +8,7 @@ const plain=(x,keys)=>{if(!x||typeof x!=="object"||Array.isArray(x)||Object.keys
 const same=(a,b)=>JSON.stringify(a,(_,v)=>typeof v==="bigint"?String(v)+"n":v)===JSON.stringify(b,(_,v)=>typeof v==="bigint"?String(v)+"n":v);
 const links=xs=>[...new Set(xs.filter(Number.isSafeInteger))].sort((a,b)=>a-b);
 function normalizeEmployment(raw){
- plain(raw,["id","contract","firstAt","workEvery","group","inputs","outputs","requires","payDelay","retryEvery","maxPayAttempts","commute","competitive"]);
+ plain(raw,["id","contract","firstAt","workEvery","group","inputs","outputs","requires","payDelay","retryEvery","maxPayAttempts","commute","competitive","localWork"]);
  if(!token(raw.id)||!Number.isSafeInteger(raw.contract)||raw.contract<1||typeof raw.firstAt!=="bigint"||raw.firstAt<0n||!positive(raw.workEvery)||!positive(raw.payDelay)||!positive(raw.retryEvery)||!Number.isSafeInteger(raw.maxPayAttempts)||raw.maxPayAttempts<1||raw.maxPayAttempts>64||raw.group!==undefined&&!token(raw.group))throw Error("Invalid employment schedule");
  const lines=(xs)=>{
   if(!Array.isArray(xs)||!xs.length||xs.length>32)throw Error("Employment production requires finite inputs and outputs");
@@ -19,6 +19,7 @@ function normalizeEmployment(raw){
  const inputs=lines(raw.inputs),outputs=lines(raw.outputs);
  if(outputs.some(o=>inputs.some(i=>i.region===o.region&&i.id===o.id)))throw Error("Employment requires distinct input and output stocks");
  if(raw.competitive!==undefined&&typeof raw.competitive!=="boolean"||raw.competitive&&!raw.commute)throw Error("Invalid competitive employment");
+ if(raw.localWork!==undefined&&(typeof raw.localWork!=="boolean"||raw.localWork&&(!raw.competitive||!raw.commute)))throw Error("Invalid local employment policy");
  let commute;
  if(raw.commute!==undefined){
   const c=raw.commute;plain(c,["route","edgeTicks","shiftTicks"]);
@@ -47,6 +48,7 @@ function installEmployment(scheduler,{ledger,jobs,payment,onReturn=null,commitme
   for(const q of c.requires)if(!world.condition(q.region,q.id))throw Error("Unknown employment condition");
   if(c.group!==undefined)world.groupMembers(c.group);
   const s={c,worker:contract.worker,region:contract.region,mechanism:terms.mechanism,until:contract.until,owner:rule+":"+c.id};
+  if(c.localWork&&!scheduledEffort.has(s.worker))throw Error("Local employment requires scheduled effort");
   if(c.commute){
    const q=c.commute,travel=BigInt(q.route.length-1)*q.edgeTicks,first=c.firstAt-travel-q.shiftTicks,duration=2n*travel+q.shiftTicks+c.payDelay+1n;
    if(!commitments||q.route.at(-1).region!==contract.region||first<contract.openedAt||seed&&first<world.time||duration>c.workEvery)throw Error("Invalid commute work window");
@@ -59,10 +61,25 @@ function installEmployment(scheduler,{ledger,jobs,payment,onReturn=null,commitme
   }
   workers.set(contract.worker,[...prior,c]);contracts.add(c.contract);specs.set(c.id,s);
  }
+ const localStartActivity="employment.local-shift-start.v1";
  // Detailed scheduled shifts require an actual continuous workplace interval.
  // The arrival is an existing authoritative movement, not a new work timer.
  function shiftArrival(s,p,time){
-  const n=p.commuteEvent,q=s.c.commute;
+  const q=s.c.commute;
+  if(p.localStart!==undefined){
+   const n=p.localStart,e=Number.isSafeInteger(n)&&n>0&&n<=world.eventCount?world.events(n-1,1)[0]:null,d=e?.evidence;
+   if(!s.c.localWork||p.commuteEvent!==undefined||e?.activityId!==localStartActivity||!e.assessment||e.template!=="human"||e.count!==1n||
+      e.ranges.length!==1||e.ranges[0].start!==s.worker||e.ranges[0].end!==s.worker+1n||e.region!==s.region||e.at!==time-q.shiftTicks||
+      d?.version!==1||d.employment!==s.c.id||d.contract!==s.c.contract||d.workAt!==time||!Number.isSafeInteger(d.decision)||d.decision>=n||
+      !e.causes.includes(s.c.contract)||!e.causes.includes(d.decision)||!same(d.checks,s.c.requires.map(r=>({...r,actual:world.conditionBefore(r.region,r.id,n)})))||
+      d.checks.some(r=>r.actual?.value!==r.value))throw Error("Invalid local shift start witness");
+   competition.verifyIntent(s.worker,s.owner,e.at,d.decision);
+   const choice=world.events(d.decision-1,1)[0],offer=choice.evidence?.cognitiveChoice?.offers.find(o=>o.id===s.owner);
+   if(choice.region!==e.region||offer?.input?.context?.localWork!==true||offer.input.context.workAt!==time||offer.input.context.contract!==s.c.contract||
+      offer.input.context.travelTicks!==0n||offer.input.duration!==q.shiftTicks)throw Error("Invalid selected local shift");
+   return e;
+  }
+  const n=p.commuteEvent;
   if(!Number.isSafeInteger(n)||n<1||n>world.eventCount)throw Error("Missing shift arrival witness");
   const e=world.events(n-1,1)[0],d=e?.evidence;
   if(e?.id!==n||e.kind!=="transfer"||e.movementId!=="employment.commute.v1"||e.template!=="human"||e.count!==1n||
@@ -88,6 +105,17 @@ function installEmployment(scheduler,{ledger,jobs,payment,onReturn=null,commitme
  const workKey=id=>"work:"+id,payKey=(id,event)=>"pay:"+id+":"+event;
  const blockedActivity="employment.return-blocked.v1",recoveryEvery=4n;
  const workTask=(s,at)=>({key:workKey(s.c.id),at,priority:workPriority,payload:{kind:"work",config:s.c}});
+ const localTask=(s,workAt)=>({key:"local:"+s.c.id,at:workAt-s.c.commute.shiftTicks,priority:workPriority,payload:{kind:"local-start",config:s.c,workAt}});
+ function localOffer(s,p,at,prospective){
+  const c=s.c,q=c.commute,person=world.locate(s.worker);
+  if(!c.localWork||p.kind!=="local-start"||!same(p.config,c)||typeof p.workAt!=="bigint"||p.workAt<c.firstAt||
+     (p.workAt-c.firstAt)%c.workEvery!==0n||p.workAt>=s.until||at!==p.workAt-q.shiftTicks||
+     person.template!=="human"||!eligible.has(person.state)||person.region!==s.region||
+     !prospective&&!c.requires.every(r=>world.condition(r.region,r.id)?.value===r.value)||
+     c.group!==undefined&&!world.groupMembershipBefore(c.group,s.worker).member)return null;
+  const contract=ledger.serviceContract(c.contract);
+  return {actor:s.worker,owner:s.owner,duration:q.shiftTicks,weight:1,context:{kind:"employment",localWork:true,contract:c.contract,workplace:s.region,workAt:p.workAt,rate:contract.rate,unit:contract.unit,shiftTicks:q.shiftTicks,travelTicks:0n}};
+ }
  const commuteTask=(s,at,phase,workAt,last=null)=>({key:"commute:"+s.c.id,at,priority:phase==="return"?payPriority+1:workPriority,payload:{kind:"commute",config:s.c,phase,workAt,last}});
  const edgeTask=(s,at,phase,workAt,last)=>({...commuteTask(s,at,phase,workAt,last),key:"edge:"+s.c.id});
  const recoveryTask=(s,at,blocked)=>({key:"recover:"+s.c.id,at,priority:payPriority+1,payload:{kind:"recover",config:s.c,blocked}});
@@ -111,6 +139,7 @@ function installEmployment(scheduler,{ledger,jobs,payment,onReturn=null,commitme
    if(person.template!=="human"||!eligible.has(person.state)||person.region!==s.region)return null;
    return {actor,owner:s.owner+":recover",duration:s.c.commute.edgeTicks,weight:1,context:{kind:"return",home:s.c.commute.route[0].region,blocked:e.id,travelTicks:s.c.commute.edgeTicks}};
   }
+  if(s&&s.worker===actor&&p.kind==="local-start"&&task.key==="local:"+s.c.id)return localOffer(s,p,task.at,prospective);
   if(!s||s.worker!==actor||!s.c.competitive||p.kind!=="commute"||p.phase!=="depart"||!same(p.config,s.c))return null;
   const c=s.c,person=world.locate(actor),q=c.commute;
   if(person.template!=="human"||!eligible.has(person.state)||person.region!==q.route[0].region||world.time!==p.workAt-s.travel-q.shiftTicks||!prospective&&(!c.requires.every(q=>world.condition(q.region,q.id)?.value===q.value)||!q.route[1].requires.every(q=>world.condition(q.region,q.id)?.value===q.value))||c.group!==undefined&&!world.groupMembershipBefore(c.group,actor).member)return null;
@@ -135,6 +164,24 @@ function installEmployment(scheduler,{ledger,jobs,payment,onReturn=null,commitme
    let moved;
    try{moved=world.transferRanges({expectedRevision:world.revision,from:person.region,to:q.route[0].region,template:"human",state:person.state,ranges:[{start:s.worker,end:s.worker+1n}],movementId:"employment.commute.v1",reason:"Independently selected return after obstruction",causes:links([contract.id,e.id,witness,...checks.map(r=>r.actual.lastEvent)]),evidence:{version:1,employment:c.id,contract:c.contract,phase:"return",recovery:e.id,decision:witness,checks}})}finally{commitments.release(s.worker,owner)}
    onReturn?.(s.worker,moved.id);return;
+  }
+  if(p.kind==="local-start"){
+   if(!c.localWork||typeof p.workAt!=="bigint"||p.workAt<c.firstAt||(p.workAt-c.firstAt)%c.workEvery!==0n||p.workAt>=s.until||
+      !same(activation.payload,localTask(s,p.workAt).payload)||activation.key!=="local:"+c.id||time!==p.workAt-c.commute.shiftTicks)throw Error("Invalid local shift activation");
+   const next=p.workAt+c.workEvery;if(next<s.until)schedule(rule,localTask(s,next));
+   const x=localOffer(s,p,time,false);
+   if(!x||commitments.owner(s.worker)!==null||!competition.authorize(activation,s.worker,s.owner)||
+      ledger.canFundActivity(s.worker,0n,1n)===false)return;
+   const decision=competition.witness(s.worker,s.owner);
+   if(!decision||!commitments.acquire(s.worker,s.owner,x.duration))throw Error("Invalid local shift admission");
+   try{
+    const person=world.locate(s.worker),checks=c.requires.map(r=>({...r,actual:world.condition(r.region,r.id)}));
+    const e=world.recordAssessment({expectedRevision:world.revision,region:s.region,template:"human",state:person.state,ranges:[{start:s.worker,end:s.worker+1n}],
+     activityId:localStartActivity,reason:"Resident begins selected shift at current workplace",causes:links([c.contract,decision,...checks.map(r=>r.actual.lastEvent)]),
+     evidence:{version:1,employment:c.id,contract:c.contract,workAt:p.workAt,decision,checks}});
+    schedule(rule,{...workTask(s,p.workAt),payload:{kind:"work",config:c,localStart:e.id}});
+   }catch(e){commitments.release(s.worker,s.owner);throw e;}
+   return;
   }
   if(p.kind==="commute"){
    const q=c.commute;
@@ -177,17 +224,18 @@ function installEmployment(scheduler,{ledger,jobs,payment,onReturn=null,commitme
   if(p.kind==="work"){
    if(activation.key!==workKey(c.id)||time<c.firstAt||(time-c.firstAt)%c.workEvery!==0n||time>=s.until)throw Error("Invalid employment work boundary");
    const person=world.locate(s.worker),member=c.group===undefined?true:world.groupMembershipBefore(c.group,s.worker).member;
-   const continuous=c.commute&&scheduledEffort.has(s.worker);
+   const local=p.localStart!==undefined,continuous=c.commute&&scheduledEffort.has(s.worker);
    const arrival=continuous?shiftArrival(s,p,time):null,interruptions=arrival?shiftInterruptions(s,arrival):[];
    if(interruptions.length&&person.template==="human"&&eligible.has(person.state))recordInterruptedShift(s,arrival,interruptions,time,person);
    const ready=interruptions.length===0&&(!commitments||c.commute?(!c.commute||commitments.owner(s.worker)===s.owner):commitments.owner(s.worker)===null)&&person.template==="human"&&eligible.has(person.state)&&person.region===s.region&&member&&c.requires.every(q=>world.condition(q.region,q.id)?.value===q.value)&&c.inputs.every(x=>world.resource(x.region,x.id)?.amount>=x.amount);
-   if(ready&&ledger.canFundActivity?.(s.worker,BigInt(c.commute?c.commute.route.length-1:0),1n)!==false){
-    const e=world.commitResourceFlow({expectedRevision:world.revision,flowId:s.mechanism,kind:"production",inputs:c.inputs,outputs:c.outputs,requirements:c.requires,workers:{region:s.region,template:"human",state:person.state,count:1n,ranges:[{start:s.worker,end:s.worker+1n}],...(c.group===undefined?{}:{group:c.group})},reason:"Contracted individual performs finite productive work",causes:links([contract.id,contract.lastEvent,p.commuteEvent]),evidence:{version:1,employment:c.id,contract:c.contract,workBoundary:time}});
+   if(ready&&ledger.canFundActivity?.(s.worker,BigInt(c.commute&&!local?c.commute.route.length-1:0),1n)!==false){
+    const e=world.commitResourceFlow({expectedRevision:world.revision,flowId:s.mechanism,kind:"production",inputs:c.inputs,outputs:c.outputs,requirements:c.requires,workers:{region:s.region,template:"human",state:person.state,count:1n,ranges:[{start:s.worker,end:s.worker+1n}],...(c.group===undefined?{}:{group:c.group})},reason:"Contracted individual performs finite productive work",causes:links([contract.id,contract.lastEvent,p.commuteEvent,p.localStart]),evidence:{version:1,employment:c.id,contract:c.contract,workBoundary:time,...(local?{localStart:p.localStart}:{})}});
     const after=ledger.serviceContract(c.contract);
     if(after.credited===contract.credited+1)schedule(rule,payTask(s,e.id,time+c.payDelay,1));
     else if(after.credited!==contract.credited)throw Error("Unexpected employment accrual count");
    }
-   if(c.commute){if(commitments.owner(s.worker)===s.owner)schedule(rule,edgeTask(s,time+c.payDelay+c.commute.edgeTicks,"return",time,p.commuteEvent??null));}
+   if(local){if(commitments.owner(s.worker)===s.owner)commitments.release(s.worker,s.owner);}
+   else if(c.commute){if(commitments.owner(s.worker)===s.owner)schedule(rule,edgeTask(s,time+c.payDelay+c.commute.edgeTicks,"return",time,p.commuteEvent??null));}
    else if(time+c.workEvery<s.until)schedule(rule,workTask(s,time+c.workEvery));
    return;
   }
@@ -238,11 +286,14 @@ function installEmployment(scheduler,{ledger,jobs,payment,onReturn=null,commitme
    const index=q.route.findIndex(x=>x.region===person.region);
    // No payroll wait when nothing was credited. An already displaced
    // resident is not teleported back onto the commute route.
-   if(index>0)schedule(rule,edgeTask(s,time+q.edgeTicks,"return",task.at,e.id));
+   if(index>0&&task.payload.localStart===undefined)schedule(rule,edgeTask(s,time+q.edgeTicks,"return",task.at,e.id));
    else if(!commitments.release(s.worker,s.owner))throw Error("Missing interrupted shift commitment");
   }});
  }
- if(seed)for(const s of specs.values())scheduler.schedule(rule,s.c.commute?commuteTask(s,s.firstDeparture,"depart",s.c.firstAt):workTask(s,s.c.firstAt));
+ if(seed)for(const s of specs.values()){
+  scheduler.schedule(rule,s.c.commute?commuteTask(s,s.firstDeparture,"depart",s.c.firstAt):workTask(s,s.c.firstAt));
+  if(s.c.localWork)scheduler.schedule(rule,localTask(s,s.c.firstAt));
+ }
  return rule;
 }
 export {normalizeEmployment,installEmployment};
