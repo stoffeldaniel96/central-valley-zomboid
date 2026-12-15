@@ -733,7 +733,7 @@ class EconomicLedger{
   return {m,slot,route:[{region:m.region,stock:slot.stock,requires:[]},...slot.delivery.stops]};
  }
  #deliveryPlan(request,from,before,at){
-  plain(request,["merchant","buyer","to","quantity","returnContext"]);
+  plain(request,["merchant","buyer","to","quantity","returnContext","deliveryContext"]);
   const buyer=integer(request.buyer),amount=integer(request.quantity),{m,slot,route}=this.#deliveryRoute(request.merchant,buyer),index=route.findIndex(s=>s.region===from),dest=route[index+1];
   if(index<0||!dest||dest.region!==request.to||amount<=0n||amount>slot.delivery.carryLimit)throw Error("Invalid delivery leg or carrying capacity");
   const source=this.#world.resourceBefore(from,route[index].stock,before),target=this.#world.resourceBefore(dest.region,dest.stock,before);
@@ -741,7 +741,7 @@ class EconomicLedger{
   const checks=dest.requires.map(c=>{const actual=this.#world.conditionBefore(c.region,c.id,before);if(!actual||actual.value!==c.value)throw Error("Delivery route unavailable");return {...c,lastEvent:actual.lastEvent}});
   const resources=[{region:source.region,id:source.id,unit:m.unit,before:source.amount,after:source.amount-amount,debit:amount,credit:0n},{region:target.region,id:target.id,unit:m.unit,before:target.amount,after:target.amount+amount,debit:0n,credit:amount}];
   const causes=unique([source.lastEvent,target.lastEvent,...checks.map(c=>c.lastEvent)].filter(Number.isSafeInteger)).sort((a,b)=>a-b);
-  let returnContext;
+  let returnContext,deliveryContext;
   if(request.returnContext!==undefined){
    const r=request.returnContext;plain(r,["blocked","decision"]);
    if(!Number.isSafeInteger(r.blocked)||!Number.isSafeInteger(r.decision)||r.blocked<1||r.blocked>=r.decision||r.decision>=before||route.length!==2||index!==0)throw Error("Invalid cargo return context");
@@ -755,7 +755,19 @@ class EconomicLedger{
    returnContext={blocked:r.blocked,decision:r.decision};
    causes.push(r.blocked,r.decision);causes.sort((a,b)=>a-b);
   }
-  return {evidence:{version:1,source:this.#config.source,request:{merchant:m.id,buyer,to:dest.region,quantity:amount,...(returnContext?{returnContext}:{})},sourceStock:source,targetStock:target,checks},resources,causes:unique(causes),cargo:[{from:source.id,to:target.id,unit:m.unit,amount}]};
+  if(request.deliveryContext!==undefined){
+   const r=request.deliveryContext;plain(r,["decision"]);
+   if(returnContext||route.length!==2||index!==0||!Number.isSafeInteger(r.decision)||r.decision<1||r.decision>=before)throw Error("Invalid local delivery context");
+   const choice=this.#world.events(r.decision-1,1)[0],d=choice?.evidence?.cognitiveChoice,o=d?.offers.find(x=>x.id===d.decision.selected),c=o?.input?.context;
+   if(choice?.activityId!=="shared.cognitive-choice.v1"||!choice.assessment||choice.at!==at||choice.region!==from||choice.template!=="human"||choice.count!==1n||
+      choice.ranges.length!==1||choice.ranges[0].start!==buyer||choice.ranges[0].end!==buyer+1n||d?.actor!==buyer||d.selectedOperation!=="he.activity.departure-intent"||
+      o?.operation!==d.selectedOperation||o.input.actor!==buyer||c?.kind!=="return"||c.localDelivery!==true||c.blocked!==undefined||c.merchant!==m.id||c.from!==from||c.home!==dest.region||
+      c.cargo!==amount||!Number.isSafeInteger(c.sourceEvent)||c.sourceEvent!==source.lastEvent||c.sourceEvent>=r.decision||!choice.causes.includes(c.sourceEvent)||
+      !exactTerms(rankIndividualChoices(d.input),d.decision))throw Error("Invalid ranked local delivery");
+   if(this.#world.entityHistory(buyer,r.decision).some(x=>x.id<before&&(x.kind==="transfer"||x.kind==="transition"&&!eligible.includes(x.to))))throw Error("Consumed or displaced local delivery decision");
+   deliveryContext={decision:r.decision};causes.push(r.decision);causes.sort((a,b)=>a-b);
+  }
+  return {evidence:{version:1,source:this.#config.source,request:{merchant:m.id,buyer,to:dest.region,quantity:amount,...(returnContext?{returnContext}:{}),...(deliveryContext?{deliveryContext}:{})},sourceStock:source,targetStock:target,checks},resources,causes:unique(causes),cargo:[{from:source.id,to:target.id,unit:m.unit,amount}]};
  }
  #applyDelivery(e){
   const p=e.evidence;

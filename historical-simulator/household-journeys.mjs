@@ -10,10 +10,11 @@ const cmp=(a,b)=>a<b?-1:a>b?1:0,min=(a,b)=>a<b?a:b;
 const links=xs=>[...new Set(xs.filter(Number.isSafeInteger))].sort((a,b)=>a-b);
 const same=(a,b)=>JSON.stringify(a,(_,v)=>typeof v==="bigint"?String(v)+"n":v)===JSON.stringify(b,(_,v)=>typeof v==="bigint"?String(v)+"n":v);
 function normalizeJourney(raw){
- plain(raw,["id","binding","requirements","policy","tenderAccount","firstAt","idleTicks","stepTicks","maxQuantity","departureEvery","departureOffsets","encounterWaitTicks","localPurchase"]);
+ plain(raw,["id","binding","requirements","policy","tenderAccount","firstAt","idleTicks","stepTicks","maxQuantity","departureEvery","departureOffsets","encounterWaitTicks","localPurchase","localDelivery"]);
  const b=raw.binding;plain(b,["household","buyer","merchant","delivery"]);plain(b.household,["home","index"]);plain(b.delivery,["region","stock"]);
  plain(raw.policy,["motivation","bindings","tenderReserve"]);
  if(!token(raw.id)||!token(b.household.home)||typeof b.household.index!=="bigint"||b.household.index<0n||typeof b.buyer!=="bigint"||b.buyer<0n||!token(b.merchant)||!token(b.delivery.region)||!token(b.delivery.stock)||!token(raw.tenderAccount)||typeof raw.firstAt!=="bigint"||raw.firstAt<0n||!pos(raw.idleTicks)||!pos(raw.stepTicks)||!pos(raw.maxQuantity)||raw.maxQuantity>64n)throw Error("Invalid provisioning journey binding");
+ if(raw.localDelivery!==undefined&&(typeof raw.localDelivery!=="boolean"||raw.localDelivery&&!raw.localPurchase))throw Error("Invalid local delivery policy");
  if(raw.localPurchase!==undefined&&(typeof raw.localPurchase!=="boolean"||raw.localPurchase&&raw.encounterWaitTicks!==undefined))throw Error("Invalid local purchase policy");
  if(raw.encounterWaitTicks!==undefined&&(!pos(raw.encounterWaitTicks)||raw.encounterWaitTicks>10000n))throw Error("Invalid encounter shopping window");
  if(raw.departureEvery!==undefined&&(!pos(raw.departureEvery)||raw.departureEvery<raw.stepTicks))throw Error("Invalid recurring departure cadence");
@@ -56,7 +57,19 @@ function installProvisioningJourneys(scheduler,{households,ledger,journeys,offer
   const route=ledger.purchaseRoute(b.merchant,b.buyer,c.tenderAccount),prior=buyers.get(buyer),stockPrior=stocks.get(k),signature=JSON.stringify({household:b.household,delivery:b.delivery,requirements:c.requirements},(_,v)=>typeof v==="bigint"?String(v)+"n":v);
   if(specs.has(c.id)||seed&&c.firstAt<scheduler.time||prior&&(!competition||!route.sharedFinal||!prior.sharedFinal||prior.signature!==signature||prior.merchants.has(b.merchant))||stockPrior&&stockPrior.buyer!==buyer&&(!route.household||!stockPrior.household||stockPrior.signature!==signature))throw Error("Duplicate or past provisioning journey");
   if(!prior)buyers.set(buyer,{sharedFinal:route.sharedFinal===true,signature,merchants:new Set([b.merchant])});else prior.merchants.add(b.merchant);stocks.set(k,{buyer,household:route.household??null,signature});specs.set(c.id,c);
+  if(c.localDelivery&&(!strandedReturns||route.stops.length!==2))throw Error("Local delivery requires direct ranked return policy");
   if(route.household&&(route.household.home!==b.household.home||route.household.index!==b.household.index)||route.unit!==c.requirements.unit||route.stops.at(-1).region!==b.delivery.region||route.stops.at(-1).stock!==b.delivery.stock)throw Error("Journey does not match bound delivery route");
+ }
+ // Collection is already purchased stock, not a new merchant offer.
+ // The single direct delivery option does not assume road availability.
+ function localDeliveryOffer(world,c,route){
+  const b=c.binding,person=world.locate(b.buyer);
+  if(!c.localDelivery||person.template!=="human"||!eligible.has(person.state)||person.region!==route.stops[0].region)return null;
+  const hh=households.household(b.household.home,b.household.index);
+  if(!hh.members.some(m=>m.ordinal===b.buyer&&m.age==="adult"))return null;
+  const stock=ledger.deliveryState(b.merchant,b.buyer).stocks[0],cargo=min(stock.amount,route.carryLimit);
+  if(cargo<=0n||!Number.isSafeInteger(stock.lastEvent))return null;
+  return {actor:b.buyer,owner:rule+":"+c.id+":deliver",duration:c.stepTicks,weight:1,context:{kind:"return",localDelivery:true,merchant:b.merchant,from:person.region,home:b.delivery.region,travelTicks:c.stepTicks,cargo,sourceEvent:stock.lastEvent}};
  }
  function localPurchaseOffer(world,c,route){
   const b=c.binding,person=world.locate(b.buyer);
@@ -97,6 +110,22 @@ function installProvisioningJourneys(scheduler,{households,ledger,journeys,offer
   const member=hh.members.find(m=>m.ordinal===b.buyer&&m.age==="adult");
   if(!member)return idle(); // no implied authority after a membership change
   if(p.mode==="home"&&index!==home){
+   const delivery=localDeliveryOffer(world,c,route);
+   if(delivery){
+    if(!competition.authorize(activation,b.buyer,delivery.owner)||ledger.canFundActivity(b.buyer,1n,0n)===false)return idle();
+    const decision=competition.witness(b.buyer,delivery.owner);
+    if(!decision||!commitments.acquire(b.buyer,delivery.owner,c.stepTicks))throw Error("Invalid local delivery admission");
+    let eventId;
+    try{
+     // Only a selected and funded actual attempt can observe an obstruction.
+     if(route.stops[1].requires.some(r=>world.condition(r.region,r.id)?.value!==r.value)){
+      const blocked=obstruction(world,c,route,decision);
+      return {mode:"recover",last:blocked.id,delay:recoveryEvery};
+     }
+     eventId=ledger.carryPurchase({merchant:b.merchant,buyer:b.buyer,to:b.delivery.region,quantity:delivery.context.cargo,deliveryContext:{decision}},{expectedRevision:world.revision}).eventId;
+    }finally{commitments.release(b.buyer,delivery.owner)}
+    onReturn?.(b.buyer,eventId);return idle();
+   }
    const x=localPurchaseOffer(world,c,route);
    if(!x||!competition.authorize(activation,b.buyer,owner))return idle();
    const decision=competition.witness(b.buyer,owner);
@@ -195,7 +224,7 @@ function installProvisioningJourneys(scheduler,{households,ledger,journeys,offer
    const cargo=min(ledger.deliveryState(b.merchant,actor).stocks[0].amount,route.carryLimit);
    return {actor,owner:rule+":"+c.id+":recover",duration:c.stepTicks,weight:1,context:{kind:"return",home:b.delivery.region,blocked:blocked.id,travelTicks:c.stepTicks,merchant:b.merchant,cargo}};
   }
-  if(person.region!==b.delivery.region)return localPurchaseOffer(world,c,route);
+  if(person.region!==b.delivery.region)return localDeliveryOffer(world,c,route)??localPurchaseOffer(world,c,route);
   if(person.template!=="human"||!eligible.has(person.state)||person.region!==b.delivery.region||!prospective&&!route.stops[home].requires.every(q=>world.condition(q.region,q.id)?.value===q.value))return null;
   const hh=households.household(b.household.home,b.household.index);if(!hh.members.some(m=>m.ordinal===actor&&m.age==="adult"))return null;
   const q=planHouseholdPurchase({world,households,ledger},{binding:b,requirements:c.requirements,expectedRevision:world.revision}),balance=ledger.account(c.tenderAccount).balance;

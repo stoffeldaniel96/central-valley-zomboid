@@ -208,3 +208,88 @@ test("local procurement remains opt-in and does not infer availability from an u
  assert.equal(localSales(a).length,0);assert.equal(a.world.locate(localActor).region,"journey-junction");
  assert.ok(!a.world.entityHistory(localActor).some(e=>e.evidence?.cognitiveChoice?.offers.some(o=>o.input.context?.localPurchase===true)));
 });
+
+const deliveryOptions={localDelivery:true};
+const blockedCargo="household.return-blocked.v1";
+function deliveryOpening(){
+ const a=purchaseOpening(deliveryOptions),b=purchaseTown(deliveryOptions,a.checkpoint());
+ let sale;
+ for(let at=1n;at<=17n&&!sale;at++){localPair(a,b,at);sale=localSales(a)[0];}
+ assert.ok(sale,"Expected an independently selected local checkout");
+ assert.equal(localEvents(a,cargoDelivery).length,0);assert.equal(localEvents(a,blockedCargo).length,0);
+ return {a,b,sale};
+}
+function cargoRoute(t,value){localCondition(t,localHome,"route-open",value);}
+function selectedDeliveries(t){
+ return t.world.entityHistory(localActor).filter(e=>{
+  const d=e.evidence?.cognitiveChoice;
+  return d?.offers.some(o=>o.id===d.decision.selected&&o.input.context?.localDelivery===true);
+ });
+}
+test("already purchased collection stock can return through a distinct selected delivery without any prior obstruction",()=>{
+ const {a,b,sale}=deliveryOpening(),{merchant,quantity}=sale.evidence.request;
+ cargoRoute(a,true);cargoRoute(b,true);
+ assert.throws(()=>a.ledger.carryPurchase({merchant,buyer:localActor,to:localHome,quantity,deliveryContext:{decision:sale.evidence.request.localDecision}},{expectedRevision:a.world.revision}),/Invalid ranked local delivery/);
+ const restored=purchaseTown(deliveryOptions,a.checkpoint());
+ let delivered;
+ for(let at=a.world.time+1n;at<=41n&&!delivered;at++){
+  localPair(a,b,at);localPair(b,restored,at);
+  delivered=localEvents(a,cargoDelivery)[0];
+ }
+ assert.ok(delivered,"Expected ranked direct delivery of owned stock");
+ assert.equal(delivered.from,localRegion);assert.equal(delivered.to,localHome);
+ assert.equal(delivered.evidence.request.quantity,quantity);assert.equal(delivered.evidence.request.returnContext,undefined);
+ assert.equal(localEvents(a,blockedCargo).length,0);
+ const decision=delivered.evidence.request.deliveryContext.decision,d=a.world.events(decision-1,1)[0],choice=d.evidence.cognitiveChoice,o=choice.offers.find(o=>o.id===choice.decision.selected);
+ assert.ok(delivered.causes.includes(decision)&&delivered.causes.includes(sale.id)&&d.causes.includes(sale.id));
+ assert.ok(decision>sale.id);assert.equal(o.input.context.localDelivery,true);assert.equal(o.input.context.sourceEvent,sale.id);
+ const root=choice.input.graph.actions.find(x=>x.id===choice.input.graph.roots[o.id]);
+ assert.equal(root.delta.cargo,-quantity);assert.equal(root.delta.food,quantity);assert.equal(root.delta.atHome,1n);assert.equal(root.delta.ownedSupplies,undefined);
+ assert.equal(root.delta.effort,-1n);
+ assert.equal(a.ledger.effortState(localActor).available,choice.input.opening.quantities.effort-1n);
+ const stock=a.ledger.deliveryState(merchant,localActor).stocks;
+ assert.equal(stock[0].amount,0n);
+ assert.equal(delivered.evidence.targetStock.amount,0n);
+ assert.ok(delivered.resources.some(x=>x.region===localHome&&x.credit===quantity));
+ assert.equal(a.world.locate(localActor).region,localHome);
+ assert.equal(localSales(a).length,1);
+ assert.ok(localEvents(a,"town.homecoming.v1").some(e=>e.evidence.homecoming.arrival===delivered.id));
+ assert.ok(Object.values(townSummary(a).checks).every(Boolean));
+});
+test("a selected delivery encountering an actual closure preserves collection stock and later ranks recovery",()=>{
+ const {a,b,sale}=deliveryOpening(),{merchant,quantity}=sale.evidence.request;
+ let blocked;
+ for(let at=a.world.time+1n;at<=41n&&!blocked;at++){
+  localPair(a,b,at);blocked=localEvents(a,blockedCargo)[0];
+ }
+ assert.ok(blocked,"Expected actual locally encountered delivery obstruction");
+ const attempt=selectedDeliveries(a).find(e=>blocked.causes.includes(e.id));
+ assert.ok(attempt);assert.equal(blocked.evidence.previous,attempt.id);
+ assert.equal(localEvents(a,cargoDelivery).length,0);assert.equal(a.world.locate(localActor).region,localRegion);
+ assert.equal(a.ledger.deliveryState(merchant,localActor).stocks[0].amount,quantity);
+ assert.equal(a.world.resource(localHome,"pantry").amount,0n);
+ const restored=purchaseTown(deliveryOptions,a.checkpoint());
+ for(const t of [a,b,restored])cargoRoute(t,true);
+ let delivered;
+ for(let at=a.world.time+1n;at<=65n&&!delivered;at++){
+  localPair(a,b,at);localPair(b,restored,at);delivered=localEvents(a,cargoDelivery)[0];
+ }
+ assert.ok(delivered,"Expected independently ranked recovery after actual closure");
+ const r=delivered.evidence.request.returnContext;
+ assert.ok(r&&r.blocked>=blocked.id);assert.equal(delivered.evidence.request.deliveryContext,undefined);
+ assert.ok(delivered.causes.includes(r.blocked)&&delivered.causes.includes(r.decision));
+ assert.equal(delivered.evidence.request.quantity,quantity);assert.equal(a.ledger.deliveryState(merchant,localActor).stocks[0].amount,0n);
+ assert.equal(a.world.locate(localActor).region,localHome);
+ assert.ok(Object.values(townSummary(a).checks).every(Boolean));
+});
+test("local cargo delivery cannot be offered without stock or while the buyer is absent from its collection site",()=>{
+ const {a,b,sale}=deliveryOpening(),{merchant,quantity}=sale.evidence.request;
+ assert.ok(!a.world.entityHistory(localActor).some(e=>e.id<sale.id&&e.evidence?.cognitiveChoice?.offers.some(o=>o.input.context?.localDelivery===true)));
+ for(const t of [a,b]){localAt(t,localHome);cargoRoute(t,false);}
+ localPair(a,b,41n);
+ assert.equal(localEvents(a,cargoDelivery).length,0);assert.equal(localEvents(a,blockedCargo).length,0);
+ assert.equal(selectedDeliveries(a).length,0);
+ assert.equal(a.ledger.deliveryState(merchant,localActor).stocks[0].amount,quantity);
+ assert.equal(a.world.resource(localHome,"pantry").amount,0n);
+ assert.ok(Object.values(townSummary(a).checks).every(Boolean));
+});
