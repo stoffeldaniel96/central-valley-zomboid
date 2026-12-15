@@ -2,13 +2,13 @@
 // any credited shift. Actual expenditure follows committed events only.
 import {installEffortRecovery} from "./effort-activation.mjs";
 import {defaultSituatedReportPolicy} from "./situated-reports.mjs";
-function townDailyLife({leg=1n,shift=2n,restDuration=2n,restRecovery=5n,restEvery=4n,weight=0.4,initial=null,immediateInterruptions=true,strandedReturns=true,cargoReturns=strandedReturns,awayRecovery=strandedReturns,awayRestDuration=3n,awayRestRecovery=2n,restRecognition=true,siteDiscovery=false,reportPlanning=false,destinationTravel=false},capacity){
+function townDailyLife({leg=1n,shift=2n,restDuration=2n,restRecovery=5n,restEvery=4n,weight=0.4,initial=null,immediateInterruptions=true,strandedReturns=true,cargoReturns=strandedReturns,awayRecovery=strandedReturns,awayRestDuration=3n,awayRestRecovery=2n,restRecognition=true,siteDiscovery=false,reportPlanning=false,destinationTravel=false,destinationDetours=false},capacity){
  const positive=x=>typeof x==="bigint"&&x>0n;
- if(![leg,shift,restDuration,restRecovery,restEvery,capacity,awayRestDuration,awayRestRecovery].every(positive)||restDuration>999999n||awayRestDuration>999999n||typeof awayRecovery!=="boolean"||typeof restRecognition!=="boolean"||typeof siteDiscovery!=="boolean"||typeof reportPlanning!=="boolean"||typeof destinationTravel!=="boolean"||destinationTravel&&!siteDiscovery||reportPlanning&&!siteDiscovery||siteDiscovery&&(!awayRecovery||!restRecognition)||
+ if(![leg,shift,restDuration,restRecovery,restEvery,capacity,awayRestDuration,awayRestRecovery].every(positive)||restDuration>999999n||awayRestDuration>999999n||typeof awayRecovery!=="boolean"||typeof restRecognition!=="boolean"||typeof siteDiscovery!=="boolean"||typeof reportPlanning!=="boolean"||typeof destinationTravel!=="boolean"||typeof destinationDetours!=="boolean"||destinationDetours&&!destinationTravel||destinationTravel&&!siteDiscovery||reportPlanning&&!siteDiscovery||siteDiscovery&&(!awayRecovery||!restRecognition)||
     typeof cargoReturns!=="boolean"||cargoReturns&&!strandedReturns||typeof strandedReturns!=="boolean"||typeof immediateInterruptions!=="boolean"||!Number.isFinite(weight)||weight<=0||initial!==null&&(typeof initial!=="bigint"||initial<0n||initial>capacity))throw Error("Invalid town daily effort policy");
  const roundTrip=2n*leg;
  return {
-  immediateInterruptions,strandedReturns,cargoReturns,awayRecovery,restRecognition,siteDiscovery,reportPlanning,destinationTravel,
+  immediateInterruptions,strandedReturns,cargoReturns,awayRecovery,restRecognition,siteDiscovery,reportPlanning,destinationTravel,destinationDetours,
   profile(actor,home,area){
    const homeRecovery=restRecovery>capacity?capacity:restRecovery;
    return {actor,initial:initial??capacity,capacity,restDuration,restRecovery:homeRecovery,scheduled:{leg,shift},...(awayRecovery?{restSites:[{region:home,duration:restDuration,recovery:homeRecovery,condition:null},{region:area,duration:awayRestDuration,recovery:awayRestRecovery>capacity?capacity:awayRestRecovery,condition:"public-rest-open",...(siteDiscovery?{discovery:{profile:"town.rest-sites",site:"public-rest."+area,...(reportPlanning?{report:defaultSituatedReportPolicy()}:{})}}:{})}]}:{})};
@@ -25,7 +25,7 @@ function townDailyLife({leg=1n,shift=2n,restDuration=2n,restRecovery=5n,restEver
    graph.initial.effort=balance.available;
    graph.metrics.energy={quantity:"effort",unit:"ratio",scale:balance.capacity};
    const kinds=new Map(alternatives.map(x=>[graph.roots[x.owner],x.context.kind]));
-   const destinationActions=new Set(alternatives.filter(x=>x.context.kind==="destination").flatMap(x=>[graph.roots[x.owner],graph.roots[x.owner]+"-activity"]));
+   const destinationActions=new Set(alternatives.filter(x=>x.context.kind==="destination").flatMap(x=>[graph.roots[x.owner],graph.roots[x.owner]+"-activity",graph.roots[x.owner]+"-remaining"]));
    for(const action of graph.actions){
     const kind=kinds.get(action.id);
     // The hypothetical purchase following pay also needs a round trip.

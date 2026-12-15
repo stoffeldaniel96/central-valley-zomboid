@@ -65,12 +65,13 @@ function createTown({controls={},checkpoint=null,agencyModel=null,branch=checkpo
  if(agencyModel!==null)config.effort=agencyModel.effort(l);
  let contracts,expenses=[];
  if(seed){
- world.partition("world",[...l.homes.map(h=>({id:h.id,count:h.size})),...(l.connected?[{id:"business-start",count:4n},{id:east,count:0n},{id:west,count:0n},{id:crossing,count:0n}]:[{id:market,count:4n}])]);
+ world.partition("world",[...l.homes.map(h=>({id:h.id,count:h.size})),...(agencyModel?.daily?.destinationDetours?[{id:"journey-junction",count:0n},{id:"journey-alternate",count:0n}]:[]),...(l.connected?[{id:"business-start",count:4n},{id:east,count:0n},{id:west,count:0n},{id:crossing,count:0n}]:[{id:market,count:4n}])]);
  world.defineGroup({id:"geography.adults",members:[...l.homes.map(h=>ranges(h.actor)[0]),{start:l.employers[0].actor,end:l.population}]});world.defineGroup({id:"geography.minors",members:l.homes.filter(h=>h.size>1n).map(h=>ranges(h.actor+1n)[0])});
  const residenceRegions=[...new Set(l.residences.map(h=>h.home))];
  for(const region of residenceRegions)world.defineGroup({id:"local.town.home."+region,members:l.residences.filter(h=>h.home===region).map(h=>({start:h.actor,end:h.actor+h.size}))});
  for(const h of l.residences){world.defineResource(stock(h.pantry,0n,h.home));world.defineCondition(routeCondition(l,h))}
  if(agencyModel?.daily?.awayRecovery)world.defineCondition(cond(market,"public-rest-open"));
+ if(agencyModel?.daily?.destinationDetours)world.defineCondition(cond("journey-junction","market-open"));
  if(l.connected){
   world.defineCondition(crossCondition());
 
@@ -96,8 +97,8 @@ function createTown({controls={},checkpoint=null,agencyModel=null,branch=checkpo
  for(const [i,x] of alternatives.entries()){const id="choice-"+i;roots[x.owner]=id;
  if(x.context.kind==="rest")add(id,Number(x.duration),{},{effort:x.context.recovery});
  else if(x.context.kind==="destination"){
-  const [travel,activity]=x.context.actions;
-  actions.push({...travel,id,delta:{...travel.delta,...(agencyModel.daily.strandedReturns&&world.locate(actor).region===h.home?{atHome:-1n}:{})}}, {...activity,id:id+"-activity",requires:[id]});
+  const chain=x.context.actions,names=new Map(chain.map((a,i)=>[a.id,i===0?id:i===chain.length-1?id+"-activity":id+"-remaining"]));
+  for(const [i,a] of chain.entries())actions.push({...a,id:names.get(a.id),requires:a.requires.map(k=>names.get(k)),delta:{...a.delta,...(i===0&&agencyModel.daily.strandedReturns&&world.locate(actor).region===h.home?{atHome:-1n}:{})}});
  }
  else if(x.context.kind==="return"){const carried=x.context.cargo??0n;add(id,Number(x.duration),carried?{cargo:carried}:{},{atHome:1n,...(carried?{cargo:-carried,food:carried}:{})});}
  else if(x.context.kind==="employment"){add(id,Number(x.duration),{},{});add(id+"-pay",1,{},{cash:x.context.rate},[id],8000);for(const m of destinations(l,h))if(food<h.size)shop(id+"-"+m.id,m,2*deliveryStops(l,h,m).length+1,cash+x.context.rate,[id+"-pay"])}

@@ -60,4 +60,21 @@ function destinationJourneyProjection({id,owner,destination,route,binding,travel
   ]
  };
 }
-export {knownDestinations,destinationJourneyProjection};
+// Rank a complete remaining route; admit only the first leg.
+function firstLegJourneyProjection(input,{leg,remainingSuccessBps,previous=null}){
+ const p=destinationJourneyProjection(input),r=input.route;
+ if(!leg||leg.edge!==r.edges[0].edge||leg.from!==r.from||leg.to!==r.nodes[1]||leg.origin!==input.destination.origin||!token(leg.region)||leg.region===leg.origin||
+    !duration(leg.ticks)||leg.ticks!==r.edges[0].expectedTicks||!nat(leg.effort)||leg.effort>input.travelEffort||!bps(leg.successBps)||!bps(remainingSuccessBps)||previous!==null&&!event(previous)||
+    (r.edges.length===1?(leg.region!==input.destination.region||leg.ticks!==r.expectedTravelTicks||leg.effort!==input.travelEffort):(leg.region===input.destination.region||leg.ticks>=r.expectedTravelTicks)))throw Error("Invalid first destination leg");
+ const [root,activity]=p.actions;
+ p.descriptor.leg=structuredClone(leg);p.descriptor.previous=previous;
+ p.descriptor.causes=links([...p.descriptor.causes,...(previous===null?[]:[previous])]);
+ root.ticks=Number(leg.ticks);root.minimum={time:leg.ticks,effort:leg.effort};root.delta={time:-leg.ticks,effort:-leg.effort};root.successBps=leg.successBps;
+ if(r.edges.length>1){
+  const ticks=r.expectedTravelTicks-leg.ticks,effort=input.travelEffort-leg.effort;
+  const suffix={id:input.id+"-remaining",ticks:Number(ticks),requires:[root.id],minimum:{time:ticks,effort},delta:{time:-ticks,effort:-effort},successBps:remainingSuccessBps};
+  activity.requires=[suffix.id];p.actions.splice(1,0,suffix);
+ }
+ return p;
+}
+export {knownDestinations,destinationJourneyProjection,firstLegJourneyProjection};

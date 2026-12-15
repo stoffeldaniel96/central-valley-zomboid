@@ -50,6 +50,8 @@ The [daily-life development handoff](r3-daily-life-handoff.md) covers the opt-in
 
 **Owner verification:** destination projection checkpoint `574e33ba` reported all green (1,139 expected). R4 now adds opt-in direct destination travel with native joint competition, timed commitments, historical decision witnesses, physical arrival and ledger leg accounting. Destination activity remains an independent selection. Three new native cases await execution (1,142 expected). See [R4 direct destination travel](r4-direct-destination-travel.md). Multi-edge travel and adaptive replanning remain open.
 
+**R4 persistent destination legs:** CI at `1eecbddc` passed 1,142 native tests; later H6H diagnostic cancelled. Opt-in destination-node travel ranks the entire remaining route, commits only one edge, retains causal predecessors and incorporates locally encountered closed edges into actor-local forecasts. Three new tests await execution (1,145 expected). See [R4 persistent destination legs](r4-persistent-destination.md).
+
 **Priorities at the preceding milestone** were to let new experiences during ordinary trips reopen concerns, extend effort accounting through travel, shifts and follow-up communication, and let rest compete with these activities. Connect actual local contacts and institutional obligations to the same town. Measure coverage and scheduler costs across multiple residents, including those outside purchasing roles. H9E, H10 and game integration remain deferred.
 
 ## Earlier R1–R3 implementation record

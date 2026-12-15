@@ -26,8 +26,8 @@ import {restTerms} from "./activity-effort.mjs";
 const topologyVersion="town.local.v1",mode="walk";
 const road=h=>"approach."+h.home,returnRoad=h=>"return."+h.home;
 const sync=p=>{while(!p.sync({budget:2048}).complete){}};
-function localRoads(world,layout,route,confidence,strandedReturns=false){
- const nodes=[...layout.homes.map(h=>h.home),layout.merchants[0].region].map(id=>({id,region:id}));
+function localRoads(world,layout,route,confidence,strandedReturns=false,destinationDetours=false){
+ const nodes=[...layout.homes.map(h=>h.home),layout.merchants[0].region,...(destinationDetours?["journey-junction","journey-alternate"]:[])].map(id=>({id,region:id}));
  const globalGraph={version:1,id:topologyVersion,scopes:[{id:"town",parent:null,kind:"region"}],
   nodes:nodes.map(({id})=>({id,scope:"town",kind:"point"})),
   edges:layout.homes.map(h=>({id:road(h),from:h.home,to:h.area,kind:"link",ticks:1n,capacity:layout.population,modes:[mode],requires:[]}))};
@@ -39,6 +39,16 @@ function localRoads(world,layout,route,confidence,strandedReturns=false){
   const edge=returnRoad(h),{region,id}=route(h);
   globalGraph.edges.push({id:edge,from:h.area,to:h.home,kind:"link",ticks:1n,capacity:layout.population,modes:[mode],requires:[]});
   candidates.push({edge,visible:true,pathKind:"established",effort:0n,risk:0n,confidence,condition:{region,id},engineering:null});
+ }
+ if(destinationDetours){
+  const add=(id,from,to,condition=null)=>{
+   globalGraph.edges.push({id,from,to,kind:"link",ticks:1n,capacity:layout.population,modes:[mode],requires:[]});
+   candidates.push({edge:id,visible:true,pathKind:"established",effort:0n,risk:0n,confidence,condition,engineering:null});
+  };
+  for(const h of layout.homes)add("detour."+h.home,h.home,"journey-junction");
+  add("junction.market","journey-junction",layout.merchants[0].region,{region:"journey-junction",id:"market-open"});
+  add("junction.alternate","journey-junction","journey-alternate");
+  add("alternate.market","journey-alternate",layout.merchants[0].region);
  }
  return new NavigationDiscovery({world,globalGraph,topologyVersion,nodes,candidates});
 }
@@ -53,7 +63,7 @@ function createAgencyTown({corpus,confidence=850000n,capacity=12n,inspectionCost
    return layout.homes.map(({actor})=>({actor,capacity,initial:capacity,restDuration:1n,restRecovery:1n}));
   },
   install({scheduler,ledger,competition,commitments,households,layout,route,seed}){
-   const world=scheduler.world,discovery=localRoads(world,layout,route,confidence,daily?.strandedReturns??false);
+   const world=scheduler.world,discovery=localRoads(world,layout,route,confidence,daily?.strandedReturns??false,daily?.destinationDetours??false);
    const homes=new Map(layout.homes.map(h=>[h.actor,h]));
    const capabilities=["communication.speak_local",perceptionCapability,navigationObservationCapability,...(daily?.restRecognition?[restCapability]:[])];
    const knowledge=new ActorSemanticKnowledge({world,corpus,id:"town.residents",capabilities,
@@ -92,7 +102,7 @@ function createAgencyTown({corpus,confidence=850000n,capacity=12n,inspectionCost
    if(daily?.destinationTravel){
     const profiles=new Map(ledger.configuration.effort.map(p=>[p.actor,p]));
     installDestinationTravel(scheduler,{ledger,commitments,competition,navigation:discovery,discovery:siteKnowledge,reports:daily.reportPlanning?siteReports:null,recognition,seed,every:1n,
-     journeys:layout.homes.map(h=>({id:"rest-"+h.actor,actor:h.actor,edge:road(h),mode,profile:"town.rest-sites",site:"public-rest."+h.area,kind:"rest"})),
+     journeys:layout.homes.map(h=>({id:"rest-"+h.actor,actor:h.actor,...(daily.destinationDetours?{destinationNode:h.area}:{edge:road(h)}),mode,profile:"town.rest-sites",site:"public-rest."+h.area,kind:"rest"})),
      forecast({actor,destination,balance,travelEffort}){
       const site=restTerms(profiles.get(actor),destination.region);if(!site?.discovery||site.discovery.site!==destination.site)return null;
       const gap=balance.capacity-balance.available+travelEffort,recovery=gap<site.recovery?gap:site.recovery;

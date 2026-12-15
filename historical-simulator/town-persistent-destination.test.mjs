@@ -1,0 +1,54 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {readFileSync} from "node:fs";
+import {resolveCorpus} from "./shared-corpus.mjs";
+import {createAgencyTown} from "./town-agency.mjs";
+import {destinationTravelMovement,destinationTravelStart,destinationTravelBlocked} from "./destination-travel.mjs";
+const corpus=resolveCorpus(JSON.parse(readFileSync(new URL("./corpus/cogr-source.v1.json",import.meta.url))));
+const actor=0n,home="home-000",junction="journey-junction",alternate="journey-alternate",market="market",site="public-rest.market",owner="activity.destination-travel:rest-0";
+const town=(checkpoint=null)=>createAgencyTown({corpus,checkpoint,confidence:1000000n,controls:{households:4,days:4},dailyLife:{initial:5n,siteDiscovery:true,destinationTravel:true,destinationDetours:true,restEvery:1n,restRecovery:1n,awayRestRecovery:12n,awayRestDuration:1n,weight:40}});
+const events=(t,id)=>t.world.entityHistory(actor).filter(e=>e.activityId===id||e.movementId===id);
+const effort=t=>t.ledger.effortState(actor);
+const event=(t,id)=>t.world.events(id-1,1)[0];
+const move=(t,to)=>t.world.transferEntity({ordinal:actor,to,reason:"Authored opening route and site experience",expectedRevision:t.world.revision});
+const condition=(t,region,id,value)=>t.world.setCondition({region,id,value,reason:"External road condition"});
+function observe(t,node,edge){const d=t.agency.discovery;while(!d.sync({budget:2048}).complete){}return d.observe({actor,node,edge,mode:"walk",expectedRevision:t.world.revision});}
+function setup(alternative=true){
+ const t=town();condition(t,home,"route-open",false);observe(t,home,"approach."+home);observe(t,home,"detour."+home);
+ move(t,junction);observe(t,junction,"junction.market");if(alternative){observe(t,junction,"junction.alternate");move(t,alternate);observe(t,alternate,"alternate.market");}
+ move(t,market);t.agency.siteKnowledge.observe({actor,site,expectedRevision:t.world.revision});move(t,home);return t;
+}
+function pair(a,b,at){a.scheduler.advance(at);for(let n=0;n<50000;n++)if(b.scheduler.advance(at,{budget:1}).complete){assert.deepEqual(b.checkpoint(),a.checkpoint());return;}assert.fail("Town did not settle");}
+const selected=(t,start)=>event(t,start.evidence.destinationTravel.decision).evidence.cognitiveChoice;
+test("multi-edge forecast commits only the first leg and reranks the remaining destination journey from the actual intermediate region",()=>{
+ const a=setup();a.scheduler.advance(1n);const first=events(a,destinationTravelStart)[0];assert.ok(first);
+ const offer=first.evidence.destinationTravel.context,decision=selected(a,first);
+ assert.deepEqual(offer.journey.route.nodes,[home,junction,market]);assert.equal(offer.journey.travelEffort,2n);assert.equal(offer.journey.leg.effort,1n);
+ const projection=decision.decision.candidates.find(c=>c.id===owner);
+ assert.equal(projection.path.length,3);assert.equal(projection.costs.effort,1n);assert.equal(projection.costs.time,1n);
+ assert.equal(a.world.locate(actor).region,home);assert.equal(effort(a).available,5n);
+ const b=town(a.checkpoint());pair(a,b,2n);const [firstArrival]=events(a,destinationTravelMovement);
+ assert.equal(firstArrival.to,junction);assert.equal(effort(a).available,4n);
+ const starts=events(a,destinationTravelStart);assert.equal(starts.length,2);const second=starts[1];
+ assert.equal(second.evidence.destinationTravel.context.journey.previous,firstArrival.id);
+ assert.ok(selected(a,second).offers.find(o=>o.id===owner).causes.includes(firstArrival.id));
+ assert.notEqual(second.evidence.destinationTravel.decision,first.evidence.destinationTravel.decision);
+ pair(a,b,3n);assert.deepEqual(events(a,destinationTravelMovement).map(e=>e.to),[junction,market]);assert.equal(effort(a).available,3n);
+ assert.equal(events(a,"activity.effort-rest.v1").some(e=>e.evidence.change.kind==="rest-finish"),false);
+ pair(a,b,5n);assert.ok(events(a,"activity.effort-rest.v1").some(e=>e.region===market&&e.evidence.change.kind==="rest-finish"));
+});
+test("a witnessed blocked edge changes only the actor's next route and an independently ranked alternate reaches the same destination",()=>{
+ const a=setup();a.scheduler.advance(1n);const closure=condition(a,junction,"market-open",false),b=town(a.checkpoint());
+ pair(a,b,2n);const blocked=events(a,destinationTravelBlocked)[0];assert.ok(blocked?.causes.includes(closure.id));
+ assert.equal(blocked.evidence.destinationTravel.edge,"junction.market");assert.equal(a.world.locate(actor).region,junction);assert.equal(effort(a).available,4n);
+ pair(a,b,3n);const second=events(a,destinationTravelStart)[1];assert.ok(second);
+ const j=second.evidence.destinationTravel.context.journey;
+ assert.deepEqual(j.route.nodes,[junction,alternate,market]);assert.equal(j.previous,blocked.id);
+ assert.ok(j.causes.includes(blocked.id));assert.equal(effort(a).available,4n);
+ pair(a,b,5n);assert.deepEqual(events(a,destinationTravelMovement).map(e=>e.to),[junction,alternate,market]);assert.equal(effort(a).available,2n);
+});
+test("a witnessed obstruction cannot reveal an unobserved alternate route",()=>{
+ const a=setup(false);a.scheduler.advance(1n);condition(a,junction,"market-open",false);a.scheduler.advance(6n);
+ assert.ok(events(a,destinationTravelBlocked).length);assert.deepEqual(events(a,destinationTravelMovement).map(e=>e.to),[junction]);
+ assert.equal(a.world.locate(actor).region,junction);assert.equal(effort(a).available,4n);
+});
