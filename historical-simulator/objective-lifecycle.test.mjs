@@ -73,3 +73,47 @@ test("generic objective transition contract distinguishes active, deferred and a
  assert.equal(objectiveTransitionAllowed(abandoned,"abandoned",2),false);
  assert.equal(objectiveTransitionAllowed(active,"completed",1),false);
 });
+
+test("objective projection advances bounded pages, retains only disposition references and never rescans actor history",()=>{
+ const f=fixture(),w=f.w;
+ const s=write(w,actor,"test.source",{}),a=f.choose("abandoned","job-a",s.id);
+ const q=write(w,actor,"test.source",{}),b=f.choose("readopted","job-a",q.id);
+ const z=write(w,actor,"test.source",{}),c=f.choose("deferred","job-b",z.id);
+ for(let i=0;i<103;i++)write(w,BigInt(i%3),"test.unrelated",{i});
+ const restored=fixture(MacroWorld.fromCheckpoint(w.checkpoint())),rw=restored.w,L=restored.lifecycle;
+ rw.entityHistory=()=>{throw Error("Objective projection used a full actor-history scan")};
+ const before=rw.checkpoint();
+ assert.deepEqual(L.stats(),{cursor:0,actors:0,identities:0,dispositions:0});
+ const first=L.sync({budget:1});assert.deepEqual(first,{cursor:1,complete:false,work:1});
+ let work=first.work,steps=1;
+ for(;;){const step=L.sync({budget:7});assert.ok(step.work<=7);work+=step.work;steps++;if(step.complete)break;assert.ok(steps<1000);}
+ assert.equal(work,rw.eventCount);
+ assert.deepEqual(L.stats(),{cursor:rw.eventCount,actors:1,identities:2,dispositions:3});
+ assert.equal(restored.state("job-a").event,b.result.effect);
+ assert.equal(restored.state("job-b").event,c.result.effect);
+ assert.equal(restored.state("job-a",{before:a.record.id+1}).status,"abandoned");
+ assert.equal(restored.state("job-a",{before:a.result.effect+1}).status,"active");
+ assert.deepEqual(L.latest(actor).map(e=>e.id),[c.result.effect,b.result.effect]);
+ assert.deepEqual(L.latest(actor,{before:b.result.effect+1}).map(e=>e.id),[a.result.effect]);
+ assert.equal(L.state(1n,["employment","job-a"]).status,"active");
+ assert.deepEqual(L.sync({budget:1}),{cursor:rw.eventCount,complete:true,work:0});
+ assert.deepEqual(rw.checkpoint(),before);
+ const later=write(rw,2n,"test.unrelated",{suffix:true});
+ assert.deepEqual(L.sync({budget:1}),{cursor:later.id,complete:true,work:1});
+ assert.deepEqual(L.stats(),{cursor:later.id,actors:1,identities:2,dispositions:3});
+});
+test("partial objective prefixes do not index later events or admit an effect before its cognitive decision",()=>{
+ const f=fixture(),s=write(f.w,actor,"test.source",{}),a=f.choose("abandoned","job-a",s.id);
+ const r=fixture(MacroWorld.fromCheckpoint(f.w.checkpoint())),L=r.lifecycle;
+ assert.equal(r.state("job-a",{before:s.id+1}).status,"active");
+ assert.deepEqual(L.stats(),{cursor:s.id,actors:0,identities:0,dispositions:0});
+ assert.equal(r.state("job-a",{before:a.result.effect+1}).status,"active");
+ assert.deepEqual(L.stats(),{cursor:a.result.effect,actors:1,identities:1,dispositions:1});
+ assert.equal(r.state("job-a",{before:a.record.id+1}).status,"abandoned");
+ assert.equal(L.stats().cursor,a.record.id);
+ assert.equal(r.state("job-a",{before:a.result.effect+1}).status,"active");
+ assert.equal(L.stats().cursor,a.record.id);
+ assert.throws(()=>L.sync({budget:0}),/budget/);
+ assert.throws(()=>L.sync({through:r.w.eventCount+1}),/frontier/);
+ assert.throws(()=>L.state(actor,["employment","job-a"],{before:r.w.eventCount+2}),/boundary/);
+});

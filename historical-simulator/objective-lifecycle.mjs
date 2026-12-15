@@ -49,26 +49,65 @@ function createObjectiveLifecycle({world,activityId,evidenceKey,operations,ident
      verifyEffect(actor,offer.input,c.result,e.at)!==true)throw Error("Invalid objective disposition witness");
   return structuredClone(v);
  }
- // Only effects followed by their selected choice inside the requested
- // prefix can contribute. A latest-per-identity enumeration is useful for
- // reconsideration without giving the adapter a second mutable state table.
- function latest(actor,{before=world.eventCount+1}={}){
-  boundary(actor,before);
-  const rows=world.entityHistory(actor),seen=new Set(),result=[];
-  for(let i=rows.length-1;i>=0;i--){
-   const e=rows[i],v=e.evidence?.[evidenceKey];
-   if(e.id+1>=before||e.activityId!==activityId||!v)continue;
-   const key=identityKey(identity(v));if(seen.has(key))continue;seen.add(key);result.push(e);
+ // Sparse derived index: retain only objective event IDs and identity
+ // keys. The immutable journal remains the source of every witness.
+ // Do not verify adapters while ingesting: readoption verification may
+ // itself query an earlier historical prefix of this same projection.
+ const actors=new Map();let cursor=0,identities=0,dispositions=0;
+ function sync({budget=2048,through=world.eventCount}={}){
+  if(!Number.isSafeInteger(budget)||budget<1||budget>100000||
+     !Number.isSafeInteger(through)||through<0||through>world.eventCount||cursor>world.eventCount)
+   throw Error("Invalid objective projection budget or frontier");
+  if(cursor>=through)return {cursor,complete:true,work:0};
+  const page=world.events(cursor,Math.min(budget,through-cursor));
+  for(const e of page){
+   if(e.id!==cursor+1)throw Error("Objective projection journal gap");
+   const v=e.evidence?.[evidenceKey];
+   if(e.activityId===activityId&&v){
+    const actor=e.ranges?.[0]?.start;
+    if(!nat(actor)||actor>=world.total||!owned(e,actor)||!e.assessment)
+     throw Error("Invalid objective disposition effect");
+    const key=identityKey(identity(v));let goals=actors.get(actor);
+    if(!goals){goals=new Map();actors.set(actor,goals)}
+    let ids=goals.get(key);
+    if(!ids){ids=[];goals.set(key,ids);identities++}
+    ids.push(e.id);dispositions++;
+   }
+   cursor=e.id;
   }
-  return result;
+  return {cursor,complete:cursor>=through,work:page.length};
+ }
+ function ready(before){
+  while(!sync({through:before-1}).complete){}
+ }
+ // An effect alone is not an accepted transition. Its following selected
+ // decision must be inside the prefix. Binary search even when the index
+ // has already advanced beyond that historical boundary.
+ function last(ids,before){
+  if(!ids)return null;
+  let lo=0,hi=ids.length;
+  while(lo<hi){const mid=lo+Math.floor((hi-lo)/2);
+   if(ids[mid]+1<before)lo=mid+1;else hi=mid;
+  }
+  return lo===0?null:ids[lo-1];
+ }
+ function latest(actor,{before=world.eventCount+1}={}){
+  boundary(actor,before);ready(before);
+  const selected=[];
+  for(const ids of actors.get(actor)?.values()??[]){
+   const id=last(ids,before);if(id!==null)selected.push(id);
+  }
+  return selected.sort((a,b)=>b-a).map(event);
  }
  function state(actor,goal,{before=world.eventCount+1,at=world.time}={}){
   boundary(actor,before);if(!nat(at))throw Error("Invalid objective projection time");
-  const key=identityKey(goal),e=latest(actor,{before}).find(e=>identityKey(identity(e.evidence[evidenceKey]))===key);
-  if(!e)return initial();
-  const q=verifyDisposition(e,actor);
-  return {status:q.status==="readopted"||q.status==="deferred"&&at>=q.until?"active":q.status,event:e.id,boundary:q.boundary,until:q.until};
+  const key=identityKey(goal);ready(before);
+  const id=last(actors.get(actor)?.get(key),before);
+  if(id===null)return initial();
+  const q=verifyDisposition(event(id),actor);
+  return {status:q.status==="readopted"||q.status==="deferred"&&at>=q.until?"active":q.status,event:id,boundary:q.boundary,until:q.until};
  }
- return Object.freeze({boundTo:w=>w===world,state,latest,verifyDisposition});
+ const stats=()=>({cursor,actors:actors.size,identities,dispositions});
+ return Object.freeze({boundTo:w=>w===world,state,latest,verifyDisposition,sync,stats});
 }
 export {createObjectiveLifecycle,objectiveTransitionAllowed};
