@@ -8,10 +8,17 @@ const exact=(x,ks)=>x&&typeof x==="object"&&!Array.isArray(x)&&Object.keys(x).le
 const clone=x=>structuredClone(x),canonical=x=>Array.isArray(x)?x.map(canonical):x&&typeof x==="object"?Object.fromEntries(Object.keys(x).sort(cmp).map(k=>[k,canonical(x[k])])):x;
 const fingerprint=x=>encodeCheckpoint(canonical(x)),same=(a,b)=>fingerprint(a)===fingerprint(b);
 const living=new Set(["susceptible","resistant","incubating","ill"]);
-const owned=(e,a)=>e?.kind==="activity"&&e.template==="human"&&e.count===1n&&e.ranges?.length===1&&e.ranges[0].start===a&&e.ranges[0].end===a+1n;
+const exactPerson=(e,a)=>e?.template==="human"&&e.count===1n&&e.ranges?.length===1&&e.ranges[0].start===a&&e.ranges[0].end===a+1n;
+const owned=(e,a)=>e?.kind==="activity"&&exactPerson(e,a);
 const links=ids=>[...new Set(ids)].sort(cmp);
 function event(w,id){if(!eid(id)||id>w.eventCount)throw Error("Invalid cognitive event");const e=w.events(id-1,1)[0];if(e?.id!==id)throw Error("Missing cognitive event");return e}
-function ownedEvent(w,actor,id,before){const e=event(w,id);if(id>=before||!owned(e,actor))throw Error("Cognitive context must be actor-owned and earlier");return e}
+function ownedEvent(w,actor,id,before,{context=false}={}){
+ const e=event(w,id);
+ // A person's completed exact transfer is legitimate historical context.
+ // Selected effects and previous cognitive choices remain activity-only.
+ if(id>=before||!(owned(e,actor)||context&&e.kind==="transfer"&&exactPerson(e,actor)))throw Error("Cognitive context must be actor-owned and earlier");
+ return e;
+}
 function operationRegistry(operations){
  if(!Array.isArray(operations)||!operations.length||operations.length>32)throw Error("Invalid cognitive operation registry");
  const map=new Map();
@@ -39,7 +46,7 @@ function normalizeOffers(w,actor,map,offers,before){
  if(!Array.isArray(offers)||offers.length>64||new Set(offers.map(x=>x?.id)).size!==offers.length)throw Error("Invalid cognitive alternatives");
  return offers.map(o=>{
   if(!exact(o,["id","operation","input","view","causes"])||!token(o.id)||!map.has(o.operation)||!Array.isArray(o.causes)||o.causes.length>128||new Set(o.causes).size!==o.causes.length||fingerprint([o.input,o.view]).length>32768)throw Error("Invalid cognitive alternative");
-  for(const id of o.causes)ownedEvent(w,actor,id,before);
+  for(const id of o.causes)ownedEvent(w,actor,id,before,{context:true});
   return {...clone(o),causes:links(o.causes)};
  }).sort((a,b)=>cmp(a.id,b.id));
 }

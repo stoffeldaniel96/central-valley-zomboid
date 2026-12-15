@@ -12,3 +12,5 @@ Limitations: up to 16 route edges; aggregated hypothetical suffix; one physical 
 node --test historical-simulator/town-persistent-destination.test.mjs historical-simulator/town-destination-travel.test.mjs historical-simulator/destination-journey.test.mjs historical-simulator/town-recovery-loop.test.mjs
 node --test historical-simulator/*.test.mjs
 ```
+
+Native CI correction: run 49436936476 at 1e666e04 passed 1,142 of 1,145 tests; all three new journey cases stopped at cognitive offer context validation because exact-person transfers were excluded. Offer provenance now accepts earlier actor-owned exact-person transfers. Previous cognitive choices and immediate cognitive operation results remain activity-only. New regression covers successful replay plus foreign/cohort rejection; expected consolidated count 1,146, pending native acceptance.

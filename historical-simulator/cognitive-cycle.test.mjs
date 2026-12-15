@@ -50,3 +50,16 @@ test("mid-cycle checkpoint replay is exact across budget slicing; changed profil
  b.scheduler.restoreCheckpoint(cp);assert.deepEqual(b.cycle.state(),a.cycle.state());run(a,6n,7);run(b,6n,1);assert.deepEqual(b.w.checkpoint(),a.w.checkpoint());assert.deepEqual(b.scheduler.checkpoint(),a.scheduler.checkpoint());assert.deepEqual(b.cycle.state(),a.cycle.state());
  const c=cycleFixture({w:MacroWorld.fromCheckpoint(wp),seed:false,profile:"changed"});assert.throws(()=>c.scheduler.restoreCheckpoint(cp),/Incompatible cognitive cycle profile/);
 });
+
+test("cognitive offers admit earlier exact-person movement context but reject foreign or cohort movement",()=>{
+ const w=world();w.partition("world",[{id:"home",count:3n},{id:"away",count:0n}]);
+ const move=(start,end,from,to)=>w.transferRanges({...cur(w),from,to,template:"human",state:"susceptible",ranges:[{start,end}],reason:"Historical movement"});
+ const own=move(0n,1n,"home","away"),foreign=move(1n,2n,"home","away"),group=move(0n,2n,"away","home");
+ const before=w.checkpoint();
+ assert.throws(()=>choose(w,()=>[offer("a",[foreign.id])]),/actor-owned/);
+ assert.throws(()=>choose(w,()=>[offer("a",[group.id])]),/actor-owned/);
+ assert.deepEqual(w.checkpoint(),before);
+ const r=choose(w,()=>[offer("a",[own.id],"noop")]);
+ assert.equal(r.decision.selected,"a");assert.deepEqual(r.record.causes,[own.id]);
+ assert.deepEqual(replayCognitiveChoice(w,r.record.id,operations).decision,r.decision);
+});
