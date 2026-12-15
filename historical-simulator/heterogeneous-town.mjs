@@ -103,16 +103,21 @@ function createTown({controls={},checkpoint=null,agencyModel=null,branch=checkpo
  }
  else if(x.context.kind==="return"){const carried=x.context.cargo??0n;add(id,Number(x.duration),carried?{cargo:carried}:{},{atHome:1n,...(carried?{cargo:-carried,food:carried}:{})});}
  else if(x.context.kind==="employment"){add(id,Number(x.duration),{},{});add(id+"-pay",1,{},{cash:x.context.rate},[id],8000);if(!x.context.localWork)for(const m of destinations(l,h))if(food<h.size)shop(id+"-"+m.id,m,2*deliveryStops(l,h,m).length+1,cash+x.context.rate,[id+"-pay"])}
+ else if(x.context.localPurchase){const m=merchants.get(x.context.merchant),quantity=x.context.maximum;add(id,Number(x.duration),{cash:quantity*m.price},{cash:-quantity*m.price,cargo:quantity},[],experience.expectation(actor,m.id).probabilityBps);}
  else{const m=merchants.get(x.context.merchant),carried=sum(ledger.deliveryState(m.id,actor).stocks.slice(0,-1),s=>s.amount);if(carried>0n)add(id,Number(x.duration),{cargo:carried},{cargo:-carried,food:carried});else shop(id,m,Number(x.duration),cash,[])}}
  if(agency){
   const probability=agency.routeExpectation(actor);
-  const departures=new Set(alternatives.filter(x=>!x.context.localWork&&!["rest","destination"].includes(x.context.kind)).map(x=>roots[x.owner]));
+  const departures=new Set(alternatives.filter(x=>!x.context.localWork&&!x.context.localPurchase&&!["rest","destination"].includes(x.context.kind)).map(x=>roots[x.owner]));
   const returns=new Set(alternatives.filter(x=>x.context.kind==="return").map(x=>roots[x.owner]));
   for(const action of actions)if(departures.has(action.id))action.successBps=Math.floor(action.successBps*(returns.has(action.id)?agency.routeExpectation(actor,"return"):probability)/10000);
  }
  const reserve=l.financial?liquidityBudget({world,ledger},{actor,account:acct(actor),agreements:expenses.filter(x=>x.debtor===actor).map(x=>x.agreement),through:world.time+day,expectedRevision:world.revision}).reserve:0n;
  const graph={initial,roots,actions,metrics:{cash:{quantity:"cash",unit:"ratio",scale:h.size*3n+2n+reserve},food:{quantity:"food",unit:"ratio",scale:h.size}}};
  if(agencyModel?.daily?.strandedReturns){graph.initial.atHome=world.locate(actor).region===h.home?1n:0n;graph.metrics.atHome={quantity:"atHome",unit:"ratio",scale:1n};}
+ if(agencyModel?.daily?.localPurchase){
+  graph.initial.ownedSupplies=food+cargo;graph.metrics.ownedSupplies={quantity:"ownedSupplies",unit:"ratio",scale:h.size};
+  for(const a of graph.actions){const delta=(a.delta.food??0n)+(a.delta.cargo??0n);if(delta!==0n)a.delta.ownedSupplies=delta;}
+ }
  if(agencyModel?.daily)agencyModel.daily.price(graph,alternatives,ledger.effortState(actor));
  if(agencyModel?.daily?.persistentFoodPressure)agencyModel.daily.observedNeed(graph,consumption.needState(actor),h.size);
  return graph;
@@ -135,7 +140,7 @@ function createTown({controls={},checkpoint=null,agencyModel=null,branch=checkpo
   installEncounterRepayment(scheduler,{ledger,commitments,encounters,offer,reserve:({actor})=>{const h=homes.get(actor),food=world.resource(h.home,h.pantry).amount;return maxFood(h.size,food)*l.merchants.reduce((p,m)=>min(p,m.price),l.merchants[0].price)}},{seed});
   for(const m of l.merchants){const suppliers=[...suppliersFor(l,m).map(e=>({procurement:m.id+"-"+e.id,seller:e.actor})),...(l.freight&&m.id==="grocer"?[{procurement:freightId,seller:l.employers[1].actor}]:[])];capital.set(m.id,installTownCapital(scheduler,{ledger,merchant:m,agreements:expenses.filter(x=>x.debtor===m.actor).map(x=>x.agreement),suppliers,target:BigInt(l.controls.households)*2n,offer},{seed}))}
  }
- installProvisioningJourneys(scheduler,{households,ledger,commitments,competition,onReturn,strandedReturns:daily?.cargoReturns??false,observeArrival:({world,buyer,merchant})=>experience.observe(buyer,merchant,{expectedRevision:world.revision}),journeys:l.residences.flatMap(h=>destinations(l,h).map(m=>({id:String(h.actor)+"-"+m.id,binding:binding(h,m),requirements,policy,tenderAccount:acct(h.actor),firstAt:h.startAt,idleTicks:20n,stepTicks:1n,maxQuantity:2n,departureEvery:day,departureOffsets:h.operator?[0n]:[0n,10n,16n]}))),offers:({journey,maximum})=>{const m=merchants.get(journey.binding.merchant);return Array.from({length:Number(maximum)},(_,i)=>{const quantity=BigInt(i+1);return {id:String(quantity),request:{merchant:m.id,quantity,buyerAssent:true,offer:offer(journey.binding.buyer,m.actor,quantity*m.price,"town household supplies")}}})}},{seed});
+ installProvisioningJourneys(scheduler,{households,ledger,commitments,competition,onReturn,strandedReturns:daily?.cargoReturns??false,observeArrival:({world,buyer,merchant})=>experience.observe(buyer,merchant,{expectedRevision:world.revision}),journeys:l.residences.flatMap(h=>destinations(l,h).map(m=>({id:String(h.actor)+"-"+m.id,binding:binding(h,m),requirements,policy,tenderAccount:acct(h.actor),firstAt:h.startAt,idleTicks:20n,stepTicks:1n,maxQuantity:2n,...(daily?.localPurchase?{localPurchase:true}:{}),departureEvery:day,departureOffsets:h.operator?[0n]:[0n,10n,16n]}))),offers:({journey,maximum})=>{const m=merchants.get(journey.binding.merchant);return Array.from({length:Number(maximum)},(_,i)=>{const quantity=BigInt(i+1);return {id:String(quantity),request:{merchant:m.id,quantity,buyerAssent:true,offer:offer(journey.binding.buyer,m.actor,quantity*m.price,"town household supplies")}}})}},{seed});
  if(l.freight)installSupplierFreight(scheduler,{ledger,commitments,routes:[{id:"packer-east",carrier:l.employers[1].actor,buyer:l.merchants[0].actor,account:acct(l.merchants[0].actor),procurement:freightId,firstAt:11n,every:day,stepTicks:1n,capacity:BigInt(l.controls.households),reserve:0n,stops:[{region:west,stock:supplier(l.employers[1]),requires:[]},{region:crossing,stock:freightStock,requires:[crossCondition()]},{region:east,stock:remoteStock,requires:[crossCondition()]}]}],dispatch:({maximum})=>maximum,offer:({route,state,maximum})=>{
   if(l.financial)return capital.get("grocer").freightOffer(route.procurement);
   const target=BigInt(l.controls.households)*2n,quantity=state.stock.amount<target?min(maximum,target-state.stock.amount):0n;

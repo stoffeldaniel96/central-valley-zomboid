@@ -517,7 +517,7 @@ class EconomicLedger{
   this.#services.applyEarn(plan);this.#deferred.applyIssue(plan.obligation);
  }
  #merchantPlan(request,region,tick,before,subjectFor){
-  plain(request,["merchant","quantity","offer","buyerAssent","grant","intent","journeyEvent","encounterExchange"]);
+  plain(request,["merchant","quantity","offer","buyerAssent","grant","intent","journeyEvent","encounterExchange","localDecision"]);
   const s=this.#config.settlement,m=s?.merchants?.find(x=>x.id===request.merchant),amount=integer(request.quantity);
   if(!m||m.region!==region||amount<=0n||request.buyerAssent!==true||request.offer?.legs?.length!==1)throw Error("Invalid merchant checkout or buyer assent");
   const buyer=integer(request.offer.buyer),seller=integer(request.offer.seller),slot=m.collection.find(x=>x.buyer===buyer);
@@ -546,6 +546,18 @@ class EconomicLedger{
    if(e?.kind!=="transfer"||e.movementId!=="household.provisioning-travel.v1"||e.to!==region||e.template!=="human"||e.count!==1n||e.ranges.length!==1||e.ranges[0].start!==buyer||e.ranges[0].end!==buyer+1n||e.evidence?.merchant!==m.id||e.evidence?.mode!=="out")throw Error("Invalid purchase journey predecessor");
    journeyCause=id;
   }
+  let localDecision=null;
+  if(request.localDecision!==undefined){
+   const id=request.localDecision;
+   if(journeyCause!==null||!provisioning||!Number.isSafeInteger(id)||id<1||id>=before)throw Error("Invalid local purchase decision");
+   const e=this.#world.events(id-1,1)[0],d=e?.evidence?.cognitiveChoice,o=d?.offers.find(x=>x.id===d.decision.selected),c=o?.input?.context;
+   if(e?.activityId!=="shared.cognitive-choice.v1"||!e.assessment||e.region!==region||e.at!==tick||e.template!=="human"||e.count!==1n||
+      e.ranges.length!==1||e.ranges[0].start!==buyer||e.ranges[0].end!==buyer+1n||d?.actor!==buyer||d.selectedOperation!=="he.activity.departure-intent"||
+      o?.operation!==d.selectedOperation||o.input.actor!==buyer||c?.kind!=="provisioning"||c.localPurchase!==true||c.merchant!==m.id||c.region!==region||
+      c.price!==price.perLot||typeof c.maximum!=="bigint"||amount>c.maximum||!exactTerms(rankIndividualChoices(d.input),d.decision))throw Error("Invalid ranked local purchase");
+   if(this.#world.entityHistory(buyer).some(x=>x.id>id&&x.id<before&&(x.kind==="transfer"||x.interactionId===merchantMechanism&&x.evidence?.request?.localDecision===id)))throw Error("Consumed or displaced local purchase decision");
+   localDecision=id;
+  }
   let membershipCause=null;
   if(provisioning){
    const destination=intention.stocks.at(-1);
@@ -563,8 +575,8 @@ class EconomicLedger{
   const transfers=settled?[{from:stock.id,to:collection.id,unit:m.unit,amount}]:[];
   const resources=settled?[{region,id:stock.id,unit:m.unit,before:stock.amount,after:stock.amount-amount,debit:amount,credit:0n},{region,id:collection.id,unit:m.unit,before:collection.amount,after:collection.amount+amount,debit:0n,credit:amount}]:[];
   const offer={buyer,seller,purpose:plan.purpose,legs:plan.legs,assessments:plan.assessments,...(plan.bundleAssessments.length?{bundleAssessments:plan.bundleAssessments}:{})};
-  const evidence={version:1,source:this.#config.source,actors:plan.actors,request:{merchant:m.id,quantity:amount,offer,buyerAssent:true,...(authority?{grant:authority.grant}:{}),...(intention?{intent:intention.policy}:{}),...(journeyCause===null?{}:{journeyEvent:journeyCause}),...(exchange?{encounterExchange:exchange.link}:{})},...(authority?{authority}:{}),...(price.calibration?{quote:price}:{}),...(intention?{intention}:{}),stock,collection,outcome,issues,decisions:plan.decisions,checks:plan.checks,methodEvidence:plan.methodEvidence,custodyEvidence:plan.custodyEvidence,postings};
-  const causes=unique([...this.#tradeCauses(plan),stock.lastEvent,collection.lastEvent,...(intention?.stocks.map(s=>s.lastEvent)??[]),membershipCause,journeyCause,...(exchange?.causes??[]),...(authority?.causes??[])].filter(Number.isSafeInteger)).sort((a,b)=>a-b);
+  const evidence={version:1,source:this.#config.source,actors:plan.actors,request:{merchant:m.id,quantity:amount,offer,buyerAssent:true,...(authority?{grant:authority.grant}:{}),...(intention?{intent:intention.policy}:{}),...(journeyCause===null?{}:{journeyEvent:journeyCause}),...(localDecision===null?{}:{localDecision}),...(exchange?{encounterExchange:exchange.link}:{})},...(authority?{authority}:{}),...(price.calibration?{quote:price}:{}),...(intention?{intention}:{}),stock,collection,outcome,issues,decisions:plan.decisions,checks:plan.checks,methodEvidence:plan.methodEvidence,custodyEvidence:plan.custodyEvidence,postings};
+  const causes=unique([...this.#tradeCauses(plan),stock.lastEvent,collection.lastEvent,...(intention?.stocks.map(s=>s.lastEvent)??[]),membershipCause,journeyCause,localDecision,...(exchange?.causes??[]),...(authority?.causes??[])].filter(Number.isSafeInteger)).sort((a,b)=>a-b);
   return {evidence,causes,transfers,resources,custodyChanges};
  }
  #applyMerchant(e){

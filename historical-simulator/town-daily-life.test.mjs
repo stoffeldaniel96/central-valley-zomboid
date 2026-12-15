@@ -156,3 +156,50 @@ test("local work is opt-in and an unrecognized remote location does not receive 
  localAt(a,"journey-junction");const b=localTown({destinationDetours:true,siteDiscovery:true,destinationTravel:true},a.checkpoint());localPair(a,b,7n);
  assert.equal(localEvents(a,localStart).length,0);assert.equal(a.ledger.serviceContract(a.contracts[0].id).credited,0);
 });
+
+const localCheckout="economy.merchant-checkout.v1",cargoDelivery="economy.merchant-delivery.v1";
+const purchaseTown=(options={},checkpoint=null)=>town({localPurchase:true,initial:12n,...options},checkpoint);
+function purchaseOpening(options={}){
+ const a=purchaseTown(options);localAt(a,localRegion);localCondition(a,localHome,"route-open",false);return a;
+}
+const localSales=t=>localEvents(t,localCheckout).filter(e=>e.evidence.outcome==="settled"&&e.evidence.request.offer.buyer===localActor);
+test("a co-located buyer can rank and settle a purchase into actual collection stock without home travel or pantry credit",()=>{
+ const a=purchaseOpening(),b=purchaseTown({},a.checkpoint());
+ let sale;
+ for(let at=1n;at<=17n&&!sale;at++){localPair(a,b,at);sale=localSales(a)[0];}
+ assert.ok(sale);assert.equal(sale.region,localRegion);
+ const {request}=sale.evidence,decision=request.localDecision;
+ assert.ok(Number.isSafeInteger(decision)&&sale.causes.includes(decision));assert.equal(request.journeyEvent,undefined);
+ const d=a.world.events(decision-1,1)[0].evidence.cognitiveChoice,o=d.offers.find(o=>o.id===d.decision.selected),root=d.input.graph.actions.find(x=>x.id===d.input.graph.roots[o.id]);
+ assert.equal(o.input.context.localPurchase,true);assert.equal(o.input.context.merchant,request.merchant);
+ assert.equal(root.delta.food,undefined);assert.equal(root.delta.cargo,o.input.context.maximum);assert.equal(root.delta.ownedSupplies,root.delta.cargo);
+ assert.equal(d.decision.candidates.find(c=>c.id===o.id).costs.effort,0n);
+ assert.equal(a.world.resource(localHome,"pantry").amount,0n);
+ const stocks=a.ledger.deliveryState(request.merchant,localActor).stocks;
+ assert.equal(stocks[0].amount,request.quantity);assert.equal(stocks.at(-1).amount,0n);
+ assert.equal(a.ledger.account("cash.0").balance,3n-request.offer.legs[0].amount);
+ assert.equal(a.world.locate(localActor).region,localRegion);
+ assert.ok(!localEvents(a,"household.provisioning-travel.v1").length&&!localEvents(a,cargoDelivery).length);
+ assert.throws(()=>a.ledger.previewCheckout(request,{expectedRevision:a.world.revision}),/Consumed or displaced local purchase decision/);
+ const restored=purchaseTown({},a.checkpoint());localPair(a,b,24n);localPair(b,restored,24n);
+ assert.equal(a.world.resource(localHome,"pantry").amount,0n);
+ assert.equal(a.ledger.deliveryState(request.merchant,localActor).stocks[0].amount,request.quantity);
+ assert.ok(Object.values(townSummary(a).checks).every(Boolean));
+});
+test("co-located procurement cannot settle without an actual eligible local seller",()=>{
+ const a=purchaseOpening();
+ for(const m of a.layout.merchants)a.world.transferEntity({ordinal:m.actor,to:localHome,reason:"Authored absent merchant",expectedRevision:a.world.revision});
+ const b=purchaseTown({},a.checkpoint());localPair(a,b,17n);
+ assert.ok(a.world.entityHistory(localActor).some(e=>e.evidence?.cognitiveChoice?.offers.some(o=>o.input.context?.localPurchase===true)));
+ assert.equal(localSales(a).length,0);assert.equal(a.ledger.account("cash.0").balance,3n);
+ assert.equal(a.world.resource(localHome,"pantry").amount,0n);assert.equal(a.world.locate(localActor).region,localRegion);
+});
+test("local procurement remains opt-in and does not infer availability from an unrelated remote location",()=>{
+ const legacy=town();localAt(legacy,localRegion);localCondition(legacy,localHome,"route-open",false);legacy.scheduler.advance(17n);
+ assert.equal(localSales(legacy).length,0);
+ const options={destinationDetours:true,siteDiscovery:true,destinationTravel:true};
+ const a=purchaseTown(options);localAt(a,"journey-junction");
+ const b=purchaseTown(options,a.checkpoint());localPair(a,b,17n);
+ assert.equal(localSales(a).length,0);assert.equal(a.world.locate(localActor).region,"journey-junction");
+ assert.ok(!a.world.entityHistory(localActor).some(e=>e.evidence?.cognitiveChoice?.offers.some(o=>o.input.context?.localPurchase===true)));
+});

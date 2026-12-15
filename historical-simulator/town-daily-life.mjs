@@ -3,10 +3,11 @@
 import {installEffortRecovery} from "./effort-activation.mjs";
 import {defaultSituatedReportPolicy} from "./situated-reports.mjs";
 import {pressureWeight,applyObservedFoodPressure} from "./observed-need.mjs";
-function townDailyLife({leg=1n,shift=2n,restDuration=2n,restRecovery=5n,restEvery=4n,weight=0.4,initial=null,immediateInterruptions=true,strandedReturns=true,cargoReturns=strandedReturns,awayRecovery=strandedReturns,awayRestDuration=3n,awayRestRecovery=2n,restRecognition=true,siteDiscovery=false,reportPlanning=false,destinationTravel=false,destinationDetours=false,destinationInquiry=false,destinationExploration=false,exploratoryWalkWeight=0,exploratoryArrivalInquiry=false,exploratoryHopLimit=1,destinationLongDetour=false,backtrackWeight=0,destinationBacktrackFixture=false,objectiveReview=false,objectiveDeferTicks=4n,alternativeRestSite=false,alternativeRestRecovery=6n,objectiveReadoption=false,actorEnergyWeights=[],persistentFoodPressure=false,homeDestination=false,homeArrivalInquiry=false,localWork=false},capacity){
+function townDailyLife({leg=1n,shift=2n,restDuration=2n,restRecovery=5n,restEvery=4n,weight=0.4,initial=null,immediateInterruptions=true,strandedReturns=true,cargoReturns=strandedReturns,awayRecovery=strandedReturns,awayRestDuration=3n,awayRestRecovery=2n,restRecognition=true,siteDiscovery=false,reportPlanning=false,destinationTravel=false,destinationDetours=false,destinationInquiry=false,destinationExploration=false,exploratoryWalkWeight=0,exploratoryArrivalInquiry=false,exploratoryHopLimit=1,destinationLongDetour=false,backtrackWeight=0,destinationBacktrackFixture=false,objectiveReview=false,objectiveDeferTicks=4n,alternativeRestSite=false,alternativeRestRecovery=6n,objectiveReadoption=false,actorEnergyWeights=[],persistentFoodPressure=false,homeDestination=false,homeArrivalInquiry=false,localWork=false,localPurchase=false},capacity){
  const positive=x=>typeof x==="bigint"&&x>0n;
  if(![leg,shift,restDuration,restRecovery,restEvery,capacity,awayRestDuration,awayRestRecovery].every(positive)||restDuration>999999n||awayRestDuration>999999n||typeof awayRecovery!=="boolean"||typeof restRecognition!=="boolean"||typeof siteDiscovery!=="boolean"||typeof reportPlanning!=="boolean"||typeof destinationTravel!=="boolean"||typeof destinationDetours!=="boolean"||typeof destinationInquiry!=="boolean"||typeof destinationExploration!=="boolean"||typeof exploratoryArrivalInquiry!=="boolean"||!Number.isSafeInteger(exploratoryHopLimit)||exploratoryHopLimit<1||exploratoryHopLimit>16||exploratoryHopLimit>1&&!exploratoryArrivalInquiry||typeof destinationLongDetour!=="boolean"||destinationLongDetour&&!destinationDetours||!Number.isFinite(backtrackWeight)||backtrackWeight<0||backtrackWeight>0&&!exploratoryArrivalInquiry||typeof objectiveReview!=="boolean"||objectiveReview&&!destinationInquiry||typeof objectiveReadoption!=="boolean"||objectiveReadoption&&!objectiveReview||!positive(objectiveDeferTicks)||objectiveDeferTicks>8n||typeof alternativeRestSite!=="boolean"||alternativeRestSite&&(!destinationDetours||!destinationTravel)||!positive(alternativeRestRecovery)||typeof destinationBacktrackFixture!=="boolean"||destinationBacktrackFixture&&(!destinationDetours||destinationLongDetour)||exploratoryArrivalInquiry&&!(exploratoryWalkWeight>0)||!Number.isFinite(exploratoryWalkWeight)||exploratoryWalkWeight<0||exploratoryWalkWeight>0&&!destinationExploration||destinationExploration&&!destinationInquiry||destinationInquiry&&!destinationDetours||destinationDetours&&!destinationTravel||destinationTravel&&!siteDiscovery||reportPlanning&&!siteDiscovery||siteDiscovery&&(!awayRecovery||!restRecognition)||
     typeof cargoReturns!=="boolean"||cargoReturns&&!strandedReturns||typeof strandedReturns!=="boolean"||typeof immediateInterruptions!=="boolean"||!Number.isFinite(weight)||weight<=0||initial!==null&&(typeof initial!=="bigint"||initial<0n||initial>capacity))throw Error("Invalid town daily effort policy");
+ if(typeof localPurchase!=="boolean")throw Error("Invalid local purchase policy");
  if(typeof localWork!=="boolean")throw Error("Invalid local work policy");
  if(typeof homeArrivalInquiry!=="boolean"||homeArrivalInquiry&&!homeDestination)throw Error("Invalid home arrival inquiry policy");
  if(typeof homeDestination!=="boolean"||homeDestination&&(!destinationDetours||!strandedReturns))throw Error("Invalid home destination policy");
@@ -15,7 +16,7 @@ function townDailyLife({leg=1n,shift=2n,restDuration=2n,restRecovery=5n,restEver
  const personal=structuredClone(actorEnergyWeights).sort((a,b)=>a.actor<b.actor?-1:a.actor>b.actor?1:0);
  const roundTrip=2n*leg;
  return {
-  immediateInterruptions,strandedReturns,cargoReturns,awayRecovery,restRecognition,siteDiscovery,reportPlanning,destinationTravel,destinationDetours,destinationInquiry,destinationExploration,exploratoryWalkWeight,exploratoryArrivalInquiry,exploratoryHopLimit,destinationLongDetour,backtrackWeight,destinationBacktrackFixture,objectiveReview,objectiveDeferTicks,alternativeRestSite,alternativeRestRecovery,objectiveReadoption,persistentFoodPressure,homeDestination,homeArrivalInquiry,localWork,
+  immediateInterruptions,strandedReturns,cargoReturns,awayRecovery,restRecognition,siteDiscovery,reportPlanning,destinationTravel,destinationDetours,destinationInquiry,destinationExploration,exploratoryWalkWeight,exploratoryArrivalInquiry,exploratoryHopLimit,destinationLongDetour,backtrackWeight,destinationBacktrackFixture,objectiveReview,objectiveDeferTicks,alternativeRestSite,alternativeRestRecovery,objectiveReadoption,persistentFoodPressure,homeDestination,homeArrivalInquiry,localWork,localPurchase,
   profile(actor,home,area){
    const homeRecovery=restRecovery>capacity?capacity:restRecovery;
    const publicRest=(region,recovery)=>({region,duration:awayRestDuration,recovery:recovery>capacity?capacity:recovery,condition:"public-rest-open",...(siteDiscovery?{discovery:{profile:"town.rest-sites",site:"public-rest."+region,...(reportPlanning?{report:defaultSituatedReportPolicy()}:{})}}:{})});
@@ -26,6 +27,7 @@ function townDailyLife({leg=1n,shift=2n,restDuration=2n,restRecovery=5n,restEver
    m.forces.push({id:"recover",metric:"energy",channel:"energy",unit:"ratio",lower:1,scale:1});
    m.activation.push({force:"recover",above:0});
    m.tradeoff.channelWeights.energy=weight;
+   if(localPurchase){m.forces.push({id:"owned-supplies",metric:"ownedSupplies",channel:"supply-preparedness",unit:"ratio",lower:1,scale:1});m.activation.push({force:"owned-supplies",above:0});m.tradeoff.channelWeights["supply-preparedness"]=2;}
    if(persistentFoodPressure){m.forces.push({id:"persistent-food-preparedness",metric:"foodPreparedness",channel:"food-preparedness",unit:"ratio",lower:1,scale:1});m.activation.push({force:"persistent-food-preparedness",above:0});m.tradeoff.channelWeights["food-preparedness"]=pressureWeight;}
    if(exploratoryWalkWeight>0){m.forces.push({id:"explore-access",metric:"explorationAccess",channel:"exploration-access",unit:"ratio",lower:1,scale:1});m.activation.push({force:"explore-access",above:0});m.tradeoff.channelWeights["exploration-access"]=exploratoryWalkWeight;}
    if(backtrackWeight>0){m.forces.push({id:"retreat-access",metric:"backtrackAccess",channel:"backtrack-access",unit:"ratio",lower:1,scale:1});m.activation.push({force:"retreat-access",above:0});m.tradeoff.channelWeights["backtrack-access"]=backtrackWeight;}
@@ -47,12 +49,13 @@ function townDailyLife({leg=1n,shift=2n,restDuration=2n,restRecovery=5n,restEver
    if(exploratoryWalkWeight>0){graph.initial.explorationAccess=0n;graph.metrics.explorationAccess={quantity:"explorationAccess",unit:"ratio",scale:1n};}
    if(backtrackWeight>0){graph.initial.backtrackAccess=0n;graph.metrics.backtrackAccess={quantity:"backtrackAccess",unit:"ratio",scale:1n};}
    const kinds=new Map(alternatives.map(x=>[graph.roots[x.owner],x.context.kind]));
+   const localPurchases=new Set(alternatives.filter(x=>x.context.localPurchase===true).map(x=>graph.roots[x.owner]));
    const localShifts=new Set(alternatives.filter(x=>x.context.localWork===true).map(x=>graph.roots[x.owner]));
    const destinationActions=new Set(alternatives.filter(x=>x.context.kind==="destination").flatMap(x=>[graph.roots[x.owner],graph.roots[x.owner]+"-activity",graph.roots[x.owner]+"-remaining"]));
    for(const action of graph.actions){
     const kind=kinds.get(action.id);
     // The hypothetical purchase following pay also needs a round trip.
-    if(destinationActions.has(action.id)||kind==="rest"||!kind&&!action.delta.food)continue;
+    if(localPurchases.has(action.id)||destinationActions.has(action.id)||kind==="rest"||!kind&&!action.delta.food)continue;
     const cost=localShifts.has(action.id)?shift:kind==="return"?leg:roundTrip+(kind==="employment"?shift:0n);
     action.minimum.effort=cost;action.delta.effort=-cost;
    }

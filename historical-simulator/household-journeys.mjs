@@ -10,10 +10,11 @@ const cmp=(a,b)=>a<b?-1:a>b?1:0,min=(a,b)=>a<b?a:b;
 const links=xs=>[...new Set(xs.filter(Number.isSafeInteger))].sort((a,b)=>a-b);
 const same=(a,b)=>JSON.stringify(a,(_,v)=>typeof v==="bigint"?String(v)+"n":v)===JSON.stringify(b,(_,v)=>typeof v==="bigint"?String(v)+"n":v);
 function normalizeJourney(raw){
- plain(raw,["id","binding","requirements","policy","tenderAccount","firstAt","idleTicks","stepTicks","maxQuantity","departureEvery","departureOffsets","encounterWaitTicks"]);
+ plain(raw,["id","binding","requirements","policy","tenderAccount","firstAt","idleTicks","stepTicks","maxQuantity","departureEvery","departureOffsets","encounterWaitTicks","localPurchase"]);
  const b=raw.binding;plain(b,["household","buyer","merchant","delivery"]);plain(b.household,["home","index"]);plain(b.delivery,["region","stock"]);
  plain(raw.policy,["motivation","bindings","tenderReserve"]);
  if(!token(raw.id)||!token(b.household.home)||typeof b.household.index!=="bigint"||b.household.index<0n||typeof b.buyer!=="bigint"||b.buyer<0n||!token(b.merchant)||!token(b.delivery.region)||!token(b.delivery.stock)||!token(raw.tenderAccount)||typeof raw.firstAt!=="bigint"||raw.firstAt<0n||!pos(raw.idleTicks)||!pos(raw.stepTicks)||!pos(raw.maxQuantity)||raw.maxQuantity>64n)throw Error("Invalid provisioning journey binding");
+ if(raw.localPurchase!==undefined&&(typeof raw.localPurchase!=="boolean"||raw.localPurchase&&raw.encounterWaitTicks!==undefined))throw Error("Invalid local purchase policy");
  if(raw.encounterWaitTicks!==undefined&&(!pos(raw.encounterWaitTicks)||raw.encounterWaitTicks>10000n))throw Error("Invalid encounter shopping window");
  if(raw.departureEvery!==undefined&&(!pos(raw.departureEvery)||raw.departureEvery<raw.stepTicks))throw Error("Invalid recurring departure cadence");
  if(raw.departureOffsets!==undefined&&(!raw.departureEvery||!Array.isArray(raw.departureOffsets)||!raw.departureOffsets.length||raw.departureOffsets.length>32||raw.departureOffsets[0]!==0n||raw.departureOffsets.some((x,i,a)=>typeof x!=="bigint"||x<0n||x>=raw.departureEvery||i>0&&x-a[i-1]<raw.stepTicks)||raw.departureEvery-raw.departureOffsets.at(-1)<raw.stepTicks))throw Error("Invalid recurring departure offsets");
@@ -50,11 +51,40 @@ function installProvisioningJourneys(scheduler,{households,ledger,journeys,offer
  }
  for(const raw of journeys){
   const c=normalizeJourney(raw),b=c.binding,k=JSON.stringify([b.delivery.region,b.delivery.stock]),buyer=String(b.buyer);
+  if(c.localPurchase&&(!competition||!commitments||!scheduledEffort.has(b.buyer)))throw Error("Local purchase requires ranked scheduled activity");
   if(c.encounterWaitTicks===undefined&&!offers)throw Error("Direct provisioning journey requires offer provider");
   const route=ledger.purchaseRoute(b.merchant,b.buyer,c.tenderAccount),prior=buyers.get(buyer),stockPrior=stocks.get(k),signature=JSON.stringify({household:b.household,delivery:b.delivery,requirements:c.requirements},(_,v)=>typeof v==="bigint"?String(v)+"n":v);
   if(specs.has(c.id)||seed&&c.firstAt<scheduler.time||prior&&(!competition||!route.sharedFinal||!prior.sharedFinal||prior.signature!==signature||prior.merchants.has(b.merchant))||stockPrior&&stockPrior.buyer!==buyer&&(!route.household||!stockPrior.household||stockPrior.signature!==signature))throw Error("Duplicate or past provisioning journey");
   if(!prior)buyers.set(buyer,{sharedFinal:route.sharedFinal===true,signature,merchants:new Set([b.merchant])});else prior.merchants.add(b.merchant);stocks.set(k,{buyer,household:route.household??null,signature});specs.set(c.id,c);
   if(route.household&&(route.household.home!==b.household.home||route.household.index!==b.household.index)||route.unit!==c.requirements.unit||route.stops.at(-1).region!==b.delivery.region||route.stops.at(-1).stock!==b.delivery.stock)throw Error("Journey does not match bound delivery route");
+ }
+ function localPurchaseOffer(world,c,route){
+  const b=c.binding,person=world.locate(b.buyer);
+  if(!c.localPurchase||person.template!=="human"||!eligible.has(person.state)||person.region!==route.stops[0].region)return null;
+  const hh=households.household(b.household.home,b.household.index);
+  if(!hh.members.some(m=>m.ordinal===b.buyer&&m.age==="adult"))return null;
+  const q=planHouseholdPurchase({world,households,ledger},{binding:b,requirements:c.requirements,expectedRevision:world.revision}),balance=ledger.account(c.tenderAccount).balance;
+  if(!q.complete||!q.shortfall||balance<route.quote.perLot)return null;
+  const maximum=min(min(q.shortfall,min(route.carryLimit,c.maxQuantity)),balance/route.quote.perLot);
+  if(maximum<=0n)return null;
+  return {actor:b.buyer,owner:rule+":"+c.id,duration:c.stepTicks,weight:1,context:{kind:"provisioning",localPurchase:true,merchant:b.merchant,region:person.region,target:q.target,available:q.available,outstanding:q.outstanding,shortfall:q.shortfall,balance,price:route.quote.perLot,maximum}};
+ }
+ function checkout(world,c,route,q,person,maximum,predecessor={}){
+  const b=c.binding,revision=world.revision;
+  const candidates=offers({world,journey:structuredClone(c),route:structuredClone(route),maximum});
+  if(world.revision!==revision)throw Error("Provisioning offer provider mutated world");
+  if(!Array.isArray(candidates)||candidates.length>64)throw Error("Invalid provisioning offers");
+  const actual=candidates.filter(x=>{
+   const req=x?.request;
+   if(req?.buyerAssent===false)return false;
+   if(req?.merchant!==b.merchant||req?.offer?.buyer!==b.buyer||req?.offer?.legs?.[0]?.from!==c.tenderAccount||typeof req.quantity!=="bigint"||req.quantity<=0n||req.quantity>maximum)throw Error("Provisioning offer does not match journey");
+   const seller=world.locate(req.offer.seller);
+   return seller.template==="human"&&eligible.has(seller.state)&&seller.region===person.region&&seller.ordinal!==b.buyer;
+  }).map(x=>({...x,request:{...x.request,...predecessor}}));
+  if(!actual.length)return null;
+  const reserve=reserveFor?reserveFor({world,journey:structuredClone(c),route:structuredClone(route)}):c.policy.tenderReserve;
+  if(world.revision!==revision||reserveFor&&!pos(reserve))throw Error("Invalid dynamic purchase reserve");
+  return planHouseholdPurchase({world,households,ledger},{binding:b,requirements:c.requirements,policy:{...c.policy,tenderReserve:reserve},candidates:actual,expectedRevision:revision,commit:true}).selection?.checkout??null;
  }
  function step(world,c,p,activation){
   const b=c.binding,owner=rule+":"+c.id,person=world.locate(b.buyer),route=ledger.purchaseRoute(b.merchant,b.buyer,c.tenderAccount),state=ledger.deliveryState(b.merchant,b.buyer),index=route.stops.findIndex(s=>s.region===person.region),home=route.stops.length-1;
@@ -66,7 +96,18 @@ function installProvisioningJourneys(scheduler,{households,ledger,journeys,offer
   const hh=households.household(b.household.home,b.household.index);
   const member=hh.members.find(m=>m.ordinal===b.buyer&&m.age==="adult");
   if(!member)return idle(); // no implied authority after a membership change
-  if(p.mode==="home"&&index!==home)return idle();
+  if(p.mode==="home"&&index!==home){
+   const x=localPurchaseOffer(world,c,route);
+   if(!x||!competition.authorize(activation,b.buyer,owner))return idle();
+   const decision=competition.witness(b.buyer,owner);
+   if(!decision||!commitments.acquire(b.buyer,owner,c.stepTicks))throw Error("Invalid local purchase admission");
+   try{
+    if(observeArrival)observeArrival({world,buyer:b.buyer,merchant:b.merchant,journey:c.id});
+    const q=planHouseholdPurchase({world,households,ledger},{binding:b,requirements:c.requirements,expectedRevision:world.revision});
+    if(q.complete&&q.shortfall>0n)checkout(world,c,route,q,person,min(q.shortfall,x.context.maximum),{localDecision:decision});
+   }finally{commitments.release(b.buyer,owner)}
+   return idle();
+  }
   if(commitments&&p.mode!=="home"&&p.mode!=="recover"&&commitments.owner(b.buyer)!==owner)return idle(); // do not commandeer an externally moved individual
   const current=state.stocks[index];
   const edge=(a,z)=>{
@@ -127,23 +168,9 @@ function installProvisioningJourneys(scheduler,{households,ledger,journeys,offer
    const q=planHouseholdPurchase({world,households,ledger},{binding:b,requirements:c.requirements,expectedRevision:world.revision});
    if(c.encounterWaitTicks!==undefined)return {mode:"encounter",last:p.last,delay:c.encounterWaitTicks};
    if(q.complete&&q.shortfall>0n){
-    const maximum=min(q.shortfall,min(route.carryLimit,c.maxQuantity)),revision=world.revision;
-    const candidates=offers({world,journey:structuredClone(c),route:structuredClone(route),maximum});
-    if(world.revision!==revision)throw Error("Provisioning offer provider mutated world");
-    if(!Array.isArray(candidates)||candidates.length>64)throw Error("Invalid provisioning offers");
-    const actual=candidates.filter(x=>{
-     const req=x?.request;
-     if(req?.buyerAssent===false)return false;
-     if(req?.merchant!==b.merchant||req?.offer?.buyer!==b.buyer||req?.offer?.legs?.[0]?.from!==c.tenderAccount||typeof req.quantity!=="bigint"||req.quantity<=0n||req.quantity>maximum)throw Error("Provisioning offer does not match journey");
-     const seller=world.locate(req.offer.seller);
-     return seller.template==="human"&&eligible.has(seller.state)&&seller.region===person.region&&seller.ordinal!==b.buyer;
-    }).map(x=>({...x,request:{...x.request,...(p.last===null?{}:{journeyEvent:p.last})}}));
-    if(actual.length){
-     const reserve=reserveFor?reserveFor({world,journey:structuredClone(c),route:structuredClone(route)}):c.policy.tenderReserve;
-     if(world.revision!==revision||reserveFor&&!pos(reserve))throw Error("Invalid dynamic purchase reserve");
-     const selected=planHouseholdPurchase({world,households,ledger},{binding:b,requirements:c.requirements,policy:{...c.policy,tenderReserve:reserve},candidates:actual,expectedRevision:revision,commit:true}).selection;
-     if(selected?.checkout)return next("back",selected.checkout.eventId);
-    }
+    const maximum=min(q.shortfall,min(route.carryLimit,c.maxQuantity));
+    const purchased=checkout(world,c,route,q,person,maximum,p.last===null?{}:{journeyEvent:p.last});
+    if(purchased)return next("back",purchased.eventId);
    }
    return next("back");
   }
@@ -168,6 +195,7 @@ function installProvisioningJourneys(scheduler,{households,ledger,journeys,offer
    const cargo=min(ledger.deliveryState(b.merchant,actor).stocks[0].amount,route.carryLimit);
    return {actor,owner:rule+":"+c.id+":recover",duration:c.stepTicks,weight:1,context:{kind:"return",home:b.delivery.region,blocked:blocked.id,travelTicks:c.stepTicks,merchant:b.merchant,cargo}};
   }
+  if(person.region!==b.delivery.region)return localPurchaseOffer(world,c,route);
   if(person.template!=="human"||!eligible.has(person.state)||person.region!==b.delivery.region||!prospective&&!route.stops[home].requires.every(q=>world.condition(q.region,q.id)?.value===q.value))return null;
   const hh=households.household(b.household.home,b.household.index);if(!hh.members.some(m=>m.ordinal===actor&&m.age==="adult"))return null;
   const q=planHouseholdPurchase({world,households,ledger},{binding:b,requirements:c.requirements,expectedRevision:world.revision}),balance=ledger.account(c.tenderAccount).balance;
