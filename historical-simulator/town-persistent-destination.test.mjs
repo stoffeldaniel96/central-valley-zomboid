@@ -48,7 +48,26 @@ test("a witnessed blocked edge changes only the actor's next route and an indepe
  pair(a,b,5n);assert.deepEqual(events(a,destinationTravelMovement).map(e=>e.to),[junction,alternate,market]);assert.equal(effort(a).available,2n);
 });
 test("a witnessed obstruction cannot reveal an unobserved alternate route",()=>{
- const a=setup(false);a.scheduler.advance(1n);condition(a,junction,"market-open",false);a.scheduler.advance(6n);
- assert.ok(events(a,destinationTravelBlocked).length);assert.deepEqual(events(a,destinationTravelMovement).map(e=>e.to),[junction]);
- assert.equal(a.world.locate(actor).region,junction);assert.equal(effort(a).available,4n);
+ const a=setup(false);a.scheduler.advance(1n);condition(a,junction,"market-open",false);a.scheduler.advance(2n);
+ const [arrival]=events(a,destinationTravelMovement),[blocked]=events(a,destinationTravelBlocked);
+ assert.ok(arrival&&blocked);assert.equal(arrival.to,junction);assert.equal(effort(a).available,4n);
+ const b=town(a.checkpoint());pair(a,b,6n);
+ assert.deepEqual(events(a,destinationTravelMovement).map(e=>e.to),[junction]);
+ assert.equal(a.world.locate(actor).region,junction);
+ // Being stranded does not suspend unrelated cognitive activity. Account
+ // for each subsequent actual debit, rather than assume frozen effort.
+ const charges=events(a,"activity.effort-choice.v1").filter(e=>e.id>blocked.id);
+ let remaining=4n;
+ for(const e of charges){
+  const {decision,change}=e.evidence,d=event(a,decision).evidence.cognitiveChoice;
+  const winner=d.decision.candidates.find(c=>c.id===d.decision.selected);
+  assert.ok(winner&&winner.costs.effort>0n);assert.equal(d.actor,actor);
+  assert.ok(e.causes.includes(decision));assert.equal(change.before,remaining);
+  remaining-=winner.costs.effort;assert.equal(change.after,remaining);
+ }
+ assert.equal(effort(a).available,remaining);
+ assert.equal(events(a,"activity.effort-rest.v1").length,0);
+ assert.deepEqual(a.world.entityHistory(actor).filter(e=>e.kind==="transfer"&&e.id>=arrival.id).map(e=>e.id),[arrival.id]);
+ const nav=a.agency.discovery;while(!nav.sync({budget:2048}).complete){}
+ for(const edge of ["junction.alternate","alternate.market"])assert.equal(nav.knownObservation(actor,{edge,mode:"walk"}),null);
 });
