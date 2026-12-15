@@ -8,4 +8,4 @@ for(const scenario of ["ordinary","substitute"]){
  const start=performance.now(),result=runR4Reference({scenario,days});
  results.push({...result,elapsedMs:Math.round(performance.now()-start),rssMiB:Math.round(process.memoryUsage().rss/1048576)});
 }
-console.log(JSON.stringify({version:1,kind:"r4-autonomy-reference",status:"passed",results},(_,v)=>typeof v==="bigint"?String(v):v,2));
+console.log(JSON.stringify({version:1,kind:"r4-autonomy-reference",status:"passed",acceptanceScope:"structural replay and reference scenario assertions",economicLiveness:results.map(r=>({scenario:r.scenario,classification:r.liveness.classification,warnings:r.liveness.warnings})),results},(_,v)=>typeof v==="bigint"?String(v):v,2));

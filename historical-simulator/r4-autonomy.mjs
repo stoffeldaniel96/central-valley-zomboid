@@ -5,6 +5,7 @@ import {readFileSync} from "node:fs";
 import {resolveCorpus} from "./shared-corpus.mjs";
 import {createAgencyTown} from "./town-agency.mjs";
 import {townSummary} from "./heterogeneous-town.mjs";
+import {summarizeR4Liveness} from "./r4-liveness.mjs";
 import {verifyDestinationTravel,destinationTravelMovement,destinationTravelStart,destinationTravelBlocked,destinationObjectiveActivity} from "./destination-travel.mjs";
 const corpus=resolveCorpus(JSON.parse(readFileSync(new URL("./corpus/cogr-source.v1.json",import.meta.url))));
 const actor=0n,home="home-000",junction="journey-junction",alternate="journey-alternate",market="market";
@@ -88,7 +89,9 @@ function auditR4Town(t){
  }
  assert.ok(Object.values(summary.checks).every(Boolean));
  assert.equal(w.revision,revision);assert.equal(w.eventCount,frontier);
- return {summary,counts};
+ const liveness=summarizeR4Liveness({rows,actors:[...profiles.keys()],produced:summary.produced,consumed:summary.consumed,workFlows:counts.workFlows});
+ for(const p of liveness.actors){p.location=w.locate(p.actor).region;p.effort=t.ledger.effortState(p.actor);p.commitment=t.commitments.owner(p.actor);}
+ return {summary,counts,liveness};
 }
 function runR4Reference({scenario="ordinary",days=8,budget=31,compare=true}={}){
  if(!Number.isSafeInteger(budget)||budget<1||budget>100000||typeof compare!=="boolean")throw Error("Invalid R4 reference run budget");
