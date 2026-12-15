@@ -6,17 +6,17 @@ import {createAgencyTown} from "./town-agency.mjs";
 import {destinationTravelMovement,destinationTravelStart,destinationTravelBlocked,createDestinationObstructionCue,createDestinationSurveyOptions} from "./destination-travel.mjs";
 const corpus=resolveCorpus(JSON.parse(readFileSync(new URL("./corpus/cogr-source.v1.json",import.meta.url))));
 const actor=0n,home="home-000",junction="journey-junction",alternate="journey-alternate",market="market",site="public-rest.market",owner="activity.destination-travel:rest-0";
-const town=(checkpoint=null,inquiry=false,exploration=null)=>createAgencyTown({corpus,checkpoint,confidence:1000000n,controls:{households:4,days:4},
+const town=(checkpoint=null,inquiry=false,exploration=null,walkWeight=0)=>createAgencyTown({corpus,checkpoint,confidence:1000000n,controls:{households:4,days:4},
  ...(inquiry?{informationValuation:{inspection:exploration===null||exploration===0n?1000000n:100000n,recall:0n,evaluation:0n,comparison:0n,repeatSource:0n,...(exploration===null?{}:{exploration})}}:{}),
- dailyLife:{initial:5n,siteDiscovery:true,destinationTravel:true,destinationDetours:true,destinationInquiry:inquiry,destinationExploration:exploration!==null,restEvery:1n,restRecovery:1n,awayRestRecovery:12n,awayRestDuration:1n,weight:40}});
+ dailyLife:{initial:5n,siteDiscovery:true,destinationTravel:true,destinationDetours:true,destinationInquiry:inquiry,destinationExploration:exploration!==null,exploratoryWalkWeight:walkWeight,restEvery:1n,restRecovery:1n,awayRestRecovery:12n,awayRestDuration:1n,weight:40}});
 const events=(t,id)=>t.world.entityHistory(actor).filter(e=>e.activityId===id||e.movementId===id);
 const effort=t=>t.ledger.effortState(actor);
 const event=(t,id)=>t.world.events(id-1,1)[0];
 const move=(t,to)=>t.world.transferEntity({ordinal:actor,to,reason:"Authored opening route and site experience",expectedRevision:t.world.revision});
 const condition=(t,region,id,value)=>t.world.setCondition({region,id,value,reason:"External road condition"});
 function observe(t,node,edge){const d=t.agency.discovery;while(!d.sync({budget:2048}).complete){}return d.observe({actor,node,edge,mode:"walk",expectedRevision:t.world.revision});}
-function setup(alternative=true,inquiry=false,exploration=null){
- const t=town(null,inquiry,exploration);condition(t,home,"route-open",false);observe(t,home,"approach."+home);observe(t,home,"detour."+home);
+function setup(alternative=true,inquiry=false,exploration=null,walkWeight=0){
+ const t=town(null,inquiry,exploration,walkWeight);condition(t,home,"route-open",false);observe(t,home,"approach."+home);observe(t,home,"detour."+home);
  move(t,junction);observe(t,junction,"junction.market");if(alternative){observe(t,junction,"junction.alternate");move(t,alternate);observe(t,alternate,"alternate.market");}
  move(t,market);t.agency.siteKnowledge.observe({actor,site,expectedRevision:t.world.revision});move(t,home);return t;
 }
@@ -123,8 +123,8 @@ test("reopening an obstructed route does not inform the traveler until a ranked 
  assert.ok(starts[1].id>choice.id);assert.notEqual(starts[1].evidence.destinationTravel.decision,choice.id);
 });
 
-function explorationOpening(value){
- const a=setup(false,true,value);a.scheduler.advance(1n);condition(a,junction,"market-open",false);a.scheduler.advance(2n);
+function explorationOpening(value,walkWeight=0){
+ const a=setup(false,true,value,walkWeight);a.scheduler.advance(1n);condition(a,junction,"market-open",false);a.scheduler.advance(2n);
  const [blocked]=events(a,destinationTravelBlocked);assert.ok(blocked);
  const subject={topologyVersion:"town.local.v1",edge:"junction.market",mode:"walk"},nav=a.agency.discovery;
  while(!nav.sync({budget:2048}).complete){}
@@ -162,4 +162,38 @@ test("unfamiliar connection inspection is a ranked possibility, not compulsory d
  assert.equal(nav.knownObservation(actor,{edge:"junction.alternate",mode:"walk"}),null);
  assert.equal(nav.knownObservation(actor,{edge:"alternate.market",mode:"walk"}),null);
  assert.deepEqual(events(a,destinationTravelMovement).map(e=>e.to),[junction]);
+});
+
+test("exploratory movement commits a newly surveyed local edge without forecasting destination arrival or recovery",()=>{
+ const value=1000000n,weight=100,{a,blocked}=explorationOpening(value,weight),b=town(a.checkpoint(),true,value,weight);
+ pair(a,b,3n);
+ const choice=alternateChoice(a,blocked);assert.ok(choice);
+ const survey=event(a,choice.evidence.cognitiveChoice.result.effect);assert.equal(survey.evidence.discovery.edge,"junction.alternate");
+ assert.equal(effort(a).available,2n);assert.equal(a.world.locate(actor).region,junction);
+ pair(a,b,4n);
+ const starts=events(a,destinationTravelStart),start=starts[1];assert.equal(starts.length,2);assert.ok(start);
+ const {context,decision}=start.evidence.destinationTravel,j=context.journey;
+ assert.equal(j.exploratory,true);assert.equal(j.route.status,"unreachable");assert.equal(j.destination.region,market);
+ assert.equal(j.leg.region,alternate);assert.equal(j.previous,blocked.id);assert.equal(j.survey,survey.id);
+ assert.ok(j.causes.includes(survey.id));assert.equal(j.activity,null);assert.equal(context.actions.length,1);
+ assert.deepEqual(context.actions[0].delta,{time:-1n,effort:-1n,explorationAccess:1n});
+ const rank=event(a,decision).evidence.cognitiveChoice;
+ assert.equal(rank.decision.selected,owner);assert.notEqual(decision,choice.id);
+ assert.equal(a.world.locate(actor).region,junction);assert.equal(effort(a).available,2n);
+ const restored=town(a.checkpoint(),true,value,weight);pair(a,restored,5n);pair(b,restored,5n);assert.deepEqual(a.checkpoint(),b.checkpoint());
+ const arrivals=events(a,destinationTravelMovement);assert.deepEqual(arrivals.map(e=>e.to),[junction,alternate]);assert.equal(effort(a).available,1n);
+ assert.equal(a.world.locate(actor).region,alternate);
+ const nav=a.agency.discovery;while(!nav.sync({budget:2048}).complete){}
+ assert.equal(nav.knownObservation(actor,{edge:"alternate.market",mode:"walk"}),null);
+ pair(a,b,7n);assert.deepEqual(events(a,destinationTravelMovement).map(e=>e.to),[junction,alternate]);
+ assert.equal(events(a,"activity.effort-rest.v1").length,0);
+});
+test("high exploratory movement value does not authorize an unsurveyed neighboring connection",()=>{
+ const {a,blocked}=explorationOpening(0n,100),b=town(a.checkpoint(),true,0n,100);
+ pair(a,b,3n);
+ const choice=alternateChoice(a,blocked);assert.ok(choice);assert.equal(choice.evidence.cognitiveChoice.offers.find(o=>o.id===choice.evidence.cognitiveChoice.decision.selected).input.edge,"junction.market");
+ pair(a,b,6n);assert.deepEqual(events(a,destinationTravelMovement).map(e=>e.to),[junction]);
+ assert.equal(events(a,destinationTravelStart).length,1);
+ const nav=a.agency.discovery;while(!nav.sync({budget:2048}).complete){}
+ assert.equal(nav.knownObservation(actor,{edge:"junction.alternate",mode:"walk"}),null);
 });

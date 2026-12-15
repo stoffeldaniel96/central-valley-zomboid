@@ -25,6 +25,10 @@ function selectedOffer(world,actor,owner,decision,at,context){
     !same(o.input.context,context)||o.input.duration!==legOf(context.journey).ticks||
     root?.delta.time!==-o.input.duration||root.delta.effort!==-legOf(context.journey).effort||
     context.journey.causes.some(n=>!o.causes.includes(n)||n>=decision))throw Error("Invalid ranked destination travel");
+ const j=context.journey;
+ if(j.exploratory&&(j.route.status!=="unreachable"||root.delta.explorationAccess!==1n||
+    Object.keys(root.delta).some(k=>!["time","effort","explorationAccess","atHome"].includes(k))||
+    d.input.graph.actions.some(a=>a.requires.includes(root.id))))throw Error("Invalid ranked exploratory movement");
  return e;
 }
 function startWitness(world,id){
@@ -40,6 +44,15 @@ function startWitness(world,id){
    const q=event(world,v.start).evidence?.destinationTravel;
    if(q?.owner!==d.owner||q.context.journey.destination.site!==j.destination.site||p.to!==e.region||p.to===j.destination.region)throw Error("Invalid destination intention predecessor");
   }else if(p.activityId!==blockedActivity||v?.owner!==d.owner||v.site!==j.destination.site||p.region!==e.region)throw Error("Invalid destination intention predecessor");
+ }
+ if(j.exploratory){
+  const leg=legOf(j),observation=event(world,j.survey),v=observation.evidence?.discovery;
+  if(j.exploratory!==true||j.previous===null||j.previous===undefined||event(world,j.previous).activityId!==blockedActivity||
+     j.previous>=j.survey||j.survey>=d.decision||!j.causes.includes(j.survey)||!owned(observation,d.actor)||
+     observation.activityId!=="reference.navigation-discovery.v1"||observation.assessment||observation.region!==e.region||
+     v?.available!==true||v.edge!==leg.edge||v.node!==leg.from||v.mode!==j.route.mode||v.expectedTicks!==leg.ticks||
+     j.route.from!==leg.from||j.route.status!=="unreachable"||leg.region===j.destination.region||j.activity!==null)
+   throw Error("Invalid exploratory destination witness");
  }
  const opening=inspectConditions(world,d.requirements,id);
  if(!opening.available||!same(opening.checks,d.opening)||!same(e.causes,links([d.decision,...opening.causes])))throw Error("Invalid destination travel opening");
@@ -142,7 +155,7 @@ function createDestinationSurveyOptions({world,navigation}){
   const context=v.start===null?event(world,v.decision).evidence.cognitiveChoice.offers.find(o=>o.id===v.owner).input.context:startWitness(world,v.start).d.context;
   const j=context.journey,leg=legOf(j),known=encounteredObservations(world,actor,v.owner,navigation.knowledge(actor,{mode:topic.mode}));
   const route=planner.choose({actor,at:world.time,revision,from:leg.from,to:j.route.to,mode:topic.mode,observations:known.map(k=>k.observation)});
-  if(route.status==="found")return [];
+  if(route.status!=="unreachable")return [];
   // Bounded local affordance page. No global graph search for novel
   // edges or hidden paths. Mode support is tested by the actual survey.
   const page=navigation.local({actor,node:leg.from,expectedRevision:revision,limit:16});
@@ -150,11 +163,11 @@ function createDestinationSurveyOptions({world,navigation}){
    .map(c=>({topologyVersion:topic.topologyVersion,node:leg.from,edge:c.edge,mode:topic.mode}));
  };
 }
-function installDestinationTravel(scheduler,{ledger,commitments,competition,navigation,discovery,reports=null,recognition,journeys,forecast,first=1n,every=4n,priority=9,seed=true,id="activity.destination-travel"}){
+function installDestinationTravel(scheduler,{ledger,commitments,competition,navigation,discovery,reports=null,recognition,journeys,forecast,exploratoryWalk=false,first=1n,every=4n,priority=9,seed=true,id="activity.destination-travel"}){
  const w=scheduler.world;
  if(!ledger?.boundTo(w)||!commitments?.boundTo(w)||!competition||!navigation?.boundTo(w)||!discovery?.boundTo(w)||
     reports!==null&&!reports.boundTo(w)||!recognition?.boundTo(w)||typeof forecast!=="function"||
-    !Array.isArray(journeys)||!journeys.length||journeys.length>4096||!nat(first)||!pos(every)||seed&&first<w.time||!Number.isSafeInteger(priority)||!token(id))throw Error("Invalid destination travel provider");
+    typeof exploratoryWalk!=="boolean"||!Array.isArray(journeys)||!journeys.length||journeys.length>4096||!nat(first)||!pos(every)||seed&&first<w.time||!Number.isSafeInteger(priority)||!token(id))throw Error("Invalid destination travel provider");
  const nav=navigation.configuration(),planner=new PerceivedNavigation({knownGraph:nav.globalGraph});
  const edges=new Map(nav.globalGraph.edges.map(e=>[e.id,e])),nodes=new Map(nav.nodes.map(n=>[n.id,n.region])),candidates=new Map(nav.candidates.map(c=>[c.edge,c]));
  const profiles=new Map((ledger.configuration.effort??[]).map(p=>[p.actor,p])),specs=new Map();
@@ -171,9 +184,41 @@ function installDestinationTravel(scheduler,{ledger,commitments,competition,navi
    specs.set(j.id,{...structuredClone(j),from:edge.from,to:edge.to,origin:nodes.get(edge.from),region:nodes.get(edge.to),ticks:edge.ticks,leg:p.scheduled.leg,requirements});
   }
  }
- const config={version:1,first,every,priority,nav,discovery:discovery.configuration(),reports:reports?.policy()??null,recognition:recognition.configuration(),journeys:[...specs.values()].sort((a,b)=>cmp(a.id,b.id))};
+ const config={version:1,first,every,priority,...(exploratoryWalk?{exploratoryWalk:true}:{}),nav,discovery:discovery.configuration(),reports:reports?.policy()??null,recognition:recognition.configuration(),journeys:[...specs.values()].sort((a,b)=>cmp(a.id,b.id))};
  const task=(j,at,phase,start=null)=>({key:phase+":"+j.id,at,priority:phase==="finish"?priority-5:priority,payload:{id:j.id,phase,start}});
  const owner=j=>id+":"+j.id;
+ // One local exploratory step per obstruction, based on an actual newer
+ // survey. Rank access to the neighboring region, not a fictional route
+ // to the original site or hypothetical satisfaction of the original need.
+ function exploratoryOffer(j,actor,recognized,destination,route,known,from,person,balance){
+  if(!exploratoryWalk||j.destinationNode===undefined||route.status!=="unreachable")return null;
+  const previous=priorBoundary(w,actor,owner(j),j.site);
+  if(previous===null||event(w,previous).activityId!==blockedActivity||event(w,previous).region!==person.region)return null;
+  const blocked=event(w,previous).evidence.destinationTravel;
+  if(!blocked.checks.some(c=>c.actual?.value!==c.value))return null;
+  const visited=new Set(w.entityHistory(actor).filter(e=>e.kind==="transfer"&&e.id>previous).map(e=>e.to));
+  const options=known.flatMap(k=>{
+   const o=k.observation,e=edges.get(o.edge),c=candidates.get(o.edge);
+   if(!o.available||!e||!c||e.from!==from||e.id===blocked.edge||e.requires.length||e.capacity<1n||
+      !e.modes.includes(j.mode)||!nodes.has(e.to)||nodes.get(e.to)===j.region||nodes.get(e.to)===person.region||
+      visited.has(nodes.get(e.to))||o.expectedTicks!==e.ticks||!Number.isSafeInteger(o.sourceEvent)||o.sourceEvent<=previous)return [];
+   const witness=event(w,o.sourceEvent),v=witness.evidence?.discovery;
+   if(!owned(witness,actor)||witness.activityId!=="reference.navigation-discovery.v1"||witness.assessment||witness.region!==person.region||
+      v?.available!==true||v.edge!==e.id||v.node!==from||v.mode!==j.mode)return [];
+   return [{edge:e,k}];
+  }).sort((a,b)=>cmp(b.k.confidence,a.k.confidence)||cmp(a.edge.ticks,b.edge.ticks)||cmp(a.edge.id,b.edge.id));
+  const next=options[0];if(!next)return null;
+  const edge=next.edge,observation=next.k.observation;
+  const leg={edge:edge.id,from,to:edge.to,origin:person.region,region:nodes.get(edge.to),ticks:edge.ticks,effort:j.leg,successBps:Number(next.k.confidence/100n)};
+  // Require an existing recognizable destination activity, but do not
+  // insert its projected benefits into this unknown-route forecast.
+  if(!forecast({actor,destination:structuredClone(destination),balance:structuredClone(balance),travelEffort:j.leg}))return null;
+  const descriptor={version:1,owner:owner(j),destination:structuredClone(destination),route:structuredClone(route),leg,exploratory:true,previous,survey:observation.sourceEvent,activity:null,
+   travelEffort:j.leg,routeSuccessBps:leg.successBps,causes:links([destination.source.event,previous,observation.sourceEvent])};
+  delete descriptor.destination.revision;delete descriptor.route.revision;
+  return {actor,owner:owner(j),duration:leg.ticks,weight:1,context:{kind:"destination",recognition:recognized,journey:descriptor,
+   actions:[{id:"journey-travel",ticks:Number(leg.ticks),requires:[],minimum:{time:leg.ticks,effort:j.leg},delta:{time:-leg.ticks,effort:-j.leg,explorationAccess:1n},successBps:leg.successBps}]}};
+ }
  function offer(j,actor){
   const person=w.locate(actor),balance=ledger.effortState(actor);
   const multi=j.destinationNode!==undefined,from=multi?[...nodes].find(([,region])=>region===person.region)?.[0]:j.from;
@@ -184,7 +229,8 @@ function installDestinationTravel(scheduler,{ledger,commitments,competition,navi
   while(!navigation.sync({budget:2048}).complete){}
   const retained=navigation.knowledge(actor,{mode:j.mode}),known=multi?encounteredObservations(w,actor,owner(j),retained):retained;
   const route=planner.choose({actor,at:w.time,revision:w.revision,from,to:j.to,mode:j.mode,observations:known.map(k=>k.observation)});
-  if(route.status!=="found"||!route.edges.length||route.edges.length>16||!multi&&(route.edges.length!==1||route.edges[0].edge!==j.edge))return null;
+  if(route.status!=="found")return exploratoryOffer(j,actor,recognized,destination,route,known,from,person,balance);
+  if(!route.edges.length||route.edges.length>16||!multi&&(route.edges.length!==1||route.edges[0].edge!==j.edge))return null;
   const rows=route.edges.map(r=>known.find(k=>k.observation.edge===r.edge)),routeEdges=route.edges.map(r=>edges.get(r.edge));
   if(routeEdges.some((e,i)=>!e||!candidates.has(e.id)||!nodes.has(e.from)||!nodes.has(e.to)||nodes.get(e.from)===nodes.get(e.to)||e.requires.length||e.capacity<1n||e.ticks!==route.edges[i].expectedTicks))return null;
   const probability=rs=>rs.reduce((p,r)=>Math.floor(p*Number(r.confidence/100n)/10000),10000),travelEffort=j.leg*BigInt(route.edges.length);

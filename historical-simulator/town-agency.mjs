@@ -101,7 +101,7 @@ function createAgencyTown({corpus,confidence=850000n,capacity=12n,inspectionCost
    daily?.install({scheduler,ledger,competition,commitments,layout,seed,recognition,discovery:siteKnowledge,reports:daily?.reportPlanning?siteReports:null});
    if(daily?.destinationTravel){
     const profiles=new Map(ledger.configuration.effort.map(p=>[p.actor,p]));
-    installDestinationTravel(scheduler,{ledger,commitments,competition,navigation:discovery,discovery:siteKnowledge,reports:daily.reportPlanning?siteReports:null,recognition,seed,every:1n,
+    installDestinationTravel(scheduler,{ledger,commitments,competition,navigation:discovery,discovery:siteKnowledge,reports:daily.reportPlanning?siteReports:null,recognition,seed,every:1n,exploratoryWalk:daily.exploratoryWalkWeight>0,
      journeys:layout.homes.map(h=>({id:"rest-"+h.actor,actor:h.actor,...(daily.destinationDetours?{destinationNode:h.area}:{edge:road(h)}),mode,profile:"town.rest-sites",site:"public-rest."+h.area,kind:"rest"})),
      forecast({actor,destination,balance,travelEffort}){
       const site=restTerms(profiles.get(actor),destination.region);if(!site?.discovery||site.discovery.site!==destination.site)return null;
