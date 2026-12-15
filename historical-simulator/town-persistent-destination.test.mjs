@@ -3,20 +3,20 @@ import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import {resolveCorpus} from "./shared-corpus.mjs";
 import {createAgencyTown} from "./town-agency.mjs";
-import {destinationTravelMovement,destinationTravelStart,destinationTravelBlocked,createDestinationObstructionCue,createDestinationSurveyOptions,createExploratoryArrivalCue,destinationExploratoryArrival} from "./destination-travel.mjs";
+import {destinationTravelMovement,destinationTravelStart,destinationTravelBlocked,createDestinationObstructionCue,createDestinationSurveyOptions,createExploratoryArrivalCue,destinationExploratoryArrival,destinationObjectiveActivity,deferObjective,abandonObjective} from "./destination-travel.mjs";
 const corpus=resolveCorpus(JSON.parse(readFileSync(new URL("./corpus/cogr-source.v1.json",import.meta.url))));
 const actor=0n,home="home-000",junction="journey-junction",alternate="journey-alternate",market="market",site="public-rest.market",owner="activity.destination-travel:rest-0";
-const town=(checkpoint=null,inquiry=false,exploration=null,walkWeight=0,arrivalInquiry=false,inspectionCost=2n,hopLimit=1,longDetour=false,backtrackWeight=0,backtrackFixture=false)=>createAgencyTown({corpus,checkpoint,confidence:1000000n,inspectionCost,controls:{households:4,days:4},
- ...(inquiry?{informationValuation:{inspection:exploration===null||exploration===0n?1000000n:100000n,recall:0n,evaluation:0n,comparison:0n,repeatSource:0n,...(exploration===null?{}:{exploration})}}:{}),
- dailyLife:{initial:longDetour||backtrackFixture?9n:5n,siteDiscovery:true,destinationTravel:true,destinationDetours:true,destinationInquiry:inquiry,destinationExploration:exploration!==null,exploratoryWalkWeight:walkWeight,exploratoryArrivalInquiry:arrivalInquiry,exploratoryHopLimit:hopLimit,destinationLongDetour:longDetour,backtrackWeight,destinationBacktrackFixture:backtrackFixture,restEvery:1n,restRecovery:1n,awayRestRecovery:12n,awayRestDuration:1n,weight:40}});
+const town=(checkpoint=null,inquiry=false,exploration=null,walkWeight=0,arrivalInquiry=false,inspectionCost=2n,hopLimit=1,longDetour=false,backtrackWeight=0,backtrackFixture=false,review=null)=>createAgencyTown({corpus,checkpoint,confidence:1000000n,inspectionCost,controls:{households:4,days:4},
+ ...(inquiry?{informationValuation:{inspection:exploration===null||exploration===0n?1000000n:100000n,recall:0n,evaluation:0n,comparison:0n,repeatSource:0n,...(exploration===null?{}:{exploration}),...(review?{objectiveDeferral:review==="defer"?1000000n:0n,objectiveAbandonment:review==="abandon"?1000000n:0n,objectiveReliefWeight:100}:{})}}:{}),
+ dailyLife:{initial:longDetour||backtrackFixture?9n:5n,siteDiscovery:true,destinationTravel:true,destinationDetours:true,destinationInquiry:inquiry,destinationExploration:exploration!==null,exploratoryWalkWeight:walkWeight,exploratoryArrivalInquiry:arrivalInquiry,exploratoryHopLimit:hopLimit,destinationLongDetour:longDetour,backtrackWeight,destinationBacktrackFixture:backtrackFixture,objectiveReview:review!==null,restEvery:1n,restRecovery:1n,awayRestRecovery:12n,awayRestDuration:1n,weight:40}});
 const events=(t,id)=>t.world.entityHistory(actor).filter(e=>e.activityId===id||e.movementId===id);
 const effort=t=>t.ledger.effortState(actor);
 const event=(t,id)=>t.world.events(id-1,1)[0];
 const move=(t,to)=>t.world.transferEntity({ordinal:actor,to,reason:"Authored opening route and site experience",expectedRevision:t.world.revision});
 const condition=(t,region,id,value)=>t.world.setCondition({region,id,value,reason:"External road condition"});
 function observe(t,node,edge){const d=t.agency.discovery;while(!d.sync({budget:2048}).complete){}return d.observe({actor,node,edge,mode:"walk",expectedRevision:t.world.revision});}
-function setup(alternative=true,inquiry=false,exploration=null,walkWeight=0,arrivalInquiry=false,inspectionCost=2n,hopLimit=1,longDetour=false,backtrackWeight=0,backtrackFixture=false){
- const t=town(null,inquiry,exploration,walkWeight,arrivalInquiry,inspectionCost,hopLimit,longDetour,backtrackWeight,backtrackFixture);condition(t,home,"route-open",false);observe(t,home,"approach."+home);observe(t,home,"detour."+home);
+function setup(alternative=true,inquiry=false,exploration=null,walkWeight=0,arrivalInquiry=false,inspectionCost=2n,hopLimit=1,longDetour=false,backtrackWeight=0,backtrackFixture=false,review=null){
+ const t=town(null,inquiry,exploration,walkWeight,arrivalInquiry,inspectionCost,hopLimit,longDetour,backtrackWeight,backtrackFixture,review);condition(t,home,"route-open",false);observe(t,home,"approach."+home);observe(t,home,"detour."+home);
  move(t,junction);observe(t,junction,"junction.market");if(alternative){observe(t,junction,"junction.alternate");move(t,alternate);observe(t,alternate,"alternate.market");}
  move(t,market);t.agency.siteKnowledge.observe({actor,site,expectedRevision:t.world.revision});move(t,home);return t;
 }
@@ -333,4 +333,58 @@ test("a discovered return edge does not force backtracking or masquerade as a no
  const nav=a.agency.discovery;while(!nav.sync({budget:2048}).complete){}
  assert.ok(nav.knownObservation(actor,{edge:"alternate.junction",mode:"walk"}));
  assert.equal(events(a,destinationTravelStart).length,2);
+});
+
+function reviewOpening(review){
+ const args=[true,null,0,false,1n,1,false,0,false,review],a=setup(false,...args);
+ const restore=t=>town(t.checkpoint(),...args);
+ a.scheduler.advance(1n);condition(a,junction,"market-open",false);a.scheduler.advance(2n);
+ const b=restore(a),blocked=events(a,destinationTravelBlocked)[0];assert.ok(blocked);
+ pair(a,b,3n);const [effect]=events(a,destinationObjectiveActivity);assert.ok(effect);
+ const choice=event(a,effect.id+1),d=choice.evidence.cognitiveChoice;
+ assert.equal(d.selectedOperation,review==="defer"?deferObjective:abandonObjective);assert.equal(d.result.effect,effect.id);
+ assert.ok(d.offers.some(o=>o.operation==="he.navigation.inspect-connection"));
+ assert.ok(d.offers.some(o=>o.operation===deferObjective));assert.ok(d.offers.some(o=>o.operation===abandonObjective));
+ assert.deepEqual(effect.causes,[blocked.id]);assert.equal(effort(a).available,3n);
+ assert.equal(a.world.locate(actor).region,junction);
+ assert.deepEqual(events(a,destinationTravelMovement).map(e=>e.to),[junction]);
+ assert.equal(a.agency.concerns.replay(choice.id).result.effect,effect.id);
+ return {a,b,effect,choice,restore};
+}
+test("ranked deferral suppresses a destination temporarily without deleting its need or fabricating route knowledge",()=>{
+ const {a,b,effect,restore}=reviewOpening("defer"),state=()=>a.agency.objectivePolicy.state(actor,owner,site);
+ assert.equal(state().status,"deferred");assert.equal(state().until,7n);
+ const restored=restore(a);condition(a,junction,"market-open",true);condition(b,junction,"market-open",true);condition(restored,junction,"market-open",true);
+ pair(a,b,6n);pair(restored,b,6n);assert.deepEqual(restored.checkpoint(),a.checkpoint());
+ assert.equal(state().status,"deferred");assert.equal(events(a,destinationTravelStart).length,1);
+ const nav=a.agency.discovery;while(!nav.sync({budget:2048}).complete){}
+ assert.ok(nav.knownObservation(actor,{edge:"junction.market",mode:"walk"}));
+ assert.equal(events(a,"reference.navigation-discovery.v1").filter(e=>e.evidence.discovery.edge==="junction.market"&&e.id>effect.id).length,0);
+ assert.equal(events(a,"activity.effort-rest.v1").length,0);
+ pair(a,b,7n);assert.equal(state().status,"active");assert.equal(state().event,effect.id);
+ assert.equal(events(a,destinationObjectiveActivity).length,1);
+ for(let at=8n;at<=15n&&events(a,destinationTravelMovement).length<2;at++)pair(a,b,at);
+ assert.deepEqual(events(a,destinationTravelMovement).map(e=>e.to),[junction,market]);
+ assert.equal(events(a,destinationObjectiveActivity).length,1);
+});
+test("ranked abandonment persists through restore, time and newly acquired usable route evidence",()=>{
+ const {a,b,effect,restore}=reviewOpening("abandon"),state=()=>a.agency.objectivePolicy.state(actor,owner,site);
+ assert.equal(state().status,"abandoned");assert.equal(state().until,null);
+ condition(a,junction,"market-open",true);condition(b,junction,"market-open",true);
+ // An explicit new local observation tests the gate independently of the
+ // suspended journey's own information concern.
+ observe(a,junction,"junction.market");observe(b,junction,"junction.market");
+ const restored=restore(a);pair(a,b,12n);pair(restored,b,12n);
+ assert.deepEqual(a.checkpoint(),restored.checkpoint());assert.equal(state().event,effect.id);assert.equal(state().status,"abandoned");
+ assert.deepEqual(events(a,destinationTravelMovement).map(e=>e.to),[junction]);
+ assert.equal(events(a,destinationTravelStart).length,1);assert.equal(events(a,"activity.effort-rest.v1").length,0);
+ assert.equal(events(a,destinationObjectiveActivity).length,1);
+});
+test("an unresolved route is not itself a disposition when ordinary inspection outranks goal review",()=>{
+ const a=setup(false,true,null,0,false,1n,1,false,0,false,"neutral");
+ a.scheduler.advance(1n);condition(a,junction,"market-open",false);a.scheduler.advance(2n);
+ const b=town(a.checkpoint(),true,null,0,false,1n,1,false,0,false,"neutral");pair(a,b,3n);
+ const blocked=events(a,destinationTravelBlocked)[0],choice=selectedInspection(a,blocked);assert.ok(choice);
+ assert.ok(choice.evidence.cognitiveChoice.offers.some(o=>o.operation===abandonObjective));
+ assert.equal(events(a,destinationObjectiveActivity).length,0);assert.equal(a.agency.objectivePolicy.state(actor,owner,site).status,"active");
 });

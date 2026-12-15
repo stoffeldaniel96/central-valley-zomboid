@@ -117,8 +117,8 @@ function verifyDestinationTravel(world,e,legCost){
 }
 // Actor history supplies the last causal boundary. No second location or
 // active intention table; unrelated external movement breaks continuity.
-function priorBoundary(world,actor,owner,site){
- const rows=world.entityHistory(actor);
+function priorBoundary(world,actor,owner,site,before=world.eventCount+1){
+ const rows=world.entityHistory(actor).filter(e=>e.id<before);
  for(let i=rows.length-1;i>=0;i--){
   const e=rows[i],v=e.evidence?.destinationTravel;
   if(e.movementId===movement){
@@ -231,11 +231,97 @@ function createDestinationSurveyOptions({world,navigation}){
    .map(c=>({topologyVersion:topic.topologyVersion,node,edge:c.edge,mode:topic.mode}));
  };
 }
-function installDestinationTravel(scheduler,{ledger,commitments,competition,navigation,discovery,reports=null,recognition,journeys,forecast,exploratoryWalk=false,exploratoryArrivalInquiry=false,exploratoryHopLimit=1,backtracking=false,first=1n,every=4n,priority=9,seed=true,id="activity.destination-travel"}){
+// Objective disposition is a selected internal operation, not an
+// automatic consequence of failed routing or a change to the need itself.
+const objectiveActivity="activity.destination-objective.v1",deferObjective="he.cognition.defer-destination",abandonObjective="he.cognition.abandon-destination";
+function createDestinationObjectivePolicy({world,navigation,deferTicks=4n}){
+ if(!navigation?.boundTo(world)||!pos(deferTicks)||deferTicks>8n)throw Error("Invalid objective review policy");
+ const nav=navigation.configuration(),planner=new PerceivedNavigation({knownGraph:nav.globalGraph}),
+  obstruction=createDestinationObstructionCue({world,navigation}),arrival=createExploratoryArrivalCue({world,navigation});
+ const configuration={version:1,topologyVersion:nav.topologyVersion,deferTicks};
+ function source(actor,id,before){
+  if(!Number.isSafeInteger(id)||id>=before)return null;
+  const e=event(world,id),arrived=e.activityId===exploratoryArrival;
+  if(!arrived&&e.activityId!==blockedActivity)return null;
+  const topic=arrived?arrival(actor,e):obstruction(actor,e);
+  if(!topic)return null;
+  const v=arrived?e.evidence.exploratoryArrival:e.evidence.destinationTravel,boundary=arrived?v.arrival:e.id;
+  if(priorBoundary(world,actor,v.owner,v.site,before)!==boundary)return null;
+  const context=arrived?startWitness(world,event(world,v.arrival).evidence.destinationTravel.start).d.context:
+   v.start===null?event(world,v.decision).evidence.cognitiveChoice.offers.find(o=>o.id===v.owner).input.context:startWitness(world,v.start).d.context;
+  const j=context.journey,leg=legOf(j);
+  return {actor,owner:v.owner,site:v.site,boundary,source:id,region:e.region,topic,from:arrived?leg.to:leg.from,to:j.route.to};
+ }
+ function effectValid(actor,input,result,at){
+  if(!["deferred","abandoned"].includes(result.status)||!Number.isSafeInteger(result.effect))return false;
+  const e=event(world,result.effect),v=e.evidence?.destinationObjective,x=source(actor,input.source,e.id);
+  if(!x||e.activityId!==objectiveActivity||!e.assessment||!owned(e,actor)||e.at!==at||e.region!==x.region||
+     !same(input,{source:x.source,owner:x.owner,site:x.site,boundary:x.boundary})||!same(e.causes,links([x.source,x.boundary])))return false;
+  return same(v,{version:1,actor,...input,status:result.status,until:result.status==="deferred"?e.at+deferTicks:null});
+ }
+ function verifyDisposition(e,actor){
+  const v=e.evidence?.destinationObjective,d=event(world,e.id+1),c=d.evidence?.cognitiveChoice,
+   operation=v?.status==="deferred"?deferObjective:abandonObjective;
+  if(d.activityId!=="shared.cognitive-choice.v1"||!d.assessment||!owned(d,actor)||d.at!==e.at||
+     c?.actor!==actor||c.selectedOperation!==operation||c.result?.effect!==e.id||c.result.status!==v?.status||
+     !same(rankIndividualChoices(c.input),c.decision))throw Error("Unselected destination objective disposition");
+  const offer=c.offers.find(o=>o.id===c.decision.selected);
+  if(offer?.operation!==operation||!offer.causes.includes(v.source)||!effectValid(actor,offer.input,c.result,e.at))
+   throw Error("Invalid destination objective disposition");
+  return v;
+ }
+ // Journal-derived status. No separate mutable goal state or hidden wakeup.
+ // An expired deferral restores eligibility only, not a selected journey.
+ function state(actor,owner,site,{before=world.eventCount+1,at=world.time}={}){
+  const rows=world.entityHistory(actor);
+  for(let i=rows.length-1;i>=0;i--){
+   const e=rows[i],v=e.evidence?.destinationObjective;
+   if(e.id>=before||e.activityId!==objectiveActivity||v?.owner!==owner||v.site!==site)continue;
+   const q=verifyDisposition(e,actor);
+   return {status:q.status==="deferred"&&at>=q.until?"active":q.status,event:e.id,boundary:q.boundary,until:q.until};
+  }
+  return {status:"active",event:null,boundary:null,until:null};
+ }
+ function current(actor,id){
+  const x=source(actor,id,world.eventCount+1);
+  if(!x||world.locate(actor).region!==x.region)return null;
+  const s=state(actor,x.owner,x.site);
+  return {x,s};
+ }
+ function routeUnreachable(x){
+  const known=encounteredObservations(world,x.actor,x.owner,navigation.knowledge(x.actor,{mode:x.topic.mode}));
+  return planner.choose({actor:x.actor,at:world.time,revision:world.revision,from:x.from,to:x.to,mode:x.topic.mode,observations:known.map(k=>k.observation)}).status==="unreachable";
+ }
+ function operation(id,status){
+  return {id,version:1,configuration,execute({actor,input,expectedRevision}){
+   const c=current(actor,input.source);
+   if(!c||c.s.status!=="active"||status==="deferred"&&c.s.boundary===c.x.boundary||
+      !same(input,{source:c.x.source,owner:c.x.owner,site:c.x.site,boundary:c.x.boundary})||!routeUnreachable(c.x))throw Error("Objective review is no longer admissible");
+   const p=world.locate(actor),e=world.recordAssessment({expectedRevision,region:p.region,template:"human",state:p.state,ranges:[{start:actor,end:actor+1n}],activityId:objectiveActivity,
+    reason:status==="deferred"?"Resident defers unresolved destination":"Resident abandons unresolved destination",causes:links([input.source,input.boundary]),
+    evidence:{destinationObjective:{version:1,actor,...input,status,until:status==="deferred"?world.time+deferTicks:null}}});
+   return {status,effect:e.id};
+  },verify({actor,input,result,at}){return result.status===status&&effectValid(actor,input,result,at)}};
+ }
+ function offers({actor,concern},view){
+  const c=current(actor,concern.source);
+  if(!c||c.s.status!=="active"||!routeUnreachable(c.x))return [];
+  const {x,s}=c,input={source:x.source,owner:x.owner,site:x.site,boundary:x.boundary};
+  return [[deferObjective,"defer",s.boundary!==x.boundary],[abandonObjective,"abandon",true]].filter(([, ,allowed])=>allowed).map(([operation,id])=>({
+   id:"objective."+id,operation,input:structuredClone(input),view:{...view,objective:{site:x.site,status:"unresolved",disposition:id}},causes:links([x.source,x.boundary])
+  }));
+ }
+ function suppressed(actor,concern){
+  const e=event(world,concern.source),v=e.activityId===blockedActivity?e.evidence?.destinationTravel:e.activityId===exploratoryArrival?e.evidence?.exploratoryArrival:null;
+  return !!v?.site&&state(actor,v.owner,v.site).status!=="active";
+ }
+ return Object.freeze({configuration:()=>structuredClone(configuration),boundTo:w=>w===world,state,suppressed,offers,operations:[operation(deferObjective,"deferred"),operation(abandonObjective,"abandoned")]});
+}
+function installDestinationTravel(scheduler,{ledger,commitments,competition,navigation,discovery,reports=null,recognition,journeys,forecast,exploratoryWalk=false,exploratoryArrivalInquiry=false,exploratoryHopLimit=1,backtracking=false,objectivePolicy=null,first=1n,every=4n,priority=9,seed=true,id="activity.destination-travel"}){
  const w=scheduler.world;
  if(!ledger?.boundTo(w)||!commitments?.boundTo(w)||!competition||!navigation?.boundTo(w)||!discovery?.boundTo(w)||
     reports!==null&&!reports.boundTo(w)||!recognition?.boundTo(w)||typeof forecast!=="function"||
-    typeof exploratoryWalk!=="boolean"||typeof exploratoryArrivalInquiry!=="boolean"||exploratoryArrivalInquiry&&!exploratoryWalk||!Number.isSafeInteger(exploratoryHopLimit)||exploratoryHopLimit<1||exploratoryHopLimit>16||exploratoryHopLimit>1&&!exploratoryArrivalInquiry||typeof backtracking!=="boolean"||backtracking&&!exploratoryArrivalInquiry||!Array.isArray(journeys)||!journeys.length||journeys.length>4096||!nat(first)||!pos(every)||seed&&first<w.time||!Number.isSafeInteger(priority)||!token(id))throw Error("Invalid destination travel provider");
+    typeof exploratoryWalk!=="boolean"||typeof exploratoryArrivalInquiry!=="boolean"||exploratoryArrivalInquiry&&!exploratoryWalk||!Number.isSafeInteger(exploratoryHopLimit)||exploratoryHopLimit<1||exploratoryHopLimit>16||exploratoryHopLimit>1&&!exploratoryArrivalInquiry||typeof backtracking!=="boolean"||backtracking&&!exploratoryArrivalInquiry||objectivePolicy!==null&&!objectivePolicy.boundTo(w)||!Array.isArray(journeys)||!journeys.length||journeys.length>4096||!nat(first)||!pos(every)||seed&&first<w.time||!Number.isSafeInteger(priority)||!token(id))throw Error("Invalid destination travel provider");
  const nav=navigation.configuration(),planner=new PerceivedNavigation({knownGraph:nav.globalGraph});
  const edges=new Map(nav.globalGraph.edges.map(e=>[e.id,e])),nodes=new Map(nav.nodes.map(n=>[n.id,n.region])),candidates=new Map(nav.candidates.map(c=>[c.edge,c]));
  const profiles=new Map((ledger.configuration.effort??[]).map(p=>[p.actor,p])),specs=new Map();
@@ -252,7 +338,7 @@ function installDestinationTravel(scheduler,{ledger,commitments,competition,navi
    specs.set(j.id,{...structuredClone(j),from:edge.from,to:edge.to,origin:nodes.get(edge.from),region:nodes.get(edge.to),ticks:edge.ticks,leg:p.scheduled.leg,requirements});
   }
  }
- const config={version:1,first,every,priority,...(exploratoryWalk?{exploratoryWalk:true}:{}),...(exploratoryArrivalInquiry?{exploratoryArrivalInquiry:true}:{}),...(exploratoryHopLimit!==1?{exploratoryHopLimit}:{}),...(backtracking?{backtracking:true}:{}),nav,discovery:discovery.configuration(),reports:reports?.policy()??null,recognition:recognition.configuration(),journeys:[...specs.values()].sort((a,b)=>cmp(a.id,b.id))};
+ const config={version:1,first,every,priority,...(exploratoryWalk?{exploratoryWalk:true}:{}),...(exploratoryArrivalInquiry?{exploratoryArrivalInquiry:true}:{}),...(exploratoryHopLimit!==1?{exploratoryHopLimit}:{}),...(backtracking?{backtracking:true}:{}),...(objectivePolicy?{objectivePolicy:objectivePolicy.configuration()}:{}),nav,discovery:discovery.configuration(),reports:reports?.policy()??null,recognition:recognition.configuration(),journeys:[...specs.values()].sort((a,b)=>cmp(a.id,b.id))};
  const task=(j,at,phase,start=null)=>({key:phase+":"+j.id,at,priority:phase==="finish"?priority-5:priority,payload:{id:j.id,phase,start}});
  const owner=j=>id+":"+j.id;
  // Bounded local exploratory steps per obstruction, each based on an actual newer
@@ -327,6 +413,7 @@ function installDestinationTravel(scheduler,{ledger,commitments,competition,navi
  function offer(j,actor){
   const person=w.locate(actor),balance=ledger.effortState(actor);
   const multi=j.destinationNode!==undefined,from=multi?[...nodes].find(([,region])=>region===person.region)?.[0]:j.from;
+  if(objectivePolicy&&objectivePolicy.state(actor,owner(j),j.site).status!=="active")return null;
   if(!eligible(person)||!from||!multi&&person.region!==j.origin||person.region===j.region||balance.busy||commitments.owner(actor)!==null)return null;
   const recognized=recognition.assess({actor});if(!recognized)return null;
   const destination=knownDestinations({world:w,actor,discovery,reports,kind:j.kind}).find(x=>x.profile===j.profile&&x.site===j.site&&x.region===j.region);
@@ -399,4 +486,4 @@ function installDestinationTravel(scheduler,{ledger,commitments,competition,navi
  }});
  if(seed)for(const j of specs.values())scheduler.schedule(id,task(j,first,"start"));
 }
-export {installDestinationTravel,verifyDestinationTravel,createDestinationObstructionCue,createExploratoryArrivalCue,createDestinationSurveyOptions,exploratoryArrival as destinationExploratoryArrival,movement as destinationTravelMovement,startActivity as destinationTravelStart,blockedActivity as destinationTravelBlocked};
+export {installDestinationTravel,verifyDestinationTravel,createDestinationObstructionCue,createExploratoryArrivalCue,createDestinationSurveyOptions,createDestinationObjectivePolicy,objectiveActivity as destinationObjectiveActivity,deferObjective,abandonObjective,exploratoryArrival as destinationExploratoryArrival,movement as destinationTravelMovement,startActivity as destinationTravelStart,blockedActivity as destinationTravelBlocked};

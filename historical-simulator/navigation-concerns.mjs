@@ -7,7 +7,7 @@ import {navigationBeliefPredicate} from "./navigation-beliefs.mjs";
 import {navigationReportMemory} from "./navigation-memory.mjs";
 import {createDestinationObstructionCue,createExploratoryArrivalCue,destinationExploratoryArrival,destinationTravelBlocked} from "./destination-travel.mjs";
 const memoryActivity="shared.typed-memory.v1",beliefActivity="shared.belief-evidence.v1";
-function installNavigationConcerns(scheduler,{id,from,memory,beliefs,appraisalProfile,appraise,syncBudget=2048,maxRevisions=4,recallWindow=4n,acquisition=null,informationValuation=null,destinationObstructions=false,destinationExploration=false,exploratoryArrivalInquiry=false,...options}){
+function installNavigationConcerns(scheduler,{id,from,memory,beliefs,appraisalProfile,appraise,syncBudget=2048,maxRevisions=4,recallWindow=4n,acquisition=null,informationValuation=null,destinationObstructions=false,destinationExploration=false,exploratoryArrivalInquiry=false,objectivePolicy=null,...options}){
  const valuation=informationValuation===null?null:navigationInformationAppraisal(informationValuation);
  if(valuation){
   if(appraise!==undefined||!acquisition)throw Error("Use one acquisition appraisal");
@@ -23,6 +23,8 @@ function installNavigationConcerns(scheduler,{id,from,memory,beliefs,appraisalPr
  if(destinationExploration)modelProfile.destinationExploration=true;
  const waypointCue=exploratoryArrivalInquiry?createExploratoryArrivalCue({world,navigation:acquisition.discovery}):null;
  if(waypointCue)modelProfile.exploratoryArrivalInquiry=true;
+ if(objectivePolicy!==null&&(!destinationObstructions||!objectivePolicy.boundTo(world)))throw Error("Invalid destination objective concern binding");
+ if(objectivePolicy){modelProfile.objectivePolicy=objectivePolicy.configuration();operations.push(...objectivePolicy.operations);}
  if(arrivals)modelProfile.arrivals=arrivals.profile;
  const sources=acquisition===null?null:createNavigationAcquisition(scheduler,{id,memory,beliefs,commitments:options.commitments,
   channels:options.channels??["attention"],recallWindow,syncBudget,acquisition:destinationExploration?{...acquisition,destinationExploration:true}:acquisition});
@@ -46,16 +48,18 @@ function installNavigationConcerns(scheduler,{id,from,memory,beliefs,appraisalPr
   const a=memory.sync({budget:syncBudget}),b=beliefs.sync({budget:syncBudget});return a.complete&&b.complete&&(!sources||sources.prepare());
  },
  discover({actor,at,revision,concern,previous}){
+  if(objectivePolicy?.suppressed(actor,concern))return [];
   const offers=navigationTopicOffers({actor,subject:concern.cue,topic:"route",revision,previous,allowRecallAdmission:previous!==null&&previous.at<at&&at-previous.at<=recallWindow,memory,beliefs,maxRevisions});
   if(sources)offers.push(...sources.discover({actor,at,revision,concern,previous},offers[0].view));
   if(destinationExploration&&sources)offers.push(...sources.explore({actor,revision,concern},offers[0].view,16-offers.length));
+  if(objectivePolicy)offers.push(...objectivePolicy.offers({actor,concern},offers[0].view).slice(0,16-offers.length));
   return offers;
  },
  // Only a selected supported evaluation settles the reference concern.
  // Disagreement, absent recall and inaction leave finite retries open.
  settle(choice){
   sources?.start(choice);
-  return choice.operation==="he.cognition.evaluate-navigation"&&choice.result?.status==="supported";
+  return choice.operation==="he.cognition.abandon-destination"&&choice.result?.status==="abandoned"||choice.operation==="he.cognition.evaluate-navigation"&&choice.result?.status==="supported";
  }
  });
  return sources?Object.freeze({...controller,pendingInquiries:sources.install(controller.replay)}):controller;
