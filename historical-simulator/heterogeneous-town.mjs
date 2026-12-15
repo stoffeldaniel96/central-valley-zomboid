@@ -71,6 +71,7 @@ function createTown({controls={},checkpoint=null,agencyModel=null,branch=checkpo
  for(const region of residenceRegions)world.defineGroup({id:"local.town.home."+region,members:l.residences.filter(h=>h.home===region).map(h=>({start:h.actor,end:h.actor+h.size}))});
  for(const h of l.residences){world.defineResource(stock(h.pantry,0n,h.home));world.defineCondition(routeCondition(l,h))}
  if(agencyModel?.daily?.awayRecovery)world.defineCondition(cond(market,"public-rest-open"));
+ if(agencyModel?.daily?.alternativeRestSite)world.defineCondition(cond("journey-alternate","public-rest-open"));
  if(agencyModel?.daily?.destinationDetours)world.defineCondition(cond("journey-junction","market-open"));
  if(l.connected){
   world.defineCondition(crossCondition());

@@ -97,7 +97,7 @@ function createAgencyTown({corpus,confidence=850000n,capacity=12n,inspectionCost
     appraisalProfile:"town.usage.v1",appraise:intake,commitments,channels:["encoding"]});
    const unavailable=()=>{throw Error("No town communication model installed")};
    const recognition=daily?.restRecognition?createSituatedRecognition({world,knowledge,id:"town.rest-recognition",requirements:{knowledge:[physicalAction],capabilities:[restCapability]}}):null;
-   const siteKnowledge=daily?.siteDiscovery?new SituatedDiscovery({world,corpus,knowledge,id:"town.rest-sites",sites:[...new Set(layout.homes.map(h=>h.area))].map(region=>({id:"public-rest."+region,region,kind:"rest",visible:true})),requirements:{knowledge:[observeAction,physicalAction],capabilities:[perceptionCapability,restCapability]}}):null;
+   const siteKnowledge=daily?.siteDiscovery?new SituatedDiscovery({world,corpus,knowledge,id:"town.rest-sites",sites:[...new Set([...layout.homes.map(h=>h.area),...(daily.alternativeRestSite?["journey-alternate"]:[])])].map(region=>({id:"public-rest."+region,region,kind:"rest",visible:true})),requirements:{knowledge:[observeAction,physicalAction],capabilities:[perceptionCapability,restCapability]}}):null;
    const siteReports=siteKnowledge?installSituatedReports(scheduler,{exchange,knowledge}):null;
    if(siteKnowledge)installSituatedDiscovery(scheduler,{discovery:siteKnowledge,actors:layout.homes.map(h=>h.actor)});
    daily?.install({scheduler,ledger,competition,commitments,layout,seed,recognition,discovery:siteKnowledge,reports:daily?.reportPlanning?siteReports:null});
@@ -105,7 +105,10 @@ function createAgencyTown({corpus,confidence=850000n,capacity=12n,inspectionCost
    if(daily?.destinationTravel){
     const profiles=new Map(ledger.configuration.effort.map(p=>[p.actor,p]));
     installDestinationTravel(scheduler,{ledger,commitments,competition,navigation:discovery,discovery:siteKnowledge,reports:daily.reportPlanning?siteReports:null,recognition,seed,every:1n,exploratoryWalk:daily.exploratoryWalkWeight>0,exploratoryArrivalInquiry:daily.exploratoryArrivalInquiry,exploratoryHopLimit:daily.exploratoryHopLimit,backtracking:daily.backtrackWeight>0,objectivePolicy,
-     journeys:layout.homes.map(h=>({id:"rest-"+h.actor,actor:h.actor,...(daily.destinationDetours?{destinationNode:h.area}:{edge:road(h)}),mode,profile:"town.rest-sites",site:"public-rest."+h.area,kind:"rest"})),
+     journeys:layout.homes.flatMap(h=>[
+      {id:"rest-"+h.actor,actor:h.actor,...(daily.destinationDetours?{destinationNode:h.area}:{edge:road(h)}),mode,profile:"town.rest-sites",site:"public-rest."+h.area,kind:"rest"},
+      ...(daily.alternativeRestSite?(profiles.get(h.actor).restSites??[]).filter(s=>s.discovery&&s.region!==h.area).map(s=>({id:"rest-"+h.actor+"-alternate",actor:h.actor,destinationNode:s.region,mode,profile:s.discovery.profile,site:s.discovery.site,kind:"rest"})):[])
+     ]),
      forecast({actor,destination,balance,travelEffort}){
       const site=restTerms(profiles.get(actor),destination.region);if(!site?.discovery||site.discovery.site!==destination.site)return null;
       const gap=balance.capacity-balance.available+travelEffort,recovery=gap<site.recovery?gap:site.recovery;

@@ -189,17 +189,19 @@ function createExploratoryArrivalCue({world,navigation}){
 }
 // A locally encountered closed edge supersedes an older observation.
 // A newer actual survey supersedes the obstruction; no remote reads.
-function encounteredObservations(world,actor,owner,known){
+function encounteredObservations(world,actor,known,mode){
  const byEdge=new Map(known.map(k=>[k.observation.edge,structuredClone(k)]));
  for(const e of world.entityHistory(actor)){
   const v=e.evidence?.destinationTravel,k=byEdge.get(v?.edge);
-  if(e.activityId!==blockedActivity||!e.assessment||!owned(e,actor)||v?.owner!==owner||!k||e.id<=k.observation.sourceEvent||
+  if(e.activityId!==blockedActivity||!e.assessment||!owned(e,actor)||!token(v?.owner)||!k||e.id<=k.observation.sourceEvent||
      !Array.isArray(v.checks)||!v.checks.some(c=>c.actual?.value!==c.value))continue;
   const checks=inspectConditions(world,v.checks.map(({actual,...q})=>q),e.id);
   if(!same(checks.checks,v.checks)||checks.available)throw Error("Invalid encountered destination obstruction");
-  const context=v.start===null?event(world,v.decision).evidence?.cognitiveChoice?.offers.find(o=>o.id===owner)?.input.context:startWitness(world,v.start).d.context;
-  if(!context||legOf(context.journey).edge!==v.edge||legOf(context.journey).origin!==e.region)continue;
-  if(v.start===null)selectedOffer(world,actor,owner,v.decision,e.at,context);
+  const started=v.start===null?null:startWitness(world,v.start).d;
+  const context=started?started.context:event(world,v.decision).evidence?.cognitiveChoice?.offers.find(o=>o.id===v.owner)?.input.context;
+  if(!context||context.journey.route.mode!==mode||legOf(context.journey).edge!==v.edge||legOf(context.journey).origin!==e.region)continue;
+  if(started){if(started.owner!==v.owner||started.actor!==actor||started.decision!==v.decision||started.due!==e.at)throw Error("Invalid encountered destination obstruction ownership");}
+  else selectedOffer(world,actor,v.owner,v.decision,e.at,context);
   k.observation={...k.observation,available:false,observedAt:e.at,sourceEvent:e.id};
  }
  return [...byEdge.values()];
@@ -221,7 +223,7 @@ function createDestinationSurveyOptions({world,navigation}){
   if(world.locate(actor).region!==e.region||priorBoundary(world,actor,v.owner,v.site)!==boundary)return [];
   const context=arrived?startWitness(world,event(world,v.arrival).evidence.destinationTravel.start).d.context:
    v.start===null?event(world,v.decision).evidence.cognitiveChoice.offers.find(o=>o.id===v.owner).input.context:startWitness(world,v.start).d.context;
-  const j=context.journey,leg=legOf(j),node=arrived?leg.to:leg.from,known=encounteredObservations(world,actor,v.owner,navigation.knowledge(actor,{mode:topic.mode}));
+  const j=context.journey,leg=legOf(j),node=arrived?leg.to:leg.from,known=encounteredObservations(world,actor,navigation.knowledge(actor,{mode:topic.mode}),topic.mode);
   const route=planner.choose({actor,at:world.time,revision,from:node,to:j.route.to,mode:topic.mode,observations:known.map(k=>k.observation)});
   if(route.status!=="unreachable")return [];
   // Bounded local affordance page. No global graph search for novel
@@ -289,7 +291,7 @@ function createDestinationObjectivePolicy({world,navigation,deferTicks=4n}){
   return {x,s};
  }
  function routeUnreachable(x){
-  const known=encounteredObservations(world,x.actor,x.owner,navigation.knowledge(x.actor,{mode:x.topic.mode}));
+  const known=encounteredObservations(world,x.actor,navigation.knowledge(x.actor,{mode:x.topic.mode}),x.topic.mode);
   return planner.choose({actor:x.actor,at:world.time,revision:world.revision,from:x.from,to:x.to,mode:x.topic.mode,observations:known.map(k=>k.observation)}).status==="unreachable";
  }
  function operation(id,status){
@@ -419,7 +421,7 @@ function installDestinationTravel(scheduler,{ledger,commitments,competition,navi
   const destination=knownDestinations({world:w,actor,discovery,reports,kind:j.kind}).find(x=>x.profile===j.profile&&x.site===j.site&&x.region===j.region);
   if(!destination)return null;
   while(!navigation.sync({budget:2048}).complete){}
-  const retained=navigation.knowledge(actor,{mode:j.mode}),known=multi?encounteredObservations(w,actor,owner(j),retained):retained;
+  const retained=navigation.knowledge(actor,{mode:j.mode}),known=multi?encounteredObservations(w,actor,retained,j.mode):retained;
   const route=planner.choose({actor,at:w.time,revision:w.revision,from,to:j.to,mode:j.mode,observations:known.map(k=>k.observation)});
   if(route.status!=="found")return exploratoryOffer(j,actor,recognized,destination,route,known,from,person,balance)??backtrackOffer(j,actor,recognized,destination,route,known,from,person,balance);
   if(!route.edges.length||route.edges.length>16||!multi&&(route.edges.length!==1||route.edges[0].edge!==j.edge))return null;
