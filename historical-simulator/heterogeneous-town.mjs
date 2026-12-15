@@ -65,7 +65,7 @@ function createTown({controls={},checkpoint=null,agencyModel=null,branch=checkpo
  if(agencyModel!==null)config.effort=agencyModel.effort(l);
  let contracts,expenses=[];
  if(seed){
- world.partition("world",[...l.homes.map(h=>({id:h.id,count:h.size})),...(agencyModel?.daily?.destinationDetours?[{id:"journey-junction",count:0n},{id:"journey-alternate",count:0n}]:[]),...(l.connected?[{id:"business-start",count:4n},{id:east,count:0n},{id:west,count:0n},{id:crossing,count:0n}]:[{id:market,count:4n}])]);
+ world.partition("world",[...l.homes.map(h=>({id:h.id,count:h.size})),...(agencyModel?.daily?.destinationDetours?[{id:"journey-junction",count:0n},{id:"journey-alternate",count:0n}]:[]),...(agencyModel?.daily?.destinationLongDetour?[{id:"journey-far",count:0n}]:[]),...(l.connected?[{id:"business-start",count:4n},{id:east,count:0n},{id:west,count:0n},{id:crossing,count:0n}]:[{id:market,count:4n}])]);
  world.defineGroup({id:"geography.adults",members:[...l.homes.map(h=>ranges(h.actor)[0]),{start:l.employers[0].actor,end:l.population}]});world.defineGroup({id:"geography.minors",members:l.homes.filter(h=>h.size>1n).map(h=>ranges(h.actor+1n)[0])});
  const residenceRegions=[...new Set(l.residences.map(h=>h.home))];
  for(const region of residenceRegions)world.defineGroup({id:"local.town.home."+region,members:l.residences.filter(h=>h.home===region).map(h=>({start:h.actor,end:h.actor+h.size}))});
