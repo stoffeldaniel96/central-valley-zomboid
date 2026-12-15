@@ -23,3 +23,16 @@ test("liveness distinguishes unavailable opening resources from rejected and sel
  assert.equal(a.opportunities.rest.selected,1);assert.equal(a.restCompletions,1);
  assert.equal(d.actors[1].decisions,0);
 });
+
+test("recorded rejection counterfactual changes valuation alone, never authoritative effort or historical decisions",()=>{
+ const input={actor:0n,subject:{template:"human",state:"susceptible",tags:[]},opening:{actor:0n,revision:1,at:1n,quantities:{cash:0n,effort:12n,time:4n}},resources:["effort","time"],
+  motivation:{version:1,id:"reference",forces:[{id:"income",metric:"cash",unit:"ratio",channel:"income",lower:1,scale:1},{id:"recover",metric:"energy",unit:"ratio",channel:"energy",lower:1,scale:1}],activation:[{force:"income",above:0},{force:"recover",above:0}],tradeoff:{channelWeights:{income:1,energy:40}}},
+  graph:{initial:{cash:0n,effort:12n,time:4n},metrics:{cash:{quantity:"cash",unit:"ratio",scale:2n},energy:{quantity:"effort",unit:"ratio",scale:12n}},roots:{work:"work-root"},actions:[{id:"work-root",ticks:1,requires:[],minimum:{effort:2n,time:1n},delta:{effort:-2n,time:-1n,cash:2n}}]},
+  limits:{horizonTicks:4,discountTicks:4,maxDepth:1,maxNodes:8},choices:[{id:"work",costs:{effort:2n,time:1n}}]};
+ const rows=[{id:1,evidence:{cognitiveChoice:{profile:"town.approach",actor:0n,input,decision:{complete:true,selected:null,candidates:[{id:"work",eligible:false,reason:"no-demonstrated-delayed-improvement"}]},offers:[{id:"work",input:{context:{kind:"employment"}}}]}}}];
+ const before=structuredClone(rows),r=summarizeR4Liveness({rows,actors:[0n],produced:0n,consumed:0n,workFlows:0});
+ const q=r.actors[0].opportunities.employment;
+ assert.equal(q.reasons["no-demonstrated-delayed-improvement"],1);
+ assert.equal(q.counterfactual.comparisonEligible,true);assert.equal(q.counterfactual.comparisonSelected,"work");
+ assert.equal(q.counterfactual.originalWeight,40);assert.deepEqual(rows,before);
+});

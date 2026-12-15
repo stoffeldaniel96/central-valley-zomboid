@@ -2,10 +2,12 @@
 // any credited shift. Actual expenditure follows committed events only.
 import {installEffortRecovery} from "./effort-activation.mjs";
 import {defaultSituatedReportPolicy} from "./situated-reports.mjs";
-function townDailyLife({leg=1n,shift=2n,restDuration=2n,restRecovery=5n,restEvery=4n,weight=0.4,initial=null,immediateInterruptions=true,strandedReturns=true,cargoReturns=strandedReturns,awayRecovery=strandedReturns,awayRestDuration=3n,awayRestRecovery=2n,restRecognition=true,siteDiscovery=false,reportPlanning=false,destinationTravel=false,destinationDetours=false,destinationInquiry=false,destinationExploration=false,exploratoryWalkWeight=0,exploratoryArrivalInquiry=false,exploratoryHopLimit=1,destinationLongDetour=false,backtrackWeight=0,destinationBacktrackFixture=false,objectiveReview=false,objectiveDeferTicks=4n,alternativeRestSite=false,alternativeRestRecovery=6n,objectiveReadoption=false},capacity){
+function townDailyLife({leg=1n,shift=2n,restDuration=2n,restRecovery=5n,restEvery=4n,weight=0.4,initial=null,immediateInterruptions=true,strandedReturns=true,cargoReturns=strandedReturns,awayRecovery=strandedReturns,awayRestDuration=3n,awayRestRecovery=2n,restRecognition=true,siteDiscovery=false,reportPlanning=false,destinationTravel=false,destinationDetours=false,destinationInquiry=false,destinationExploration=false,exploratoryWalkWeight=0,exploratoryArrivalInquiry=false,exploratoryHopLimit=1,destinationLongDetour=false,backtrackWeight=0,destinationBacktrackFixture=false,objectiveReview=false,objectiveDeferTicks=4n,alternativeRestSite=false,alternativeRestRecovery=6n,objectiveReadoption=false,actorEnergyWeights=[]},capacity){
  const positive=x=>typeof x==="bigint"&&x>0n;
  if(![leg,shift,restDuration,restRecovery,restEvery,capacity,awayRestDuration,awayRestRecovery].every(positive)||restDuration>999999n||awayRestDuration>999999n||typeof awayRecovery!=="boolean"||typeof restRecognition!=="boolean"||typeof siteDiscovery!=="boolean"||typeof reportPlanning!=="boolean"||typeof destinationTravel!=="boolean"||typeof destinationDetours!=="boolean"||typeof destinationInquiry!=="boolean"||typeof destinationExploration!=="boolean"||typeof exploratoryArrivalInquiry!=="boolean"||!Number.isSafeInteger(exploratoryHopLimit)||exploratoryHopLimit<1||exploratoryHopLimit>16||exploratoryHopLimit>1&&!exploratoryArrivalInquiry||typeof destinationLongDetour!=="boolean"||destinationLongDetour&&!destinationDetours||!Number.isFinite(backtrackWeight)||backtrackWeight<0||backtrackWeight>0&&!exploratoryArrivalInquiry||typeof objectiveReview!=="boolean"||objectiveReview&&!destinationInquiry||typeof objectiveReadoption!=="boolean"||objectiveReadoption&&!objectiveReview||!positive(objectiveDeferTicks)||objectiveDeferTicks>8n||typeof alternativeRestSite!=="boolean"||alternativeRestSite&&(!destinationDetours||!destinationTravel)||!positive(alternativeRestRecovery)||typeof destinationBacktrackFixture!=="boolean"||destinationBacktrackFixture&&(!destinationDetours||destinationLongDetour)||exploratoryArrivalInquiry&&!(exploratoryWalkWeight>0)||!Number.isFinite(exploratoryWalkWeight)||exploratoryWalkWeight<0||exploratoryWalkWeight>0&&!destinationExploration||destinationExploration&&!destinationInquiry||destinationInquiry&&!destinationDetours||destinationDetours&&!destinationTravel||destinationTravel&&!siteDiscovery||reportPlanning&&!siteDiscovery||siteDiscovery&&(!awayRecovery||!restRecognition)||
     typeof cargoReturns!=="boolean"||cargoReturns&&!strandedReturns||typeof strandedReturns!=="boolean"||typeof immediateInterruptions!=="boolean"||!Number.isFinite(weight)||weight<=0||initial!==null&&(typeof initial!=="bigint"||initial<0n||initial>capacity))throw Error("Invalid town daily effort policy");
+ if(!Array.isArray(actorEnergyWeights)||actorEnergyWeights.length>4096||actorEnergyWeights.some(x=>typeof x?.actor!=="bigint"||x.actor<0n||!Number.isFinite(x.weight)||x.weight<=0)||new Set(actorEnergyWeights.map(x=>x.actor)).size!==actorEnergyWeights.length)throw Error("Invalid individual energy valuations");
+ const personal=structuredClone(actorEnergyWeights).sort((a,b)=>a.actor<b.actor?-1:a.actor>b.actor?1:0);
  const roundTrip=2n*leg;
  return {
   immediateInterruptions,strandedReturns,cargoReturns,awayRecovery,restRecognition,siteDiscovery,reportPlanning,destinationTravel,destinationDetours,destinationInquiry,destinationExploration,exploratoryWalkWeight,exploratoryArrivalInquiry,exploratoryHopLimit,destinationLongDetour,backtrackWeight,destinationBacktrackFixture,objectiveReview,objectiveDeferTicks,alternativeRestSite,alternativeRestRecovery,objectiveReadoption,
@@ -23,6 +25,14 @@ function townDailyLife({leg=1n,shift=2n,restDuration=2n,restRecovery=5n,restEver
    if(backtrackWeight>0){m.forces.push({id:"retreat-access",metric:"backtrackAccess",channel:"backtrack-access",unit:"ratio",lower:1,scale:1});m.activation.push({force:"retreat-access",above:0});m.tradeoff.channelWeights["backtrack-access"]=backtrackWeight;}
    if(strandedReturns){m.forces.push({id:"return-home",metric:"atHome",channel:"home",unit:"ratio",lower:1,scale:1});m.activation.push({force:"return-home",above:0});m.tradeoff.channelWeights.home=2;}
    return m;
+  },
+  actorMotivations(base,layout){
+   const actors=new Set(layout.homes.map(h=>h.actor));
+   return personal.map(({actor,weight})=>{
+    if(!actors.has(actor))throw Error("Unknown daily motivation actor");
+    const m=this.motivation(base);m.tradeoff.channelWeights.energy=weight;
+    return {actor,motivation:m};
+   });
   },
   price(graph,alternatives,balance){
    graph.initial.effort=balance.available;

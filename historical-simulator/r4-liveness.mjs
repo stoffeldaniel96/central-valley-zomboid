@@ -1,7 +1,8 @@
 // Read-only diagnostics, separate from authoritative replay/conservation.
 // Nonzero economic activity is evidence of liveness, not sustainability.
+import {rankIndividualChoices} from "./individual-decision.mjs";
 const cmp=(a,b)=>a<b?-1:a>b?1:0;
-const tally=()=>({offered:0,eligible:0,selected:0,insufficientOpening:0,otherRejected:0});
+const tally=()=>({offered:0,eligible:0,selected:0,insufficientOpening:0,otherRejected:0,reasons:{},counterfactual:null});
 const actorRow=actor=>({actor,decisions:0,noSelection:0,incomplete:0,opportunities:{employment:tally(),provisioning:tally(),rest:tally(),destination:tally(),return:tally()},restCompletions:0});
 function summarizeR4Liveness({rows,actors,produced,consumed,workFlows}){
  const byActor=new Map(actors.map(actor=>[actor,actorRow(actor)])),food=new Map();
@@ -19,6 +20,19 @@ function summarizeR4Liveness({rows,actors,produced,consumed,workFlows}){
     if(c.eligible)bucket.eligible++;
     else if(c.reason==="insufficient-opening-resource")bucket.insufficientOpening++;
     else bucket.otherRejected++;
+    if(!c.eligible){
+     const reason=c.reason??"unspecified";bucket.reasons[reason]=(bucket.reasons[reason]??0)+1;
+     // At most one sample per actor and kind. Replay the exact opening,
+     // graph and resources, changing only the energy tradeoff weight.
+     if(bucket.counterfactual===null&&["employment","provisioning"].includes(o.input.context.kind)&&
+        reason==="no-demonstrated-delayed-improvement"&&d.input?.motivation?.tradeoff?.channelWeights?.energy>0.4){
+      const input=structuredClone(d.input),originalWeight=input.motivation.tradeoff.channelWeights.energy;
+      input.motivation.tradeoff.channelWeights.energy=0.4;
+      const hypothetical=rankIndividualChoices(input),q=hypothetical.candidates.find(x=>x.id===o.id);
+      bucket.counterfactual={decision:e.id,offer:o.id,originalWeight,comparisonWeight:0.4,originalReason:reason,
+       comparisonEligible:q.eligible,comparisonScore:q.score,comparisonReason:q.reason??null,comparisonSelected:hypothetical.selected};
+     }
+    }
     if(d.decision.selected===o.id)bucket.selected++;
    }
   }

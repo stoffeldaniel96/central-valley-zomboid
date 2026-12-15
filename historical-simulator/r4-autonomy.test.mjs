@@ -15,3 +15,11 @@ test("R4 eight-day obstructed journey selects a substitute and preserves durable
  assert.equal(r.liveness.classification,"economic-liveness-not-demonstrated");
  assert.ok(r.liveness.warnings.includes("no-production")&&r.liveness.warnings.includes("no-consumption"));
 });
+
+test("R4 mixed stress isolates the obstructed resident's high energy valuation while other residents sustain actual economic activity",()=>{
+ const r=runR4Reference({scenario:"mixed",days:8});
+ assert.equal(r.summary.time,192n);
+ assert.ok(r.counts.obstructions>0&&r.counts.dispositions>0&&r.counts.journeyArrivals>=2);
+ assert.equal(r.liveness.classification,"economic-activity-observed");
+ assert.ok(r.summary.produced>0n&&r.summary.consumed>0n);
+});

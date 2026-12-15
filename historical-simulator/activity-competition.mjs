@@ -11,7 +11,7 @@ const token=x=>typeof x==="string"&&x.length>0&&x.length<=200&&x.trim()===x;
 const cmp=(a,b)=>a<b?-1:a>b?1:0;
 const same=(a,b)=>JSON.stringify(a,(_,v)=>typeof v==="bigint"?String(v)+"n":v)===JSON.stringify(b,(_,v)=>typeof v==="bigint"?String(v)+"n":v);
 const identical=(a,b)=>encodeCheckpoint(a)===encodeCheckpoint(b);
-function installActivityCompetition(scheduler,{commitments,motivation,measure,instrumental=null,plan=null,exploration=null,evidence=null,individualResources=null,effortLedger=null,rule="activity.competition"}){
+function installActivityCompetition(scheduler,{commitments,motivation,measure,instrumental=null,plan=null,exploration=null,evidence=null,individualResources=null,effortLedger=null,actorMotivations=[],rule="activity.competition"}){
  if(!commitments||!token(rule)||instrumental===null&&typeof measure!=="function"||instrumental!==null&&typeof plan!=="function")throw Error("Invalid activity competition");
  if(exploration!==null&&typeof evidence!=="function")throw Error("Exploration requires an evidence adapter");
  // The generic ranker has no legacy allocation or exploration weighting.
@@ -22,7 +22,14 @@ function installActivityCompetition(scheduler,{commitments,motivation,measure,in
  if(sharedEffort&&(!resources?.includes("effort")||!effortLedger.boundTo(scheduler.world)))throw Error("Invalid shared activity ledger");
  const explorationPolicy=exploration===null?null:normalizeExploration(exploration);
  const model=compileMotivation(motivation),limits=instrumental===null?null:normalizeInstrumental(instrumental),sources=new Map(),decisions=new Map();
- const priorities=new Map();
+ const priorities=new Map(),personalModels=new Map();
+ if(!Array.isArray(actorMotivations)||actorMotivations.length>4096||actorMotivations.length&&!resources)throw Error("Invalid individual motivation overrides");
+ for(const x of actorMotivations){
+  if(typeof x?.actor!=="bigint"||x.actor<0n||x.actor>=scheduler.world.total||personalModels.has(x.actor))throw Error("Invalid individual motivation actor");
+  personalModels.set(x.actor,compileMotivation(x.motivation));
+ }
+ const personalProfile=[...personalModels].sort(([a],[b])=>cmp(a,b)).map(([actor,m])=>({actor,motivation:m.definition}));
+ const modelFor=actor=>personalModels.get(actor)??model;
  let epoch=null,binding=null;
  function refresh(){if(epoch!==scheduler.time){decisions.clear();epoch=scheduler.time}}
  function preview(task,actor,prospective=false){
@@ -37,7 +44,7 @@ function installActivityCompetition(scheduler,{commitments,motivation,measure,in
   if(sharedEffort&&graph.initial.effort!==effortLedger.effortState(actor).available)throw Error("Invalid shared effort opening");
   return {actor,subject:{template,state,tags:["scope:activity-choice"]},
    opening:{actor,revision:scheduler.world.revision,at:epoch,quantities:graph.initial},
-   resources,motivation:model.definition,graph,limits,choices:departureChoices(graph,alternatives,resources)};
+   resources,motivation:modelFor(actor).definition,graph,limits,choices:departureChoices(graph,alternatives,resources)};
  }
  function summarizeRanking(decision){
   return {actor:decision.actor,selected:decision.selected,projections:decision.candidates.map(({id,costs,...projection})=>({id,projection:{...projection,costs}})),complete:decision.complete};
@@ -65,7 +72,7 @@ function installActivityCompetition(scheduler,{commitments,motivation,measure,in
  function bindConcerns({scheduler:clock,commitments:shared,id,priority,duration,replay,record,ledger}){
   if(binding||!resources||sharedEffort&&ledger!==effortLedger||shared!==commitments||clock!==scheduler||!shared?.boundTo(clock.world)||
      [...priorities.values()].some(p=>!Number.isSafeInteger(p)||p<=priority))throw Error("Incompatible joint activity boundary");
-  const configuration={rule,id,priority,duration,...(sharedEffort?{sharedEffort:true}:{})};
+  const configuration={rule,id,priority,duration,...(sharedEffort?{sharedEffort:true}:{}),...(personalProfile.length?{actorMotivations:personalProfile}:{})};
   function frontier(){
    refresh();
    return [...decisions.values()].filter(d=>d.jointEvent).map(d=>d.jointEvent).sort(cmp);
@@ -161,9 +168,9 @@ function installActivityCompetition(scheduler,{commitments,motivation,measure,in
   return allowed();
  }
  const jointProfile=()=>binding?{...binding.configuration,priorities:[...priorities].sort(([a],[b])=>cmp(a,b))}:null;
- const snapshot=()=>({version:1,...(binding?{joint:jointProfile()}:{}),motivation:model.definition,...(limits?{instrumental:limits}:{}),...(resources?{individualResources:resources}:{}),...(explorationPolicy?{exploration:explorationPolicy}:{}),sources:[...sources.keys()].sort(cmp),epoch:scheduler.time,decisions:epoch===scheduler.time?[...decisions.values()].sort((a,b)=>cmp(a.actor,b.actor)):[]});
+ const snapshot=()=>({version:1,...(binding?{joint:jointProfile()}:{}),motivation:model.definition,...(personalProfile.length?{actorMotivations:personalProfile}:{}),...(limits?{instrumental:limits}:{}),...(resources?{individualResources:resources}:{}),...(explorationPolicy?{exploration:explorationPolicy}:{}),sources:[...sources.keys()].sort(cmp),epoch:scheduler.time,decisions:epoch===scheduler.time?[...decisions.values()].sort((a,b)=>cmp(a.actor,b.actor)):[]});
  scheduler.register({id:rule,execute:()=>{throw Error("Activity competition has no direct activations")},saveState:snapshot,loadState:s=>{
-  if(s?.version!==1||s.epoch!==scheduler.time||!same(s.joint??null,jointProfile())||!same(s.motivation,model.definition)||!same(s.instrumental??null,limits)||!same(s.exploration??null,explorationPolicy)||!same(s.individualResources??null,resources)||!same(s.sources,[...sources.keys()].sort(cmp))||!Array.isArray(s.decisions)||s.decisions.length>4096)throw Error("Incompatible activity competition checkpoint");
+  if(s?.version!==1||s.epoch!==scheduler.time||!same(s.joint??null,jointProfile())||!same(s.motivation,model.definition)||!same(s.actorMotivations??[],personalProfile)||!same(s.instrumental??null,limits)||!same(s.exploration??null,explorationPolicy)||!same(s.individualResources??null,resources)||!same(s.sources,[...sources.keys()].sort(cmp))||!Array.isArray(s.decisions)||s.decisions.length>4096)throw Error("Incompatible activity competition checkpoint");
   epoch=s.epoch;decisions.clear();
   for(const x of s.decisions){if(typeof x.actor!=="bigint"||x.actor<0n||decisions.has(x.actor)||x.selected!==null&&!token(x.selected))throw Error("Invalid activity decision checkpoint");scheduler.world.locate(x.actor);
    if(Object.hasOwn(x,"jointEvent")){
