@@ -101,7 +101,7 @@ function createAgencyTown({corpus,confidence=850000n,capacity=12n,inspectionCost
    daily?.install({scheduler,ledger,competition,commitments,layout,seed,recognition,discovery:siteKnowledge,reports:daily?.reportPlanning?siteReports:null});
    if(daily?.destinationTravel){
     const profiles=new Map(ledger.configuration.effort.map(p=>[p.actor,p]));
-    installDestinationTravel(scheduler,{ledger,commitments,competition,navigation:discovery,discovery:siteKnowledge,reports:daily.reportPlanning?siteReports:null,recognition,seed,every:1n,exploratoryWalk:daily.exploratoryWalkWeight>0,
+    installDestinationTravel(scheduler,{ledger,commitments,competition,navigation:discovery,discovery:siteKnowledge,reports:daily.reportPlanning?siteReports:null,recognition,seed,every:1n,exploratoryWalk:daily.exploratoryWalkWeight>0,exploratoryArrivalInquiry:daily.exploratoryArrivalInquiry,
      journeys:layout.homes.map(h=>({id:"rest-"+h.actor,actor:h.actor,...(daily.destinationDetours?{destinationNode:h.area}:{edge:road(h)}),mode,profile:"town.rest-sites",site:"public-rest."+h.area,kind:"rest"})),
      forecast({actor,destination,balance,travelEffort}){
       const site=restTerms(profiles.get(actor),destination.region);if(!site?.discovery||site.discovery.site!==destination.site)return null;
@@ -110,7 +110,7 @@ function createAgencyTown({corpus,confidence=850000n,capacity=12n,inspectionCost
      }});
    }
    const concerns=installNavigationConcerns(scheduler,{id:"town.approach",from:0,initialDelay:1n,priority:3,
-    competition,commitments,memory,beliefs,destinationObstructions:daily?.destinationInquiry??false,destinationExploration:daily?.destinationExploration??false,recallWindow:8n,appraisalProfile:"town.information",informationValuation:{repeatInspection:250000n,...informationValuation},
+    competition,commitments,memory,beliefs,destinationObstructions:daily?.destinationInquiry??false,destinationExploration:daily?.destinationExploration??false,exploratoryArrivalInquiry:daily?.exploratoryArrivalInquiry??false,recallWindow:8n,appraisalProfile:"town.information",informationValuation:{repeatInspection:250000n,...informationValuation},
     effort:{ledger,defaultCost:1n,costs:{"he.navigation.inspect-connection":inspectionCost}},
     acquisition:{runtime,knowledge,exchange,reports,discovery,arrivals,profile:"town.local",observe,
      // Daily rest starts at priority 11 and completes at 12. Deliver the

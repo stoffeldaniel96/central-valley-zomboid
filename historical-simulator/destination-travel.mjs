@@ -5,7 +5,7 @@ import {PerceivedNavigation} from "./perceived-navigation.mjs";
 import {inspectConditions,conditionDiscontinuities} from "./situated-affordances.mjs";
 import {encodeCheckpoint} from "./checkpoint-codec.mjs";
 import {rankIndividualChoices} from "./individual-decision.mjs";
-const startActivity="activity.destination-travel-start.v1",blockedActivity="activity.destination-travel-blocked.v1",movement="activity.destination-travel.v1";
+const startActivity="activity.destination-travel-start.v1",blockedActivity="activity.destination-travel-blocked.v1",movement="activity.destination-travel.v1",exploratoryArrival="activity.destination-exploratory-arrival.v1";
 const same=(a,b)=>encodeCheckpoint(a)===encodeCheckpoint(b);
 const token=x=>typeof x==="string"&&/^[a-zA-Z][a-zA-Z0-9._:-]{0,127}$/.test(x);
 const nat=x=>typeof x==="bigint"&&x>=0n;
@@ -121,6 +121,29 @@ function createDestinationObstructionCue({world,navigation}){
   return {topologyVersion:nav.topologyVersion,edge:edge.id,mode};
  };
 }
+// Arrival records a new location in the continuing journey, not the
+// availability, identity or usefulness of any onward connection.
+function createExploratoryArrivalCue({world,navigation}){
+ if(!navigation?.boundTo(world))throw Error("Foreign exploratory arrival authority");
+ const nav=navigation.configuration(),edges=new Map(nav.globalGraph.edges.map(e=>[e.id,e])),nodes=new Map(nav.nodes.map(n=>[n.id,n.region]));
+ return (actor,e)=>{
+  if(e?.activityId!==exploratoryArrival)return null;
+  const v=e.evidence?.exploratoryArrival;
+  if(e.kind!=="activity"||!e.assessment||!owned(e,actor)||!same(event(world,e.id),e)||
+     v?.version!==1||v.actor!==actor||!Number.isSafeInteger(v.arrival)||v.arrival!==e.id-1||!same(e.causes,[v.arrival]))
+   throw Error("Invalid exploratory arrival witness");
+  const arrival=event(world,v.arrival),proof=arrival.evidence?.destinationTravel;
+  if(arrival.movementId!==movement||arrival.kind!=="transfer"||!owned(arrival,actor)||arrival.at!==e.at||arrival.to!==e.region||
+     arrival.state!==e.state||!proof)throw Error("Invalid exploratory arrival transfer");
+  const {d}=startWitness(world,proof.start),j=d.context.journey,leg=legOf(j),edge=edges.get(leg.edge);
+  verifyDestinationTravel(world,arrival,leg.effort);
+  if(j.exploratory!==true||d.actor!==actor||v.owner!==d.owner||v.site!==j.destination.site||
+     !edge||j.route.graph!==nav.globalGraph.id||edge.from!==leg.from||edge.to!==leg.to||edge.ticks!==leg.ticks||
+     !edge.modes.includes(j.route.mode)||nodes.get(leg.from)!==arrival.from||nodes.get(leg.to)!==e.region||
+     e.region===j.destination.region)throw Error("Invalid exploratory arrival context");
+  return {topologyVersion:nav.topologyVersion,edge:leg.edge,mode:j.route.mode};
+ };
+}
 // A locally encountered closed edge supersedes an older observation.
 // A newer actual survey supersedes the obstruction; no remote reads.
 function encounteredObservations(world,actor,owner,known){
@@ -142,32 +165,34 @@ function encounteredObservations(world,actor,owner,known){
 // local unfamiliar-edge surveys. This projection is read-only, and never
 // exposes the endpoint, condition or usefulness of an unobserved connection.
 function createDestinationSurveyOptions({world,navigation}){
- const cue=createDestinationObstructionCue({world,navigation}),nav=navigation.configuration(),
+ const cue=createDestinationObstructionCue({world,navigation}),arrivalCue=createExploratoryArrivalCue({world,navigation}),nav=navigation.configuration(),
   planner=new PerceivedNavigation({knownGraph:nav.globalGraph});
  return ({actor,source,subject,revision,limit=2})=>{
   if(revision!==world.revision||!Number.isSafeInteger(limit)||limit<1||limit>2)throw Error("Invalid destination survey boundary");
   const e=event(world,source);
-  if(e.activityId!==blockedActivity)return [];
-  const topic=cue(actor,e);
+  const arrived=e.activityId===exploratoryArrival;
+  if(!arrived&&e.activityId!==blockedActivity)return [];
+  const topic=arrived?arrivalCue(actor,e):cue(actor,e);
   if(!topic||topic.topologyVersion!==subject.topologyVersion||topic.edge!==subject.edge||topic.mode!==subject.mode)return [];
-  const v=e.evidence.destinationTravel;
-  if(world.locate(actor).region!==e.region||priorBoundary(world,actor,v.owner,v.site)!==e.id)return [];
-  const context=v.start===null?event(world,v.decision).evidence.cognitiveChoice.offers.find(o=>o.id===v.owner).input.context:startWitness(world,v.start).d.context;
-  const j=context.journey,leg=legOf(j),known=encounteredObservations(world,actor,v.owner,navigation.knowledge(actor,{mode:topic.mode}));
-  const route=planner.choose({actor,at:world.time,revision,from:leg.from,to:j.route.to,mode:topic.mode,observations:known.map(k=>k.observation)});
+  const v=arrived?e.evidence.exploratoryArrival:e.evidence.destinationTravel,boundary=arrived?v.arrival:e.id;
+  if(world.locate(actor).region!==e.region||priorBoundary(world,actor,v.owner,v.site)!==boundary)return [];
+  const context=arrived?startWitness(world,event(world,v.arrival).evidence.destinationTravel.start).d.context:
+   v.start===null?event(world,v.decision).evidence.cognitiveChoice.offers.find(o=>o.id===v.owner).input.context:startWitness(world,v.start).d.context;
+  const j=context.journey,leg=legOf(j),node=arrived?leg.to:leg.from,known=encounteredObservations(world,actor,v.owner,navigation.knowledge(actor,{mode:topic.mode}));
+  const route=planner.choose({actor,at:world.time,revision,from:node,to:j.route.to,mode:topic.mode,observations:known.map(k=>k.observation)});
   if(route.status!=="unreachable")return [];
   // Bounded local affordance page. No global graph search for novel
   // edges or hidden paths. Mode support is tested by the actual survey.
-  const page=navigation.local({actor,node:leg.from,expectedRevision:revision,limit:16});
+  const page=navigation.local({actor,node,expectedRevision:revision,limit:16});
   return page.candidates.filter(c=>!navigation.knownObservation(actor,{edge:c.edge,mode:topic.mode})).slice(0,limit)
-   .map(c=>({topologyVersion:topic.topologyVersion,node:leg.from,edge:c.edge,mode:topic.mode}));
+   .map(c=>({topologyVersion:topic.topologyVersion,node,edge:c.edge,mode:topic.mode}));
  };
 }
-function installDestinationTravel(scheduler,{ledger,commitments,competition,navigation,discovery,reports=null,recognition,journeys,forecast,exploratoryWalk=false,first=1n,every=4n,priority=9,seed=true,id="activity.destination-travel"}){
+function installDestinationTravel(scheduler,{ledger,commitments,competition,navigation,discovery,reports=null,recognition,journeys,forecast,exploratoryWalk=false,exploratoryArrivalInquiry=false,first=1n,every=4n,priority=9,seed=true,id="activity.destination-travel"}){
  const w=scheduler.world;
  if(!ledger?.boundTo(w)||!commitments?.boundTo(w)||!competition||!navigation?.boundTo(w)||!discovery?.boundTo(w)||
     reports!==null&&!reports.boundTo(w)||!recognition?.boundTo(w)||typeof forecast!=="function"||
-    typeof exploratoryWalk!=="boolean"||!Array.isArray(journeys)||!journeys.length||journeys.length>4096||!nat(first)||!pos(every)||seed&&first<w.time||!Number.isSafeInteger(priority)||!token(id))throw Error("Invalid destination travel provider");
+    typeof exploratoryWalk!=="boolean"||typeof exploratoryArrivalInquiry!=="boolean"||exploratoryArrivalInquiry&&!exploratoryWalk||!Array.isArray(journeys)||!journeys.length||journeys.length>4096||!nat(first)||!pos(every)||seed&&first<w.time||!Number.isSafeInteger(priority)||!token(id))throw Error("Invalid destination travel provider");
  const nav=navigation.configuration(),planner=new PerceivedNavigation({knownGraph:nav.globalGraph});
  const edges=new Map(nav.globalGraph.edges.map(e=>[e.id,e])),nodes=new Map(nav.nodes.map(n=>[n.id,n.region])),candidates=new Map(nav.candidates.map(c=>[c.edge,c]));
  const profiles=new Map((ledger.configuration.effort??[]).map(p=>[p.actor,p])),specs=new Map();
@@ -184,7 +209,7 @@ function installDestinationTravel(scheduler,{ledger,commitments,competition,navi
    specs.set(j.id,{...structuredClone(j),from:edge.from,to:edge.to,origin:nodes.get(edge.from),region:nodes.get(edge.to),ticks:edge.ticks,leg:p.scheduled.leg,requirements});
   }
  }
- const config={version:1,first,every,priority,...(exploratoryWalk?{exploratoryWalk:true}:{}),nav,discovery:discovery.configuration(),reports:reports?.policy()??null,recognition:recognition.configuration(),journeys:[...specs.values()].sort((a,b)=>cmp(a.id,b.id))};
+ const config={version:1,first,every,priority,...(exploratoryWalk?{exploratoryWalk:true}:{}),...(exploratoryArrivalInquiry?{exploratoryArrivalInquiry:true}:{}),nav,discovery:discovery.configuration(),reports:reports?.policy()??null,recognition:recognition.configuration(),journeys:[...specs.values()].sort((a,b)=>cmp(a.id,b.id))};
  const task=(j,at,phase,start=null)=>({key:phase+":"+j.id,at,priority:phase==="finish"?priority-5:priority,payload:{id:j.id,phase,start}});
  const owner=j=>id+":"+j.id;
  // One local exploratory step per obstruction, based on an actual newer
@@ -285,11 +310,13 @@ function installDestinationTravel(scheduler,{ledger,commitments,competition,navi
    if(changes.length||!checks.available||!eligible(person)||person.region!==leg.origin||!ledger.canFundActivity(actor,1n,0n)){
     recordBlocked(j,person,[start,...changes,...checks.causes],{start,decision:d.decision,...(j.destinationNode?{site:j.site,edge:leg.edge}:{}),checks:checks.checks,disruptions:changes});return;
    }
-   w.transferRanges({expectedRevision:w.revision,from:leg.origin,to:leg.region,template:"human",state:person.state,ranges:[{start:actor,end:actor+1n}],movementId:movement,
+   const arrived=w.transferRanges({expectedRevision:w.revision,from:leg.origin,to:leg.region,template:"human",state:person.state,ranges:[{start:actor,end:actor+1n}],movementId:movement,
     reason:"Resident completes selected destination journey",causes:links([start,...checks.causes]),evidence:{destinationTravel:{version:1,actor,decision:d.decision,start,checks:checks.checks}}});
    ledger.effortState(actor); // verify and debit the actual leg exactly once
+   if(exploratoryArrivalInquiry&&d.context.journey.exploratory===true)w.recordAssessment({expectedRevision:w.revision,region:leg.region,template:"human",state:person.state,ranges:[{start:actor,end:actor+1n}],activityId:exploratoryArrival,
+    reason:"Resident reaches an exploratory waypoint with unresolved destination",causes:[arrived.id],evidence:{exploratoryArrival:{version:1,actor,owner:o,site:j.site,arrival:arrived.id}}});
   }finally{commitments.release(actor,o);}
  }});
  if(seed)for(const j of specs.values())scheduler.schedule(id,task(j,first,"start"));
 }
-export {installDestinationTravel,verifyDestinationTravel,createDestinationObstructionCue,createDestinationSurveyOptions,movement as destinationTravelMovement,startActivity as destinationTravelStart,blockedActivity as destinationTravelBlocked};
+export {installDestinationTravel,verifyDestinationTravel,createDestinationObstructionCue,createExploratoryArrivalCue,createDestinationSurveyOptions,exploratoryArrival as destinationExploratoryArrival,movement as destinationTravelMovement,startActivity as destinationTravelStart,blockedActivity as destinationTravelBlocked};
