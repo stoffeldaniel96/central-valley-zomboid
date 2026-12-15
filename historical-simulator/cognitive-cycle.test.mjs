@@ -66,11 +66,14 @@ test("cognitive offers admit earlier exact-person movement context but reject fo
 
 test("observed exact-person encounters are legitimate cognitive context only for their participants",()=>{
  const w=world(),role=(id,start,end=start+1n)=>({id,template:"human",state:"susceptible",count:end-start,ranges:[{start,end}]});
- const encounter=(roles,observation=true)=>w.commitInteraction({...cur(w),region:"world",interactionId:"test.encounter",batches:1n,roles,observation,reason:"Historical encounter"});
+ // Non-observational interactions must have a real committed effect.
+ w.defineResource({region:"world",id:"supplies",unit:"lot",amount:1n});
+ const encounter=(roles,observation=true)=>w.commitInteraction({...cur(w),region:"world",interactionId:"test.encounter",batches:1n,roles,observation,...(!observation?{costs:[{region:"world",id:"supplies",unit:"lot",amount:1n}]}:{}),reason:"Historical encounter"});
  const own=encounter([role("buyer",0n),role("seller",1n)]),
  foreign=encounter([role("buyer",1n),role("seller",2n)]),
  grouped=encounter([role("buyer",0n),role("sellers",1n,3n)]),
  unobserved=encounter([role("buyer",0n),role("seller",1n)],false);
+ assert.equal(w.resource("world","supplies").amount,0n);assert.equal(unobserved.resources[0].debit,1n);
  const cp=w.checkpoint();
  for(const e of [foreign,grouped,unobserved])assert.throws(()=>choose(w,()=>[offer("a",[e.id])]),/actor-owned/);
  assert.throws(()=>choose(w,()=>[offer("a")],appraise,own.id),/actor-owned/);

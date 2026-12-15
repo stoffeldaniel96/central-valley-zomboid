@@ -7,3 +7,5 @@ Three integrated tests cover successful delivery without prior obstruction (incl
 ## Verification correction
 
 The owner reported that the actual checkout interaction could not be cited by its buyer's cognitive decision because the generic context validator recognized only activities and exact transfers. Admit observed single-batch exact-person interactions as context for their own participants, preserving rejection of foreign, grouped and unobserved interactions. Previous cognitive choices and cognitive effects still require actor-owned activity events. The actual economic stock source remains the checkout itself, not a substitute or an invented observation. Added one focused cognitive context/replay regression; absent-buyer fixture no longer writes the already closed road condition. Expected 1,202 native; pending execution.
+
+The unobserved-interaction negative control initially had no committed effect and was rejected by MacroWorld before reaching cognitive validation. It now consumes one real unit of authored stock, and asserts that debit before testing cognitive rejection. No production change; 1,202 native tests expected pending rerun.
