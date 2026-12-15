@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {PerceivedNavigation} from "./perceived-navigation.mjs";
-import {destinationJourneyProjection} from "./destination-journey.mjs";
+import {destinationJourneyProjection,firstLegJourneyProjection} from "./destination-journey.mjs";
 import {compileInstrumental} from "./instrumental-opportunities.mjs";
 import {compileMotivation} from "./motivation-template.mjs";
 const subject={template:"human",state:"susceptible",tags:[]};
@@ -38,4 +38,16 @@ test("destination contract is not recovery-specific and keeps goods behind the t
  const f=fixture(),p=destinationJourneyProjection({...f,destination:{...f.destination,kind:"provisioning"},activity:{duration:1n,minimum:{cash:2n},delta:{cash:-2n,goods:3n},successBps:9000}});
  assert.equal(p.actions[0].delta.goods,undefined);assert.equal(p.actions[0].delta.cash,undefined);
  assert.deepEqual(p.actions[1].minimum,{cash:2n,time:1n});assert.deepEqual(p.actions[1].delta,{cash:-2n,goods:3n,time:-1n});
+});
+
+test("arrival-only projection credits a destination metric only at the final leg without a fictitious follow-up activity",()=>{
+ const f=fixture();f.destination.kind="home";f.activity=null;f.arrivalDelta={atHome:1n};
+ const direct=destinationJourneyProjection(f);
+ assert.equal(direct.actions.length,1);assert.deepEqual(direct.actions[0].delta,{time:-2n,effort:-1n,atHome:1n});
+ f.route.nodes=["home","junction","shelter"];f.route.edges=[{edge:"first",expectedTicks:1n},{edge:"last",expectedTicks:1n}];f.travelEffort=2n;
+ const p=firstLegJourneyProjection(f,{leg:{edge:"first",from:"home",to:"junction",origin:"home",region:"junction",ticks:1n,effort:1n,successBps:10000},remainingSuccessBps:10000});
+ assert.equal(p.actions.length,2);assert.deepEqual(p.actions[0].delta,{time:-1n,effort:-1n});
+ assert.deepEqual(p.actions[1].delta,{time:-1n,effort:-1n,atHome:1n});assert.deepEqual(p.actions[1].requires,[p.actions[0].id]);
+ assert.equal(p.descriptor.activity,null);
+ assert.throws(()=>destinationJourneyProjection({...f,arrivalDelta:{effort:1n}}),/Invalid destination activity/);
 });

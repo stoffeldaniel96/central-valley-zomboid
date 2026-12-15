@@ -36,7 +36,7 @@ function knownDestinations({world,actor,discovery,reports=null,kind=null}){
 // The destination activity's effects are conditional on reaching the root.
 // This is not an admission contract: all bindings require authority checks
 // again before actual travel and at the destination.
-function destinationJourneyProjection({id,owner,destination,route,binding,travelEffort,routeSuccessBps,activity}){
+function destinationJourneyProjection({id,owner,destination,route,binding,travelEffort,routeSuccessBps,activity,arrivalDelta=null}){
  if(!token(id)||id.length>118||typeof owner!=="string"||!owner.length||owner.length>200||["constructor","prototype","__proto__"].includes(owner)||
     destination?.version!==1||!nat(destination.actor)||!nat(destination.at)||!Number.isSafeInteger(destination.revision)||!event(destination.source?.event)||
     !["firsthand","report"].includes(destination.source.kind)||destination.origin===destination.region||
@@ -46,17 +46,18 @@ function destinationJourneyProjection({id,owner,destination,route,binding,travel
     route.from===route.to||!Array.isArray(route.nodes)||route.nodes[0]!==route.from||route.nodes.at(-1)!==route.to||
     !Array.isArray(route.edges)||!route.edges.length||route.edges.length!==route.nodes.length-1||!Array.isArray(route.sourceEvents)||!route.sourceEvents.every(event)||
     !duration(route.expectedTravelTicks)||!nat(travelEffort)||!bps(routeSuccessBps)||
-    !activity||!duration(activity.duration)||!bps(activity.successBps))throw Error("Invalid destination journey projection");
+    (arrivalDelta===null?(!activity||!duration(activity.duration)||!bps(activity.successBps)):activity!==null))throw Error("Invalid destination journey projection");
  const quantities=(x,minimum)=>x&&typeof x==="object"&&!Array.isArray(x)&&Object.entries(x).every(([k,v])=>token(k)&&k!=="time"&&typeof v==="bigint"&&(!minimum||v>=0n));
- if(!quantities(activity.minimum,true)||!quantities(activity.delta,false))throw Error("Invalid destination activity quantities");
- const root=id+"-travel",next=id+"-activity",ticks=route.expectedTravelTicks,after=activity.duration;
+ if(arrivalDelta===null?(!quantities(activity.minimum,true)||!quantities(activity.delta,false)):
+    (!quantities(arrivalDelta,true)||!Object.keys(arrivalDelta).length||Object.values(arrivalDelta).some(v=>v===0n)||Object.hasOwn(arrivalDelta,"effort")))throw Error("Invalid destination activity quantities");
+ const root=id+"-travel",next=id+"-activity",ticks=route.expectedTravelTicks,after=activity?.duration;
  return {
-  descriptor:{version:1,owner,destination:structuredClone(destination),route:structuredClone(route),binding:structuredClone(binding),travelEffort,routeSuccessBps,activity:structuredClone(activity),
+  descriptor:{version:1,owner,destination:structuredClone(destination),route:structuredClone(route),binding:structuredClone(binding),travelEffort,routeSuccessBps,activity:structuredClone(activity),...(arrivalDelta===null?{}:{arrivalDelta:structuredClone(arrivalDelta)}),
    causes:links([destination.source.event,...route.sourceEvents])},
   roots:{[owner]:root},
   actions:[
-   {id:root,ticks:Number(ticks),requires:[],minimum:{time:ticks,effort:travelEffort},delta:{time:-ticks,effort:-travelEffort},successBps:routeSuccessBps},
-   {id:next,ticks:Number(after),requires:[root],minimum:{...activity.minimum,time:after},delta:{...activity.delta,time:-after},successBps:activity.successBps}
+   {id:root,ticks:Number(ticks),requires:[],minimum:{time:ticks,effort:travelEffort},delta:{time:-ticks,effort:-travelEffort,...(arrivalDelta??{})},successBps:routeSuccessBps},
+   ...(activity===null?[]:[{id:next,ticks:Number(after),requires:[root],minimum:{...activity.minimum,time:after},delta:{...activity.delta,time:-after},successBps:activity.successBps}])
   ]
  };
 }
@@ -69,11 +70,11 @@ function firstLegJourneyProjection(input,{leg,remainingSuccessBps,previous=null}
  const [root,activity]=p.actions;
  p.descriptor.leg=structuredClone(leg);p.descriptor.previous=previous;
  p.descriptor.causes=links([...p.descriptor.causes,...(previous===null?[]:[previous])]);
- root.ticks=Number(leg.ticks);root.minimum={time:leg.ticks,effort:leg.effort};root.delta={time:-leg.ticks,effort:-leg.effort};root.successBps=leg.successBps;
+ root.ticks=Number(leg.ticks);root.minimum={time:leg.ticks,effort:leg.effort};root.delta={time:-leg.ticks,effort:-leg.effort,...(r.edges.length===1?input.arrivalDelta??{}:{})};root.successBps=leg.successBps;
  if(r.edges.length>1){
   const ticks=r.expectedTravelTicks-leg.ticks,effort=input.travelEffort-leg.effort;
-  const suffix={id:input.id+"-remaining",ticks:Number(ticks),requires:[root.id],minimum:{time:ticks,effort},delta:{time:-ticks,effort:-effort},successBps:remainingSuccessBps};
-  activity.requires=[suffix.id];p.actions.splice(1,0,suffix);
+  const suffix={id:input.id+"-remaining",ticks:Number(ticks),requires:[root.id],minimum:{time:ticks,effort},delta:{time:-ticks,effort:-effort,...(input.arrivalDelta??{})},successBps:remainingSuccessBps};
+  if(activity)activity.requires=[suffix.id];p.actions.splice(1,0,suffix);
  }
  return p;
 }

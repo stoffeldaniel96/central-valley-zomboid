@@ -27,6 +27,15 @@ function selectedOffer(world,actor,owner,decision,at,context){
     root?.delta.time!==-o.input.duration||root.delta.effort!==-legOf(context.journey).effort||
     context.journey.causes.some(n=>!o.causes.includes(n)||n>=decision))throw Error("Invalid ranked destination travel");
  const j=context.journey;
+ if(j.arrivalDelta!==undefined){
+  const leg=legOf(j),final=leg.region===j.destination.region,source=event(world,j.destination.source.event),v=source.evidence?.situatedDiscovery;
+  const suffix=d.input.graph.actions.filter(a=>a.requires.includes(root.id));
+  if(j.destination.kind!=="home"||j.activity!==null||!same(j.arrivalDelta,{atHome:1n})||j.exploratory||j.backtracking||
+     j.destination.source.kind!=="firsthand"||source.activityId!=="shared.situated-discovery.v1"||!owned(source,actor)||!source.assessment||source.region!==j.destination.region||
+     v?.actor!==actor||v.site!==j.destination.site||v.kind!=="home"||v.profile!==j.destination.profile||v.region!==j.destination.region||
+     !same(root.delta,{time:-leg.ticks,effort:-leg.effort,...(final?{atHome:1n}:{})})||
+     (final?suffix.length!==0:suffix.length!==1||!same(suffix[0].delta,{time:-(j.route.expectedTravelTicks-leg.ticks),effort:-(j.travelEffort-leg.effort),atHome:1n})||d.input.graph.actions.some(a=>a.requires.includes(suffix[0].id))))throw Error("Invalid ranked home arrival projection");
+ }
  if(j.exploratory&&j.backtracking)throw Error("Ambiguous exploratory movement");
  if(j.exploratory&&(j.route.status!=="unreachable"||root.delta.explorationAccess!==1n||
     Object.keys(root.delta).some(k=>!["time","effort","explorationAccess","atHome"].includes(k))||
@@ -476,6 +485,7 @@ function installDestinationTravel(scheduler,{ledger,commitments,competition,navi
   while(!navigation.sync({budget:2048}).complete){}
   const retained=navigation.knowledge(actor,{mode:j.mode}),known=multi?encounteredObservations(w,actor,retained,j.mode):retained;
   const route=planner.choose({actor,at:w.time,revision:w.revision,from,to:j.to,mode:j.mode,observations:known.map(k=>k.observation)});
+  if(route.status!=="found"&&j.kind==="home")return null; // no inferred return or ungrounded exploration
   if(route.status!=="found")return exploratoryOffer(j,actor,recognized,destination,route,known,from,person,balance)??backtrackOffer(j,actor,recognized,destination,route,known,from,person,balance);
   if(!route.edges.length||route.edges.length>16||!multi&&(route.edges.length!==1||route.edges[0].edge!==j.edge))return null;
   const rows=route.edges.map(r=>known.find(k=>k.observation.edge===r.edge)),routeEdges=route.edges.map(r=>edges.get(r.edge));
@@ -483,7 +493,9 @@ function installDestinationTravel(scheduler,{ledger,commitments,competition,navi
   const probability=rs=>rs.reduce((p,r)=>Math.floor(p*Number(r.confidence/100n)/10000),10000),travelEffort=j.leg*BigInt(route.edges.length);
   const activity=forecast({actor,destination:structuredClone(destination),balance:structuredClone(balance),travelEffort});
   if(!activity)return null;
-  const input={id:"journey",owner:owner(j),destination,route,binding:{from:{node:from,region:person.region},to:{node:j.to,region:j.region}},travelEffort,routeSuccessBps:probability(rows),activity};
+  const arrival=j.kind==="home";
+  if(arrival&&(destination.source.kind!=="firsthand"||!multi||!same(activity,{arrivalDelta:{atHome:1n}})))return null;
+  const input={id:"journey",owner:owner(j),destination,route,binding:{from:{node:from,region:person.region},to:{node:j.to,region:j.region}},travelEffort,routeSuccessBps:probability(rows),activity:arrival?null:activity,...(arrival?{arrivalDelta:activity.arrivalDelta}:{})};
   const edge=routeEdges[0],leg={edge:edge.id,from:edge.from,to:edge.to,origin:person.region,region:nodes.get(edge.to),ticks:edge.ticks,effort:j.leg,successBps:probability(rows.slice(0,1))};
   const p=multi?firstLegJourneyProjection(input,{leg,remainingSuccessBps:probability(rows.slice(1)),previous:priorBoundary(w,actor,owner(j),j.site)}):destinationJourneyProjection(input);
   // Frontier revisions are checked during projection, but unrelated journal

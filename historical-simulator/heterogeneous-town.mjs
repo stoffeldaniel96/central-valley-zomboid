@@ -98,7 +98,7 @@ function createTown({controls={},checkpoint=null,agencyModel=null,branch=checkpo
  for(const [i,x] of alternatives.entries()){const id="choice-"+i;roots[x.owner]=id;
  if(x.context.kind==="rest")add(id,Number(x.duration),{},{effort:x.context.recovery});
  else if(x.context.kind==="destination"){
-  const chain=x.context.actions,names=new Map(chain.map((a,i)=>[a.id,i===0?id:i===chain.length-1?id+"-activity":id+"-remaining"]));
+  const chain=x.context.actions,names=new Map(chain.map((a,i)=>[a.id,i===0?id:i===chain.length-1&&!x.context.journey.arrivalDelta?id+"-activity":id+"-remaining"]));
   for(const [i,a] of chain.entries())actions.push({...a,id:names.get(a.id),requires:a.requires.map(k=>names.get(k)),delta:{...a.delta,...(i===0&&agencyModel.daily.strandedReturns&&world.locate(actor).region===h.home?{atHome:-1n}:{})}});
  }
  else if(x.context.kind==="return"){const carried=x.context.cargo??0n;add(id,Number(x.duration),carried?{cargo:carried}:{},{atHome:1n,...(carried?{cargo:-carried,food:carried}:{})});}

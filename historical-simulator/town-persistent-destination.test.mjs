@@ -488,3 +488,50 @@ test("a newly usable route is an opportunity to reconsider, not compulsory re-ad
  assert.deepEqual(events(a,destinationTravelMovement).map(e=>e.to),[junction]);
  assert.ok(a.world.entityHistory(actor).some(e=>e.evidence?.cognitiveChoice?.offers.some(o=>o.operation===readoptObjective&&o.causes.includes(survey.id))));
 });
+
+const homeOwner="activity.destination-travel:home-0",homeSite="residence."+home;
+function homeReturnTown(checkpoint=null){
+ return createAgencyTown({corpus,checkpoint,confidence:1000000n,controls:{households:4,days:4},dailyLife:{initial:0n,
+  siteDiscovery:true,destinationTravel:true,destinationDetours:true,alternativeRestSite:true,homeDestination:true,
+  restEvery:1n,awayRestDuration:1n,weight:0.4}});
+}
+function homeReturnOpening(known){
+ const a=homeReturnTown();
+ a.agency.siteKnowledge.observe({actor,site:homeSite,expectedRevision:a.world.revision});
+ if(known){move(a,market);observe(a,market,"return."+home);}
+ move(a,alternate);a.agency.siteKnowledge.observe({actor,site:alternativeSite,expectedRevision:a.world.revision});
+ if(known)observe(a,alternate,"alternate.market");
+ return a;
+}
+test("a recovered resident ranks a known journey home from an alternate site without fictitious rest or food credit",()=>{
+ const a=homeReturnOpening(true),b=homeReturnTown(a.checkpoint());
+ pair(a,b,1n);assert.equal(effort(a).busy?.kind,"rest");
+ let first,arrival;
+ for(let at=2n;at<=16n&&!arrival;at++){
+  pair(a,b,at);
+  first??=events(a,destinationTravelStart).find(e=>e.evidence.destinationTravel.owner===homeOwner);
+  arrival=events(a,destinationTravelMovement).find(e=>e.to===home);
+ }
+ assert.ok(first&&arrival);
+ const j=first.evidence.destinationTravel.context.journey,c=selected(a,first);
+ assert.deepEqual(j.route.nodes,[alternate,market,home]);assert.equal(j.destination.site,homeSite);
+ assert.equal(j.activity,null);assert.deepEqual(j.arrivalDelta,{atHome:1n});
+ const root=c.input.graph.actions.find(x=>x.id===c.input.graph.roots[homeOwner]);
+ assert.equal(root.delta.atHome,undefined);
+ assert.ok(c.input.graph.actions.some(x=>x.requires.includes(root.id)&&x.delta.atHome===1n));
+ assert.equal(a.world.locate(actor).region,home);assert.equal(a.world.resource(home,"pantry").amount,0n);
+ const restored=homeReturnTown(a.checkpoint());pair(a,restored,a.world.time+1n);pair(b,restored,b.world.time+1n);
+ const moves=events(a,destinationTravelMovement).filter(e=>event(a,e.evidence.destinationTravel.start).evidence.destinationTravel.owner===homeOwner);
+ assert.deepEqual(moves.map(e=>e.to),[market,home]);
+ const rest=events(a,"activity.effort-rest.v1").find(e=>e.region===alternate&&e.evidence.change.kind==="rest-finish");
+ assert.ok(rest&&rest.id<first.id);
+ for(let at=a.world.time+1n;at<=48n;at++)pair(a,b,at);
+ assert.ok(a.world.entityHistory(actor).some(e=>e.id>arrival.id&&e.evidence?.cognitiveChoice?.offers.some(o=>["employment","provisioning"].includes(o.input?.context?.kind))));
+});
+test("home familiarity does not grant an unknown return path from a recovered alternate site",()=>{
+ const a=homeReturnOpening(false),b=homeReturnTown(a.checkpoint());pair(a,b,12n);
+ assert.equal(a.world.locate(actor).region,alternate);assert.equal(effort(a).available,12n);
+ // Local recovery may repeat, but no fabricated reverse connection or return.
+ assert.ok(!events(a,destinationTravelStart).some(e=>e.evidence.destinationTravel.owner===homeOwner));
+ assert.ok(!a.world.entityHistory(actor).some(e=>e.evidence?.cognitiveChoice?.offers.some(o=>o.id===homeOwner)));
+});
