@@ -37,6 +37,9 @@ function selectedOffer(world,actor,owner,decision,at,context){
      (final?suffix.length!==0:suffix.length!==1||!same(suffix[0].delta,{time:-(j.route.expectedTravelTicks-leg.ticks),effort:-(j.travelEffort-leg.effort),atHome:1n})||d.input.graph.actions.some(a=>a.requires.includes(suffix[0].id))))throw Error("Invalid ranked home arrival projection");
  }
  if(j.exploratory&&j.backtracking)throw Error("Ambiguous exploratory movement");
+ if(j.destination.kind==="home"&&(j.exploratory||j.backtracking)&&
+    !same(root.delta,{time:-legOf(j).ticks,effort:-legOf(j).effort,...(j.exploratory?{explorationAccess:1n}:{backtrackAccess:1n})}))
+  throw Error("Invalid speculative home arrival credit");
  if(j.exploratory&&(j.route.status!=="unreachable"||root.delta.explorationAccess!==1n||
     Object.keys(root.delta).some(k=>!["time","effort","explorationAccess","atHome"].includes(k))||
     d.input.graph.actions.some(a=>a.requires.includes(root.id))))throw Error("Invalid ranked exploratory movement");
@@ -55,6 +58,11 @@ function exploratoryLineage(world,{actor,owner,site,previous,before}){
    if(region!==null&&e.region!==region||visited.has(e.region))throw Error("Invalid exploratory root continuity");
    visited.add(e.region);return {root:e.id,hops,visited:[...visited].sort(cmp)};
   }
+  if(e.activityId===homeArrival){
+   const {v}=homeArrivalWitness(world,actor,e);
+   if(v.home.site!==site||region!==null&&e.region!==region||visited.has(e.region))throw Error("Invalid home exploration root continuity");
+   visited.add(e.region);return {root:e.id,hops,visited:[...visited].sort(cmp)};
+  }
   if(e.kind!=="transfer"||e.movementId!==movement||++hops>16||!Number.isSafeInteger(v?.start)||v.start>=e.id)throw Error("Invalid exploratory predecessor chain");
   const s=event(world,v.start),d=s.evidence?.destinationTravel,j=d?.context?.journey,leg=j?.leg;
   if(s.activityId!==startActivity||!owned(s,actor)||d.actor!==actor||d.owner!==owner||j?.destination.site!==site||
@@ -63,7 +71,7 @@ function exploratoryLineage(world,{actor,owner,site,previous,before}){
    throw Error("Invalid exploratory predecessor continuity");
   visited.add(e.to);region=e.from;upper=s.id;frontier=j.previous;
  }
- throw Error("Missing exploratory obstruction root");
+ throw Error("Missing exploratory inquiry root");
 }
 function startWitness(world,id){
  const e=event(world,id),d=e.evidence?.destinationTravel;
@@ -77,6 +85,9 @@ function startWitness(world,id){
   if(p.movementId===movement){
    const q=event(world,v.start).evidence?.destinationTravel;
    if(q?.owner!==d.owner||q.context.journey.destination.site!==j.destination.site||p.to!==e.region||p.to===j.destination.region)throw Error("Invalid destination intention predecessor");
+  }else if(p.activityId===homeArrival){
+   const {v:h}=homeArrivalWitness(world,d.actor,p);
+   if(j.exploratory!==true||j.destination.kind!=="home"||h.home.site!==j.destination.site||p.region!==e.region)throw Error("Invalid home inquiry predecessor");
   }else if(p.activityId!==blockedActivity||v?.owner!==d.owner||v.site!==j.destination.site||p.region!==e.region)throw Error("Invalid destination intention predecessor");
  }
  if(j.exploratory){
@@ -88,6 +99,7 @@ function startWitness(world,id){
      j.route.from!==leg.from||j.route.status!=="unreachable"||leg.region===j.destination.region||j.activity!==null)
    throw Error("Invalid exploratory destination witness");
   const lineage=exploratoryLineage(world,{actor:d.actor,owner:d.owner,site:j.destination.site,previous:j.previous,before:d.decision});
+  verifyHomeExplorationRoot(world,d,j,lineage);
   const limit=j.explorationLimit??1;
   if(!Number.isSafeInteger(limit)||limit<1||limit>16||lineage.hops>=limit||lineage.visited.includes(leg.region)||
      (j.explorationLimit!==undefined&&(!same(j.explorationLineage,lineage)||!j.causes.includes(lineage.root))))
@@ -104,6 +116,7 @@ function startWitness(world,id){
      j.route.from!==leg.from||j.route.status!=="unreachable"||leg.region===j.destination.region||j.activity!==null)
    throw Error("Invalid backtracking witness");
   const lineage=exploratoryLineage(world,{actor:d.actor,owner:d.owner,site:j.destination.site,previous:j.previous,before:d.decision});
+  verifyHomeExplorationRoot(world,d,j,lineage);
   if(!same(lineage,j.explorationLineage)||!j.causes.includes(lineage.root)||!lineage.visited.includes(leg.region))
    throw Error("Invalid backtracking lineage");
  }
@@ -127,10 +140,13 @@ function verifyDestinationTravel(world,e,legCost){
 }
 // Actor history supplies the last causal boundary. No second location or
 // active intention table; unrelated external movement breaks continuity.
-function priorBoundary(world,actor,owner,site,before=world.eventCount+1){
+function priorBoundary(world,actor,owner,site,before=world.eventCount+1,allowHomeInquiry=false){
  const rows=world.entityHistory(actor).filter(e=>e.id<before);
  for(let i=rows.length-1;i>=0;i--){
   const e=rows[i],v=e.evidence?.destinationTravel;
+  if(allowHomeInquiry&&e.activityId===homeArrival&&e.evidence?.homeArrival?.home?.site===site){
+   homeArrivalWitness(world,actor,e);return e.id;
+  }
   if(e.movementId===movement){
    const d=startWitness(world,v.start).d;
    if(d.owner!==owner||d.context.journey.destination.site!==site||e.to===d.context.journey.destination.region)return null;
@@ -200,6 +216,35 @@ function createExploratoryArrivalCue({world,navigation}){
 // A completed ordinary destination journey can motivate a new objective:
 // finding a route to a separately recognized residence. The source does
 // not confer knowledge of an unseen edge or change the old disposition.
+function homeArrivalWitness(world,actor,e){
+ const v=e.evidence?.homeArrival,h=v?.home;
+ if(!h||h.actor!==actor||!token(h.site)||!token(h.profile)||!token(h.node)||!token(h.region)||
+    e.activityId!==homeArrival||e.kind!=="activity"||!e.assessment||!owned(e,actor)||!same(e,event(world,e.id))||
+    v.version!==1||v.actor!==actor||v.arrival!==e.id-1||!Number.isSafeInteger(v.homeDiscovery)||v.homeDiscovery>=v.arrival||
+    !same(e.causes,links([v.arrival,v.homeDiscovery])))throw Error("Invalid home arrival witness");
+ const arrival=event(world,v.arrival),known=event(world,v.homeDiscovery),k=known.evidence?.situatedDiscovery;
+ if(arrival.kind!=="transfer"||arrival.movementId!==movement||!owned(arrival,actor)||arrival.at!==e.at||arrival.to!==e.region||
+    arrival.state!==e.state||e.region===h.region||known.activityId!=="shared.situated-discovery.v1"||!known.assessment||
+    !owned(known,actor)||known.region!==h.region||k?.actor!==actor||k.version!==1||k.kind!=="home"||k.site!==h.site||k.profile!==h.profile||k.region!==h.region)
+  throw Error("Invalid home arrival identity witness");
+ const {d}=startWitness(world,arrival.evidence.destinationTravel.start),j=d.context.journey,leg=legOf(j);
+ verifyDestinationTravel(world,arrival,leg.effort);
+ if(j.exploratory||j.backtracking||j.destination.kind!=="rest"||j.destination.region!==e.region||d.actor!==actor)
+  throw Error("Invalid completed destination home inquiry");
+ return {v,arrival,j,leg};
+}
+function verifyHomeExplorationRoot(world,d,j,lineage){
+ const root=event(world,lineage.root);
+ if(root.activityId!==homeArrival){
+  if(j.destination.kind==="home")throw Error("Missing ordinary arrival home exploration root");
+  return;
+ }
+ const {v,j:approach}=homeArrivalWitness(world,d.actor,root),h=v.home;
+ if(j.destination.kind!=="home"||j.destination.source.kind!=="firsthand"||j.destination.source.event!==v.homeDiscovery||
+    j.destination.site!==h.site||j.destination.profile!==h.profile||j.destination.region!==h.region||j.route.to!==h.node||j.route.mode!==approach.route.mode||
+    world.entityHistory(d.actor).some(e=>e.id>j.previous&&e.id<d.decision&&e.kind==="transfer"))
+  throw Error("Invalid home exploration lineage");
+}
 function createHomeArrivalCue({world,navigation,homeArrivals}){
  if(!navigation?.boundTo(world)||!Array.isArray(homeArrivals)||!homeArrivals.length||homeArrivals.length>4096)throw Error("Invalid home arrival concern binding");
  const nav=navigation.configuration(),nodes=new Map(nav.nodes.map(n=>[n.id,n.region])),edges=new Map(nav.globalGraph.edges.map(e=>[e.id,e])),homes=new Map();
@@ -209,19 +254,8 @@ function createHomeArrivalCue({world,navigation,homeArrivals}){
  }
  return (actor,e)=>{
   if(e?.activityId!==homeArrival)return null;
-  const v=e.evidence?.homeArrival,h=homes.get(actor);
-  if(!h||e.kind!=="activity"||!e.assessment||!owned(e,actor)||!same(e,event(world,e.id))||
-     v?.version!==1||v.actor!==actor||v.arrival!==e.id-1||!Number.isSafeInteger(v.homeDiscovery)||v.homeDiscovery>=v.arrival||
-     !same(v.home,h)||!same(e.causes,links([v.arrival,v.homeDiscovery])))throw Error("Invalid home arrival witness");
-  const arrival=event(world,v.arrival),known=event(world,v.homeDiscovery),k=known.evidence?.situatedDiscovery;
-  if(arrival.kind!=="transfer"||arrival.movementId!==movement||!owned(arrival,actor)||arrival.at!==e.at||arrival.to!==e.region||
-     arrival.state!==e.state||e.region===h.region||known.activityId!=="shared.situated-discovery.v1"||!known.assessment||
-     !owned(known,actor)||known.region!==h.region||k?.actor!==actor||k.version!==1||k.kind!=="home"||k.site!==h.site||k.profile!==h.profile||k.region!==h.region)
-   throw Error("Invalid home arrival identity witness");
-  const {d}=startWitness(world,arrival.evidence.destinationTravel.start),j=d.context.journey,leg=legOf(j),edge=edges.get(leg.edge);
-  verifyDestinationTravel(world,arrival,leg.effort);
-  if(j.exploratory||j.backtracking||j.destination.kind!=="rest"||j.destination.region!==e.region||
-     d.actor!==actor||!edge||j.route.graph!==nav.globalGraph.id||edge.from!==leg.from||edge.to!==leg.to||edge.ticks!==leg.ticks||
+  const {v,arrival,j,leg}=homeArrivalWitness(world,actor,e),h=homes.get(actor),edge=edges.get(leg.edge);
+  if(!h||!same(v.home,h)||!edge||j.route.graph!==nav.globalGraph.id||edge.from!==leg.from||edge.to!==leg.to||edge.ticks!==leg.ticks||
      !edge.modes.includes(j.route.mode)||nodes.get(leg.from)!==arrival.from||nodes.get(leg.to)!==e.region)
    throw Error("Invalid completed destination home inquiry");
   return {topologyVersion:nav.topologyVersion,edge:leg.edge,mode:j.route.mode};
@@ -461,16 +495,26 @@ function installDestinationTravel(scheduler,{ledger,commitments,competition,navi
  // to the original site or hypothetical satisfaction of the original need.
  function exploratoryOffer(j,actor,recognized,destination,route,known,from,person,balance){
   if(!exploratoryWalk||j.destinationNode===undefined||route.status!=="unreachable")return null;
-  const previous=priorBoundary(w,actor,owner(j),j.site);
+  const home=j.kind==="home";
+  if(home&&(!homeArrivalInquiry||destination.source.kind!=="firsthand"))return null;
+  const previous=priorBoundary(w,actor,owner(j),j.site,w.eventCount+1,home);
   if(previous===null)return null;
   const boundary=event(w,previous),blocked=boundary.activityId===blockedActivity?boundary.evidence.destinationTravel:null;
   if(blocked){
    if(boundary.region!==person.region||!blocked.checks.some(c=>c.actual?.value!==c.value))return null;
+  }else if(boundary.activityId===homeArrival){
+   if(!home||boundary.region!==person.region)return null;
   }else{
    if(exploratoryHopLimit===1||boundary.movementId!==movement||boundary.to!==person.region||
       !startWitness(w,boundary.evidence.destinationTravel.start).d.context.journey.exploratory)return null;
   }
   const lineage=exploratoryLineage(w,{actor,owner:owner(j),site:j.site,previous,before:w.eventCount+1});
+  if(home){
+   const root=event(w,lineage.root);
+   if(root.activityId!==homeArrival)return null;
+   const {v,j:approach}=homeArrivalWitness(w,actor,root);
+   if(v.homeDiscovery!==destination.source.event||v.home.node!==j.to||v.home.profile!==j.profile||approach.route.mode!==j.mode)return null;
+  }
   if(lineage.hops>=exploratoryHopLimit)return null;
   const visited=new Set(lineage.visited);
   const options=known.flatMap(k=>{
@@ -507,6 +551,12 @@ function installDestinationTravel(scheduler,{ledger,commitments,competition,navi
   const prior=startWitness(w,p.evidence.destinationTravel.start).d;
   if(prior.context.journey.exploratory!==true)return null;
   const lineage=exploratoryLineage(w,{actor,owner:owner(j),site:j.site,previous,before:w.eventCount+1});
+  if(j.kind==="home"){
+   const root=event(w,lineage.root);
+   if(!homeArrivalInquiry||root.activityId!==homeArrival)return null;
+   const {v,j:approach}=homeArrivalWitness(w,actor,root);
+   if(v.homeDiscovery!==destination.source.event||v.home.node!==j.to||v.home.profile!==j.profile||approach.route.mode!==j.mode)return null;
+  }
   const options=known.flatMap(k=>{
    const o=k.observation,e=edges.get(o.edge);
    if(!o.available||!e||!candidates.has(e.id)||e.from!==from||nodes.get(e.to)!==p.from||e.requires.length||
@@ -537,8 +587,10 @@ function installDestinationTravel(scheduler,{ledger,commitments,competition,navi
   while(!navigation.sync({budget:2048}).complete){}
   const retained=navigation.knowledge(actor,{mode:j.mode}),known=multi?encounteredObservations(w,actor,retained,j.mode):retained;
   const route=planner.choose({actor,at:w.time,revision:w.revision,from,to:j.to,mode:j.mode,observations:known.map(k=>k.observation)});
-  if(route.status!=="found"&&j.kind==="home")return null; // no inferred return or ungrounded exploration
-  if(route.status!=="found")return exploratoryOffer(j,actor,recognized,destination,route,known,from,person,balance)??backtrackOffer(j,actor,recognized,destination,route,known,from,person,balance);
+  if(route.status!=="found"){
+   if(j.kind==="home"&&(!homeArrivalInquiry||destination.source.kind!=="firsthand"))return null;
+   return exploratoryOffer(j,actor,recognized,destination,route,known,from,person,balance)??backtrackOffer(j,actor,recognized,destination,route,known,from,person,balance);
+  }
   if(!route.edges.length||route.edges.length>16||!multi&&(route.edges.length!==1||route.edges[0].edge!==j.edge))return null;
   const rows=route.edges.map(r=>known.find(k=>k.observation.edge===r.edge)),routeEdges=route.edges.map(r=>edges.get(r.edge));
   if(routeEdges.some((e,i)=>!e||!candidates.has(e.id)||!nodes.has(e.from)||!nodes.has(e.to)||nodes.get(e.from)===nodes.get(e.to)||e.requires.length||e.capacity<1n||e.ticks!==route.edges[i].expectedTicks))return null;
@@ -589,7 +641,7 @@ function installDestinationTravel(scheduler,{ledger,commitments,competition,navi
    return;
   }
   const opened=startWitness(w,start),{d}=opened,leg=legOf(d.context.journey),requirements=requirementsFor(leg),edge=edges.get(leg.edge);
-  if(d.actor!==actor||d.owner!==o||d.due!==time||d.context.journey.exploratory&&(d.context.journey.explorationLimit??1)!==exploratoryHopLimit||d.context.journey.backtracking&&!backtracking||!same(d.requirements,requirements)||d.context.journey.destination.region!==j.region||
+  if(d.actor!==actor||d.owner!==o||d.due!==time||d.context.journey.exploratory&&(d.context.journey.explorationLimit??1)!==exploratoryHopLimit||d.context.journey.backtracking&&!backtracking||d.context.journey.destination.kind==="home"&&(d.context.journey.exploratory||d.context.journey.backtracking)&&!homeArrivalInquiry||!same(d.requirements,requirements)||d.context.journey.destination.region!==j.region||
      !edge||edge.from!==leg.from||edge.to!==leg.to||edge.ticks!==leg.ticks||nodes.get(edge.from)!==leg.origin||nodes.get(edge.to)!==leg.region||leg.effort!==j.leg||
      j.destinationNode===undefined&&leg.edge!==j.edge||commitments.owner(actor)!==o)throw Error("Invalid pending destination journey");
   try{

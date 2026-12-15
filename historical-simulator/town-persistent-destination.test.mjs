@@ -595,3 +595,99 @@ test("ordinary arrival does not automatically survey an unknown home connection 
  assert.equal(a.world.locate(actor).region,alternate);
  assert.ok(!events(a,destinationTravelStart).some(e=>e.evidence.destinationTravel.owner===homeOwner));
 });
+
+const farHomeWaypoint="journey-far";
+function exploratoryHomeTown({checkpoint=null,knownSuffix=true,limit=2,value=1000000n}={}){
+ return createAgencyTown({corpus,checkpoint,confidence:1000000n,inspectionCost:1n,controls:{households:4,days:4},
+  informationValuation:{inspection:0n,recall:0n,evaluation:0n,comparison:0n,repeatSource:0n,exploration:value},
+  dailyLife:{initial:9n,siteDiscovery:true,destinationTravel:true,destinationDetours:true,alternativeRestSite:true,
+   destinationInquiry:true,destinationExploration:true,exploratoryWalkWeight:100,exploratoryArrivalInquiry:true,exploratoryHopLimit:limit,destinationLongDetour:true,
+   homeDestination:true,homeArrivalInquiry:true,restEvery:1n,awayRestDuration:1n,weight:0.4}});
+}
+function exploratoryHomeOpening(options={}){
+ const a=exploratoryHomeTown(options);
+ a.agency.siteKnowledge.observe({actor,site:homeSite,expectedRevision:a.world.revision});
+ if(options.knownSuffix!==false){move(a,market);observe(a,market,"return."+home);}
+ move(a,alternate);a.agency.siteKnowledge.observe({actor,site:alternativeSite,expectedRevision:a.world.revision});
+ move(a,junction);observe(a,junction,"junction.alternate");
+ const restore=t=>exploratoryHomeTown({...options,checkpoint:t.checkpoint()});
+ return {a,b:restore(a),restore};
+}
+const homeStarts=t=>events(t,destinationTravelStart).filter(e=>e.evidence.destinationTravel.owner===homeOwner);
+const homeMoves=t=>events(t,destinationTravelMovement).filter(e=>event(t,e.evidence.destinationTravel.start).evidence.destinationTravel.owner===homeOwner);
+function advanceTo(a,b,predicate,limit=32n){
+ for(let at=a.world.time+1n;at<=limit&&!predicate();at++)pair(a,b,at);
+ assert.ok(predicate(),"Expected autonomous home-route milestone");
+}
+test("an ordinary arrival and a newly selected local survey authorize exploratory home travel before a complete route exists",()=>{
+ const {a,b,restore}=exploratoryHomeOpening();
+ advanceTo(a,b,()=>events(a,destinationHomeArrival).length>0);
+ const [cue]=events(a,destinationHomeArrival);
+ assert.equal(cue.region,alternate);assert.equal(homeStarts(a).length,0);
+ while(!a.agency.discovery.sync({budget:2048}).complete){}
+ assert.equal(a.agency.discovery.knownObservation(actor,{edge:"far.market",mode:"walk"}),null);
+ advanceTo(a,b,()=>homeStarts(a).length>0);
+ const [start]=homeStarts(a),j=start.evidence.destinationTravel.context.journey;
+ assert.equal(j.exploratory,true);assert.equal(j.previous,cue.id);assert.equal(j.route.status,"unreachable");
+ assert.equal(j.destination.site,homeSite);assert.equal(j.leg.region,farHomeWaypoint);
+ assert.deepEqual(j.explorationLineage,{root:cue.id,hops:0,visited:[alternate]});
+ assert.equal(event(a,j.survey).evidence.discovery.edge,"alternate.far");assert.ok(j.survey>cue.id);
+ assert.equal(j.activity,null);assert.equal(j.arrivalDelta,undefined);
+ assert.deepEqual(start.evidence.destinationTravel.context.actions[0].delta,{time:-1n,effort:-1n,explorationAccess:1n});
+ const restored=restore(a);
+ pair(a,b,a.world.time+1n);pair(b,restored,b.world.time);
+ assert.equal(a.world.locate(actor).region,farHomeWaypoint);
+ while(!a.agency.discovery.sync({budget:2048}).complete){}
+ assert.equal(a.agency.discovery.knownObservation(actor,{edge:"far.market",mode:"walk"}),null);
+ let arrival;
+ advanceTo(a,b,()=>!!(arrival=homeMoves(a).find(e=>e.to===home)));
+ pair(b,restored,b.world.time);
+ const starts=homeStarts(a);assert.equal(starts.length,3);
+ assert.equal(starts[1].evidence.destinationTravel.context.journey.exploratory,undefined);
+ assert.deepEqual(starts[1].evidence.destinationTravel.context.journey.route.nodes,[farHomeWaypoint,market,home]);
+ assert.deepEqual(homeMoves(a).map(e=>e.to),[farHomeWaypoint,market,home]);
+ const [waypoint]=events(a,destinationExploratoryArrival);
+ assert.equal(waypoint.evidence.exploratoryArrival.arrival,homeMoves(a)[0].id);
+ const survey=events(a,"reference.navigation-discovery.v1").find(e=>e.id>waypoint.id&&e.evidence.discovery.edge==="far.market");
+ assert.ok(survey&&starts[1].evidence.destinationTravel.context.journey.causes.includes(survey.id));
+});
+test("a second unknown homeward waypoint retains the original inquiry and a bounded visited lineage",()=>{
+ const {a,b,restore}=exploratoryHomeOpening({knownSuffix:false});
+ advanceTo(a,b,()=>homeStarts(a).length>=2);
+ const [first,second]=homeStarts(a),cue=events(a,destinationHomeArrival)[0],j=second.evidence.destinationTravel.context.journey;
+ assert.equal(first.evidence.destinationTravel.context.journey.exploratory,true);
+ assert.equal(j.exploratory,true);assert.equal(j.route.status,"unreachable");assert.equal(j.leg.region,market);
+ assert.deepEqual(j.explorationLineage,{root:cue.id,hops:1,visited:[alternate,farHomeWaypoint].sort()});
+ assert.equal(j.previous,homeMoves(a)[0].id);assert.equal(event(a,j.survey).evidence.discovery.edge,"far.market");
+ assert.ok(j.causes.includes(cue.id));assert.equal(j.arrivalDelta,undefined);
+ const restored=restore(a);pair(a,b,a.world.time+1n);pair(b,restored,b.world.time);
+ assert.deepEqual(homeMoves(a).map(e=>e.to),[farHomeWaypoint,market]);
+ assert.equal(events(a,destinationExploratoryArrival).length,2);
+ while(!a.agency.discovery.sync({budget:2048}).complete){}
+ assert.equal(a.agency.discovery.knownObservation(actor,{edge:"return."+home,mode:"walk"}),null);
+});
+test("a fresh available continuation cannot exceed the home exploration hop limit",()=>{
+ const {a,b}=exploratoryHomeOpening({knownSuffix:false,limit:1});
+ advanceTo(a,b,()=>events(a,"reference.navigation-discovery.v1").some(e=>e.evidence.discovery.edge==="far.market"));
+ pair(a,b,a.world.time+6n);
+ assert.equal(a.world.locate(actor).region,farHomeWaypoint);
+ assert.deepEqual(homeMoves(a).map(e=>e.to),[farHomeWaypoint]);
+ assert.equal(homeStarts(a).length,1);
+});
+test("high movement valuation cannot replace the missing selected local home survey",()=>{
+ const {a,b}=exploratoryHomeOpening({value:0n});
+ advanceTo(a,b,()=>events(a,destinationHomeArrival).length>0);
+ pair(a,b,a.world.time+8n);
+ assert.equal(a.world.locate(actor).region,alternate);
+ assert.equal(homeStarts(a).length,0);
+ assert.ok(!events(a,"reference.navigation-discovery.v1").some(e=>e.evidence.discovery.edge==="alternate.far"));
+});
+test("an externally placed resident cannot manufacture an ordinary arrival home exploration root",()=>{
+ const a=exploratoryHomeTown();
+ a.agency.siteKnowledge.observe({actor,site:homeSite,expectedRevision:a.world.revision});
+ move(a,alternate);a.agency.siteKnowledge.observe({actor,site:alternativeSite,expectedRevision:a.world.revision});
+ observe(a,alternate,"alternate.far");
+ const b=exploratoryHomeTown({checkpoint:a.checkpoint()});pair(a,b,12n);
+ assert.equal(events(a,destinationHomeArrival).length,0);
+ assert.equal(homeStarts(a).length,0);assert.equal(a.world.locate(actor).region,alternate);
+});
