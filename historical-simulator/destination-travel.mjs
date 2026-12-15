@@ -532,7 +532,7 @@ function installDestinationTravel(scheduler,{ledger,commitments,competition,navi
   const leg={edge:edge.id,from,to:edge.to,origin:person.region,region:nodes.get(edge.to),ticks:edge.ticks,effort:j.leg,successBps:Number(next.k.confidence/100n)};
   // Require an existing recognizable destination activity, but do not
   // insert its projected benefits into this unknown-route forecast.
-  if(!forecast({actor,destination:structuredClone(destination),balance:structuredClone(balance),travelEffort:j.leg}))return null;
+  if(!forecast({actor,destination:structuredClone(destination),balance:structuredClone(balance),travelEffort:j.leg,travelTicks:leg.ticks}))return null;
   const descriptor={version:1,owner:owner(j),destination:structuredClone(destination),route:structuredClone(route),leg,exploratory:true,previous,survey:observation.sourceEvent,activity:null,
    travelEffort:j.leg,routeSuccessBps:leg.successBps,...(exploratoryHopLimit!==1?{explorationLimit:exploratoryHopLimit,explorationLineage:lineage}:{}),causes:links([destination.source.event,previous,observation.sourceEvent,...(exploratoryHopLimit!==1?[lineage.root]:[])])};
   delete descriptor.destination.revision;delete descriptor.route.revision;
@@ -566,7 +566,7 @@ function installDestinationTravel(scheduler,{ledger,commitments,competition,navi
       v?.available!==true||v.edge!==e.id||v.node!==from||v.mode!==j.mode)return [];
    return [{edge:e,k}];
   }).sort((a,b)=>cmp(b.k.confidence,a.k.confidence)||cmp(a.edge.ticks,b.edge.ticks)||cmp(a.edge.id,b.edge.id));
-  const next=options[0];if(!next||!forecast({actor,destination:structuredClone(destination),balance:structuredClone(balance),travelEffort:j.leg}))return null;
+  const next=options[0];if(!next||!forecast({actor,destination:structuredClone(destination),balance:structuredClone(balance),travelEffort:j.leg,travelTicks:next.edge.ticks}))return null;
   const edge=next.edge,survey=next.k.observation.sourceEvent;
   const leg={edge:edge.id,from,to:edge.to,origin:person.region,region:p.from,ticks:edge.ticks,effort:j.leg,successBps:Number(next.k.confidence/100n)};
   const descriptor={version:1,owner:owner(j),destination:structuredClone(destination),route:structuredClone(route),leg,backtracking:true,previous,survey,activity:null,
@@ -595,7 +595,7 @@ function installDestinationTravel(scheduler,{ledger,commitments,competition,navi
   const rows=route.edges.map(r=>known.find(k=>k.observation.edge===r.edge)),routeEdges=route.edges.map(r=>edges.get(r.edge));
   if(routeEdges.some((e,i)=>!e||!candidates.has(e.id)||!nodes.has(e.from)||!nodes.has(e.to)||nodes.get(e.from)===nodes.get(e.to)||e.requires.length||e.capacity<1n||e.ticks!==route.edges[i].expectedTicks))return null;
   const probability=rs=>rs.reduce((p,r)=>Math.floor(p*Number(r.confidence/100n)/10000),10000),travelEffort=j.leg*BigInt(route.edges.length);
-  const activity=forecast({actor,destination:structuredClone(destination),balance:structuredClone(balance),travelEffort});
+  const activity=forecast({actor,destination:structuredClone(destination),balance:structuredClone(balance),travelEffort,travelTicks:route.expectedTravelTicks});
   if(!activity)return null;
   const arrival=j.kind==="home";
   if(arrival&&(destination.source.kind!=="firsthand"||!multi||!same(activity,{arrivalDelta:{atHome:1n}})))return null;

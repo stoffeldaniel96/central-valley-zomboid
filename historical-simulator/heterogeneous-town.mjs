@@ -4,7 +4,8 @@ import {HouseholdIndex} from "./households.mjs";
 import {EconomicLedger} from "./economic-ledger.mjs";
 import {ActivationScheduler} from "./activation.mjs";
 import {HouseholdConsumption,installHouseholdConsumption} from "./household-consumption.mjs";
-import {installProvisioningJourneys} from "./household-journeys.mjs";
+import {installProvisioningJourneys,nextProvisioningEncounter} from "./household-journeys.mjs";
+import {planHouseholdPurchase} from "./household-provisioning.mjs";
 import {installEmployment} from "./employment.mjs";
 import {installCompetingProcurement} from "./procurement.mjs";
 import {installActivityCommitments} from "./activity-commitments.mjs";
@@ -140,13 +141,34 @@ function createTown({controls={},checkpoint=null,agencyModel=null,branch=checkpo
   installEncounterRepayment(scheduler,{ledger,commitments,encounters,offer,reserve:({actor})=>{const h=homes.get(actor),food=world.resource(h.home,h.pantry).amount;return maxFood(h.size,food)*l.merchants.reduce((p,m)=>min(p,m.price),l.merchants[0].price)}},{seed});
   for(const m of l.merchants){const suppliers=[...suppliersFor(l,m).map(e=>({procurement:m.id+"-"+e.id,seller:e.actor})),...(l.freight&&m.id==="grocer"?[{procurement:freightId,seller:l.employers[1].actor}]:[])];capital.set(m.id,installTownCapital(scheduler,{ledger,merchant:m,agreements:expenses.filter(x=>x.debtor===m.actor).map(x=>x.agreement),suppliers,target:BigInt(l.controls.households)*2n,offer},{seed}))}
  }
- installProvisioningJourneys(scheduler,{households,ledger,commitments,competition,onReturn,strandedReturns:daily?.cargoReturns??false,observeArrival:({world,buyer,merchant})=>experience.observe(buyer,merchant,{expectedRevision:world.revision}),journeys:l.residences.flatMap(h=>destinations(l,h).map(m=>({id:String(h.actor)+"-"+m.id,binding:binding(h,m),requirements,policy,tenderAccount:acct(h.actor),firstAt:h.startAt,idleTicks:20n,stepTicks:1n,maxQuantity:2n,...(daily?.localPurchase?{localPurchase:true}:{}),...(daily?.localDelivery?{localDelivery:true}:{}),departureEvery:day,departureOffsets:h.operator?[0n]:[0n,10n,16n]}))),offers:({journey,maximum})=>{const m=merchants.get(journey.binding.merchant);return Array.from({length:Number(maximum)},(_,i)=>{const quantity=BigInt(i+1);return {id:String(quantity),request:{merchant:m.id,quantity,buyerAssent:true,offer:offer(journey.binding.buyer,m.actor,quantity*m.price,"town household supplies")}}})}},{seed});
+ const provisioningJourneys=l.residences.flatMap(h=>destinations(l,h).map(m=>({id:String(h.actor)+"-"+m.id,binding:binding(h,m),requirements,policy,tenderAccount:acct(h.actor),firstAt:h.startAt,idleTicks:20n,stepTicks:1n,maxQuantity:2n,...(daily?.localPurchase?{localPurchase:true}:{}),...(daily?.localDelivery?{localDelivery:true}:{}),departureEvery:day,departureOffsets:h.operator?[0n]:[0n,10n,16n]})));
+ installProvisioningJourneys(scheduler,{households,ledger,commitments,competition,onReturn,strandedReturns:daily?.cargoReturns??false,observeArrival:({world,buyer,merchant})=>experience.observe(buyer,merchant,{expectedRevision:world.revision}),journeys:provisioningJourneys,offers:({journey,maximum})=>{const m=merchants.get(journey.binding.merchant);return Array.from({length:Number(maximum)},(_,i)=>{const quantity=BigInt(i+1);return {id:String(quantity),request:{merchant:m.id,quantity,buyerAssent:true,offer:offer(journey.binding.buyer,m.actor,quantity*m.price,"town household supplies")}}})}},{seed});
  if(l.freight)installSupplierFreight(scheduler,{ledger,commitments,routes:[{id:"packer-east",carrier:l.employers[1].actor,buyer:l.merchants[0].actor,account:acct(l.merchants[0].actor),procurement:freightId,firstAt:11n,every:day,stepTicks:1n,capacity:BigInt(l.controls.households),reserve:0n,stops:[{region:west,stock:supplier(l.employers[1]),requires:[]},{region:crossing,stock:freightStock,requires:[crossCondition()]},{region:east,stock:remoteStock,requires:[crossCondition()]}]}],dispatch:({maximum})=>maximum,offer:({route,state,maximum})=>{
   if(l.financial)return capital.get("grocer").freightOffer(route.procurement);
   const target=BigInt(l.controls.households)*2n,quantity=state.stock.amount<target?min(maximum,target-state.stock.amount):0n;
   return quantity>0n?{procurement:route.procurement,quantity,buyerAssent:true,offer:offer(route.buyer,route.carrier,quantity*state.quote.perLot,"local settlement of transported wholesale stock")}:null;
  }},{seed});
- const agency=agencyModel?.install({scheduler,ledger,competition,commitments,households,layout:l,route:h=>routeCondition(l,h),seed});
+ // A remote purchase forecast uses the same household binding, quote and
+ // encounter calendar as the eventual local checkout. No remote shelf or
+ // seller presence read and no automatic execution on arrival.
+ const purchaseBindings=new Map(provisioningJourneys.map(c=>[c.id,c]));
+ function purchaseForecast({actor,destination,travelTicks}){
+  if(!daily?.purchaseDestinations||destination.kind!=="merchant"||typeof travelTicks!=="bigint"||travelTicks<=0n)return null;
+  const merchant=destination.site.slice("merchant.".length),c=purchaseBindings.get(String(actor)+"-"+merchant);
+  if(!c?.localPurchase||destination.site!=="merchant."+merchant)return null;
+  const b=c.binding,route=ledger.purchaseRoute(merchant,actor,c.tenderAccount);
+  if(route.stops[0].region!==destination.region)return null;
+  const hh=households.household(b.household.home,b.household.index);
+  if(!hh.members.some(m=>m.ordinal===actor&&m.age==="adult"))return null;
+  const q=planHouseholdPurchase({world,households,ledger},{binding:b,requirements:c.requirements,expectedRevision:world.revision});
+  if(!q.complete||!q.shortfall)return null;
+  const quantity=min(min(q.shortfall,c.maxQuantity),min(route.carryLimit,ledger.account(c.tenderAccount).balance/route.quote.perLot));
+  if(quantity<=0n)return null;
+  const arrival=world.time+travelTicks,encounter=nextProvisioningEncounter(c,arrival),duration=encounter-arrival+c.stepTicks,cost=quantity*route.quote.perLot;
+  if(travelTicks+duration>48n||encounter>=l.duration)return null;
+  return {duration,minimum:{cash:cost},delta:{cash:-cost,cargo:quantity},successBps:experience.expectation(actor,merchant).probabilityBps};
+ }
+ const agency=agencyModel?.install({scheduler,ledger,competition,commitments,households,layout:l,route:h=>routeCondition(l,h),seed,...(daily?.purchaseDestinations?{purchaseForecast}:{})});
  if(checkpoint)scheduler.restoreCheckpoint(checkpoint.scheduler);
  const citizenHistory=new CitizenHistory({world,ledger,households,branch,contextPolicy:{id:"synthetic-town-context-v1",source:"authored illustrative name and age pools; not empirical calibration",seed:"town-context-v1",adult:[18,85],minor:[0,17],givenNames:["Alex","Jordan","Morgan","Casey","Jamie","Taylor","Robin","Sam","Avery","Riley","Cameron","Drew"],familyNames:["Rivera","Lee","Martin","Patel","Brown","Garcia","Wilson","Chen","Reed","Santos","Clark","Nguyen"]}});
  return {...(agency?{agency}:{}),world,ledger,scheduler,households,commitments,competition,experience,consumption,citizenHistory,layout:l,contracts,expenses,checkpoint:()=>({version:1,...(branch==="town"?{}:{branch}),...(consumptionExecution==="legacy"?{}:{consumptionExecution}),controls:l.controls,contracts:structuredClone(contracts),...(l.financial?{expenses:structuredClone(expenses)}:{}),world:world.checkpoint(),scheduler:scheduler.checkpoint()})};

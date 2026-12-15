@@ -293,3 +293,74 @@ test("local cargo delivery cannot be offered without stock or while the buyer is
  assert.equal(a.world.resource(localHome,"pantry").amount,0n);
  assert.ok(Object.values(townSummary(a).checks).every(Boolean));
 });
+
+const purchaseDestinationOptions={siteDiscovery:true,destinationTravel:true,destinationDetours:true,localPurchase:true,purchaseDestinations:true,initial:12n};
+const merchantSite="merchant.grocer",merchantDestinationOwner="activity.destination-travel:purchase-0-grocer",destinationStart="activity.destination-travel-start.v1",destinationMovement="activity.destination-travel.v1";
+const purchaseDestinationTown=(checkpoint=null)=>createAgencyTown({corpus,checkpoint,controls:{households:4,days:4},confidence:1000000n,dailyLife:purchaseDestinationOptions,informationValuation:{inspection:0n,recall:0n,evaluation:0n,comparison:0n,repeatSource:0n}});
+function purchaseDestinationOpening({knownSite=true,knownRoute=true,absentSeller=false}={}){
+ const a=purchaseDestinationTown();
+ if(knownSite){
+  localAt(a,localRegion);a.agency.siteKnowledge.observe({actor:localActor,site:merchantSite,expectedRevision:a.world.revision});
+ }
+ localAt(a,"journey-junction");
+ if(knownRoute){
+  const nav=a.agency.discovery;while(!nav.sync({budget:2048}).complete){}
+  nav.observe({actor:localActor,node:"journey-junction",edge:"junction.market",mode:"walk",expectedRevision:a.world.revision});
+ }
+ for(const h of a.layout.homes)localCondition(a,h.home,"route-open",false);
+ if(absentSeller)for(const m of a.layout.merchants)a.world.transferEntity({ordinal:m.actor,to:localHome,reason:"Authored absent merchant",expectedRevision:a.world.revision});
+ return a;
+}
+const merchantStarts=t=>localEvents(t,destinationStart).filter(e=>e.evidence.destinationTravel.owner===merchantDestinationOwner);
+function merchantArrivals(t){
+ const starts=new Set(merchantStarts(t).map(e=>e.id));
+ return localEvents(t,destinationMovement).filter(e=>starts.has(e.evidence.destinationTravel.start));
+}
+test("a known merchant destination ranks from an intermediate origin and actual local checkout remains a distinct decision",()=>{
+ const a=purchaseDestinationOpening(),b=purchaseDestinationTown(a.checkpoint());
+ let start;
+ for(let at=1n;at<=9n&&!start;at++){localPair(a,b,at);start=merchantStarts(a)[0];}
+ assert.ok(start,"Expected a ranked merchant-directed journey from the intermediate origin");
+ const {context,decision}=start.evidence.destinationTravel,j=context.journey,d=a.world.events(decision-1,1)[0].evidence.cognitiveChoice;
+ assert.equal(j.destination.kind,"merchant");assert.equal(j.destination.site,merchantSite);
+ assert.deepEqual(j.route.nodes,["journey-junction",localRegion]);assert.equal(j.travelEffort,1n);
+ assert.equal(j.activity.minimum.cash,2n);assert.deepEqual(j.activity.delta,{cash:-2n,cargo:1n});
+ assert.equal(j.activity.duration,11n-(start.at+j.route.expectedTravelTicks)+1n);
+ const root=d.input.graph.actions.find(x=>x.id===d.input.graph.roots[merchantDestinationOwner]);
+ const suffix=d.input.graph.actions.find(x=>x.requires.includes(root.id));
+ assert.equal(root.delta.cash,undefined);assert.equal(root.delta.cargo,undefined);
+ assert.equal(suffix.delta.cargo,1n);assert.equal(suffix.delta.ownedSupplies,1n);assert.equal(suffix.delta.food,undefined);
+ assert.equal(localSales(a).length,0);assert.equal(a.ledger.account("cash.0").balance,3n);
+ const restored=purchaseDestinationTown(a.checkpoint());
+ localPair(a,b,start.at+1n);localPair(b,restored,start.at+1n);
+ const arrival=merchantArrivals(a)[0];assert.ok(arrival);assert.equal(arrival.from,"journey-junction");assert.equal(arrival.to,localRegion);
+ assert.equal(localSales(a).length,0);assert.equal(a.world.resource(localHome,"pantry").amount,0n);
+ let sale;
+ for(let at=a.world.time+1n;at<=17n&&!sale;at++){localPair(a,b,at);localPair(b,restored,at);sale=localSales(a)[0];}
+ assert.ok(sale,"Expected independent co-located checkout after reaching the merchant");
+ assert.ok(sale.id>arrival.id&&sale.evidence.request.localDecision>arrival.id);
+ assert.notEqual(sale.evidence.request.localDecision,decision);assert.equal(sale.evidence.request.journeyEvent,undefined);
+ assert.equal(a.ledger.deliveryState(sale.evidence.request.merchant,localActor).stocks[0].amount,sale.evidence.request.quantity);
+ assert.equal(a.world.resource(localHome,"pantry").amount,0n);
+ assert.ok(Object.values(townSummary(a).checks).every(Boolean));
+});
+test("a remote merchant route requires separate local site recognition and actual route knowledge",()=>{
+ for(const options of [{knownSite:false},{knownRoute:false}]){
+  const a=purchaseDestinationOpening(options),b=purchaseDestinationTown(a.checkpoint());
+  localPair(a,b,17n);
+  assert.equal(merchantStarts(a).length,0);assert.equal(localSales(a).length,0);
+  assert.equal(a.world.locate(localActor).region,"journey-junction");
+  assert.ok(!a.world.entityHistory(localActor).some(e=>e.evidence?.cognitiveChoice?.offers.some(o=>o.id===merchantDestinationOwner)));
+ }
+});
+test("merchant destination travel does not remotely infer seller presence or grant a purchase on arrival",()=>{
+ const a=purchaseDestinationOpening({absentSeller:true}),b=purchaseDestinationTown(a.checkpoint());
+ let arrived;
+ for(let at=1n;at<=10n&&!arrived;at++){localPair(a,b,at);arrived=merchantArrivals(a)[0];}
+ assert.ok(arrived,"An unseen seller departure must not change known merchant-route access");
+ assert.equal(a.world.locate(localActor).region,localRegion);
+ localPair(a,b,17n);
+ assert.equal(localSales(a).length,0);assert.equal(a.ledger.account("cash.0").balance,3n);
+ assert.equal(a.world.resource(localHome,"pantry").amount,0n);
+ assert.ok(Object.values(townSummary(a).checks).every(Boolean));
+});
