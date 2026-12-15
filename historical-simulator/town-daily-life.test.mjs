@@ -44,7 +44,22 @@ test("four days preserve conservation and exactly restore the daily town",()=>{
 
 test("opt-in persistent food preparedness enters ordinary ranked activity decisions from verified prior meal records and restores exactly",()=>{
  const options={persistentFoodPressure:true,initial:12n},a=town(options);
- a.scheduler.advance(24n);const b=town(options,a.checkpoint());
+ // Establish a genuine observed adult shortfall rather than relying on
+ // incidental ordinary-town meal outcomes. No departures can complete
+ // while the home approach is closed; pantries open empty.
+ const setRoutes=(t,value)=>{
+  for(const h of t.layout.homes)t.world.setCondition({region:h.home,id:"route-open",value,reason:"Authored food-pressure fixture approach availability"});
+ };
+ setRoutes(a,false);a.scheduler.advance(24n);
+ for(const h of a.layout.homes){
+  assert.equal(a.world.locate(h.actor).region,h.home);
+  const n=a.consumption.needState(h.actor);
+  assert.equal(n.observedPeriods,1n);assert.equal(n.shortfallStreak,1n);
+  assert.equal(n.lastRequired,1n);assert.equal(n.lastAllocated,0n);
+  assert.ok(n.event!==null);
+ }
+ const b=town(options,a.checkpoint());
+ setRoutes(a,true);setRoutes(b,true);
  a.scheduler.advance(48n);while(!b.scheduler.advance(48n,{budget:7}).complete){}
  assert.deepEqual(a.checkpoint(),b.checkpoint());
  const choices=a.world.events().map(e=>e.evidence?.cognitiveChoice).filter(d=>d?.input?.graph?.metrics?.foodPreparedness&&d.at>=24n);
@@ -55,7 +70,7 @@ test("opt-in persistent food preparedness enters ordinary ranked activity decisi
   const streak=n.shortfallStreak<4n?n.shortfallStreak:4n,target=g.metrics.foodPreparedness.scale/4n;
   assert.equal(g.initial.foodPreparedness,(4n-streak)*target+g.initial.food*streak);
  }
- assert.ok(choices.some(d=>d.input.graph.initial.foodNeedStreak>0n));
+ assert.ok(choices.some(d=>d.input.graph.initial.foodNeedStreak>0n&&d.input.graph.initial.foodNeedSource>0n),"A later ranked decision must include the established observed shortfall");
  assert.ok(Object.values(townSummary(a).checks).every(Boolean));
  assert.throws(()=>town({...options,persistentFoodPressure:false},a.checkpoint()),/checkpoint|profile/i);
 });
