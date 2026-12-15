@@ -85,6 +85,24 @@ function localOpening(options={}){
  localAt(a,localRegion);localCondition(a,localHome,"route-open",false);
  return a;
 }
+// Keep unrelated cognitive expenditure in the fixture. Reconcile it to
+// its actual selected operation, rather than treating all effort loss as work.
+function localChoiceCost(t){
+ return localEvents(t,"activity.effort-choice.v1").reduce((total,e)=>{
+  const {change,decision}=e.evidence,d=t.world.events(decision-1,1)[0].evidence.cognitiveChoice;
+  const selected=d.decision.candidates.find(c=>c.id===d.decision.selected),cost=change.before-change.after;
+  assert.equal(change.actor,localActor);assert.equal(change.kind,"spend");
+  assert.ok(cost>0n);assert.equal(cost,selected.costs.effort);assert.ok(e.causes.includes(decision));
+  return total+cost;
+ },0n);
+}
+function localWorkBalance(t,shiftCost){
+ // These opening fixtures contain no actual charged movement or completed
+ // recovery. Any remaining loss must be supported by cognition or the shift.
+ assert.ok(!t.world.entityHistory(localActor).some(e=>["employment.commute.v1","household.provisioning-travel.v1","activity.destination-travel.v1","household.delivery.v1"].includes(e.movementId)));
+ assert.ok(!localEvents(t,"activity.effort-rest.v1").some(e=>e.evidence.change.kind==="rest-finish"));
+ assert.equal(t.ledger.effortState(localActor).available,12n-localChoiceCost(t)-shiftCost);
+}
 function localPair(a,b,at){
  a.scheduler.advance(at);while(!b.scheduler.advance(at,{budget:1}).complete){}
  assert.deepEqual(b.checkpoint(),a.checkpoint());
@@ -99,12 +117,13 @@ test("a co-located contracted worker can select an actual shift without home tra
  assert.equal(selected.input.context.localWork,true);assert.equal(selected.input.context.travelTicks,0n);
  const root=choice.input.graph.actions.find(x=>x.id===choice.input.graph.roots[selected.id]);
  assert.equal(root.delta.effort,-2n);assert.equal(root.delta.atHome,undefined);
- assert.equal(root.successBps,10000);assert.equal(a.ledger.effortState(localActor).available,12n);
+ assert.equal(root.successBps,10000);assert.equal(localChoiceCost(a),1n);
+ assert.equal(choice.input.opening.quantities.effort,11n);localWorkBalance(a,0n);
  const restored=localTown({},a.checkpoint());
  localPair(a,b,5n);localPair(b,restored,5n);
  assert.equal(a.ledger.serviceContract(a.contracts[0].id).credited,1);
- assert.equal(a.ledger.effortState(localActor).available,10n);
- const production=a.world.entityHistory(localActor).find(e=>e.kind==="resource-flow"&&e.evidence?.localStart===start.id);
+ localWorkBalance(a,2n);
+ const production=a.world.events().find(e=>e.kind==="resource-flow"&&e.evidence?.localStart===start.id);
  assert.ok(production&&production.causes.includes(start.id));
  localPair(a,b,7n);localPair(b,restored,7n);
  assert.equal(a.world.locate(localActor).region,localRegion);
@@ -127,7 +146,7 @@ test("an interrupted local shift releases its commitment without wages, work eff
  assert.notEqual(a.commitments.owner(localActor),"employment:0-grower");
  localCondition(a,localRegion,"work-grower",true);localCondition(b,localRegion,"work-grower",true);
  localPair(a,b,7n);assert.equal(a.ledger.serviceContract(a.contracts[0].id).credited,0);
- assert.equal(a.ledger.effortState(localActor).available,12n);assert.equal(localEvents(a,"employment.commute.v1").length,0);
+ assert.equal(localChoiceCost(a),1n);localWorkBalance(a,0n);assert.equal(localEvents(a,"employment.commute.v1").length,0);
  assert.equal(a.world.locate(localActor).region,localRegion);
 });
 test("local work is opt-in and an unrecognized remote location does not receive a shift",()=>{
