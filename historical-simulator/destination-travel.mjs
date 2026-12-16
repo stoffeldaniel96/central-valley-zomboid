@@ -44,6 +44,30 @@ function selectedOffer(world,actor,owner,decision,at,context){
     throw Error("Invalid ranked storage deposit forecast");
   }
  }else if(j.cargo!==undefined)throw Error("Unexpected portable cargo destination witness");
+ if(j.activity?.storageRoute){
+  const a=j.activity,r=a.storageRoute,q=a.delta.cargo,site=event(world,r.siteEvent),v=site.evidence?.situatedDiscovery;
+  if(j.destination.kind!=="merchant"||typeof q!=="bigint"||q<=0n||r.origin!==j.destination.region||r.site!=="storage."+r.region||
+     site.id>=decision||site.activityId!=="shared.situated-discovery.v1"||!site.assessment||!owned(site,actor)||site.region!==r.region||
+     v?.actor!==actor||v.profile!==r.profile||v.site!==r.site||v.kind!=="storage"||v.region!==r.region||
+     !Array.isArray(r.nodes)||r.nodes[0]!==r.origin||r.nodes.at(-1)!==r.region||!Array.isArray(r.edges)||r.edges.length!==r.nodes.length-1||!r.edges.length||
+     r.edges.some(x=>!Number.isSafeInteger(x.sourceEvent)||x.sourceEvent>=decision||!pos(x.ticks)||!owned(event(world,x.sourceEvent),actor))||
+     r.travelTicks!==r.edges.reduce((s,x)=>s+x.ticks,0n)||!pos(r.travelEffort)||
+     !same(r.causes,links([r.siteEvent,...r.edges.map(x=>x.sourceEvent)]))||r.causes.some(x=>!j.causes.includes(x))||
+     !Array.isArray(a.followups)||a.followups.length!==3||
+     !same(a.followups[0].minimum,{cargo:q})||!same(a.followups[0].delta,{cargo:-q,heldCargo:q})||
+     !same(a.followups[1].minimum,{heldCargo:q,effort:r.travelEffort})||!same(a.followups[1].delta,{effort:-r.travelEffort,atHome:1n})||
+     a.followups[1].duration!==r.travelTicks||a.followups[1].successBps!==r.successBps||
+     !same(a.followups[2].minimum,{heldCargo:q})||!same(a.followups[2].delta,{heldCargo:-q,food:q}))
+   throw Error("Invalid prospective provisioning route witness");
+  // The projected chain must be the same chain which was actually ranked.
+  let node=root;
+  for(const f of context.actions.slice(1)){
+   const next=d.input.graph.actions.filter(x=>x.requires.includes(node.id));
+   if(next.length!==1||next[0].ticks!==f.ticks||next[0].successBps!==f.successBps||!same(next[0].minimum,f.minimum)||
+      !same(next[0].delta,{...f.delta,...((f.delta.food??0n)+(f.delta.cargo??0n)+(f.delta.heldCargo??0n)!==0n?{ownedSupplies:(f.delta.food??0n)+(f.delta.cargo??0n)+(f.delta.heldCargo??0n)}:{})}))throw Error("Invalid ranked prospective provisioning suffix");
+   node=next[0];
+  }
+ }else if(j.activity?.followups!==undefined)throw Error("Unbound destination followup forecast");
  if(j.arrivalDelta!==undefined){
   const leg=legOf(j),final=leg.region===j.destination.region,source=event(world,j.destination.source.event),v=source.evidence?.situatedDiscovery;
   const suffix=d.input.graph.actions.filter(a=>a.requires.includes(root.id));
@@ -598,14 +622,18 @@ function installDestinationTravel(scheduler,{ledger,commitments,competition,navi
  }
  // Shared perceived route opening. Instrumental callers can estimate a
  // future trip without creating an actual destination activity or commitment.
- function routeOpening(j,actor){
-  const person=w.locate(actor),balance=ledger.effortState(actor);
-  const multi=j.destinationNode!==undefined,from=multi?[...nodes].find(([,region])=>region===person.region)?.[0]:j.from;
+ function routeOpening(j,actor,futureOrigin=null){
+  const person=w.locate(actor),balance=ledger.effortState(actor),origin=futureOrigin??person.region;
+  const multi=j.destinationNode!==undefined,from=multi?[...nodes].find(([,region])=>region===origin)?.[0]:j.from;
   const disposition=objectivePolicy?.state(actor,owner(j),j.site);
   if(disposition&&disposition.status!=="active")return null;
-  if(!eligible(person)||!from||!multi&&person.region!==j.origin||person.region===j.region||balance.busy||commitments.owner(actor)!==null)return null;
+  if(!eligible(person)||!from||!multi&&(origin!==j.origin||futureOrigin!==null)||origin===j.region||balance.busy||commitments.owner(actor)!==null)return null;
   const recognized=recognition.assess({actor});if(!recognized)return null;
-  const destination=knownDestinations({world:w,actor,discovery,reports,kind:j.kind}).find(x=>x.profile===j.profile&&x.site===j.site&&x.region===j.region);
+  // For a conditional future departure, retain current actor-owned knowledge.
+  // No imagined encounter or observation at the hypothetical origin.
+  const row=futureOrigin===null?null:discovery.planningSources(actor).find(x=>x.values.profile===j.profile&&x.values.site===j.site&&x.values.region===j.region&&x.values.kind===j.kind);
+  const destination=futureOrigin===null?knownDestinations({world:w,actor,discovery,reports,kind:j.kind}).find(x=>x.profile===j.profile&&x.site===j.site&&x.region===j.region):
+   row?{version:1,actor,at:w.time,revision:w.revision,origin,profile:j.profile,site:j.site,region:j.region,kind:j.kind,observedAt:row.values.observedAt,source:{kind:"firsthand",event:row.eventId}}:null;
   if(!destination)return null;
   while(!navigation.sync({budget:2048}).complete){}
   const retained=navigation.knowledge(actor,{mode:j.mode}),known=multi?encounteredObservations(w,actor,retained,j.mode):retained;
@@ -619,10 +647,10 @@ function installDestinationTravel(scheduler,{ledger,commitments,competition,navi
   if(routeEdges.some((e,i)=>!e||!rows[i]||!candidates.has(e.id)||!nodes.has(e.from)||!nodes.has(e.to)||nodes.get(e.from)===nodes.get(e.to)||e.requires.length||e.capacity<1n||e.ticks!==route.edges[i].expectedTicks))return null;
   return {rows,routeEdges,travelEffort:j.leg*BigInt(route.edges.length)};
  }
- function previewKnownRoute({actor,kind,site}){
+ function previewKnownRoute({actor,kind,site,origin=null}){
   const j=[...specs.values()].find(x=>x.actor===actor&&x.kind===kind&&x.site===site);
   if(!j)return null;
-  const opening=routeOpening(j,actor);if(!opening)return null;
+  const opening=routeOpening(j,actor,origin);if(!opening)return null;
   const found=foundRoute(j,opening),{destination,route}=opening;
   if(!found||destination.source.kind!=="firsthand")return null;
   return {version:1,profile:destination.profile,site:destination.site,origin:destination.origin,region:destination.region,
@@ -647,6 +675,7 @@ function installDestinationTravel(scheduler,{ledger,commitments,competition,navi
   const edge=routeEdges[0],leg={edge:edge.id,from:edge.from,to:edge.to,origin:person.region,region:nodes.get(edge.to),ticks:edge.ticks,effort:j.leg,successBps:probability(rows.slice(0,1))};
   const p=multi?firstLegJourneyProjection(input,{leg,remainingSuccessBps:probability(rows.slice(1)),previous:priorBoundary(w,actor,owner(j),j.site)}):destinationJourneyProjection(input);
   if(cargo){p.descriptor.cargo=structuredClone(cargo);p.descriptor.causes=links([...p.descriptor.causes,cargo.sourceEvent]);}
+  if(activity.storageRoute)p.descriptor.causes=links([...p.descriptor.causes,...activity.storageRoute.causes]);
   // Frontier revisions are checked during projection, but unrelated journal
   // events (including the ranking itself) must not invalidate equal offers.
   if(disposition?.event&&event(w,disposition.event).evidence?.destinationObjective?.status==="readopted")p.descriptor.causes=links([...p.descriptor.causes,disposition.event]);

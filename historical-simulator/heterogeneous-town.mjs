@@ -104,7 +104,7 @@ function createTown({controls={},checkpoint=null,agencyModel=null,branch=checkpo
  for(const [i,x] of alternatives.entries()){const id="choice-"+i;roots[x.owner]=id;
  if(x.context.kind==="rest")add(id,Number(x.duration),{},{effort:x.context.recovery});
  else if(x.context.kind==="destination"){
-  const chain=x.context.actions,names=new Map(chain.map((a,i)=>[a.id,i===0?id:i===chain.length-1&&!x.context.journey.arrivalDelta?id+"-activity":id+"-remaining"]));
+  const chain=x.context.actions,names=new Map(chain.map((a,i)=>[a.id,i===0?id:a.id.startsWith("journey-followup-")?id+"-"+a.id.slice("journey-".length):a.id==="journey-activity"?id+"-activity":id+"-remaining"]));
   for(const [i,a] of chain.entries())actions.push({...a,id:names.get(a.id),requires:a.requires.map(k=>names.get(k)),delta:{...a.delta,...(i===0&&agencyModel.daily.strandedReturns&&world.locate(actor).region===h.home?{atHome:-1n}:{})}});
  }
  else if(x.context.kind==="return"){const carried=x.context.cargo??0n;add(id,Number(x.duration),carried?{cargo:carried}:{},{atHome:1n,...(carried?{cargo:-carried,food:carried}:{})});}
@@ -140,7 +140,7 @@ function createTown({controls={},checkpoint=null,agencyModel=null,branch=checkpo
  return graph;
  }
  const daily=agencyModel?.daily;
- const competition=installActivityCompetition(scheduler,{commitments,motivation:daily?daily.motivation(motivation):motivation,...(daily?{actorMotivations:daily.actorMotivations(motivation,l)}:{}),instrumental:{horizonTicks:48,discountTicks:24,maxDepth:3,maxNodes:128},individualResources:daily?["cash","time","effort"]:["cash","time"],effortLedger:daily?ledger:null,plan});
+ const competition=installActivityCompetition(scheduler,{commitments,motivation:daily?daily.motivation(motivation):motivation,...(daily?{actorMotivations:daily.actorMotivations(motivation,l)}:{}),instrumental:{horizonTicks:48,discountTicks:24,maxDepth:daily?.cargoDestinations&&daily?.purchaseDestinations?6:3,maxNodes:128},individualResources:daily?["cash","time","effort"]:["cash","time"],effortLedger:daily?ledger:null,plan});
  const consumption=new HouseholdConsumption({world,households,trackNeeds:daily?.persistentFoodPressure??false,bindings:l.residences.map(h=>({id:h.id,household:{home:h.home,index:h.index},delivery:{region:h.home,stock:h.pantry},requirements,firstAt:day}))});
  installHouseholdConsumption(scheduler,consumption,{seed,execution:consumptionExecution});
  const onReturn=daily?(actor,id)=>agency.arrivals.recognize(actor,id):null;
@@ -183,7 +183,17 @@ function createTown({controls={},checkpoint=null,agencyModel=null,branch=checkpo
   if(quantity<=0n)return null;
   const arrival=world.time+travelTicks,encounter=nextProvisioningEncounter(c,arrival),duration=encounter-arrival+c.stepTicks,cost=quantity*route.quote.perLot;
   if(travelTicks+duration>48n||encounter>=l.duration)return null;
-  return {duration,minimum:{cash:cost},delta:{cash:-cost,cargo:quantity},successBps:experience.expectation(actor,merchant).probabilityBps};
+  const activity={duration,minimum:{cash:cost},delta:{cash:-cost,cargo:quantity},successBps:experience.expectation(actor,merchant).probabilityBps};
+  if(!daily.cargoDestinations)return activity;
+  const home=route.stops.at(-1).region,storageRoute=agency.previewKnownRoute({actor,kind:"storage",site:"storage."+home,origin:destination.region});
+  if(!storageRoute||travelTicks+duration+storageRoute.travelTicks+2n*c.stepTicks>48n||encounter+storageRoute.travelTicks+3n*c.stepTicks>=l.duration)return activity;
+  // The future collection is not yet owned. Conditional pickup consumes only
+  // the projected checkout stock. Return and deposit are separate suffixes.
+  return {...activity,storageRoute,followups:[
+   {duration:c.stepTicks,minimum:{cargo:quantity},delta:{cargo:-quantity,heldCargo:quantity},successBps:10000},
+   {duration:storageRoute.travelTicks,minimum:{heldCargo:quantity,effort:storageRoute.travelEffort},delta:{effort:-storageRoute.travelEffort,atHome:1n},successBps:storageRoute.successBps},
+   {duration:c.stepTicks,minimum:{heldCargo:quantity},delta:{heldCargo:-quantity,food:quantity},successBps:10000}
+  ]};
  }
  // Forecast a reachable contracted shift from the very same job schedule
  // used for local admission. The forecast neither starts work nor reads

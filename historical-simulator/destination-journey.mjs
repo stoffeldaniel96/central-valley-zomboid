@@ -50,6 +50,8 @@ function destinationJourneyProjection({id,owner,destination,route,binding,travel
  const quantities=(x,minimum)=>x&&typeof x==="object"&&!Array.isArray(x)&&Object.entries(x).every(([k,v])=>token(k)&&k!=="time"&&typeof v==="bigint"&&(!minimum||v>=0n));
  if(arrivalDelta===null?(!quantities(activity.minimum,true)||!quantities(activity.delta,false)):
     (!quantities(arrivalDelta,true)||!Object.keys(arrivalDelta).length||Object.values(arrivalDelta).some(v=>v===0n)||Object.hasOwn(arrivalDelta,"effort")))throw Error("Invalid destination activity quantities");
+ const followups=activity?.followups??[];
+ if(!Array.isArray(followups)||followups.length>3||followups.some(a=>!duration(a?.duration)||!bps(a.successBps)||!quantities(a.minimum,true)||!quantities(a.delta,false)))throw Error("Invalid destination followup forecast");
  const root=id+"-travel",next=id+"-activity",ticks=route.expectedTravelTicks,after=activity?.duration;
  return {
   descriptor:{version:1,owner,destination:structuredClone(destination),route:structuredClone(route),binding:structuredClone(binding),travelEffort,routeSuccessBps,activity:structuredClone(activity),...(arrivalDelta===null?{}:{arrivalDelta:structuredClone(arrivalDelta)}),
@@ -57,7 +59,8 @@ function destinationJourneyProjection({id,owner,destination,route,binding,travel
   roots:{[owner]:root},
   actions:[
    {id:root,ticks:Number(ticks),requires:[],minimum:{time:ticks,effort:travelEffort},delta:{time:-ticks,effort:-travelEffort,...(arrivalDelta??{})},successBps:routeSuccessBps},
-   ...(activity===null?[]:[{id:next,ticks:Number(after),requires:[root],minimum:{...activity.minimum,time:after},delta:{...activity.delta,time:-after},successBps:activity.successBps}])
+   ...(activity===null?[]:[{id:next,ticks:Number(after),requires:[root],minimum:{...activity.minimum,time:after},delta:{...activity.delta,time:-after},successBps:activity.successBps}]),
+   ...followups.map((a,i)=>({id:id+"-followup-"+i,ticks:Number(a.duration),requires:[i===0?next:id+"-followup-"+(i-1)],minimum:{...a.minimum,time:a.duration},delta:{...a.delta,time:-a.duration},successBps:a.successBps}))
   ]
  };
 }

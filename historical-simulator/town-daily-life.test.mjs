@@ -588,3 +588,46 @@ test("route-aware pickup does not invent a storage trip from a missing site or u
   assert.ok(Object.values(townSummary(a).checks).every(Boolean));
  }
 });
+
+const fullProvisioningOptions={...cargoDestinationOptions,purchaseDestinations:true,localWork:true,homeWeight:0.5};
+const fullProvisioningTown=(checkpoint=null)=>createAgencyTown({corpus,checkpoint,controls:{households:4,days:4},confidence:1000000n,dailyLife:fullProvisioningOptions,informationValuation:{inspection:0n,recall:0n,evaluation:0n,comparison:0n,repeatSource:0n}});
+function homeProvisioningOpening({returnKnown=true}={}){
+ const a=fullProvisioningTown(),w=a.world,nav=a.agency.discovery;
+ const observe=(node,edge)=>{while(!nav.sync({budget:2048}).complete){};nav.observe({actor:localActor,node,edge,mode:"walk",expectedRevision:w.revision});};
+ a.agency.siteKnowledge.observe({actor:localActor,site:"storage."+localHome,expectedRevision:w.revision});
+ localAt(a,localRegion);a.agency.siteKnowledge.observe({actor:localActor,site:merchantSite,expectedRevision:w.revision});
+ if(returnKnown){observe(localRegion,"market.junction");localAt(a,"journey-junction");observe("journey-junction","junction."+localHome);}
+ localAt(a,localHome);
+ return a;
+}
+test("a resident starts at home and ranks merchant access with conditional pickup return and deposit before independently completing the loop",()=>{
+ const a=homeProvisioningOpening(),b=fullProvisioningTown(a.checkpoint());
+ assert.equal(a.world.locate(localActor).region,localHome);
+ const departure=advanceUntil(a,b,()=>merchantStarts(a)[0],8n);assert.ok(departure,"Expected resident to select merchant access from home");
+ const {context,decision}=departure.evidence.destinationTravel,j=context.journey,r=j.activity.storageRoute,d=a.world.events(decision-1,1)[0].evidence.cognitiveChoice;
+ assert.equal(j.destination.origin,localHome);assert.deepEqual(j.route.nodes,[localHome,localRegion]);assert.deepEqual(r.nodes,[localRegion,"journey-junction",localHome]);
+ assert.equal(j.activity.followups.length,3);assert.ok(r.causes.every(x=>d.offers.find(o=>o.id===merchantDestinationOwner).causes.includes(x)));
+ const q=j.activity.delta.cargo,root=d.input.graph.actions.find(x=>x.id===d.input.graph.roots[merchantDestinationOwner]),chain=[root];
+ while(true){const next=d.input.graph.actions.find(x=>x.requires.includes(chain.at(-1).id));if(!next)break;chain.push(next);}
+ assert.equal(chain.length,5);assert.equal(root.delta.atHome,-1n);assert.equal(root.delta.food,undefined);assert.equal(chain[1].delta.cargo,q);assert.equal(chain[2].delta.heldCargo,q);assert.equal(chain[3].delta.effort,-2n);assert.equal(chain[3].delta.atHome,1n);assert.equal(chain[4].delta.food,q);assert.equal(chain[4].delta.ownedSupplies,undefined);
+ assert.equal(localSales(a).length,0);assert.equal(portableFlows(a).length,0);
+ const restored=fullProvisioningTown(a.checkpoint());
+ let deposit;
+ for(let at=a.world.time+1n;at<=23n&&!deposit;at++){localPair(a,b,at);localPair(b,restored,at);deposit=portableFlows(a).find(e=>e.evidence.request.phase==="deposit");}
+ assert.ok(deposit,"Expected independent actual deposit from a home-origin trip");
+ const arrival=merchantArrivals(a)[0],sale=localSales(a)[0],pickup=portableFlows(a).find(e=>e.evidence.request.phase==="pickup"),moves=cargoMoves(a);
+ assert.ok(arrival&&sale&&pickup&&moves.length>=2);assert.equal(arrival.from,localHome);assert.equal(arrival.to,localRegion);
+ assert.ok(departure.id<arrival.id&&arrival.id<sale.id&&sale.id<pickup.id&&pickup.id<moves[0].id&&moves.find(e=>e.to===localHome).id<deposit.id);
+ assert.equal(a.world.resource(localHome,"pantry").amount,deposit.evidence.request.quantity);
+ assert.equal(a.ledger.deliveryState(deposit.evidence.request.merchant,localActor).portable.quantity,0n);
+ localPair(a,b,24n);localPair(b,restored,24n);
+ const meal=a.world.events().find(e=>e.interactionId==="household.consumption.v1"&&e.evidence.binding.id===localHome);
+ assert.ok(meal&&meal.id>deposit.id&&meal.resources[0].debit>0n);assert.ok(meal.evidence.plan.rows.some(x=>x.ordinal===localActor&&x.allocated>0n));
+ assert.ok(Object.values(townSummary(a).checks).every(Boolean));
+});
+test("prospective merchant access does not invent a return path from the hypothetical merchant origin",()=>{
+ const a=homeProvisioningOpening({returnKnown:false}),b=fullProvisioningTown(a.checkpoint());localPair(a,b,3n);
+ const offers=a.world.entityHistory(localActor).flatMap(e=>e.evidence?.cognitiveChoice?.offers??[]).filter(o=>o.id===merchantDestinationOwner);
+ assert.ok(offers.length>0);assert.ok(offers.every(o=>o.input.context.journey.activity?.storageRoute===undefined&&o.input.context.journey.activity?.followups===undefined));
+ assert.ok(Object.values(townSummary(a).checks).every(Boolean));
+});
