@@ -1,5 +1,6 @@
 // Bounded recurring productive work and separately attempted wage settlement.
 // Contracts, production and tender remain owned by the existing domain ledgers.
+import {serviceOccurrenceActive} from "./service-contracts.mjs";
 import {clauseTerms} from "./service-clauses.mjs";
 const eligible=new Set(["susceptible","resistant","incubating"]);
 const token=x=>typeof x==="string"&&x.length>0&&x.length<=200&&x.trim()===x;
@@ -115,6 +116,7 @@ function installEmployment(scheduler,{ledger,jobs,payment,onReturn=null,onInterr
      !prospective&&!c.requires.every(r=>world.condition(r.region,r.id)?.value===r.value)||
      c.group!==undefined&&!world.groupMembershipBefore(c.group,s.worker).member)return null;
   const contract=ledger.serviceContract(c.contract);
+  if(!serviceOccurrenceActive(contract,p.workAt))return null;
   return {actor:s.worker,owner:s.owner,duration:q.shiftTicks,weight:1,context:{kind:"employment",localWork:true,contract:c.contract,workplace:s.region,workAt:p.workAt,rate:contract.rate,unit:contract.unit,shiftTicks:q.shiftTicks,travelTicks:0n}};
  }
  const commuteTask=(s,at,phase,workAt,last=null)=>({key:"commute:"+s.c.id,at,priority:phase==="return"?payPriority+1:workPriority,payload:{kind:"commute",config:s.c,phase,workAt,last}});
@@ -143,6 +145,7 @@ function installEmployment(scheduler,{ledger,jobs,payment,onReturn=null,onInterr
   if(s&&s.worker===actor&&p.kind==="local-start"&&task.key==="local:"+s.c.id)return localOffer(s,p,task.at,prospective);
   if(!s||s.worker!==actor||!s.c.competitive||p.kind!=="commute"||p.phase!=="depart"||!same(p.config,s.c))return null;
   const c=s.c,person=world.locate(actor),q=c.commute;
+  if(!serviceOccurrenceActive(ledger.serviceContract(c.contract),p.workAt))return null;
   if(person.template!=="human"||!eligible.has(person.state)||person.region!==q.route[0].region||world.time!==p.workAt-s.travel-q.shiftTicks||!prospective&&(!c.requires.every(q=>world.condition(q.region,q.id)?.value===q.value)||!q.route[1].requires.every(q=>world.condition(q.region,q.id)?.value===q.value))||c.group!==undefined&&!world.groupMembershipBefore(c.group,actor).member)return null;
   return {actor,owner:s.owner,duration:s.duration,weight:1,context:{kind:"employment",contract:c.contract,workplace:s.region,workAt:p.workAt,rate:ledger.serviceContract(c.contract).rate,unit:ledger.serviceContract(c.contract).unit,shiftTicks:q.shiftTicks,travelTicks:s.travel*2n}};
  },workPriority);
@@ -169,7 +172,8 @@ function installEmployment(scheduler,{ledger,jobs,payment,onReturn=null,onInterr
   if(p.kind==="local-start"){
    if(!c.localWork||typeof p.workAt!=="bigint"||p.workAt<c.firstAt||(p.workAt-c.firstAt)%c.workEvery!==0n||p.workAt>=s.until||
       !same(activation.payload,localTask(s,p.workAt).payload)||activation.key!=="local:"+c.id||time!==p.workAt-c.commute.shiftTicks)throw Error("Invalid local shift activation");
-   const next=p.workAt+c.workEvery;if(next<s.until)schedule(rule,localTask(s,next));
+   if(!serviceOccurrenceActive(contract,p.workAt))return;
+   const next=p.workAt+c.workEvery;if(serviceOccurrenceActive(contract,next))schedule(rule,localTask(s,next));
    const x=localOffer(s,p,time,false);
    if(!x||commitments.owner(s.worker)!==null||!competition.authorize(activation,s.worker,s.owner)||
       ledger.canFundActivity(s.worker,0n,1n)===false)return;
@@ -192,8 +196,9 @@ function installEmployment(scheduler,{ledger,jobs,payment,onReturn=null,onInterr
    const valid=person.template==="human"&&eligible.has(person.state)&&index>=0;
    if(p.phase==="depart"){
     if(time!==p.workAt-s.travel-q.shiftTicks)throw Error("Invalid commute departure boundary");
+    if(!serviceOccurrenceActive(contract,p.workAt))return;
     const next=p.workAt+c.workEvery;
-    if(next<s.until)schedule(rule,commuteTask(s,next-s.travel-q.shiftTicks,"depart",next));
+    if(serviceOccurrenceActive(contract,next))schedule(rule,commuteTask(s,next-s.travel-q.shiftTicks,"depart",next));
     // The next departure is a distinct key while a current commute is active.
     if(commitments.owner(s.worker)!==null||!valid||index!==0||c.competitive&&!competition.authorize(activation,s.worker,s.owner)||!c.requires.every(q=>world.condition(q.region,q.id)?.value===q.value)||ledger.canFundActivity?.(s.worker,2n*BigInt(end),1n)===false||!commitments.acquire(s.worker,s.owner,s.duration))return;
     schedule(rule,edgeTask(s,time+q.edgeTicks,"out",p.workAt,c.competitive?competition.witness?.(s.worker,s.owner)??null:null));return;
@@ -201,6 +206,7 @@ function installEmployment(scheduler,{ledger,jobs,payment,onReturn=null,onInterr
    if(commitments.owner(s.worker)!==s.owner)return;
    if(!valid){finish();return}
    if(p.phase==="return"&&index===0){finish();return}
+   if(p.phase==="out"&&!serviceOccurrenceActive(contract,p.workAt)){if(index===0)finish();else schedule(rule,edgeTask(s,time+q.edgeTicks,"return",p.workAt,p.last));return}
    if(p.phase==="out"&&time>p.workAt-q.shiftTicks){schedule(rule,edgeTask(s,time+q.edgeTicks,"return",p.workAt,p.last));return}
    if(c.competitive&&p.phase==="out"&&index===0&&p.last!==null)
     competition.verifyIntent?.(s.worker,s.owner,p.workAt-s.travel-q.shiftTicks,p.last);
@@ -225,6 +231,11 @@ function installEmployment(scheduler,{ledger,jobs,payment,onReturn=null,onInterr
   if(p.kind==="work"){
    if(activation.key!==workKey(c.id)||time<c.firstAt||(time-c.firstAt)%c.workEvery!==0n||time>=s.until)throw Error("Invalid employment work boundary");
    const person=world.locate(s.worker),member=c.group===undefined?true:world.groupMembershipBefore(c.group,s.worker).member;
+   if(!serviceOccurrenceActive(contract,time)){
+    if(c.commute&&p.localStart===undefined&&commitments.owner(s.worker)===s.owner)schedule(rule,edgeTask(s,time+c.commute.edgeTicks,"return",time,p.commuteEvent??null));
+    else commitments?.release(s.worker,s.owner);
+    return;
+   }
    const local=p.localStart!==undefined,continuous=c.commute&&scheduledEffort.has(s.worker);
    const arrival=continuous?shiftArrival(s,p,time):null,interruptions=arrival?shiftInterruptions(s,arrival):[];
    const interruptedEvent=interruptions.length&&person.template==="human"&&eligible.has(person.state)?recordInterruptedShift(s,arrival,interruptions,time,person):null;
@@ -267,10 +278,14 @@ function installEmployment(scheduler,{ledger,jobs,payment,onReturn=null,onInterr
    if(task.key!==workKey(s.c.id)||!same(p.config,s.c)||task.at<s.c.firstAt||(task.at-s.c.firstAt)%s.c.workEvery!==0n||task.at>=s.until)throw Error("Invalid pending shift interruption");
    const person=world.locate(s.worker);
    if(person.template!=="human"||!eligible.has(person.state))return null;
-   const arrival=shiftArrival(s,p,task.at),interruptions=shiftInterruptions(s,arrival);
+   const arrival=shiftArrival(s,p,task.at),contract=ledger.serviceContract(s.c.contract);
+   // An ended agreement is not worker misconduct or an ordinary interruption.
+   const termination=contract.termination?.event??null;
+   if(termination!==null)return {s,person,arrival,interruptions:[],termination};
+   const interruptions=shiftInterruptions(s,arrival);
    return interruptions.length?{s,person,arrival,interruptions}:null;
   }
-  const payload=(task,row)=>({job:row.s.c.id,workAt:task.at,arrival:row.arrival.id,interruptions:row.interruptions});
+  const payload=(task,row)=>({job:row.s.c.id,workAt:task.at,arrival:row.arrival.id,interruptions:row.interruptions,...(row.termination?{termination:row.termination}:{})});
   scheduler.register({id:guard,saveState:()=>({version:1,owner:rule,priority:guardPriority}),loadState:s=>{
    if(!same(s,{version:1,owner:rule,priority:guardPriority}))throw Error("Incompatible employment interruption profile");
   },plan({time}){
@@ -282,8 +297,8 @@ function installEmployment(scheduler,{ledger,jobs,payment,onReturn=null,onInterr
    const task=scheduler.pendingExplicit(rule).find(t=>t.key===activation.key);
    const row=task&&interrupted(task,time);
    if(!row||activation.priority!==guardPriority||!same(activation.payload,payload(task,row)))throw Error("Invalid pending shift interruption");
-   const {s,person,arrival,interruptions}=row,q=s.c.commute;
-   const e=recordInterruptedShift(s,arrival,interruptions,task.at,person);
+   const {s,person,arrival,interruptions,termination}=row,q=s.c.commute;
+   const e=termination?world.events(termination-1,1)[0]:recordInterruptedShift(s,arrival,interruptions,task.at,person);
    if(!scheduler.cancel(rule,task.key))throw Error("Missing interrupted shift completion");
    const index=q.route.findIndex(x=>x.region===person.region);
    // No payroll wait when nothing was credited. An already displaced
@@ -291,7 +306,7 @@ function installEmployment(scheduler,{ledger,jobs,payment,onReturn=null,onInterr
    if(index>0&&task.payload.localStart===undefined)schedule(rule,edgeTask(s,time+q.edgeTicks,"return",task.at,e.id));
    else if(!commitments.release(s.worker,s.owner))throw Error("Missing interrupted shift commitment");
    // Only after the existing authority resolves the actual commitment.
-   onInterrupted?.(s.worker,e.id);
+   if(!termination)onInterrupted?.(s.worker,e.id);
   }});
  }
  if(seed)for(const s of specs.values()){

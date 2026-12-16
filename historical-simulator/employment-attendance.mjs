@@ -1,5 +1,6 @@
 // Employer-local roster recognition. Two sampled boundaries, not continuous
 // perception of the employee. No remote motives, excuses or duty outcomes.
+import {serviceOccurrenceActive} from "./service-contracts.mjs";
 import {scheduledDutyOccurrence} from "./scheduled-duty.mjs";
 import {clauseTerms} from "./service-clauses.mjs";
 import {encodeCheckpoint} from "./checkpoint-codec.mjs";
@@ -61,6 +62,7 @@ function installEmploymentAttendance(scheduler,{ledger,obligations,jobs,seed=tru
   if(!s||!["start","completion"].includes(phase))throw Error("Invalid attendance activation");
   const expected=task(s,due,phase);
   if(activation.key!==expected.key||time!==expected.at||activation.priority!==priority||!same(activation.payload,expected.payload))throw Error("Invalid attendance boundary");
+  if(!serviceOccurrenceActive(ledger.serviceContract(contract),due))return;
   sync();const p=w.locate(s.duty.obligee);
   // Local roster visibility is an explicit reference assumption. Absence
   // from this sample is not proof the worker was physically absent.

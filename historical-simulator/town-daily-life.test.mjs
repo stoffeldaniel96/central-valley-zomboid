@@ -821,3 +821,101 @@ test("interruption opportunity does not communicate with a remote employer and d
  assert.deepEqual(a.employmentRelationship.history(q),{explanations:[],reviews:[]});
  assert.equal(a.employmentRelationship.verifyHistory(),restored.employmentRelationship.verifyHistory());
 });
+
+const consequenceOptions={...relationshipOptions,employmentConsequences:true};
+test("employment consequences require opt-in and actual personal employer notice",()=>{
+ assert.throws(()=>localTown({employmentConsequences:true}),/employment consequence policy/);
+ const a=localOpening(relationshipOptions),q=relationQuery(a);
+ assert.throws(()=>a.ledger.terminateService(q,revision(a)),/authorized active personal employer/);
+ const b=localOpening(consequenceOptions),p=relationQuery(b);
+ assert.throws(()=>b.ledger.terminateService({contract:p.contract,actor:localActor},revision(b)),/authorized active personal employer/);
+ b.world.transferEntity({ordinal:p.actor,to:localHome,reason:"Employer not present",...revision(b)});
+ assert.throws(()=>b.ledger.terminateService(p,revision(b)),/contracted workplace/);
+ assert.equal(b.ledger.serviceContract(p.contract).termination,undefined);
+});
+test("actual termination after work preserves earned but unpaid compensation and suppresses later scheduled duty, work and roster",()=>{
+ const a=localOpening(consequenceOptions),q=relationQuery(a);
+ a.scheduler.advance(5n);
+ const c=a.ledger.serviceContract(q.contract),first=a.employmentObligations.history({contract:q.contract,party:localActor})[0],earned="service:"+q.contract+":"+first.outcome.fulfilled;
+ assert.equal(c.credited,1);
+ assert.equal(a.ledger.obligation(earned).status,"outstanding");
+ if(a.world.locate(localActor).region!==localRegion)localAt(a,localRegion);
+ const action=a.ledger.terminateService(q,revision(a));
+ assert.equal(action.contract.until,c.until);assert.equal(action.contract.termination.at,5n);
+ assert.equal(action.contract.termination.event,action.eventId);
+ assert.equal(a.ledger.obligation(earned).status,"outstanding");
+ assert.throws(()=>a.ledger.terminateService(q,revision(a)),/authorized active personal employer/);
+ const b=localTown(consequenceOptions,a.checkpoint());
+ localPair(a,b,29n);
+ assert.equal(a.ledger.serviceContract(q.contract).credited,1);
+ assert.equal(a.ledger.obligation(earned).status,"cleared");
+ assert.deepEqual(a.employmentObligations.history({contract:q.contract,party:localActor}),[first]);
+ assert.equal(a.employmentAttendance.observations(q).length,2);
+ assert.equal(a.employmentRelationship.history(q).reviews.length,1);
+ assert.deepEqual(b.ledger.serviceContract(q.contract),a.ledger.serviceContract(q.contract));
+ assert.ok(Object.values(townSummary(a).checks).every(Boolean));
+});
+test("termination during a selected shift cancels future production without inventing employee nonattendance",()=>{
+ const a=localOpening(consequenceOptions),q=relationQuery(a);
+ a.scheduler.advance(2n);
+ assert.ok(localEvents(a,localStart).length);
+ const notice=a.ledger.terminateService(q,revision(a));
+ const b=localTown(consequenceOptions,a.checkpoint());
+ localPair(a,b,3n);localPair(a,b,5n);
+ assert.equal(a.ledger.serviceContract(q.contract).credited,0);
+ assert.equal(a.ledger.serviceContract(q.contract).termination.event,notice.eventId);
+ assert.equal(a.employmentObligations.history({contract:q.contract,party:localActor}).length,0);
+ assert.equal(a.employmentAttendance.assessment({...q,due:5n}).start,"local-start-recorded");
+ assert.equal(a.employmentAttendance.assessment({...q,due:5n}).completion,"unknown");
+ assert.equal(localEvents(a,"employment.shift-interrupted.v1").length,0);
+ assert.ok(Object.values(townSummary(a).checks).every(Boolean));
+});
+test("actual local staffing discussion requires a recognized unresolved review and is reconstructable",()=>{
+ const a=localOpening(consequenceOptions),q=relationQuery(a);
+ localCondition(a,localRegion,"work-grower",false);
+ a.scheduler.advance(5n);
+ // Bounded autonomous retry must find an available local opportunity
+ // without fabricating one while either party is occupied.
+ a.scheduler.advance(13n);
+ const h=a.employmentStaffing.history(q);
+ assert.equal(h.meetings.length,1);
+ assert.equal(h.meetings[0].disposition,"discuss");
+ assert.equal(h.intents[0].disposition,"discuss");
+ const e=a.world.events(h.meetings[0].event-1,1)[0];
+ assert.equal(e.kind,"interaction");assert.equal(e.participants.length,2);
+ assert.deepEqual(e.causes,[h.intents[0].event]);
+ assert.equal(h.termination,null);
+ assert.equal(a.employmentStaffing.consider({...q,...revision(a)}),null);
+ const b=localTown(consequenceOptions,a.checkpoint());
+ assert.deepEqual(b.employmentStaffing.history(q),h);
+ assert.equal(b.employmentStaffing.verifyHistory(),a.employmentStaffing.verifyHistory());
+ localPair(a,b,16n);
+});
+
+test("independently selected local staffing escalation links actual discussion, warning and termination without erasing earlier duty history",()=>{
+ const a=localOpening(consequenceOptions),q=relationQuery(a);
+ localCondition(a,localRegion,"work-grower",false);
+ const b=localTown(consequenceOptions,a.checkpoint());
+ localPair(a,b,13n);
+ const first=a.employmentStaffing.history(q);
+ assert.equal(first.meetings[0]?.disposition,"discuss");
+ const restored=localTown(consequenceOptions,a.checkpoint());
+ localPair(a,b,37n);localPair(b,restored,37n);
+ const second=a.employmentStaffing.history(q);
+ assert.deepEqual(second.meetings.map(x=>x.disposition),["discuss","warn"]);
+ assert.equal(second.termination,null);
+ localPair(a,b,61n);localPair(b,restored,61n);
+ const h=a.employmentStaffing.history(q);
+ assert.ok(h.termination);
+ const intent=h.intents.find(x=>x.event===h.termination.authorization);
+ assert.equal(intent?.disposition,"terminate");
+ const notice=a.world.events(h.termination.event-1,1)[0];
+ assert.ok(notice.causes.includes(intent.event));
+ assert.ok(intent.causes.includes(second.meetings[1].event));
+ assert.equal(a.employmentObligations.history({contract:q.contract,party:localActor}).length,3);
+ localPair(a,b,85n);localPair(b,restored,85n);
+ assert.equal(a.employmentObligations.history({contract:q.contract,party:localActor}).length,3);
+ assert.deepEqual(restored.employmentStaffing.history(q),h);
+ assert.equal(a.employmentStaffing.verifyHistory(),restored.employmentStaffing.verifyHistory());
+ assert.ok(Object.values(townSummary(a).checks).every(Boolean));
+});

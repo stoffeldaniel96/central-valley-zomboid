@@ -54,18 +54,18 @@ function commuteRoute(l,h,e){
  const remote=l.connected&&h.area!==e.region;
  return [{region:h.home,requires:[]},...(remote?[{region:crossing,requires:[routeCondition(l,h),crossCondition()]},{region:e.region,requires:[crossCondition()]}]:[{region:e.region,requires:[routeCondition(l,h)]}])];
 }
-function configuration(l,portablePurchases=false){
+function configuration(l,portablePurchases=false,employmentConsequences=false){
  const parties=[...l.homes,...l.employers,...l.merchants];
  return {version:1,source:"synthetic heterogeneous town v1",accounts:[...parties.map(x=>({id:acct(x.actor),owner:{kind:"individual",id:String(x.actor)},unit:money,opening:x.opening,signers:[x.actor]})),{id:"boundary",owner:{kind:"boundary",id:"opening"},unit:money,opening:-l.totalCash,signers:[]}],settlement:{
  version:1,units:[{unit:money,form:"physical",denomination:"USD",issuer:"reference.us"}],terminals:[],credentials:[],acceptance:parties.map(x=>({actor:x.actor,minimum:5000})),
- era:{version:1,calendar:{startDate:"2000-04-01",minutesPerTick:60},source:"synthetic dated cash-only town fixture",methods:[{id:"cash",form:"physical",units:[money],introduced:"1900-01-01",deployment:"portable",senderAccess:"open",recipientAccess:"open",workflow:"immediate"}],deployments:[],enrollments:[]},custody:{version:1,sites:[],initial:[]},deferred:{version:1,rules:[],...(l.financial?{recurring:true}:{}),services:l.employers.map(e=>({id:e.id,kind:"resource-flow",mechanism:"town.production."+e.id,unit:money,rate:e.rate,maxTicks:l.duration,accrual:"automatic"}))},
+ era:{version:1,calendar:{startDate:"2000-04-01",minutesPerTick:60},source:"synthetic dated cash-only town fixture",methods:[{id:"cash",form:"physical",units:[money],introduced:"1900-01-01",deployment:"portable",senderAccess:"open",recipientAccess:"open",workflow:"immediate"}],deployments:[],enrollments:[]},custody:{version:1,sites:[],initial:[]},deferred:{version:1,rules:[],...(l.financial?{recurring:true}:{}),services:l.employers.map(e=>({id:e.id,kind:"resource-flow",mechanism:"town.production."+e.id,unit:money,rate:e.rate,maxTicks:l.duration,accrual:"automatic",...(employmentConsequences?{termination:"local-employer-notice"}:{})}))},
  merchants:l.merchants.map(m=>({id:m.id,region:m.region,stock:shelf(m),unit,owner:{kind:"individual",id:String(m.actor)},prices:[{unit:money,perLot:m.price}],collection:l.residences.filter(h=>destinations(l,h).includes(m)).map(h=>({buyer:h.actor,stock:collection(m,h),delivery:{sharedFinal:true,carryLimit:2n,stops:deliveryStops(l,h,m),...(portablePurchases?{portableAsset:"purchase."+m.id+"."+h.actor}:{})}}))})),
  procurement:[...l.merchants.flatMap(m=>suppliersFor(l,m).map(e=>({id:m.id+"-"+e.id,merchant:m.id,supplier:{stock:supplier(e),owner:{kind:"individual",id:String(e.actor)}},prices:[{unit:money,perLot:e.price}],requires:[cond(e.region,"supply-"+e.id)]}))),...(l.freight?[{id:freightId,merchant:"grocer",supplier:{stock:remoteStock,owner:{kind:"individual",id:String(l.employers[1].actor)}},prices:[{unit:money,perLot:1n}],requires:[cond(east,"freight-sale-open")]}]:[])] }};
 }
 function createTown({controls={},checkpoint=null,agencyModel=null,branch=checkpoint?.branch??"town",consumptionExecution=checkpoint?.consumptionExecution??"legacy"}={}){
  if(!["legacy","compiled"].includes(consumptionExecution)||checkpoint&&(checkpoint.consumptionExecution??"legacy")!==consumptionExecution)throw Error("Incompatible town consumption execution");
  if(typeof branch!=="string"||!branch.trim()||checkpoint?.branch!==undefined&&checkpoint.branch!==branch)throw Error("Invalid town branch scope");
- const l=townLayout(checkpoint?.controls??controls),seed=!checkpoint,world=checkpoint?MacroWorld.fromCheckpoint(checkpoint.world):new MacroWorld({id:"heterogeneous-town-v1",count:l.population,initialState:"susceptible"}),config=configuration(l,agencyModel?.daily?.portablePurchases??false);
+ const l=townLayout(checkpoint?.controls??controls),seed=!checkpoint,world=checkpoint?MacroWorld.fromCheckpoint(checkpoint.world):new MacroWorld({id:"heterogeneous-town-v1",count:l.population,initialState:"susceptible"}),config=configuration(l,agencyModel?.daily?.portablePurchases??false,agencyModel?.daily?.employmentConsequences??false);
  if(agencyModel!==null)config.effort=agencyModel.effort(l);
  let contracts,expenses=[];
  if(seed){
@@ -213,7 +213,7 @@ function createTown({controls={},checkpoint=null,agencyModel=null,branch=checkpo
   // Strictly later: arrival does not reserve a same-tick shift boundary.
   const shiftStart=arrival<first?first:first+((arrival-first)/c.workEvery+1n)*c.workEvery;
   const workAt=shiftStart+c.commute.shiftTicks,paidAt=workAt+c.payDelay,duration=paidAt-arrival;
-  if(workAt>=contract.until||paidAt>=l.duration||travelTicks+duration>48n)return null;
+  if(workAt>=(contract.termination?.at??contract.until)||paidAt>=l.duration||travelTicks+duration>48n)return null;
   return {duration,minimum:{effort},delta:{effort:-effort,cash:contract.rate},successBps:8000};
  }
  // Bound storage access is valued only by an actual held lot and a future
@@ -237,7 +237,7 @@ function createTown({controls={},checkpoint=null,agencyModel=null,branch=checkpo
  const agency=agencyModel?.install({scheduler,ledger,competition,commitments,households,layout:l,route:h=>routeCondition(l,h),seed,...(daily?.purchaseDestinations?{purchaseForecast}:{}),...(daily?.workDestinations?{workForecast}:{}),...(daily?.cargoDestinations?{cargoForecast}:{}),...(daily?.employmentExplanations?{employment:{ledger,obligations:employmentObligations,attendance:employmentAttendance,jobs:employmentJobs}}:{})});
  if(checkpoint)scheduler.restoreCheckpoint(checkpoint.scheduler);
  const citizenHistory=new CitizenHistory({world,ledger,households,branch,contextPolicy:{id:"synthetic-town-context-v1",source:"authored illustrative name and age pools; not empirical calibration",seed:"town-context-v1",adult:[18,85],minor:[0,17],givenNames:["Alex","Jordan","Morgan","Casey","Jamie","Taylor","Robin","Sam","Avery","Riley","Cameron","Drew"],familyNames:["Rivera","Lee","Martin","Patel","Brown","Garcia","Wilson","Chen","Reed","Santos","Clark","Nguyen"]}});
- return {...(agency?{agency}:{}),...(employmentObligations?{employmentObligations}:{}),...(employmentAttendance?{employmentAttendance}:{}),...(agency?.employmentRelationship?{employmentRelationship:agency.employmentRelationship}:{}),world,ledger,scheduler,households,commitments,competition,experience,consumption,citizenHistory,layout:l,contracts,expenses,checkpoint:()=>({version:1,...(branch==="town"?{}:{branch}),...(consumptionExecution==="legacy"?{}:{consumptionExecution}),controls:l.controls,contracts:structuredClone(contracts),...(l.financial?{expenses:structuredClone(expenses)}:{}),world:world.checkpoint(),scheduler:scheduler.checkpoint()})};
+ return {...(agency?{agency}:{}),...(employmentObligations?{employmentObligations}:{}),...(employmentAttendance?{employmentAttendance}:{}),...(agency?.employmentRelationship?{employmentRelationship:agency.employmentRelationship}:{}),...(agency?.employmentStaffing?{employmentStaffing:agency.employmentStaffing}:{}),world,ledger,scheduler,households,commitments,competition,experience,consumption,citizenHistory,layout:l,contracts,expenses,checkpoint:()=>({version:1,...(branch==="town"?{}:{branch}),...(consumptionExecution==="legacy"?{}:{consumptionExecution}),controls:l.controls,contracts:structuredClone(contracts),...(l.financial?{expenses:structuredClone(expenses)}:{}),world:world.checkpoint(),scheduler:scheduler.checkpoint()})};
 }
 function townSummary(p){
  const {world:w,ledger:l,layout:x,contracts}=p,events=w.events(),sales=events.filter(e=>e.interactionId==="economy.merchant-checkout.v1"&&e.evidence.outcome==="settled"),wholesale=events.filter(e=>e.interactionId==="economy.procurement.v1"&&e.evidence.outcome==="settled"),meals=events.filter(e=>e.interactionId==="household.consumption.v1");

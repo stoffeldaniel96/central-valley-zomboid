@@ -1,6 +1,7 @@
 // Actor-owned employment explanations and bounded staffing review.
 // A statement is neither an authoritative reason, a finding of misconduct,
 // an excuse, nor a legal alteration of an existing service agreement.
+import {serviceOccurrenceActive} from "./service-contracts.mjs";
 import {scheduledDutyOccurrence} from "./scheduled-duty.mjs";
 import {employmentExplanationSchema,prepareEmploymentExplanation,projectInformationPayload,reportMeaning,reportContext} from "./information-payload.mjs";
 import {projectSharedAction} from "./shared-semantic-evidence.mjs";
@@ -157,6 +158,7 @@ function installEmploymentRelationship(scheduler,{ledger,obligations,attendance,
  function review({actor,contract,due,expectedRevision}){
   if(w.revision!==expectedRevision||due>w.time)throw Error("Invalid relationship review boundary");
   sync();
+  if(ledger.serviceContract(contract).termination)return null;
   const offers=reviewOptions.flatMap(disposition=>{
    const p=reviewPlan(actor,contract,due,disposition,w.eventCount+1);
    return p?[{id:disposition,operation:reviewOp,input:{contract,due,disposition},view:{disposition,attendance:p.attendance,explanations:p.explanations},causes:p.causes}]:[];
@@ -193,6 +195,7 @@ function installEmploymentRelationship(scheduler,{ledger,obligations,attendance,
   const s=specs.get(activation.payload?.contract),due=activation.payload?.due;
   if(!s||activation.key!==task(s,due).key||activation.priority!==priority||time!==due||!same(activation.payload,task(s,due).payload))throw Error("Invalid employment relationship activation");
   scheduledDutyOccurrence(s.duty,due);
+  if(!serviceOccurrenceActive(ledger.serviceContract(s.duty.agreement),due))return;
   attemptExplanation(s,due);
   if(eligible(w.locate(s.duty.obligee)))review({actor:s.duty.obligee,contract:s.duty.agreement,due,...current()});
   const next=due+s.duty.every;if(next<s.duty.until)schedule(rule,task(s,next));

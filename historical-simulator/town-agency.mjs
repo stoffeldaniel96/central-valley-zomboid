@@ -4,6 +4,7 @@ import {homecoming,conversation,expression,trust,intake} from "./town-homecoming
 import {installNavigationIntake} from "./navigation-intake.mjs";
 import {townDailyLife} from "./town-daily-life.mjs";
 import {installEmploymentRelationship} from "./employment-relationship.mjs";
+import {installEmploymentStaffing} from "./employment-staffing.mjs";
 import {createTown} from "./heterogeneous-town.mjs";
 import {ActorSemanticKnowledge} from "./actor-semantic-knowledge.mjs";
 import {createReferenceActionRuntime} from "./reference-shared-actions.mjs";
@@ -154,7 +155,8 @@ function createAgencyTown({corpus,confidence=850000n,capacity=12n,inspectionCost
     return 5000+Number((support(true)-support(false))/200n);
    }
    const employmentRelationship=daily?.employmentExplanations?installEmploymentRelationship(scheduler,{...employment,runtime,knowledge,exchange,commitments,seed}):null;
-   return {concerns,beliefs,discovery,knowledge,routeExpectation,...(employmentRelationship?{employmentRelationship}:{}),...(destinationTravel?{previewKnownRoute:destinationTravel.previewKnownRoute}:{}),...(objectivePolicy?{objectivePolicy}:{}),...(siteKnowledge?{siteKnowledge,siteReports}:{}),...(daily?{arrivals,reports,memory,exchange,credibility}:{})};
+   const employmentStaffing=daily?.employmentConsequences?installEmploymentStaffing(scheduler,{...employment,relationship:employmentRelationship,commitments,seed}):null;
+   return {concerns,beliefs,discovery,knowledge,routeExpectation,...(employmentStaffing?{employmentStaffing}:{}),...(employmentRelationship?{employmentRelationship}:{}),...(destinationTravel?{previewKnownRoute:destinationTravel.previewKnownRoute}:{}),...(objectivePolicy?{objectivePolicy}:{}),...(siteKnowledge?{siteKnowledge,siteReports}:{}),...(daily?{arrivals,reports,memory,exchange,credibility}:{})};
   }
  };
  return createTown({...options,agencyModel});

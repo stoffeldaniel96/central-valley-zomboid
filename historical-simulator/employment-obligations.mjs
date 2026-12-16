@@ -1,5 +1,6 @@
 // Opt-in neutral journal of due work occurrences. This adapter does not
 // infer culpability, confer actor knowledge, terminate a contract or pay wages.
+import {serviceOccurrenceActive} from "./service-contracts.mjs";
 import {normalizeScheduledDuty,scheduledDutyOccurrence,scheduledDutyOutcome} from "./scheduled-duty.mjs";
 import {clauseTerms} from "./service-clauses.mjs";
 import {encodeCheckpoint} from "./checkpoint-codec.mjs";
@@ -72,6 +73,7 @@ function installEmploymentObligations(scheduler,{ledger,jobs,seed=true,rule="emp
  },execute:({time,activation,schedule})=>{
   const s=specs.get(activation.key);
   if(!s||activation.priority!==priority||!same(activation.payload,task(s,time).payload))throw Error("Invalid employment duty activation");
+  if(!serviceOccurrenceActive(ledger.serviceContract(s.duty.agreement),time))return;
   sync();const v=expected(s,time),p=w.locate(s.duty.obligor);
   // A neutral subject assessment of the scheduled occurrence; not a
   // firsthand observation by either party of the other's private motives.
