@@ -51,18 +51,18 @@ function commuteRoute(l,h,e){
  const remote=l.connected&&h.area!==e.region;
  return [{region:h.home,requires:[]},...(remote?[{region:crossing,requires:[routeCondition(l,h),crossCondition()]},{region:e.region,requires:[crossCondition()]}]:[{region:e.region,requires:[routeCondition(l,h)]}])];
 }
-function configuration(l){
+function configuration(l,portablePurchases=false){
  const parties=[...l.homes,...l.employers,...l.merchants];
  return {version:1,source:"synthetic heterogeneous town v1",accounts:[...parties.map(x=>({id:acct(x.actor),owner:{kind:"individual",id:String(x.actor)},unit:money,opening:x.opening,signers:[x.actor]})),{id:"boundary",owner:{kind:"boundary",id:"opening"},unit:money,opening:-l.totalCash,signers:[]}],settlement:{
  version:1,units:[{unit:money,form:"physical",denomination:"USD",issuer:"reference.us"}],terminals:[],credentials:[],acceptance:parties.map(x=>({actor:x.actor,minimum:5000})),
  era:{version:1,calendar:{startDate:"2000-04-01",minutesPerTick:60},source:"synthetic dated cash-only town fixture",methods:[{id:"cash",form:"physical",units:[money],introduced:"1900-01-01",deployment:"portable",senderAccess:"open",recipientAccess:"open",workflow:"immediate"}],deployments:[],enrollments:[]},custody:{version:1,sites:[],initial:[]},deferred:{version:1,rules:[],...(l.financial?{recurring:true}:{}),services:l.employers.map(e=>({id:e.id,kind:"resource-flow",mechanism:"town.production."+e.id,unit:money,rate:e.rate,maxTicks:l.duration,accrual:"automatic"}))},
- merchants:l.merchants.map(m=>({id:m.id,region:m.region,stock:shelf(m),unit,owner:{kind:"individual",id:String(m.actor)},prices:[{unit:money,perLot:m.price}],collection:l.residences.filter(h=>destinations(l,h).includes(m)).map(h=>({buyer:h.actor,stock:collection(m,h),delivery:{sharedFinal:true,carryLimit:2n,stops:deliveryStops(l,h,m)}}))})),
+ merchants:l.merchants.map(m=>({id:m.id,region:m.region,stock:shelf(m),unit,owner:{kind:"individual",id:String(m.actor)},prices:[{unit:money,perLot:m.price}],collection:l.residences.filter(h=>destinations(l,h).includes(m)).map(h=>({buyer:h.actor,stock:collection(m,h),delivery:{sharedFinal:true,carryLimit:2n,stops:deliveryStops(l,h,m),...(portablePurchases?{portableAsset:"purchase."+m.id+"."+h.actor}:{})}}))})),
  procurement:[...l.merchants.flatMap(m=>suppliersFor(l,m).map(e=>({id:m.id+"-"+e.id,merchant:m.id,supplier:{stock:supplier(e),owner:{kind:"individual",id:String(e.actor)}},prices:[{unit:money,perLot:e.price}],requires:[cond(e.region,"supply-"+e.id)]}))),...(l.freight?[{id:freightId,merchant:"grocer",supplier:{stock:remoteStock,owner:{kind:"individual",id:String(l.employers[1].actor)}},prices:[{unit:money,perLot:1n}],requires:[cond(east,"freight-sale-open")]}]:[])] }};
 }
 function createTown({controls={},checkpoint=null,agencyModel=null,branch=checkpoint?.branch??"town",consumptionExecution=checkpoint?.consumptionExecution??"legacy"}={}){
  if(!["legacy","compiled"].includes(consumptionExecution)||checkpoint&&(checkpoint.consumptionExecution??"legacy")!==consumptionExecution)throw Error("Incompatible town consumption execution");
  if(typeof branch!=="string"||!branch.trim()||checkpoint?.branch!==undefined&&checkpoint.branch!==branch)throw Error("Invalid town branch scope");
- const l=townLayout(checkpoint?.controls??controls),seed=!checkpoint,world=checkpoint?MacroWorld.fromCheckpoint(checkpoint.world):new MacroWorld({id:"heterogeneous-town-v1",count:l.population,initialState:"susceptible"}),config=configuration(l);
+ const l=townLayout(checkpoint?.controls??controls),seed=!checkpoint,world=checkpoint?MacroWorld.fromCheckpoint(checkpoint.world):new MacroWorld({id:"heterogeneous-town-v1",count:l.population,initialState:"susceptible"}),config=configuration(l,agencyModel?.daily?.portablePurchases??false);
  if(agencyModel!==null)config.effort=agencyModel.effort(l);
  let contracts,expenses=[];
  if(seed){
@@ -94,6 +94,10 @@ function createTown({controls={},checkpoint=null,agencyModel=null,branch=checkpo
  const experience=new ExperienceLedger(world,{version:1,actors:l.residences.map(h=>h.actor),topics:l.merchants.map(m=>({id:m.id,region:m.region,stock:shelf(m),unit,quantity:1n,source:"observed local shelf"})),samples:8,maxAgeTicks:7n*day,priorSuccess:3,priorFailure:1});
  function plan({actor,alternatives}){
  const h=homes.get(actor),cash=ledger.account(acct(actor)).balance,food=world.resource(h.home,h.pantry).amount,cargo=sum(destinations(l,h),m=>sum(ledger.deliveryState(m.id,actor).stocks.slice(0,-1),s=>s.amount)),initial={cash,food,cargo,time:48n},roots={},actions=[];
+ const portable=agencyModel?.daily?.portablePurchases===true;
+ const portableStates=portable?destinations(l,h).map(m=>ledger.deliveryState(m.id,actor).portable):[];
+ const held=sum(portableStates,s=>sum(s.lots.filter(l=>l.holder.kind==="person"&&l.holder.id===actor),l=>l.amount));
+ if(portable)initial.heldCargo=held;
  const add=(id,ticks,minimum,delta,requires=[],successBps=10000)=>actions.push({id,ticks,minimum:{...minimum,time:BigInt(ticks)},delta:{...delta,time:-BigInt(ticks)},requires,successBps});
  const shop=(id,m,ticks,balance,requires)=>{const quantity=min(h.size>food?h.size-food:1n,balance/m.price)||1n;add(id,ticks,{cash:quantity*m.price},{cash:-quantity*m.price,food:quantity},requires,experience.expectation(actor,m.id).probabilityBps)};
  for(const [i,x] of alternatives.entries()){const id="choice-"+i;roots[x.owner]=id;
@@ -103,12 +107,22 @@ function createTown({controls={},checkpoint=null,agencyModel=null,branch=checkpo
   for(const [i,a] of chain.entries())actions.push({...a,id:names.get(a.id),requires:a.requires.map(k=>names.get(k)),delta:{...a.delta,...(i===0&&agencyModel.daily.strandedReturns&&world.locate(actor).region===h.home?{atHome:-1n}:{})}});
  }
  else if(x.context.kind==="return"){const carried=x.context.cargo??0n;add(id,Number(x.duration),carried?{cargo:carried}:{},{atHome:1n,...(carried?{cargo:-carried,food:carried}:{})});}
- else if(x.context.kind==="employment"){add(id,Number(x.duration),{},{});add(id+"-pay",1,{},{cash:x.context.rate},[id],8000);if(!x.context.localWork)for(const m of destinations(l,h))if(food<h.size)shop(id+"-"+m.id,m,2*deliveryStops(l,h,m).length+1,cash+x.context.rate,[id+"-pay"])}
+ else if(x.context.kind==="portablePurchase"){
+  const c=x.context,q=c.quantity;
+  if(c.phase==="pickup"){
+   add(id,Number(x.duration),{cargo:q},{cargo:-q,heldCargo:q});
+   // Reference direct return forecast only; no movement or deposit is admitted by pickup.
+   const effort=ledger.configuration.effort.find(p=>p.actor===actor).scheduled.leg;
+   add(id+"-travel",Number(c.travelTicks),{heldCargo:q,effort},{effort:-effort},[id],agency?agency.routeExpectation(actor,"return"):5000);
+   add(id+"-deposit",1,{heldCargo:q},{heldCargo:-q,food:q},[id+"-travel"]);
+  }else add(id,Number(x.duration),{heldCargo:q},{heldCargo:-q,food:q});
+ }
+ else if(x.context.kind==="employment"){add(id,Number(x.duration),{},{});add(id+"-pay",1,{},{cash:x.context.rate},[id],8000);if(!x.context.localWork&&!portable)for(const m of destinations(l,h))if(food<h.size)shop(id+"-"+m.id,m,2*deliveryStops(l,h,m).length+1,cash+x.context.rate,[id+"-pay"])}
  else if(x.context.localPurchase){const m=merchants.get(x.context.merchant),quantity=x.context.maximum;add(id,Number(x.duration),{cash:quantity*m.price},{cash:-quantity*m.price,cargo:quantity},[],experience.expectation(actor,m.id).probabilityBps);}
  else{const m=merchants.get(x.context.merchant),carried=sum(ledger.deliveryState(m.id,actor).stocks.slice(0,-1),s=>s.amount);if(carried>0n)add(id,Number(x.duration),{cargo:carried},{cargo:-carried,food:carried});else shop(id,m,Number(x.duration),cash,[])}}
  if(agency){
   const probability=agency.routeExpectation(actor);
-  const departures=new Set(alternatives.filter(x=>!x.context.localWork&&!x.context.localPurchase&&!["rest","destination"].includes(x.context.kind)).map(x=>roots[x.owner]));
+  const departures=new Set(alternatives.filter(x=>!x.context.localWork&&!x.context.localPurchase&&!["rest","destination","portablePurchase"].includes(x.context.kind)).map(x=>roots[x.owner]));
   const returns=new Set(alternatives.filter(x=>x.context.kind==="return").map(x=>roots[x.owner]));
   for(const action of actions)if(departures.has(action.id))action.successBps=Math.floor(action.successBps*(returns.has(action.id)?agency.routeExpectation(actor,"return"):probability)/10000);
  }
@@ -116,8 +130,8 @@ function createTown({controls={},checkpoint=null,agencyModel=null,branch=checkpo
  const graph={initial,roots,actions,metrics:{cash:{quantity:"cash",unit:"ratio",scale:h.size*3n+2n+reserve},food:{quantity:"food",unit:"ratio",scale:h.size}}};
  if(agencyModel?.daily?.strandedReturns){graph.initial.atHome=world.locate(actor).region===h.home?1n:0n;graph.metrics.atHome={quantity:"atHome",unit:"ratio",scale:1n};}
  if(agencyModel?.daily?.localPurchase){
-  graph.initial.ownedSupplies=food+cargo;graph.metrics.ownedSupplies={quantity:"ownedSupplies",unit:"ratio",scale:h.size};
-  for(const a of graph.actions){const delta=(a.delta.food??0n)+(a.delta.cargo??0n);if(delta!==0n)a.delta.ownedSupplies=delta;}
+  graph.initial.ownedSupplies=food+cargo+sum(portableStates,s=>s.quantity);graph.metrics.ownedSupplies={quantity:"ownedSupplies",unit:"ratio",scale:h.size};
+  for(const a of graph.actions){const delta=(a.delta.food??0n)+(a.delta.cargo??0n)+(a.delta.heldCargo??0n);if(delta!==0n)a.delta.ownedSupplies=delta;}
  }
  if(agencyModel?.daily)agencyModel.daily.price(graph,alternatives,ledger.effortState(actor));
  if(agencyModel?.daily?.persistentFoodPressure)agencyModel.daily.observedNeed(graph,consumption.needState(actor),h.size);
@@ -196,7 +210,7 @@ function townSummary(p){
  const households=x.residences.map(h=>({id:h.id,actor:h.actor,size:h.size,...(x.connected?{home:h.home,index:h.index,area:h.area,operator:!!h.operator}:{}),balance:l.account(acct(h.actor)).balance,pantry:w.resource(h.home,h.pantry).amount,consumed:sum(meals.filter(e=>e.evidence.binding.id===h.id),e=>e.resources[0].debit),jobs:contracts.filter(c=>c.actor===h.actor).map(c=>({employer:c.employer,shifts:l.serviceContract(c.id).credited}))}));
  const employers=x.employers.map(e=>({id:e.id,balance:l.account(acct(e.actor)).balance,raw:w.resource(e.region,raw(e)).amount,stock:w.resource(e.region,supplier(e)).amount,earned:sum(contracts.filter(c=>c.employer===e.id),c=>BigInt(l.serviceContract(c.id).credited)*e.rate)}));
  const merchants=x.merchants.map(m=>({id:m.id,balance:l.account(acct(m.actor)).balance,stock:w.resource(m.region,shelf(m)).amount,sold:sum(sales.filter(e=>e.evidence.request.merchant===m.id),e=>e.evidence.request.quantity)}));
- const consumed=sum(households,h=>h.consumed),produced=x.rawOpening-sum(employers,e=>e.raw),cargo=sum(x.residences,h=>sum(destinations(x,h),m=>sum(l.deliveryState(m.id,h.actor).stocks.slice(0,-1),s=>s.amount))),earned=sum(employers,e=>e.earned),allOutstanding=sum(l.stats().obligations.units,u=>u.payable),expenseRows=(p.expenses??[]).map(x=>{const a=l.recurringAgreement(x.agreement);return {...x,recognized:BigInt(a.recognized)*a.amount,outstanding:sum(Array.from({length:a.recognized},(_,i)=>l.obligation("recurring:"+a.id+":"+(i+1))),o=>o.remaining)}}),expenseOutstanding=sum(expenseRows,x=>x.outstanding),expenseRecognized=sum(expenseRows,x=>x.recognized),outstanding=allOutstanding-expenseOutstanding,paid=earned-outstanding;
+ const consumed=sum(households,h=>h.consumed),produced=x.rawOpening-sum(employers,e=>e.raw),cargo=sum(x.residences,h=>sum(destinations(x,h),m=>(()=>{const v=l.deliveryState(m.id,h.actor);return sum(v.stocks.slice(0,-1),s=>s.amount)+(v.portable?.quantity??0n)})())),earned=sum(employers,e=>e.earned),allOutstanding=sum(l.stats().obligations.units,u=>u.payable),expenseRows=(p.expenses??[]).map(x=>{const a=l.recurringAgreement(x.agreement);return {...x,recognized:BigInt(a.recognized)*a.amount,outstanding:sum(Array.from({length:a.recognized},(_,i)=>l.obligation("recurring:"+a.id+":"+(i+1))),o=>o.remaining)}}),expenseOutstanding=sum(expenseRows,x=>x.outstanding),expenseRecognized=sum(expenseRows,x=>x.recognized),outstanding=allOutstanding-expenseOutstanding,paid=earned-outstanding;
  const freightCargo=x.freight?w.resource(crossing,freightStock).amount+w.resource(east,remoteStock).amount:0n;
  const cash=sum([...x.homes,...x.employers,...x.merchants],e=>l.account(acct(e.actor)).balance),goods=sum(households,h=>h.pantry)+sum(employers,e=>e.stock)+sum(merchants,m=>m.stock)+cargo+freightCargo+consumed;
  const repayments=events.filter(e=>e.interactionId==="economy.repayment.v1"&&e.evidence.outcome==="settled"),actualPaid=sum(repayments.filter(e=>!e.evidence.request.id.startsWith("recurring:")),e=>e.evidence.change.applied),expensePaid=sum(repayments.filter(e=>e.evidence.request.id.startsWith("recurring:")),e=>e.evidence.change.applied);

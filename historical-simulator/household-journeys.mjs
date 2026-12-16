@@ -57,6 +57,7 @@ function installProvisioningJourneys(scheduler,{households,ledger,journeys,offer
   const route=ledger.purchaseRoute(b.merchant,b.buyer,c.tenderAccount),prior=buyers.get(buyer),stockPrior=stocks.get(k),signature=JSON.stringify({household:b.household,delivery:b.delivery,requirements:c.requirements},(_,v)=>typeof v==="bigint"?String(v)+"n":v);
   if(specs.has(c.id)||seed&&c.firstAt<scheduler.time||prior&&(!competition||!route.sharedFinal||!prior.sharedFinal||prior.signature!==signature||prior.merchants.has(b.merchant))||stockPrior&&stockPrior.buyer!==buyer&&(!route.household||!stockPrior.household||stockPrior.signature!==signature))throw Error("Duplicate or past provisioning journey");
   if(!prior)buyers.set(buyer,{sharedFinal:route.sharedFinal===true,signature,merchants:new Set([b.merchant])});else prior.merchants.add(b.merchant);stocks.set(k,{buyer,household:route.household??null,signature});specs.set(c.id,c);
+  if(route.portableAsset&&(!c.localPurchase||c.localDelivery||!competition||!commitments||route.stops.length!==2))throw Error("Portable collection requires independent local purchase and custody activities");
   if(c.localDelivery&&(!strandedReturns||route.stops.length!==2))throw Error("Local delivery requires direct ranked return policy");
   if(route.household&&(route.household.home!==b.household.home||route.household.index!==b.household.index)||route.unit!==c.requirements.unit||route.stops.at(-1).region!==b.delivery.region||route.stops.at(-1).stock!==b.delivery.stock)throw Error("Journey does not match bound delivery route");
  }
@@ -137,6 +138,7 @@ function installProvisioningJourneys(scheduler,{households,ledger,journeys,offer
    }finally{commitments.release(b.buyer,owner)}
    return idle();
   }
+  if(route.portableAsset)return idle(); // no implicit home-origin checkout or legacy cargo transfer
   if(commitments&&p.mode!=="home"&&p.mode!=="recover"&&commitments.owner(b.buyer)!==owner)return idle(); // do not commandeer an externally moved individual
   const current=state.stocks[index];
   const edge=(a,z)=>{
@@ -225,6 +227,7 @@ function installProvisioningJourneys(scheduler,{households,ledger,journeys,offer
    return {actor,owner:rule+":"+c.id+":recover",duration:c.stepTicks,weight:1,context:{kind:"return",home:b.delivery.region,blocked:blocked.id,travelTicks:c.stepTicks,merchant:b.merchant,cargo}};
   }
   if(person.region!==b.delivery.region)return localDeliveryOffer(world,c,route)??localPurchaseOffer(world,c,route);
+  if(route.portableAsset)return null;
   if(person.template!=="human"||!eligible.has(person.state)||person.region!==b.delivery.region||!prospective&&!route.stops[home].requires.every(q=>world.condition(q.region,q.id)?.value===q.value))return null;
   const hh=households.household(b.household.home,b.household.index);if(!hh.members.some(m=>m.ordinal===actor&&m.age==="adult"))return null;
   const q=planHouseholdPurchase({world,households,ledger},{binding:b,requirements:c.requirements,expectedRevision:world.revision}),balance=ledger.account(c.tenderAccount).balance;
@@ -239,6 +242,40 @@ function installProvisioningJourneys(scheduler,{households,ledger,journeys,offer
   schedule(rule,{key:c.id,at:time+result.delay,priority,payload:{config:c,mode:result.mode,last:result.last}});
  }});
  if(seed)for(const c of [...specs.values()].sort((a,b)=>cmp(a.id,b.id)))scheduler.schedule(rule,{key:c.id,at:c.firstAt,priority,payload:{config:c,mode:"home",last:null}});
+ const portableSpecs=new Map([...specs].filter(([,c])=>ledger.purchaseRoute(c.binding.merchant,c.binding.buyer,c.tenderAccount).portableAsset));
+ if(portableSpecs.size){
+  const portableRule=rule+".portable",portablePriority=priority+1;
+  function offerPortable(task,actor){
+   const c=portableSpecs.get(task.key),b=c?.binding,w=scheduler.world;
+   if(!c||b.buyer!==actor||!same(task.payload,{id:c.id}))return null;
+   const p=w.locate(actor);
+   if(p.template!=="human"||!eligible.has(p.state)||!households.household(b.household.home,b.household.index).members.some(m=>m.ordinal===actor&&m.age==="adult"))return null;
+   const v=ledger.deliveryState(b.merchant,actor),a=v.portable,collection=v.stocks[0],destination=v.stocks.at(-1),held=a.lots.filter(l=>l.holder.kind==="person"&&l.holder.id===actor).reduce((sum,l)=>sum+l.amount,0n);
+   const phase=p.region===collection.region?"pickup":p.region===destination.region?"deposit":null;
+   if(!phase)return null;
+   const pickup=phase==="pickup",quantity=pickup?min(collection.amount,v.carryLimit-a.quantity):held,sourceEvent=pickup?collection.lastEvent:a.lastEvent;
+   if(quantity<=0n||!Number.isSafeInteger(sourceEvent))return null;
+   // A divided lot's last global custody change need not be observed by its owner.
+   // Only a source occurrence this exact actor participated in enters a decision.
+   const e=w.events(sourceEvent-1,1)[0],own=r=>r?.template==="human"&&r.count===1n&&r.ranges?.length===1&&r.ranges[0].start===actor&&r.ranges[0].end===actor+1n;
+   if(!(e?.kind==="activity"&&own(e)||e?.kind==="transfer"&&own(e)||e?.kind==="resource-flow"&&e.flowKind==="custody"&&e.flowId==="economy.portable-purchase.v1"&&own(e.participants)||e?.kind==="interaction"&&e.observation===true&&e.batches===1n&&e.participants.every(r=>r.count===1n&&r.ranges?.length===1&&r.ranges[0].end===r.ranges[0].start+1n)&&e.participants.some(own)))return null;
+   return {actor,owner:portableRule+":"+c.id+":"+phase,duration:c.stepTicks,weight:1,context:{kind:"portablePurchase",merchant:b.merchant,asset:a.asset.id,phase,region:p.region,home:destination.region,quantity,sourceEvent,custodyEvent:a.lastEvent,travelTicks:c.stepTicks}};
+  }
+  competition.registerSource(portableRule,offerPortable,portablePriority);
+  scheduler.register({id:portableRule,execute:({world,time,activation,schedule})=>{
+   const c=portableSpecs.get(activation.key);
+   if(!c||!same(activation.payload,{id:c.id}))throw Error("Invalid portable purchase activation");
+   const actor=c.binding.buyer,x=offerPortable(activation,actor);
+   if(x&&competition.authorize(activation,actor,x.owner)){
+    const decision=competition.witness(actor,x.owner);
+    if(!decision||!commitments.acquire(actor,x.owner,x.duration))throw Error("Invalid portable purchase admission");
+    try{ledger.movePortablePurchase({merchant:x.context.merchant,buyer:actor,phase:x.context.phase,quantity:x.context.quantity,assent:true,localDecision:decision},{expectedRevision:world.revision});}
+    finally{commitments.release(actor,x.owner)}
+   }
+   schedule(portableRule,{key:c.id,at:time+c.stepTicks,priority:portablePriority,payload:{id:c.id}});
+  }});
+  if(seed)for(const c of portableSpecs.values())scheduler.schedule(portableRule,{key:c.id,at:c.firstAt,priority:portablePriority,payload:{id:c.id}});
+ }
  return rule;
 }
 export {normalizeJourney,installProvisioningJourneys,nextProvisioningEncounter};

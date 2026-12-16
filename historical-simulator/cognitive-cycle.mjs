@@ -21,7 +21,8 @@ function ownedEvent(w,actor,id,before,{context=false}={}){
  const encounter=e.kind==="interaction"&&e.observation===true&&e.batches===1n&&Array.isArray(e.participants)&&
   e.participants.every(p=>p.count===1n&&p.ranges?.length===1&&p.ranges[0].end===p.ranges[0].start+1n)&&
   e.participants.some(p=>exactPerson(p,actor));
- if(id>=before||!(owned(e,actor)||context&&(e.kind==="transfer"&&exactPerson(e,actor)||encounter)))throw Error("Cognitive context must be actor-owned and earlier");
+ const portable=e.kind==="resource-flow"&&e.flowKind==="custody"&&e.flowId==="economy.portable-purchase.v1"&&exactPerson(e.participants,actor);
+ if(id>=before||!(owned(e,actor)||context&&(e.kind==="transfer"&&exactPerson(e,actor)||encounter||portable)))throw Error("Cognitive context must be actor-owned and earlier");
  return e;
 }
 function operationRegistry(operations){

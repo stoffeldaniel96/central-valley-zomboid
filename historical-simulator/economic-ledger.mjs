@@ -777,8 +777,8 @@ class EconomicLedger{
   }
   return {evidence:{version:1,source:this.#config.source,request:{merchant:m.id,buyer,to:dest.region,quantity:amount,...(returnContext?{returnContext}:{}),...(deliveryContext?{deliveryContext}:{})},sourceStock:source,targetStock:target,checks},resources,causes:unique(causes),cargo:[{from:source.id,to:target.id,unit:m.unit,amount}]};
  }
- #portablePurchasePlan(request,region,before){
-  plain(request,["merchant","buyer","phase","quantity","assent"]);
+ #portablePurchasePlan(request,region,before,at){
+  plain(request,["merchant","buyer","phase","quantity","assent","localDecision"]);
   const buyer=integer(request.buyer),quantity=integer(request.quantity),{m,slot,route}=this.#deliveryRoute(request.merchant,buyer),id=slot.delivery.portableAsset;
   if(!id||request.assent!==true||!["pickup","deposit"].includes(request.phase)||quantity<=0n)throw Error("Invalid portable purchase request");
   const pickup=request.phase==="pickup",stop=pickup?route[0]:route.at(-1);
@@ -789,23 +789,37 @@ class EconomicLedger{
   if(after<0n||pickup&&after>slot.delivery.carryLimit)throw Error("Invalid portable purchase quantity or carrying limit");
   const change=this.#custody.purchaseChange(asset,buyer,delta,k=>this.#lookup(k));
   const resources=[{region,id:stock.id,unit:m.unit,before:stock.amount,after:stock.amount-delta,debit:pickup?quantity:0n,credit:pickup?0n:quantity}];
-  const causes=unique([stock.lastEvent,change.prior].filter(Number.isSafeInteger)).sort(cmp);
-  return {evidence:{version:1,source:this.#config.source,request:{merchant:m.id,buyer,phase:request.phase,quantity,assent:true},stock,asset,before:opening.quantity,after,custody:change},resources,causes,change};
+  let localDecision=null;
+  if(request.localDecision!==undefined){
+   const id=request.localDecision,sourceEvent=pickup?stock.lastEvent:opening.lastEvent;
+   if(!Number.isSafeInteger(id)||id<1||id>=before||!Number.isSafeInteger(sourceEvent)||sourceEvent>=id)throw Error("Invalid portable purchase decision frontier");
+   const e=this.#world.events(id-1,1)[0],d=e?.evidence?.cognitiveChoice,o=d?.offers.find(x=>x.id===d.decision.selected),c=o?.input?.context;
+   if(e?.activityId!=="shared.cognitive-choice.v1"||!e.assessment||e.region!==region||e.at!==at||e.template!=="human"||e.count!==1n||e.ranges.length!==1||
+      e.ranges[0].start!==buyer||e.ranges[0].end!==buyer+1n||d?.actor!==buyer||d.openingEventCount+1!==id||d.selectedOperation!=="he.activity.departure-intent"||
+      d.result?.status!=="pending-admission"||d.result.effect!==null||o?.operation!==d.selectedOperation||o.input.actor!==buyer||o.input.owner!==o.id||o.input.at!==at||
+      c?.kind!=="portablePurchase"||c.merchant!==m.id||c.asset!==asset.id||c.region!==region||c.phase!==request.phase||c.quantity!==quantity||
+      c.sourceEvent!==sourceEvent||c.custodyEvent!==opening.lastEvent||!o.causes.includes(sourceEvent)||!e.causes.includes(sourceEvent)||
+      !exactTerms(rankIndividualChoices(d.input),d.decision))throw Error("Invalid ranked portable purchase");
+   if(this.#world.entityHistory(buyer,id).some(x=>x.id<before&&(x.kind==="transfer"||x.kind==="transition"&&!eligible.includes(x.to)||x.activityId==="shared.cognitive-choice.v1"||x.flowId===portableMechanism&&x.evidence?.request?.localDecision===id)))throw Error("Consumed or displaced portable purchase decision");
+   localDecision=id;
+  }
+  const causes=unique([stock.lastEvent,change.prior,localDecision].filter(Number.isSafeInteger)).sort(cmp);
+  return {evidence:{version:1,source:this.#config.source,request:{merchant:m.id,buyer,phase:request.phase,quantity,assent:true,...(localDecision===null?{}:{localDecision})},stock,asset,before:opening.quantity,after,custody:change},resources,causes,change};
  }
  #applyPortablePurchase(e){
   const p=e.evidence,worker=e.participants,buyer=p?.request?.buyer;
   if(e.kind!=="resource-flow"||e.flowKind!=="custody"||p?.version!==1||p.source!==this.#config.source||worker?.template!=="human"||!eligible.includes(worker.state)||worker.count!==1n||worker.ranges?.length!==1||worker.ranges[0].start!==buyer||worker.ranges[0].end!==buyer+1n||e.boundary!==null||e.requirements?.length||e.supportingWorkers?.length||e.effects?.length)throw Error("Invalid portable purchase journal");
-  const plan=this.#portablePurchasePlan(p.request,worker.region,e.id);
+  const plan=this.#portablePurchasePlan(p.request,worker.region,e.id,e.at);
   if(!exactTerms(p,plan.evidence)||!exactTerms(e.resources,plan.resources)||!exactTerms(e.causes,plan.causes))throw Error("Portable purchase replay mismatch");
   if(p.after===0n)this.#portableQuantities.delete(p.asset.id);else this.#portableQuantities.set(p.asset.id,p.after);
   this.#custody.applyTrade([plan.change],e.id);
  }
- // Trusted local action boundary; ranking/admission is a separate provider.
+ // Trusted local action or verified independently ranked local operation.
  movePortablePurchase(request,{expectedRevision}={}){
   const w=this.#world;if(expectedRevision!==w.revision)throw Error("Stale portable purchase transfer");
   this.#sync();const buyer=integer(request?.buyer),person=w.locate(buyer);
   if(person.template!=="human"||!eligible.includes(person.state))throw Error("Invalid portable purchase actor");
-  const plan=this.#portablePurchasePlan(request,person.region,w.eventCount+1),r=plan.resources[0],entry={region:r.region,id:r.id,unit:r.unit,amount:plan.evidence.request.quantity};
+  const plan=this.#portablePurchasePlan(request,person.region,w.eventCount+1,w.time),r=plan.resources[0],entry={region:r.region,id:r.id,unit:r.unit,amount:plan.evidence.request.quantity};
   const e=w.commitResourceFlow({expectedRevision,flowId:portableMechanism,kind:"custody",inputs:r.debit?[entry]:[],outputs:r.credit?[entry]:[],workers:{region:person.region,template:"human",state:person.state,count:1n,ranges:[{start:buyer,end:buyer+1n}]},reason:r.debit?"Buyer collects owned merchandise into physical custody":"Buyer deposits held merchandise into bound household stock",causes:plan.causes,evidence:plan.evidence});
   this.#sync();return {eventId:e.id,asset:this.custodyLocations(plan.evidence.asset)};
  }
@@ -820,7 +834,7 @@ class EconomicLedger{
  purchaseRoute(merchant,buyer,tenderAccount){
   this.#sync();const id=integer(buyer),{m,slot,route}=this.#deliveryRoute(merchant,id),a=this.#lookup(tenderAccount),quote=m.prices.find(x=>x.unit===a.unit);
   if(a.owner.kind!=="individual"||a.owner.id!==String(id)||!quote)throw Error("Invalid purchase route tender account");
-  return structuredClone({merchant:m.id,buyer:id,unit:m.unit,carryLimit:slot.delivery.carryLimit,stops:route,quote,...(slot.delivery.sharedFinal?{sharedFinal:true}:{}),...(slot.delivery.household?{household:slot.delivery.household}:{})});
+  return structuredClone({merchant:m.id,buyer:id,unit:m.unit,carryLimit:slot.delivery.carryLimit,stops:route,quote,...(slot.delivery.portableAsset?{portableAsset:slot.delivery.portableAsset}:{}),...(slot.delivery.sharedFinal?{sharedFinal:true}:{}),...(slot.delivery.household?{household:slot.delivery.household}:{})});
  }
  deliveryState(merchant,buyer){
   this.#sync();const {m,slot,route}=this.#deliveryRoute(merchant,integer(buyer));

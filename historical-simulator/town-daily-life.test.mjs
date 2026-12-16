@@ -445,3 +445,47 @@ test("a route to a recognized workplace cannot forecast compensation beyond the 
  assert.ok(!a.world.entityHistory(localActor).some(e=>e.at>=74n&&e.evidence?.cognitiveChoice?.offers.some(o=>o.id===workDestinationOwner)));
  assert.equal(a.world.locate(localActor).region,"journey-junction");
 });
+
+const portableOptions={portablePurchases:true};
+const portableTown=(checkpoint=null)=>purchaseTown(portableOptions,checkpoint);
+const portableFlows=t=>t.world.events().filter(e=>e.flowId==="economy.portable-purchase.v1"&&e.evidence.request.buyer===localActor);
+const advanceUntil=(a,b,predicate,limit)=>{for(let at=a.world.time+1n;at<=limit&&!predicate();at++)localPair(a,b,at);return predicate()};
+test("portable pickup and deposit are independently ranked with actual provenance, conservation and checkpoint parity",()=>{
+ const a=purchaseOpening(portableOptions),b=portableTown(a.checkpoint());
+ const sale=advanceUntil(a,b,()=>localSales(a)[0],17n);assert.ok(sale);
+ const {merchant,quantity}=sale.evidence.request;
+ assert.equal(a.ledger.deliveryState(merchant,localActor).portable.quantity,0n);
+ for(const t of [a,b])cargoRoute(t,true);
+ const pickup=advanceUntil(a,b,()=>portableFlows(a).find(e=>e.evidence.request.phase==="pickup"),41n);assert.ok(pickup,"Expected an independently ranked pickup");
+ const inspect=(e,phase)=>{
+  const id=e.evidence.request.localDecision,choice=a.world.events(id-1,1)[0],d=choice.evidence.cognitiveChoice,o=d.offers.find(o=>o.id===d.decision.selected),g=d.input.graph,root=g.actions.find(x=>x.id===g.roots[o.id]);
+  assert.equal(o.input.context.phase,phase);assert.equal(o.input.context.quantity,quantity);assert.ok(e.causes.includes(id)&&e.causes.includes(o.input.context.sourceEvent)&&choice.causes.includes(o.input.context.sourceEvent));
+  assert.equal(root.delta.ownedSupplies,undefined);return {g,root,source:o.input.context.sourceEvent};
+ };
+ const p=inspect(pickup,"pickup");assert.equal(p.source,sale.id);assert.equal(p.root.delta.food,undefined);assert.equal(p.root.delta.cargo,-quantity);assert.equal(p.root.delta.heldCargo,quantity);
+ assert.ok(p.g.actions.some(x=>x.requires.includes(p.root.id+"-travel")&&x.delta.food===quantity));
+ assert.equal(a.world.locate(localActor).region,localRegion);assert.equal(a.world.resource(localHome,"pantry").amount,0n);
+ assert.equal(a.ledger.deliveryState(merchant,localActor).portable.quantity,quantity);
+ assert.ok(Object.values(townSummary(a).checks).every(Boolean));
+ const restored=portableTown(a.checkpoint());
+ for(const t of [a,b,restored])localAt(t,localHome);
+ assert.equal(a.world.resource(localHome,"pantry").amount,0n);
+ let deposit;
+ for(let at=a.world.time+1n;at<=65n&&!deposit;at++){localPair(a,b,at);localPair(b,restored,at);deposit=portableFlows(a).find(e=>e.evidence.request.phase==="deposit");}
+ assert.ok(deposit,"Expected independently ranked deposit");const d=inspect(deposit,"deposit");
+ assert.equal(d.source,pickup.id);assert.equal(d.root.delta.food,quantity);assert.equal(d.root.delta.heldCargo,-quantity);
+ assert.equal(a.ledger.deliveryState(merchant,localActor).portable.quantity,0n);
+ assert.ok(deposit.resources.some(x=>x.region===localHome&&x.credit===quantity));
+ assert.equal(localEvents(a,cargoDelivery).length,0);assert.ok(Object.values(townSummary(a).checks).every(Boolean));
+});
+test("portable operations cannot use a checkout decision or offer remote collection",()=>{
+ const a=purchaseOpening(portableOptions),b=portableTown(a.checkpoint()),sale=advanceUntil(a,b,()=>localSales(a)[0],17n);assert.ok(sale);
+ const {merchant,quantity,localDecision}=sale.evidence.request,cp=a.world.checkpoint();
+ assert.throws(()=>a.ledger.movePortablePurchase({merchant,buyer:localActor,phase:"pickup",quantity,assent:true,localDecision},{expectedRevision:a.world.revision}),/Invalid .*portable purchase/);
+ assert.deepEqual(a.world.checkpoint(),cp);
+ for(const t of [a,b])localAt(t,localHome);
+ localPair(a,b,a.world.time+5n);
+ assert.equal(portableFlows(a).length,0);assert.equal(a.ledger.deliveryState(merchant,localActor).stocks[0].amount,quantity);
+ assert.ok(!a.world.entityHistory(localActor).some(e=>e.id>sale.id&&e.evidence?.cognitiveChoice?.offers.some(o=>o.input.context?.kind==="portablePurchase")));
+ assert.ok(Object.values(townSummary(a).checks).every(Boolean));
+});
