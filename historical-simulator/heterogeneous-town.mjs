@@ -8,7 +8,7 @@ import {installProvisioningJourneys,nextProvisioningEncounter} from "./household
 import {planHouseholdPurchase} from "./household-provisioning.mjs";
 import {portableCargoWitness} from "./portable-cargo-destination.mjs";
 import {installEmployment} from "./employment.mjs";
-import {installLaborMarket} from "./labor-market.mjs";
+import {installLaborMarket} from "./replacement-labor-market.mjs";
 import {installEmploymentObligations} from "./employment-obligations.mjs";
 import {installEmploymentAttendance} from "./employment-attendance.mjs";
 import {installCompetingProcurement} from "./procurement.mjs";

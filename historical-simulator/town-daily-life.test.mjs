@@ -1025,9 +1025,18 @@ test("occupied co-present hiring parties retain a bounded retry without bypassin
  assert.equal(a.world.events().filter(e=>e.interactionId==="employment.job-inquiry.v1").length,0);
  assert.ok(a.scheduler.pendingExplicit("employment.labor-market").some(x=>x.at===2n));
  const restored=localTown(marketOptions,a.checkpoint());
- for(const t of [a,b,restored])for(const actor of [localActor,p.debtor])assert.ok(t.commitments.release(actor,"test:reserved"));
+ // Verify the pending retry itself executes while both parties remain
+ // reserved, rather than mistaking release for guaranteed idle time.
  localPair(a,b,2n);localPair(b,restored,2n);
- assert.equal(a.laborMarket.status(localActor).employed,true);
+ assert.equal(a.laborMarket.status(localActor).employed,false);
+ assert.equal(a.world.events().filter(e=>e.interactionId==="employment.job-inquiry.v1").length,0);
+ assert.ok(a.scheduler.pendingExplicit("employment.labor-market").some(x=>x.at===3n));
+ for(const t of [a,b,restored])for(const actor of [localActor,p.debtor])assert.ok(t.commitments.release(actor,"test:reserved"));
+ let at=2n;
+ while(!a.laborMarket.status(localActor).employed&&at<13n){
+  at++;localPair(a,b,at);localPair(b,restored,at);
+ }
+ assert.equal(a.laborMarket.status(localActor).employed,true,"Released parties must eventually have an actual available encounter, not necessarily the very next tick");
  assert.equal(a.laborMarket.replacements()[0].replaces,other.id);
  assert.equal(a.world.events().filter(e=>e.interactionId==="employment.job-inquiry.v1").length,1);
  assert.equal(a.laborMarket.verifyHistory(),restored.laborMarket.verifyHistory());

@@ -8,4 +8,6 @@ A replacement agreement is linked to the actual acceptance encounter and becomes
 
 Six integrated cases cover persistent vacancy and own unemployment, local bilateral replacement and actual subsequent work, autonomous local replacement across exact restoration, continued employment under a second active agreement, and termination of a replacement with journal-backed binding validation. Generalized labor demand, purposeful job search travel, competing alternatives and wage bargaining remain open.
 
-The additional regression explicitly reserves both parties at the initial sample, restores the scheduled retry, releases the reservations through their owner, and verifies hiring at the next real opportunity.
+The additional regression explicitly reserves both parties at the initial sample, restores and executes a scheduled retry while they remain reserved, then releases the reservations through their owner and verifies eventual hiring at a real opportunity. Release does not guarantee the next tick is free of competing activities.
+
+The dynamic provider lives in `replacement-labor-market.mjs`; the original `labor-market.mjs` synthetic multi-contract choice fixture remains independently available with its original exports.
