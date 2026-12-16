@@ -137,6 +137,21 @@ Verification ladder: declared -> executable -> compositionally reachable -> witn
 
 ## 6. Revised delivery timeline (dependency gates, not calendar promises)
 
+### Cross-domain follow-up agreed 2026-12-16
+
+Keep the standalone ordinary-life work active. The [R3 delta reference](r3-property-deltas.md) at `10e0f811` demonstrates a bounded assessment and recall. The wider work below is planned. The examples are proposed verification cases within existing lanes. They do not reopen H1–H8 or authorize H9E/H10.
+
+| Lane | Follow-up | Evidence to seek |
+| --- | --- | --- |
+| R2/R3 | [Actor information, memory and records](actor-information-design.md). Separate observations, working assumptions, accessible memories, documents and administrative history. | A remembered change can prompt inquiry. Incorrect information can change a plan without changing stock. A copy keeps its provenance and a lost notebook limits access. |
+| R3/R4 | [Health, inspection and care](health-and-care-design.md). Execute and snapshot observation, diagnosis, prognosis, communication and reassessment. | An ordinary injury yields different patient and examiner beliefs. Repeated checks cannot mine hidden facts. Care consumes resources and changes useful time or function. |
+| R4/R5 | Connect condition, agency, public services, ecology and recovery at supported detail. | Compare histories with and without disruption. Separate physical capability from motivation, residual habit from acquired skill, and population decline from environmental recovery. Audit individual explanations, costs and parity after restore. |
+| Later CV consumer | [Knox condition and behavior](cv-knox-condition.md) alongside [default CV history](cv-default-canon.md). | Separate the optional condition from outbreak events. Verify ordinary operation with both omitted. Keep fictional CV rules, interface and mod choices out of the kernel. |
+
+Recommended first exercise is a disputed fuel estimate feeding an ordinary travel decision, followed by record transfer and a household care case as those systems become available. The order is a proposal. Preserve current employment and provisioning work and the existing standalone gate.
+
+### Existing delivery order
+
 H1–H8 remain accepted in their original reference scopes. Native H8 evidence is 860/860 at the accepted implementation; not a new native run at current H9 HEAD. H9/H10 retain identifiers and original scope. The new R (reality expansion) track is host-independent, begins now, and is not gated on a completed game adapter. It is not a renumbering of prior milestones or a declaration that civilization modeling is finished. Work in short vertical slices, with independent native regression gates, meaningful progress before handoff, and explicit source/experimental evidence. Keep main/terrain untouched.
 
 | Order / lane | Delivery | Exit evidence |

@@ -28,11 +28,15 @@ Use documented wartime and civic history as a basis for fictional alternate-hist
 
 ## 4. Immunization and scientific ambiguity
 
+**Condition decisions, 2026-12-16.** The [Knox condition and infected lifecycle](cv-knox-condition.md) defines the default naturalistic boundaries, phases, residual behavior, olfactory recognition, prognosis and finite ecology. The leading research explanation remains a hypothesis. Whether any institution created Knox can remain undefined. Apparent recovery of movement does not settle the person's awareness. Disagreement about retained experience contributes to opposition to quarantine and culling.
+
 Mass Knox immunization began after Knox I had essentially been contained. Several products were approved, advertised and distributed nationwide with purported protection against illness, death and reanimation. Trials were rushed, evidence sparse, and actual efficacy dubious or disputed. Some products may have helped, especially with reanimation; some may have done little. No canonical cure or definitive mechanism established. Declining perceived risk made immunization increasingly uncommon among younger Americans. The first large-scale opportunity to evaluate historical claims may arrive only with Knox II, amid institutional collapse.
 
 Pharmaceutical and government actors can include genuine innovators, good-faith mistakes, opportunists, misconduct and deliberate fraud. Do not turn the whole industry into a Zombrex-like conspiracy; no need for compulsory ongoing treatment or uniformly evil companies. Individual corporations, products and scandals remain open. Public certainty about safety versus ongoing registry treatment and scientific uncertainty is a central grievance of the New Dawnists.
 
 Native-inspired working constraint: Knox infection is required for reanimation at death when the body is viable, subject to whatever inhibition/protection the resolved universe permits. Infection, acute illness, conventional secondary infection or traumatic injury, death, and reanimation are distinct phenomena. A bite need not be a certain Knox death sentence; medical treatment can matter. Protection from reanimation need not protect against illness or death. Age is not a hard immunity boundary. Vast majority of initial infected in Knox II are young (under about 30); distinguish observed illness, mortality and reanimation cohorts in eventual model validation. Historical immunization and prior exposure are possible contributors, not a fixed causal explanation. No guaranteed individual protection or secret canonical medical answer.
+
+A genuine penetrating bite almost always establishes infection. Casual contact, a failed attempt, infection, death and turning are separate outcomes. Most established cases have a grave prognosis with uncertain timing. An infected person who dies of another cause may never turn. Preserve both clinical uncertainty and the cost of care under the [general health design](health-and-care-design.md).
 
 ## 5. The Dawn — historical identity
 
@@ -68,6 +72,8 @@ The player's discoveries are not quest stages. Reveal the Dawn via rare artifact
 Long-term cultural memory, faction survival and later interpretations are emergent. Maintain distinction between historical truth, claims, actor knowledge, lost evidence and undefined questions.
 
 ## 8. Preset and mod boundaries
+
+Apply [character information and record access](actor-information-design.md) when selecting or adapting mods. Prefer actions and interfaces that use the acting character's perception and expertise, expose source and recency, allow errors and respect actual access to records. Preserve the benefits of playing a skilled character without requiring the same training of the player.
 
 Default CV has a recognizable historical backbone, while alternative presets may allow divergence, no outbreak, different origins of recurrence, different outcomes or ordinary life. HE is not Knox-specific. A world can have consistent procedurally resolved underlying properties without a defined ultimate origin. The default narrative constrains observable history, not one hidden universal scientific explanation. See [HE narrative seeds](narrative-seeding-design.md).
 

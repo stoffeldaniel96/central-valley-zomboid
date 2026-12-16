@@ -99,6 +99,8 @@ Memory access can expire while the historical snapshot remains verifiable.
 
 ## Consumer direction
 
+See the [actor information design](actor-information-design.md) for the wider property, preference, inspection and documentation goals. The [health and care case](health-and-care-design.md) applies that direction to professional judgments. Both extend beyond this reference implementation.
+
 Keep acquisition mode, refresh cadence, retention and source priority independent
 of type. A future character interface should show recency and source alongside
 values, allow estimates, overrides, locks, comparison periods and consultation of
