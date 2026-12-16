@@ -27,6 +27,7 @@ import {installActivityCommitments} from "./activity-commitments.mjs";
 import {installNavigationCognition} from "./navigation-cognition.mjs";
 import {createNavigationMemory,navigationReportMemory,recalledNavigationBelief} from "./navigation-memory.mjs";
 import {createNavigationCredibility,navigationCredibilityComparison,navigationCredibilityDomain} from "./navigation-credibility.mjs";
+import {routeAvailabilityAssessments} from "./navigation-property.mjs";
 import {NavigationReports,installNavigationReports} from "./navigation-reports.mjs";
 import {projectSharedAction,verifySharedActionRecognition} from "./shared-semantic-evidence.mjs";
 import {createLocalExpressionChoice,replayLocalExpressionDecision} from "./local-expression-choice.mjs";
@@ -829,4 +830,38 @@ test("a model cannot grant effort to itself or bypass a missing actor profile",(
  const g=acquisitionFixture({effort:{initial:5n}});survey(g);
  const report=sendTo(g,prepare(g),0n,2n);encodeReport(g,report.a,2n);runConcerns(g);
  assert.equal(g.views.length,0);assert.equal(g.concerns.state().state.blocked,1);
+});
+
+test("actor delta compares an explicitly recalled route with a new report without reading live availability",()=>{
+ const f=memoryFixture(),first=survey(f),ab=sendTo(f,prepare(f),0n,1n);
+ encodeReport(f,ab.a);
+ f.world.advanceLifecycle(5n);
+ f.world.setCondition({region:"a",id:"open",value:false,reason:"Closure"});
+ const next=survey(f),updated=sendTo(f,prepare(f),0n,1n),remembered=recallReport(f);
+ f.world.setCondition({region:"a",id:"open",value:true,reason:"Unobserved reopening"});
+ const bind=g=>routeAvailabilityAssessments({...g,topologyVersion:"v1",mode:"walk"});
+ const assessment=bind(f),actor=1n;
+ assert.throws(()=>assessment.evaluate({actor,sources:[ab.a.id],...current(f)}),/contemporaneous/);
+ const e=assessment.evaluate({actor,sources:[remembered.id,updated.a.id],...current(f)});
+ const {result}=assessment.replay(actor,e.id);
+ assert.equal(result.current.source,"reported");assert.equal(result.current.observedAt,next.at);
+ assert.equal(result.current.value,false);assert.equal(result.previous.value,true);
+ assert.equal(result.previous.source,"memorized");assert.equal(result.previous.observedAt,first.at);
+ assert.equal(result.delta.symbol,"↔");assert.equal(f.world.condition("a","open").value,true);
+ const restored=memoryFixture({world:MacroWorld.fromCheckpoint(f.world.checkpoint())});
+ memorySync(restored);
+ assert.deepEqual(bind(restored).replay(actor,e.id).result,result);
+});
+
+test("incompatible retellings of the same route observation establish conflict, not a reopening",()=>{
+ const f=memoryFixture({thirdActor:true});survey(f);
+ const ab=sendTo(f,prepare(f),0n,1n);
+ const correct=sendTo(f,relay(f,1n,ab.e.id),1n,2n);
+ const altered=sendTo(f,relay(f,1n,ab.e.id,{attribution:"withheld",available:false}),1n,2n);
+ const assessment=routeAvailabilityAssessments({...f,topologyVersion:"v1",mode:"walk"});
+ const e=assessment.evaluate({actor:2n,sources:[correct.a.id,altered.a.id],...current(f)});
+ const {result}=assessment.replay(2n,e.id);
+ assert.equal(result.delta.symbol,"≠");assert.equal(result.current.value,false);
+ assert.equal(result.previous,null);assert.equal(result.current.source,"reported");
+ assert.ok(!Object.hasOwn(result.current,"observer"));
 });
