@@ -8,6 +8,7 @@ import {installProvisioningJourneys,nextProvisioningEncounter} from "./household
 import {planHouseholdPurchase} from "./household-provisioning.mjs";
 import {portableCargoWitness} from "./portable-cargo-destination.mjs";
 import {installEmployment} from "./employment.mjs";
+import {installEmploymentObligations} from "./employment-obligations.mjs";
 import {installCompetingProcurement} from "./procurement.mjs";
 import {installActivityCommitments} from "./activity-commitments.mjs";
 import {installActivityCompetition} from "./activity-competition.mjs";
@@ -146,6 +147,7 @@ function createTown({controls={},checkpoint=null,agencyModel=null,branch=checkpo
  const onReturn=daily?(actor,id)=>agency.arrivals.recognize(actor,id):null;
  const employmentJobs=contracts.map(c=>{const h=homes.get(c.actor),e=employers.get(c.employer),route=commuteRoute(l,h,e);return {id:String(c.actor)+"-"+e.id,contract:c.id,firstAt:h.startAt+BigInt(route.length-1)+e.shift,workEvery:day,competitive:true,...(daily?.localWork?{localWork:true}:{}),commute:{route,edgeTicks:1n,shiftTicks:e.shift},inputs:[stock(raw(e),2n,e.region)],outputs:[stock(supplier(e),2n,e.region)],requires:[cond(e.region,"work-"+e.id)],payDelay:1n,retryEvery:day,maxPayAttempts:4}});
  installEmployment(scheduler,{ledger,commitments,competition,onReturn,immediateInterruptions:daily?.immediateInterruptions??false,strandedReturns:daily?.strandedReturns??false,jobs:employmentJobs,payment:({contract,obligation})=>{const amount=min(obligation.remaining,ledger.account(acct(contract.debtor)).balance);return amount>0n?{id:obligation.id,reduction:amount,debtorAssent:true,offer:offer(contract.debtor,contract.worker,amount,"town earned compensation")}:null}},{seed});
+ const employmentObligations=daily?.employmentDuties?installEmploymentObligations(scheduler,{ledger,jobs:employmentJobs,seed}):null;
  if(!l.financial)installCompetingProcurement(scheduler,{ledger,policies:l.merchants.map(m=>({id:m.id,buyer:m.actor,account:acct(m.actor),target:BigInt(l.controls.households)*2n,maxQuantity:BigInt(l.controls.households)*2n,firstAt:10n,every:day,suppliers:suppliersFor(l,m).map(e=>({procurement:m.id+"-"+e.id,seller:e.actor}))})),offer:({policy,supplier,state,quantity})=>({procurement:supplier.procurement,quantity,buyerAssent:true,offer:offer(policy.buyer,supplier.seller,quantity*state.quote.perLot,"town wholesale")}),score:({state,quantity})=>Number(quantity)/Number(state.quote.perLot)},{seed});
  const capital=new Map();
  if(l.financial){
@@ -233,7 +235,7 @@ function createTown({controls={},checkpoint=null,agencyModel=null,branch=checkpo
  const agency=agencyModel?.install({scheduler,ledger,competition,commitments,households,layout:l,route:h=>routeCondition(l,h),seed,...(daily?.purchaseDestinations?{purchaseForecast}:{}),...(daily?.workDestinations?{workForecast}:{}),...(daily?.cargoDestinations?{cargoForecast}:{})});
  if(checkpoint)scheduler.restoreCheckpoint(checkpoint.scheduler);
  const citizenHistory=new CitizenHistory({world,ledger,households,branch,contextPolicy:{id:"synthetic-town-context-v1",source:"authored illustrative name and age pools; not empirical calibration",seed:"town-context-v1",adult:[18,85],minor:[0,17],givenNames:["Alex","Jordan","Morgan","Casey","Jamie","Taylor","Robin","Sam","Avery","Riley","Cameron","Drew"],familyNames:["Rivera","Lee","Martin","Patel","Brown","Garcia","Wilson","Chen","Reed","Santos","Clark","Nguyen"]}});
- return {...(agency?{agency}:{}),world,ledger,scheduler,households,commitments,competition,experience,consumption,citizenHistory,layout:l,contracts,expenses,checkpoint:()=>({version:1,...(branch==="town"?{}:{branch}),...(consumptionExecution==="legacy"?{}:{consumptionExecution}),controls:l.controls,contracts:structuredClone(contracts),...(l.financial?{expenses:structuredClone(expenses)}:{}),world:world.checkpoint(),scheduler:scheduler.checkpoint()})};
+ return {...(agency?{agency}:{}),...(employmentObligations?{employmentObligations}:{}),world,ledger,scheduler,households,commitments,competition,experience,consumption,citizenHistory,layout:l,contracts,expenses,checkpoint:()=>({version:1,...(branch==="town"?{}:{branch}),...(consumptionExecution==="legacy"?{}:{consumptionExecution}),controls:l.controls,contracts:structuredClone(contracts),...(l.financial?{expenses:structuredClone(expenses)}:{}),world:world.checkpoint(),scheduler:scheduler.checkpoint()})};
 }
 function townSummary(p){
  const {world:w,ledger:l,layout:x,contracts}=p,events=w.events(),sales=events.filter(e=>e.interactionId==="economy.merchant-checkout.v1"&&e.evidence.outcome==="settled"),wholesale=events.filter(e=>e.interactionId==="economy.procurement.v1"&&e.evidence.outcome==="settled"),meals=events.filter(e=>e.interactionId==="household.consumption.v1");

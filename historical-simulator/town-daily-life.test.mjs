@@ -631,3 +631,34 @@ test("prospective merchant access does not invent a return path from the hypothe
  assert.ok(offers.length>0);assert.ok(offers.every(o=>o.input.context.journey.activity?.storageRoute===undefined&&o.input.context.journey.activity?.followups===undefined));
  assert.ok(Object.values(townSummary(a).checks).every(Boolean));
 });
+
+test("scheduled employment duties retain exact fulfillment and missed boundaries for both parties across restoration",()=>{
+ const options={employmentDuties:true},a=localOpening(options),b=localTown(options,a.checkpoint()),contract=a.contracts[0].id,employer=a.ledger.serviceContract(contract).debtor;
+ const history=t=>t.employmentObligations.history({contract,party:localActor});
+ assert.equal(a.employmentObligations.calendar({contract,party:employer}).firstDue,5n);
+ localPair(a,b,2n);assert.deepEqual(history(a),[]);
+ localPair(a,b,5n);
+ const [first]=history(a);assert.equal(first.outcome.status,"fulfilled");assert.equal(first.outcome.occurrence.due,5n);
+ const flow=a.world.events(first.outcome.fulfilled-1,1)[0],record=a.world.events(first.event-1,1)[0];
+ assert.equal(flow.evidence.contract,contract);assert.ok(record.causes.includes(flow.id));assert.ok(record.causes.includes(first.outcome.started));
+ assert.equal(a.ledger.serviceContract(contract).credited,1);
+ assert.deepEqual(a.employmentObligations.history({contract,party:employer}),history(a));
+ assert.throws(()=>a.employmentObligations.history({contract,party:1n}),/contract party/);
+ const restored=localTown(options,a.checkpoint());
+ for(const t of [a,b,restored]){if(t.world.locate(localActor).region!==localHome)localAt(t,localHome);}
+ localPair(a,b,29n);localPair(b,restored,29n);
+ const [p,q]=history(a);assert.equal(q.previous,p.event);assert.equal(q.outcome.status,"not-started");assert.equal(q.outcome.occurrence.sequence,1n);
+ assert.equal(q.outcome.fulfilled,null);assert.equal(a.ledger.serviceContract(contract).credited,1);
+ const before=a.checkpoint();assert.deepEqual(history(a),history(restored));assert.equal(a.employmentObligations.verifyHistory(),restored.employmentObligations.verifyHistory());assert.deepEqual(a.checkpoint(),before);
+});
+test("interrupted shift duty is not classified as nonattendance or credited production",()=>{
+ const options={employmentDuties:true},a=localOpening(options),b=localTown(options,a.checkpoint()),contract=a.contracts[0].id;
+ localPair(a,b,2n);const start=localEvents(a,localStart)[0];assert.ok(start);
+ localCondition(a,localRegion,"work-grower",false);localCondition(b,localRegion,"work-grower",false);
+ localPair(a,b,3n);const interruption=localEvents(a,"employment.shift-interrupted.v1")[0];assert.ok(interruption);
+ localCondition(a,localRegion,"work-grower",true);localCondition(b,localRegion,"work-grower",true);
+ localPair(a,b,5n);
+ const [r]=a.employmentObligations.history({contract,party:localActor});
+ assert.equal(r.outcome.status,"interrupted");assert.equal(r.outcome.started,start.id);assert.equal(r.outcome.interrupted,interruption.id);assert.equal(r.outcome.fulfilled,null);
+ assert.equal(a.ledger.serviceContract(contract).credited,0);assert.ok(Object.values(townSummary(a).checks).every(Boolean));
+});
