@@ -42,11 +42,12 @@ function reviewValue({view}){
 function installEmploymentRelationship(scheduler,{ledger,obligations,attendance,jobs,runtime,knowledge,exchange,commitments,seed=true,rule="employment.relationship",priority=14}){
  const w=scheduler.world,specs=new Map(),appraisals=[],reviews=[];let cursor=0;
  if(!obligations||!attendance||!runtime?.boundTo(w)||!knowledge?.boundTo(w)||!exchange?.boundTo(w,knowledge)||!exchange.configuration().informationSchemas?.some(x=>x.id===employmentExplanationSchema)||!Array.isArray(jobs)||!jobs.length||!Number.isSafeInteger(priority)||priority<=8)throw Error("Invalid employment relationship configuration");
- for(const job of jobs){
+ function bind(job){
   const c=ledger.serviceContract(job.contract),duty=obligations.calendar({contract:c.id,party:c.worker});
   if(specs.has(c.id))throw Error("Duplicate employment relationship");
-  specs.set(c.id,{duty,region:c.region});
+  const s={duty,region:c.region};specs.set(c.id,s);return s;
  }
+ for(const job of jobs)bind(job);
  const config={version:2,rule,priority,policy:choiceProfile,historyLimit:8,interruptionOpportunity:"after-commitment-release-and-due-retry",specs:[...specs.values()],exchange:exchange.configuration(),information:runtime.informationDefinitions()};
  const expressionChoice=createLocalExpressionChoice({world:w,runtime,observe:()=>({perceived:true,permission:true})});
  const event=id=>{if(!eid(id)||id>w.eventCount)throw Error("Invalid employment relationship event");return w.events(id-1,1)[0]};
@@ -200,7 +201,9 @@ function installEmploymentRelationship(scheduler,{ledger,obligations,attendance,
   if(eligible(w.locate(s.duty.obligee)))review({actor:s.duty.obligee,contract:s.duty.agreement,due,...current()});
   const next=due+s.duty.every;if(next<s.duty.until)schedule(rule,task(s,next));
  }});
- if(seed)for(const s of specs.values())scheduler.schedule(rule,task(s,s.duty.firstDue));
+ function enqueue(s){scheduler.schedule(rule,task(s,s.duty.firstDue));}
+ if(seed)for(const s of specs.values())enqueue(s);
+ function register(job,{live=true}={}){const s=bind(job);if(live)enqueue(s);}
  function history({actor,contract}){
   spec(contract,actor,"obligee");sync();
   return {explanations:clone(appraisals.filter(x=>x.actor===actor&&x.occurrence.agreement===contract)),reviews:clone(reviews.filter(x=>x.actor===actor&&x.occurrence.agreement===contract))};
@@ -216,6 +219,6 @@ function installEmploymentRelationship(scheduler,{ledger,obligations,attendance,
   if([...appraisals,...reviews].some(x=>!effects.has(x.event)))throw Error("Employment assessment lacks selected cognitive operation");
   return appraisals.length+reviews.length;
  }
- return {prepare,express,receive,appraise,review,history,verifyHistory,onInterrupted,replay:eventId=>{sync();return replayCognitiveChoice(w,eventId,operations)}};
+ return {register,prepare,express,receive,appraise,review,history,verifyHistory,onInterrupted,replay:eventId=>{sync();return replayCognitiveChoice(w,eventId,operations)}};
 }
 export {installEmploymentRelationship,appraisalActivity,reviewActivity};

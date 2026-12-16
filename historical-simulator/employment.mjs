@@ -33,7 +33,7 @@ function normalizeEmployment(raw){
  }
  return structuredClone({...raw,inputs,outputs,requires,...(commute?{commute}:{})});
 }
-function installEmployment(scheduler,{ledger,jobs,payment,onReturn=null,onInterrupted=null,commitments=null,competition=null,immediateInterruptions=false,strandedReturns=false},{rule="employment",workPriority=5,payPriority=6,seed=true}={}){
+function installEmployment(scheduler,{ledger,jobs,payment,onReturn=null,onInterrupted=null,commitments=null,competition=null,immediateInterruptions=false,strandedReturns=false,dynamicJobs=false},{rule="employment",workPriority=5,payPriority=6,seed=true}={}){
  if(competition&&!commitments)throw Error("Activity competition requires commitments");
  if(onInterrupted!==null&&typeof onInterrupted!=="function")throw Error("Invalid employment interruption observer");
  if(typeof strandedReturns!=="boolean"||strandedReturns&&(!competition||!commitments))throw Error("Invalid stranded return policy");
@@ -41,9 +41,9 @@ function installEmployment(scheduler,{ledger,jobs,payment,onReturn=null,onInterr
  if(!token(rule)||!Array.isArray(jobs)||!jobs.length||jobs.length>4096||typeof payment!=="function"||!Number.isSafeInteger(workPriority)||!Number.isSafeInteger(payPriority)||typeof seed!=="boolean")throw Error("Invalid bounded employment provider");
  const world=scheduler.world,specs=new Map(),workers=new Map(),contracts=new Set(),policies=ledger.configuration.settlement?.deferred?.services??[];
  const scheduledEffort=new Set((ledger.configuration.effort??[]).filter(p=>p.scheduled).map(p=>p.actor));
- for(const raw of jobs){
+ function bind(raw,live){
   const c=normalizeEmployment(raw),contract=ledger.serviceContract(c.contract),policy=policies.find(p=>p.id===contract.policy),terms=policy?.clauses?clauseTerms(policy.clauses):policy;
-  if(!terms||contract.accrual!=="automatic"||terms.kind!=="resource-flow"||c.firstAt<contract.openedAt||c.firstAt>=contract.until||seed&&c.firstAt<world.time||specs.has(c.id)||contracts.has(c.contract))throw Error("Employment requires a unique active automatic production contract");
+  if(!terms||contract.accrual!=="automatic"||terms.kind!=="resource-flow"||c.firstAt<contract.openedAt||c.firstAt>=contract.until||live&&c.firstAt<world.time||specs.has(c.id)||contracts.has(c.contract))throw Error("Employment requires a unique active automatic production contract");
   const prior=workers.get(contract.worker)??[];
   if(prior.length>=64||prior.length&&(!c.competitive||prior.some(x=>!x.competitive)))throw Error("Multiple employment bindings require exclusively competitive contracts");
   for(const x of [...c.inputs,...c.outputs])if(x.region!==contract.region||world.resource(x.region,x.id)?.unit!==x.unit)throw Error("Employment requires bound workplace stocks");
@@ -53,7 +53,7 @@ function installEmployment(scheduler,{ledger,jobs,payment,onReturn=null,onInterr
   if(c.localWork&&!scheduledEffort.has(s.worker))throw Error("Local employment requires scheduled effort");
   if(c.commute){
    const q=c.commute,travel=BigInt(q.route.length-1)*q.edgeTicks,first=c.firstAt-travel-q.shiftTicks,duration=2n*travel+q.shiftTicks+c.payDelay+1n;
-   if(!commitments||q.route.at(-1).region!==contract.region||first<contract.openedAt||seed&&first<world.time||duration>c.workEvery)throw Error("Invalid commute work window");
+   if(!commitments||q.route.at(-1).region!==contract.region||first<contract.openedAt||live&&first<world.time||duration>c.workEvery)throw Error("Invalid commute work window");
    for(const stop of q.route){world.summary(stop.region);for(const req of stop.requires)if(!world.condition(req.region,req.id))throw Error("Unknown commute condition")}
    s.firstDeparture=first;s.duration=duration;s.travel=travel;
    // Last work occurrence can complete before expiry; return can finish later.
@@ -61,8 +61,9 @@ function installEmployment(scheduler,{ledger,jobs,payment,onReturn=null,onInterr
    if(c.competitive){if(!competition)throw Error("Competitive employment requires activity competition");}
    else commitments.protect({actor:s.worker,owner:s.owner,first,every:c.workEvery,duration,until:last-travel-q.shiftTicks+duration});
   }
-  workers.set(contract.worker,[...prior,c]);contracts.add(c.contract);specs.set(c.id,s);
+  workers.set(contract.worker,[...prior,c]);contracts.add(c.contract);specs.set(c.id,s);return s;
  }
+ for(const raw of jobs)bind(raw,seed);
  const localStartActivity="employment.local-shift-start.v1";
  // Detailed scheduled shifts require an actual continuous workplace interval.
  // The arrival is an existing authoritative movement, not a new work timer.
@@ -309,10 +310,14 @@ function installEmployment(scheduler,{ledger,jobs,payment,onReturn=null,onInterr
    if(!termination)onInterrupted?.(s.worker,e.id);
   }});
  }
- if(seed)for(const s of specs.values()){
+ function enqueue(s){
   scheduler.schedule(rule,s.c.commute?commuteTask(s,s.firstDeparture,"depart",s.c.firstAt):workTask(s,s.c.firstAt));
   if(s.c.localWork)scheduler.schedule(rule,localTask(s,s.c.firstAt));
  }
- return rule;
+ if(seed)for(const s of specs.values())enqueue(s);
+ return dynamicJobs?{rule,register(job,{live=true}={}){
+  if(!job.competitive||!job.localWork||specs.size>=4096)throw Error("Invalid dynamic employment binding");
+  const s=bind(job,live);if(live)enqueue(s);
+ }}:rule;
 }
 export {normalizeEmployment,installEmployment};

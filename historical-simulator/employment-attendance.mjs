@@ -12,11 +12,12 @@ const eligible=p=>p.template==="human"&&["susceptible","resistant","incubating"]
 function installEmploymentAttendance(scheduler,{ledger,obligations,jobs,seed=true,rule="employment.attendance",priority=8}){
  const w=scheduler.world,specs=new Map(),byContract=new Map(),history=new Map(),sources=new Map();let cursor=0;
  if(!obligations||!Array.isArray(jobs)||!jobs.length||jobs.length>4096||typeof seed!=="boolean"||!Number.isSafeInteger(priority)||priority<=7)throw Error("Invalid employment attendance adapter");
- for(const job of jobs){
+ function bind(job){
   const c=ledger.serviceContract(job.contract),duty=obligations.calendar({contract:c.id,party:c.debtor}),p=ledger.configuration.settlement.deferred.services.find(x=>x.id===c.policy),terms=p?.clauses?clauseTerms(p.clauses):p;
   if(!job.localWork||terms?.kind!=="resource-flow"||byContract.has(c.id)||specs.has(job.id))throw Error("Invalid employment attendance binding");
-  const s={duty,region:c.region,flow:terms.mechanism};specs.set(job.id,s);byContract.set(c.id,s);
+  const s={duty,region:c.region,flow:terms.mechanism};specs.set(job.id,s);byContract.set(c.id,s);return s;
  }
+ for(const job of jobs)bind(job);
  const config={version:1,rule,priority,specs:[...specs.values()]},ids=[mechanism,start,commute,...new Set([...specs.values()].map(s=>s.flow))];
  const key=(s,due,phase)=>s.duty.id+":"+due+":"+phase;
  const phaseAt=(o,phase)=>phase==="start"?o.start:o.due;
@@ -73,7 +74,9 @@ function installEmploymentAttendance(scheduler,{ledger,obligations,jobs,seed=tru
   }
   const next=due+s.duty.every;if(next<s.duty.until)schedule(rule,task(s,next,phase));
  }});
- if(seed)for(const s of specs.values())for(const phase of ["start","completion"])scheduler.schedule(rule,task(s,s.duty.firstDue,phase));
+ function enqueue(s){for(const phase of ["start","completion"])scheduler.schedule(rule,task(s,s.duty.firstDue,phase));}
+ if(seed)for(const s of specs.values())enqueue(s);
+ function register(job,{live=true}={}){const s=bind(job);if(!ids.includes(s.flow))ids.push(s.flow);if(live)enqueue(s);}
  function observations({contract,actor}){
   const s=byContract.get(contract);if(!s||actor!==s.duty.obligee)throw Error("Attendance observations require the observing employer");
   sync();return structuredClone(history.get(contract)??[]);
@@ -83,6 +86,6 @@ function installEmploymentAttendance(scheduler,{ledger,obligations,jobs,seed=tru
   const o=scheduledDutyOccurrence(s.duty,due),a=rows.find(x=>x.occurrence.due===due&&x.phase==="start"),b=rows.find(x=>x.occurrence.due===due&&x.phase==="completion");
   return {occurrence:o,start:a?.status??"unknown",completion:b?.status??"unknown",reason:"unknown",causes:links([a?.event,b?.event])};
  }
- return {observations,assessment,verifyHistory:()=>{sync();return [...history.values()].reduce((n,h)=>n+h.length,0)}};
+ return {register,observations,assessment,verifyHistory:()=>{sync();return [...history.values()].reduce((n,h)=>n+h.length,0)}};
 }
 export {installEmploymentAttendance,mechanism as employmentAttendanceObservation};

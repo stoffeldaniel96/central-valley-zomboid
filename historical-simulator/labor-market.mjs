@@ -1,59 +1,119 @@
-// Synthetic 7-day labor market: explicit standing bilateral service
-// agreements, separate employers and actual production/payroll. No job creation
-// or guaranteed payment arises from an opportunity projection.
-import {MacroWorld} from "./macro-world.mjs";
-import {EconomicLedger} from "./economic-ledger.mjs";
-import {ActivationScheduler} from "./activation.mjs";
-import {installEmployment} from "./employment.mjs";
-import {installActivityCommitments} from "./activity-commitments.mjs";
-import {installActivityCompetition} from "./activity-competition.mjs";
-const day=24n,money="cash.unit",workers=[0n,1n],opening=[0n,19n,28n,42n],totalCash=89n;
-const jobs=[{id:"near",actor:2n,region:"near",rate:2n,shift:2n,edge:1n},{id:"far",actor:3n,region:"far",rate:3n,shift:4n,edge:2n}];
-const home=b=>"home-"+b,account=b=>"cash."+b,cond=(region,id)=>({region,id,value:true}),line=(region,id,amount)=>({region,id,unit:"lot",amount});
-function configuration(){
- return {version:1,source:"synthetic labor choice",accounts:[...opening.map((n,i)=>({id:account(i),owner:{kind:"individual",id:String(i)},unit:money,opening:n,signers:[BigInt(i)]})),{id:"boundary",owner:{kind:"boundary",id:"opening"},unit:money,opening:-totalCash,signers:[]}],settlement:{version:1,units:[{unit:money,form:"physical",denomination:"USD",issuer:"reference.us"}],terminals:[],credentials:[],acceptance:opening.map((_,i)=>({actor:BigInt(i),minimum:5000})),era:{version:1,calendar:{startDate:"2000-04-01",minutesPerTick:60},source:"synthetic cash-only fixture",methods:[{id:"cash",form:"physical",units:[money],introduced:"1900-01-01",deployment:"portable",senderAccess:"open",recipientAccess:"open",workflow:"immediate"}],deployments:[],enrollments:[]},custody:{version:1,sites:[],initial:[]},deferred:{version:1,rules:[],services:jobs.map(j=>({id:j.id,kind:"resource-flow",mechanism:"reference.labor."+j.id,unit:money,rate:j.rate,maxTicks:7n*day,accrual:"automatic"}))}}};
-}
-function createLaborMarket({checkpoint=null}={}){
- const world=checkpoint?MacroWorld.fromCheckpoint(checkpoint.world):new MacroWorld({id:"labor-choice",count:4n,initialState:"susceptible"}),config=configuration(),seed=!checkpoint;
- let bindings;
- if(seed){
-  world.partition("world",[{id:"near",count:3n},{id:"far",count:1n},...workers.map(b=>({id:home(b),count:0n}))]);
-  for(const j of jobs){world.defineResource(line(j.region,"raw",14n));world.defineResource(line(j.region,"product",0n));world.defineCondition(cond(j.region,"open"));for(const b of workers)world.defineCondition(cond(home(b),"route-"+j.id))}
-  const ledger=new EconomicLedger(world,config);bindings=[];
-  const move=(from,to,b)=>world.transferRanges({expectedRevision:world.revision,from,to,template:"human",state:"susceptible",ranges:[{start:b,end:b+1n}],reason:"Reference agreement encounter or home placement"});
-  for(const j of jobs){
-   for(const b of workers){
-    if(j.id==="far")move("near","far",b);
-    const contract=ledger.agreeService({policy:j.id,debtor:j.actor,worker:b,duration:7n*day,debtorAssent:true,workerAssent:true},{expectedRevision:world.revision}).eventId;
-    bindings.push({worker:b,job:j.id,contract});
+// Bounded local replacement market. Opening slots are not universal labor
+// demand. Actual terminated contracts expose vacancies to their own employer;
+// a jobseeker must physically encounter that employer, not read a global list.
+import {chooseCognitiveOperation,replayCognitiveChoice} from "./cognitive-cycle.mjs";
+import {serviceOccurrenceActive} from "./service-contracts.mjs";
+import {encodeCheckpoint} from "./checkpoint-codec.mjs";
+const profile="reference.labor-market",op="he.cognition.hiring-assent",inquiry="employment.job-inquiry.v1",assessment="employment.hiring-appraisal.v1",acceptance="employment.hiring-acceptance.v1",agreement="economy.service-agreement.v1",termination="economy.service-termination.v1";
+const clone=structuredClone,cmp=(a,b)=>a<b?-1:a>b?1:0,eid=x=>Number.isSafeInteger(x)&&x>0,links=xs=>[...new Set(xs)].sort(cmp);
+const canonical=x=>Array.isArray(x)?x.map(canonical):x&&typeof x==="object"?Object.fromEntries(Object.keys(x).sort(cmp).map(k=>[k,canonical(x[k])])):x;
+const same=(a,b)=>encodeCheckpoint(canonical(a))===encodeCheckpoint(canonical(b));
+const eligible=p=>p?.template==="human"&&["susceptible","resistant","incubating"].includes(p.state);
+const exact=(p,a)=>p?.template==="human"&&p.count===1n&&p.ranges?.length===1&&p.ranges[0].start===a&&p.ranges[0].end===a+1n;
+const U=1000000n;
+function installLaborMarket(scheduler,{ledger,commitments,openingContracts,workers,employers,duration,seed=true,onHire,rule="employment.labor-market",priority=16,every=4n}){
+ const w=scheduler.world,byEmployer=new Map(employers.map(e=>[e.id,e])),workerSet=new Set(workers),rows=new Map(openingContracts.map(c=>[c.id,clone(c)])),vacant=new Map(),replaced=new Set(),hires=[],inquiries=new Map(),appraisals=new Map(),acceptances=new Map();let cursor=0;
+ if(!openingContracts.length||!workers.length||typeof onHire!=="function"||typeof duration!=="bigint"||every<=0n||workers.length>128)throw Error("Invalid local labor market profile");
+ const config={version:1,profile,rule,priority,every,duration,openingContracts:clone(openingContracts),workers:clone(workers),employers:clone(employers),policy:"unemployed-local-inquiry-independent-assent"};
+ function event(id){if(!eid(id)||id>w.eventCount)throw Error("Invalid labor market witness");return w.events(id-1,1)[0]}
+ function pair(e,a,b,region){return e?.kind==="interaction"&&e.observation&&e.batches===1n&&e.region===region&&e.participants?.length===2&&e.participants.some(p=>exact(p,a))&&e.participants.some(p=>exact(p,b))}
+ // Historical own contract state, based only on agreements and delivered
+ // notices in the projection, not another person's private economic history.
+ function workerContext(actor,before,at){
+  const own=[...rows.values()].filter(r=>r.actor===actor&&r.id<before);
+  const active=own.some(r=>{const c=ledger.serviceContract(r.id),t=vacant.get(r.id);return at<c.until&&(!t||t.event>=before)});
+  const causes=links(own.flatMap(r=>[r.id,...(vacant.get(r.id)?.event<before?[vacant.get(r.id).event]:[])]));
+  return {active,causes};
+ }
+ function vacancy(id,before){const r=rows.get(id),v=vacant.get(id);if(!r||!v||v.event>=before||hires.some(x=>x.replaces===id&&x.id<before))return null;return {row:r,notice:v,employer:byEmployer.get(r.employer)}}
+ function inquiryPlan(actor,id,at,before){
+  const v=vacancy(id,before),own=workerContext(actor,before,at);
+  if(!v||!workerSet.has(actor)||actor===v.row.actor||own.active||at+v.employer.lead>=duration||own.causes.length>=120||[...rows.values()].filter(r=>r.actor===actor&&r.id<before).length>=64||[...rows.keys()].filter(n=>n<before).length>=4096)return null;
+  // Only the employer knows the vacancy; this encounter exposes the actual
+  // terms and the jobseeker's own assertion of availability to both.
+  return {version:1,actor,employer:v.employer.actor,policy:v.row.employer,vacancy:id,notice:v.notice.event,rate:v.employer.rate,firstDue:at+v.employer.lead,until:duration,causes:links([v.notice.event,...own.causes])};
+ }
+ function appraisalPlan(actor,request,disposition,before){
+  const r=inquiries.get(request);
+  if(!r||request>=before||!["accept","decline"].includes(disposition)||actor!==r.actor&&actor!==r.employer)return null;
+  return {version:1,actor,request,role:actor===r.actor?"worker":"employer",disposition,rate:r.rate,causes:[request]};
+ }
+ function sync(){
+  const page=w.mechanismEvents(cursor,[termination,inquiry,assessment,acceptance,agreement]);
+  for(const e of page.events){
+   if(e.interactionId===termination){
+    const t=e.evidence?.termination,id=e.evidence?.request?.contract;
+    if(rows.has(id)){if(vacant.has(id)||t?.event!==e.id||t.worker!==rows.get(id).actor)throw Error("Invalid replacement vacancy notice");vacant.set(id,clone(t));}
+   }else if(e.interactionId===inquiry){
+    const r=e.evidence?.jobInquiry,p=inquiryPlan(r?.actor,r?.vacancy,e.at,e.id);
+    if(!p||!same(r,p)||!pair(e,p.actor,p.employer,byEmployer.get(p.policy).region)||!same(e.causes,p.causes))throw Error("Invalid local job inquiry");
+    inquiries.set(e.id,clone(r));
+   }else if(e.activityId===assessment){
+    const r=e.evidence?.hiringAppraisal,p=appraisalPlan(r?.actor,r?.request,r?.disposition,e.id),key=r?.request+":"+r?.actor;
+    if(!p||appraisals.has(key)||event(r.request).at!==e.at||e.region!==byEmployer.get(inquiries.get(r.request).policy).region||!e.assessment||!exact(e,r.actor)||!same(r,p)||!same(e.causes,p.causes))throw Error("Invalid hiring appraisal");
+    appraisals.set(key,{event:e.id,...clone(r)});
+   }else if(e.interactionId===acceptance){
+    const r=e.evidence?.hiringAcceptance,i=inquiries.get(r?.request),a=appraisals.get(r?.request+":"+i?.actor),b=appraisals.get(r?.request+":"+i?.employer);
+    if(!i||a?.disposition!=="accept"||b?.disposition!=="accept"||event(r.request).at!==e.at||event(a.event).at!==e.at||event(b.event).at!==e.at||!pair(e,i.actor,i.employer,byEmployer.get(i.policy).region)||!same(r,{version:1,request:r.request,worker:i.actor,employer:i.employer,vacancy:i.vacancy,workerAssent:a.event,employerAssent:b.event})||!same(e.causes,links([r.request,a.event,b.event]))||[...acceptances.values()].some(x=>x.request===r.request))throw Error("Invalid bilateral hiring acceptance");
+    acceptances.set(e.id,clone(r));
+   }else if(e.interactionId===agreement&&acceptances.has(e.evidence?.basis)){
+    const a=acceptances.get(e.evidence.basis),i=inquiries.get(a.request),c=e.evidence.contract;
+    if(!vacancy(a.vacancy,e.id)||replaced.has(a.vacancy)||c.worker!==a.worker||c.debtor!==a.employer||c.policy!==i.policy||c.rate!==i.rate||c.until!==duration||c.openedAt!==e.at||i.firstDue!==c.openedAt+byEmployer.get(i.policy).lead||!e.causes.includes(e.evidence.basis)||workerContext(c.worker,e.id,e.at).active)throw Error("Invalid replacement agreement");
+    const row={actor:c.worker,employer:i.policy,id:e.id,replaces:a.vacancy};
+    rows.set(row.id,row);hires.push(row);replaced.add(a.vacancy);
    }
   }
-  for(const b of workers)move("far",home(b),b);
- }else bindings=checkpoint.bindings;
- const ledger=new EconomicLedger(world,config),scheduler=new ActivationScheduler({world}),commitments=installActivityCommitments(scheduler);
- const competition=installActivityCompetition(scheduler,{commitments,motivation:{version:1,id:"reference-labor-choice",forces:[{id:"cash",metric:"cash",unit:"ratio",channel:"income",lower:1,scale:1},{id:"free-time",metric:"free-time",unit:"ratio",channel:"time",lower:1,scale:1}],activation:[{force:"cash",above:0}],tradeoff:{channelWeights:{income:2,time:0.2}}},measure:({actor,opportunity})=>{
-  const balance=ledger.account(account(actor)).balance,rate=opportunity.context.rate,ratio=n=>Number(n>20n?20n:n)/20;
-  return {current:{cash:{unit:"ratio",value:ratio(balance)},"free-time":{unit:"ratio",value:1}},after:{cash:{unit:"ratio",value:ratio(balance+rate)},"free-time":{unit:"ratio",value:1-Number(opportunity.duration)/24}}};
- }});
- const specs=bindings.map(b=>{const j=jobs.find(x=>x.id===b.job);return {id:String(b.worker)+"-"+j.id,contract:b.contract,firstAt:1n+j.edge+j.shift,workEvery:day,competitive:true,commute:{route:[{region:home(b.worker),requires:[]},{region:j.region,requires:[cond(home(b.worker),"route-"+j.id)]}],edgeTicks:j.edge,shiftTicks:j.shift},inputs:[line(j.region,"raw",1n)],outputs:[line(j.region,"product",1n)],requires:[cond(j.region,"open")],payDelay:1n,retryEvery:day,maxPayAttempts:2}});
- installEmployment(scheduler,{ledger,commitments,competition,jobs:specs,payment:({contract,obligation})=>({id:obligation.id,reduction:obligation.remaining,debtorAssent:true,offer:{buyer:contract.debtor,seller:contract.worker,purpose:"settle earned reference compensation",legs:[{from:account(contract.debtor),to:account(contract.worker),amount:obligation.remaining,method:"cash"}],assessments:[{actor:contract.worker,value:9000,basis:"reference worker accepts cash"}]}})},{seed});
- if(checkpoint)scheduler.restoreCheckpoint(checkpoint.scheduler);
- return {world,ledger,scheduler,competition,commitments,bindings,checkpoint:()=>({world:world.checkpoint(),scheduler:scheduler.checkpoint(),bindings:structuredClone(bindings)})};
-}
-function laborSummary({world:w,ledger:l,bindings}){
- const contracts=bindings.map(b=>({...b,credited:l.serviceContract(b.contract).credited})),balances=opening.map((_,i)=>l.account(account(i)).balance);
- const production=jobs.map(j=>({id:j.id,raw:w.resource(j.region,"raw").amount,product:w.resource(j.region,"product").amount,paid:opening[Number(j.actor)]-balances[Number(j.actor)]}));
- const earned=contracts.reduce((n,c)=>n+BigInt(c.credited)*jobs.find(j=>j.id===c.job).rate,0n),paid=production.reduce((n,p)=>n+p.paid,0n),outstanding=l.stats().obligations.units.reduce((n,u)=>n+u.payable,0n);
- const checks={cash:balances.reduce((n,x)=>n+x,0n)===totalCash&&l.account("boundary").balance===-totalCash,production:production.every(p=>p.raw+p.product===14n&&p.product===contracts.filter(c=>c.job===p.id).reduce((n,c)=>n+BigInt(c.credited),0n)),wages:earned===paid+outstanding&&balances[0]+balances[1]-19n===paid,population:w.total===4n};
- if(Object.values(checks).some(x=>!x))throw Error("Labor market conservation failure");
- return {time:w.time,events:w.eventCount,contracts,balances,production,earned,paid,outstanding,checks};
-}
-function runLaborMarket({disruption=false}={}){
- const p=createLaborMarket(),days=[];
- for(let d=1;d<=7;d++){
-  if(disruption&&(d===2||d===4))p.world.setCondition({region:"far",id:"open",value:d===4,reason:"Reference employer availability change"});
-  p.scheduler.advance(BigInt(d)*day);days.push(laborSummary(p));
+  cursor=page.next;
  }
- return {days,final:days.at(-1)};
+ const operations=[{id:op,version:1,configuration:config,execute({actor,input,expectedRevision}){
+  const r=appraisalPlan(actor,input.request,input.disposition,w.eventCount+1),p=w.locate(actor);
+  if(!r||w.revision!==expectedRevision||appraisals.has(input.request+":"+actor))throw Error("Invalid hiring appraisal boundary");
+  const e=w.recordAssessment({expectedRevision,region:p.region,template:"human",state:p.state,ranges:[{start:actor,end:actor+1n}],activityId:assessment,reason:"Individual independently appraises offered employment terms",causes:r.causes,evidence:{hiringAppraisal:r}});sync();return {status:r.disposition,effect:e.id};
+ },verify({actor,input,result}){const e=event(result.effect),r=appraisalPlan(actor,input.request,input.disposition,e.id);return !!r&&exact(e,actor)&&e.assessment&&e.activityId===assessment&&same(e.evidence.hiringAppraisal,r)&&same(e.causes,r.causes)&&result.status===r.disposition}}];
+ function choose(actor,request,affordable){
+  const offers=["accept","decline"].map(disposition=>({id:disposition,operation:op,input:{request,disposition},view:{disposition,affordable},causes:[request]}));
+  return chooseCognitiveOperation({world:w,actor,profile,operations,discover:()=>offers,appraise:({alternatives})=>({initial:{usefulness:0n},metrics:{usefulness:{quantity:"usefulness",unit:"ratio",scale:U}},resources:[],motivation:{version:1,id:"employment.hiring",forces:[{id:"useful",metric:"usefulness",unit:"ratio",channel:"employment",lower:1,scale:1}],activation:[{force:"useful",above:0}],tradeoff:{channelWeights:{employment:1}}},limits:{horizonTicks:1,discountTicks:1,maxDepth:1,maxNodes:16},candidates:alternatives.map(a=>({id:a.id,costs:{},delta:{usefulness:a.view.disposition==="accept"?(a.view.affordable?750000n:200000n):450000n}}))}),expectedRevision:w.revision});
+ }
+ function colocated(actor,employer){const a=w.locate(actor),b=w.locate(employer.actor);return eligible(a)&&eligible(b)&&a.region===employer.region&&b.region===employer.region&&!commitments?.owner(actor)&&!commitments?.owner(employer.actor)}
+ function encounter(id,actors,region,reason,causes,evidence){
+  return w.commitInteraction({expectedRevision:w.revision,region,interactionId:id,batches:1n,observation:true,roles:[...actors].sort(cmp).map((a,i)=>({id:"party."+i,template:"human",state:w.locate(a).state,count:1n,ranges:[{start:a,end:a+1n}]})),reason,causes,evidence});
+ }
+ function consider({actor,employer,expectedRevision}){
+  if(w.revision!==expectedRevision||!workerSet.has(actor)||!byEmployer.has(employer))throw Error("Invalid local job search boundary");
+  sync();const e=byEmployer.get(employer);
+  if(!colocated(actor,e)||workerContext(actor,w.eventCount+1,w.time).active)return null;
+  // The applicant approaches an actual employer. The employer reveals
+  // one own open position, never the global vacancy catalog.
+  const slot=[...vacant.keys()].sort(cmp).find(id=>{const v=vacancy(id,w.eventCount+1);return v?.row.employer===employer&&v.row.actor!==actor});
+  if(slot===undefined)return null;
+  const p=inquiryPlan(actor,slot,w.time,w.eventCount+1);
+  if(!p)return null;
+  // Do not repeatedly approach the same employer on the same day.
+  if([...inquiries.entries()].some(([id,i])=>i.actor===actor&&i.policy===employer&&event(id).at/24n===w.time/24n))return null;
+  const i=encounter(inquiry,[actor,e.actor],e.region,"Local jobseeker asks employer about an available position",p.causes,{jobInquiry:p});sync();
+  const a=choose(actor,i.id,true),b=choose(e.actor,i.id,ledger.account("cash."+e.actor).balance>=e.rate);
+  if(a.result?.status!=="accept"||b.result?.status!=="accept")return {inquiry:i.id,contract:null};
+  const r={version:1,request:i.id,worker:actor,employer:e.actor,vacancy:slot,workerAssent:a.result.effect,employerAssent:b.result.effect};
+  const joined=encounter(acceptance,[actor,e.actor],e.region,"Both parties communicate acceptance of offered employment",links([i.id,r.workerAssent,r.employerAssent]),{hiringAcceptance:r});sync();
+  const c=ledger.agreeService({policy:employer,debtor:e.actor,worker:actor,duration:duration-w.time,debtorAssent:true,workerAssent:true},{expectedRevision:w.revision,basis:joined.id});
+  sync();const row=rows.get(c.eventId);if(!row)throw Error("Missing committed replacement employment");
+  onHire(clone(row));return {inquiry:i.id,contract:c.eventId};
+ }
+ function replacements(){sync();return clone(hires)}
+ function status(actor){sync();if(!workerSet.has(actor))throw Error("Unknown jobseeker");const own=[...rows.values()].filter(r=>r.actor===actor);return {actor,employed:workerContext(actor,w.eventCount+1,w.time).active,contracts:own.map(r=>({contract:r.id,employer:r.employer,active:serviceOccurrenceActive(ledger.serviceContract(r.id),w.time)}))}}
+ function vacancies(employer){sync();if(!byEmployer.has(employer))throw Error("Unknown employer");return [...vacant.keys()].flatMap(id=>{const v=vacancy(id,w.eventCount+1);return v?.row.employer===employer?[{contract:id,notice:v.notice.event,rate:v.employer.rate}]:[]})}
+ function verifyHistory(){sync();const selected=new Set();for(const e of w.mechanismEvents(0,["shared.cognitive-choice.v1"]).events)if(e.evidence?.cognitiveChoice?.profile===profile){const r=replayCognitiveChoice(w,e.id,operations);if(r.result?.effect)selected.add(r.result.effect)}if([...appraisals.values()].some(a=>!selected.has(a.event)))throw Error("Hiring appraisal lacks independent cognitive choice");return hires.length}
+ const task=at=>({key:"market",at,priority,payload:{at}});
+ scheduler.register({id:rule,saveState:()=>config,loadState:v=>{if(!same(v,config))throw Error("Incompatible labor market profile")},execute:({time,activation,schedule})=>{
+  if(time<1n||(time-1n)%every!==0n||activation.key!=="market"||activation.priority!==priority||!same(activation.payload,{at:time}))throw Error("Invalid labor market activation");
+  sync();
+  if([...vacant.keys()].some(id=>vacancy(id,w.eventCount+1)))for(const actor of workers){
+   if(workerContext(actor,w.eventCount+1,time).active)continue;
+   for(const e of employers){const r=consider({actor,employer:e.id,expectedRevision:w.revision});if(r?.contract)break;}
+  }
+  if(time+every<duration)schedule(rule,task(time+every));
+ }});
+ if(seed)scheduler.schedule(rule,task(1n));
+ return {consider,status,vacancies,replacements,verifyHistory};
 }
-export {createLaborMarket,laborSummary,runLaborMarket};
+export {installLaborMarket};

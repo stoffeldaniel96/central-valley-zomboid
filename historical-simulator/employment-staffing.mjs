@@ -16,11 +16,12 @@ const U=1000000n,options=["retain","discuss","warn","terminate"];
 function installEmploymentStaffing(scheduler,{ledger,obligations,jobs,relationship,commitments,seed=true,rule="employment.staffing",priority=15}){
  const w=scheduler.world,specs=new Map(),intents=[],meetings=[],effects=new Map();let cursor=0;
  if(!relationship||!obligations||!Array.isArray(jobs)||!jobs.length||!Number.isSafeInteger(priority)||priority<=14)throw Error("Invalid employment staffing profile");
- for(const job of jobs){
+ function bind(job){
   const c=ledger.serviceContract(job.contract),duty=obligations.calendar({contract:c.id,party:c.worker});
   if(typeof c.debtor!=="bigint"||specs.has(c.id))throw Error("Staffing requires personal employment");
-  specs.set(c.id,{duty,region:c.region,rate:c.rate});
+  const s={duty,region:c.region,rate:c.rate};specs.set(c.id,s);return s;
  }
+ for(const job of jobs)bind(job);
  const retryTicks=8n;
  const config={version:1,profile,rule,priority,retryTicks,specs:[...specs.values()],policy:"local-review-dialogue-before-dismissal"};
  function event(id){if(!eid(id)||id>w.eventCount)throw Error("Invalid staffing witness");return w.events(id-1,1)[0]}
@@ -120,7 +121,9 @@ function installEmploymentStaffing(scheduler,{ledger,obligations,jobs,relationsh
   if(!result&&review?.occurrence.due===due&&!intents.some(i=>i.review===review.event)&&offset<retryTicks&&offset+1n<s.duty.every&&time+1n<s.duty.until){schedule(rule,task(s,due,offset+1n));return}
   const next=due+s.duty.every;if(next<s.duty.until&&!ledger.serviceContract(contract).termination)schedule(rule,task(s,next));
  }});
- if(seed)for(const s of specs.values())scheduler.schedule(rule,task(s,s.duty.firstDue));
+ function enqueue(s){scheduler.schedule(rule,task(s,s.duty.firstDue));}
+ if(seed)for(const s of specs.values())enqueue(s);
+ function register(job,{live=true}={}){const s=bind(job);if(live)enqueue(s);}
  function history({actor,contract}){spec(contract,actor);sync();return {intents:clone(intents.filter(x=>x.actor===actor&&x.contract===contract)),meetings:clone(meetings.filter(x=>x.actor===actor&&x.contract===contract)),termination:ledger.serviceContract(contract).termination??null}}
  function verifyHistory(){
   sync();const selected=new Set();
@@ -130,6 +133,6 @@ function installEmploymentStaffing(scheduler,{ledger,obligations,jobs,relationsh
   if(intents.some(i=>!selected.has(i.event)||i.disposition!=="retain"&&!effects.has(i.event)))throw Error("Staffing intent lacks selected cognitive operation or actual local consequence");
   return intents.length+meetings.length;
  }
- return {consider,history,verifyHistory};
+ return {register,consider,history,verifyHistory};
 }
 export {installEmploymentStaffing};

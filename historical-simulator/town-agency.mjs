@@ -123,7 +123,7 @@ function createAgencyTown({corpus,confidence=850000n,capacity=12n,inspectionCost
       ...(daily.homeDestination?[{id:"home-"+h.actor,actor:h.actor,destinationNode:h.home,mode,profile:"town.rest-sites",site:"residence."+h.home,kind:"home"}]:[]),
       ...(daily.cargoDestinations?[{id:"cargo-"+h.actor,actor:h.actor,destinationNode:h.home,mode,profile:"town.rest-sites",site:"storage."+h.home,kind:"storage"}]:[]),
       ...(daily.purchaseDestinations?layout.merchants.map(m=>({id:"purchase-"+h.actor+"-"+m.id,actor:h.actor,destinationNode:m.region,mode,profile:"town.rest-sites",site:"merchant."+m.id,kind:"merchant"})):[]),
-      ...(daily.workDestinations?layout.employers.filter(e=>h.access.includes(e.id)).map(e=>({id:"work-"+h.actor+"-"+e.id,actor:h.actor,destinationNode:e.region,mode,profile:"town.rest-sites",site:"workplace."+e.id,kind:"workplace"})):[])
+      ...(daily.workDestinations?layout.employers.filter(e=>daily.laborMarket||h.access.includes(e.id)).map(e=>({id:"work-"+h.actor+"-"+e.id,actor:h.actor,destinationNode:e.region,mode,profile:"town.rest-sites",site:"workplace."+e.id,kind:"workplace"})):[])
      ]),
      forecast({actor,destination,balance,travelEffort,travelTicks}){
       if(destination.kind==="storage")return cargoForecast?.({actor,destination,travelTicks})??null;

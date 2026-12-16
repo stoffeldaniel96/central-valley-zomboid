@@ -486,13 +486,21 @@ class EconomicLedger{
   this.#deferred.applyRepayment(p.change,e.id);
   if(p.change.applied)this.#transactions++;
  }
+ #serviceAgreementBasis(basis,actors,region,at,before){
+  if(basis===undefined)return [];
+  if(!Number.isSafeInteger(basis)||basis<1||basis>=before)throw Error("Invalid service agreement basis");
+  const e=this.#world.events(basis-1,1)[0];
+  if(e?.id!==basis||e.kind!=="interaction"||!e.observation||e.batches!==1n||e.region!==region||e.at!==at)throw Error("Service agreement basis requires a current local encounter");
+  this.#participants(e,actors);return [basis];
+ }
  #applyAgreement(e){
   const p=e.evidence;if(!this.#services||p?.version!==1||p.source!==this.#config.source||!Array.isArray(p.actors)||e.kind!=="interaction"||!e.observation)throw Error("Invalid service agreement journal");
   this.#participants(e,p.actors);
   const contract=this.#services.agree(p.request,{id:e.id,at:e.at,region:e.region}),actors=[contract.representative??contract.debtor,contract.worker].sort(cmp);
   const authority=contract.representative===undefined?null:this.#authority(contract.grant,contract.debtor.id,contract.representative,e.region,"service-agreement",e.id,(r,id)=>this.#world.conditionBefore(r,id,e.id));
   const equal=(a,b)=>JSON.stringify(a,(_,v)=>typeof v==="bigint"?String(v)+"n":v)===JSON.stringify(b,(_,v)=>typeof v==="bigint"?String(v)+"n":v);
-  if(!equal(actors,p.actors)||!equal(contract,p.contract)||!equal(authority,p.authority??null)||(authority?.causes??[]).some(c=>!e.causes.includes(c)))throw Error("Service agreement replay mismatch");
+  const basis=this.#serviceAgreementBasis(p.basis,actors,e.region,e.at,e.id);
+  if(!equal(actors,p.actors)||!equal(contract,p.contract)||!equal(authority,p.authority??null)||[...(authority?.causes??[]),...basis].some(c=>!e.causes.includes(c)))throw Error("Service agreement replay mismatch");
   this.#services.applyAgreement(contract);
  }
  #checkTerminationAuthorization(plan){
@@ -1264,7 +1272,7 @@ class EconomicLedger{
  }
  recurringAgreement(id){this.#sync();if(!this.#recurring)throw Error("Recurring agreements not enabled");return this.#recurring.state(id)}
  recurringExposure(id,through){this.#sync();if(!this.#recurring)throw Error("Recurring agreements not enabled");return this.#recurring.exposure(id,through,id=>this.#deferred.state(id))}
- agreeService(request,{expectedRevision}={}){
+ agreeService(request,{expectedRevision,basis}={}){
   const w=this.#world;if(expectedRevision!==w.revision)throw Error("Stale service agreement");
   if(!this.#services)throw Error("Service contracts not enabled");
   this.#sync();const debtor=integer(request?.debtor),worker=integer(request?.worker),actors=[debtor,worker].sort(cmp),people=actors.map(id=>w.locate(id)),region=people[0].region;
@@ -1272,7 +1280,7 @@ class EconomicLedger{
   const contract=this.#services.agree(request,{id:w.eventCount+1,at:w.time,region});
   const authority=contract.representative===undefined?null:this.#authority(contract.grant,contract.debtor.id,debtor,region,"service-agreement",w.eventCount+1,(r,id)=>w.condition(r,id));
   const normalized={policy:contract.policy,debtor,worker,duration:contract.until-contract.openedAt,debtorAssent:true,workerAssent:true,...(authority?{organization:authority.organization,grant:authority.grant}:{})};
-  const e=w.commitInteraction({expectedRevision,region,interactionId:agreementMechanism,batches:1n,observation:true,roles:people.map((p,i)=>({id:"party."+i,template:"human",state:p.state,count:1n,ranges:[{start:actors[i],end:actors[i]+1n}]})),reason:"Individuals agree compensation for qualifying future service",causes:authority?.causes??[],evidence:{version:1,source:this.#config.source,actors,request:normalized,contract,...(authority?{authority}:{})}});
+  const e=w.commitInteraction({expectedRevision,region,interactionId:agreementMechanism,batches:1n,observation:true,roles:people.map((p,i)=>({id:"party."+i,template:"human",state:p.state,count:1n,ranges:[{start:actors[i],end:actors[i]+1n}]})),reason:"Individuals agree compensation for qualifying future service",causes:unique([...(authority?.causes??[]),...this.#serviceAgreementBasis(basis,actors,region,w.time,w.eventCount+1)]).sort(cmp),evidence:{version:1,source:this.#config.source,actors,request:normalized,contract,...(basis===undefined?{}:{basis}),...(authority?{authority}:{})}});
   this.#sync();return {eventId:e.id,contract:this.serviceContract(e.id)};
  }
  // Actual local unilateral notice under explicitly agreed personal-service

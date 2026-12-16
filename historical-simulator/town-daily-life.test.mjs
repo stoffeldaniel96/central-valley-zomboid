@@ -919,3 +919,89 @@ test("independently selected local staffing escalation links actual discussion, 
  assert.equal(a.employmentStaffing.verifyHistory(),restored.employmentStaffing.verifyHistory());
  assert.ok(Object.values(townSummary(a).checks).every(Boolean));
 });
+
+const marketOptions={...consequenceOptions,laborMarket:true};
+function twoVacancies(t){
+ const other=t.contracts.find(c=>c.employer==="packer"&&t.contracts.filter(r=>r.actor===c.actor).length===1);
+ const q=relationQuery(t),p=t.ledger.serviceContract(other.id);
+ t.world.transferEntity({ordinal:other.actor,to:localRegion,reason:"Authored local employment encounter",...revision(t)});
+ t.ledger.terminateService(q,revision(t));
+ t.ledger.terminateService({contract:other.id,actor:p.debtor},revision(t));
+ return {q,other,p};
+}
+test("labor market is opt-in; termination creates employer-specific persistent vacancy and own unemployment",()=>{
+ assert.throws(()=>localTown({laborMarket:true}),/labor market policy/);
+ const a=localOpening(marketOptions),q=relationQuery(a);
+ a.ledger.terminateService(q,revision(a));
+ assert.equal(a.laborMarket.status(localActor).employed,false);
+ assert.deepEqual(a.laborMarket.vacancies("grower").map(x=>x.contract),[q.contract]);
+ assert.equal(a.laborMarket.consider({actor:localActor,employer:"grower",...revision(a)}),null);
+ const b=localTown(marketOptions,a.checkpoint());
+ assert.deepEqual(b.laborMarket.status(localActor),a.laborMarket.status(localActor));
+ assert.deepEqual(b.laborMarket.vacancies("grower"),a.laborMarket.vacancies("grower"));
+});
+test("local unemployed worker independently accepts replacement position and new agreement owns recurring work, wages and restoration",()=>{
+ const a=localOpening(marketOptions),{q,other,p}=twoVacancies(a);
+ const r=a.laborMarket.consider({actor:localActor,employer:"packer",...revision(a)});
+ assert.ok(r?.contract);
+ assert.equal(a.laborMarket.status(localActor).employed,true);
+ assert.deepEqual(a.laborMarket.replacements(),[{actor:localActor,employer:"packer",id:r.contract,replaces:other.id}]);
+ assert.equal(a.laborMarket.vacancies("packer").length,0);
+ assert.equal(a.laborMarket.vacancies("grower").length,1);
+ const agreement=a.world.events(r.contract-1,1)[0];
+ assert.ok(agreement.evidence.basis);
+ const accept=a.world.events(agreement.evidence.basis-1,1)[0];
+ assert.equal(accept.interactionId,"employment.hiring-acceptance.v1");
+ assert.notEqual(accept.evidence.hiringAcceptance.workerAssent,accept.evidence.hiringAcceptance.employerAssent);
+ const b=localTown(marketOptions,a.checkpoint());
+ assert.deepEqual(a.checkpoint(),b.checkpoint());
+ localPair(a,b,12n);
+ assert.equal(a.ledger.serviceContract(r.contract).credited,1);
+ assert.equal(a.ledger.serviceContract(q.contract).credited,0);
+ assert.ok(a.employmentObligations.history({contract:r.contract,party:localActor}).some(x=>x.outcome.fulfilled!==null));
+ assert.equal(a.laborMarket.verifyHistory(),b.laborMarket.verifyHistory());
+ assert.ok(Object.values(townSummary(a).checks).every(Boolean));
+});
+test("autonomous local replacement search respects remote people and reproduces new bindings across restoration",()=>{
+ const a=localOpening(marketOptions),{q,other}=twoVacancies(a);
+ a.world.transferEntity({ordinal:other.actor,to:a.layout.homes.find(h=>h.actor===other.actor).home,reason:"Applicant away from actual employer",...revision(a)});
+ const b=localTown(marketOptions,a.checkpoint());
+ localPair(a,b,1n);
+ assert.ok(a.laborMarket.status(localActor).employed);
+ assert.equal(a.laborMarket.status(other.actor).employed,false);
+ assert.equal(a.laborMarket.vacancies("grower").length,1);
+ const restored=localTown(marketOptions,a.checkpoint());
+ localPair(a,b,12n);localPair(b,restored,12n);
+ assert.deepEqual(a.laborMarket.replacements(),restored.laborMarket.replacements());
+ assert.equal(a.laborMarket.verifyHistory(),restored.laborMarket.verifyHistory());
+ assert.ok(Object.values(townSummary(a).checks).every(Boolean));
+});
+
+test("a resident with another active agreement is not falsely classified as unemployed and does not fill a replacement vacancy",()=>{
+ const a=localOpening(marketOptions),q=relationQuery(a);
+ const dual=a.layout.homes.find(h=>a.contracts.filter(r=>r.actor===h.actor).length===2);
+ const job=a.contracts.find(r=>r.actor===dual.actor&&r.employer==="packer"),c=a.ledger.serviceContract(job.id);
+ a.world.transferEntity({ordinal:dual.actor,to:localRegion,reason:"Authored multi-contract local notice",...revision(a)});
+ a.ledger.terminateService(q,revision(a));
+ a.ledger.terminateService({contract:job.id,actor:c.debtor},revision(a));
+ const status=a.laborMarket.status(dual.actor);
+ assert.equal(status.employed,true);assert.equal(status.contracts.filter(x=>x.active).length,1);
+ assert.equal(a.laborMarket.consider({actor:dual.actor,employer:"grower",...revision(a)}),null);
+ assert.equal(a.laborMarket.vacancies("grower").length,1);
+ assert.equal(a.laborMarket.replacements().length,0);
+});
+test("termination of a replacement opens a distinct vacancy and checkpoint contract bindings must agree with hiring journal",()=>{
+ const a=localOpening(marketOptions),{other}=twoVacancies(a);
+ const r=a.laborMarket.consider({actor:localActor,employer:"packer",...revision(a)});
+ assert.ok(r?.contract);
+ const c=a.ledger.serviceContract(r.contract);
+ a.ledger.terminateService({contract:r.contract,actor:c.debtor},revision(a));
+ assert.equal(a.laborMarket.status(localActor).employed,false);
+ assert.deepEqual(a.laborMarket.vacancies("packer").map(x=>x.contract),[r.contract]);
+ assert.ok(!a.laborMarket.vacancies("packer").some(x=>x.contract===other.id));
+ const saved=a.checkpoint(),b=localTown(marketOptions,saved);
+ assert.deepEqual(b.laborMarket.vacancies("packer"),a.laborMarket.vacancies("packer"));
+ const bad=structuredClone(saved);bad.contracts.pop();
+ assert.throws(()=>localTown(marketOptions,bad),/Replacement employment checkpoint does not match journal/);
+ assert.equal(b.laborMarket.verifyHistory(),a.laborMarket.verifyHistory());
+});

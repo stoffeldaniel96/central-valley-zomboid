@@ -12,13 +12,14 @@ const owned=(e,actor)=>e?.template==="human"&&e.count===1n&&exact(e.ranges,actor
 function installEmploymentObligations(scheduler,{ledger,jobs,seed=true,rule="employment.obligations",priority=7}){
  const w=scheduler.world,specs=new Map(),byContract=new Map();
  if(!Array.isArray(jobs)||!jobs.length||jobs.length>4096||typeof seed!=="boolean"||!Number.isSafeInteger(priority))throw Error("Invalid employment duty adapter");
- for(const job of jobs){
+ function bind(job){
   const c=ledger.serviceContract(job.contract),p=ledger.configuration.settlement.deferred.services.find(x=>x.id===c.policy),terms=p?.clauses?clauseTerms(p.clauses):p;
   if(!job.localWork||!job.commute||typeof c.debtor!=="bigint"||c.accrual!=="automatic"||terms?.kind!=="resource-flow"||specs.has(job.id)||byContract.has(c.id))throw Error("Employment duty requires a local personal production contract");
   const duty=normalizeScheduledDuty({id:job.id,agreement:c.id,obligor:c.worker,obligee:c.debtor,firstDue:job.firstAt,every:job.workEvery,duration:job.commute.shiftTicks,until:c.until});
   if(duty.firstDue-duty.duration<c.openedAt)throw Error("Employment duty precedes agreement");
-  const s={duty,region:c.region,flow:terms.mechanism};specs.set(job.id,s);byContract.set(c.id,s);
+  const s={duty,region:c.region,flow:terms.mechanism};specs.set(job.id,s);byContract.set(c.id,s);return s;
  }
+ for(const job of jobs)bind(job);
  const config={version:1,rule,priority,specs:[...specs.values()]},ids=[mechanism,localStart,commute,interrupted,...new Set([...specs.values()].map(x=>x.flow))];
  const boundaries=new Map(),histories=new Map();let cursor=0;
  function witnesses(s,due){
@@ -82,7 +83,9 @@ function installEmploymentObligations(scheduler,{ledger,jobs,seed=true,rule="emp
   sync();
   const next=time+s.duty.every;if(next<s.duty.until)schedule(rule,task(s,next));
  }});
- if(seed)for(const s of specs.values())scheduler.schedule(rule,task(s,s.duty.firstDue));
+ function enqueue(s){scheduler.schedule(rule,task(s,s.duty.firstDue));}
+ if(seed)for(const s of specs.values())enqueue(s);
+ function register(job,{live=true}={}){const s=bind(job);if(!ids.includes(s.flow))ids.push(s.flow);if(live)enqueue(s);}
  function history({contract,party}){
   const s=byContract.get(contract);
   if(!s||party!==s.duty.obligor&&party!==s.duty.obligee)throw Error("Employment duty history requires a contract party");
@@ -93,6 +96,6 @@ function installEmploymentObligations(scheduler,{ledger,jobs,seed=true,rule="emp
   if(!s||party!==s.duty.obligor&&party!==s.duty.obligee)throw Error("Employment duty calendar requires a contract party");
   return structuredClone(s.duty);
  }
- return {history,calendar,verifyHistory:()=>{sync();return [...histories.values()].reduce((n,h)=>n+h.length,0)}};
+ return {register,history,calendar,verifyHistory:()=>{sync();return [...histories.values()].reduce((n,h)=>n+h.length,0)}};
 }
 export {installEmploymentObligations,mechanism as employmentDutyOutcome};
