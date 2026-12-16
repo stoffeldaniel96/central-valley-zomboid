@@ -6,6 +6,7 @@ import {ActivationScheduler} from "./activation.mjs";
 import {HouseholdConsumption,installHouseholdConsumption} from "./household-consumption.mjs";
 import {installProvisioningJourneys,nextProvisioningEncounter} from "./household-journeys.mjs";
 import {planHouseholdPurchase} from "./household-provisioning.mjs";
+import {portableCargoWitness} from "./portable-cargo-destination.mjs";
 import {installEmployment} from "./employment.mjs";
 import {installCompetingProcurement} from "./procurement.mjs";
 import {installActivityCommitments} from "./activity-commitments.mjs";
@@ -70,7 +71,7 @@ function createTown({controls={},checkpoint=null,agencyModel=null,branch=checkpo
  world.defineGroup({id:"geography.adults",members:[...l.homes.map(h=>ranges(h.actor)[0]),{start:l.employers[0].actor,end:l.population}]});world.defineGroup({id:"geography.minors",members:l.homes.filter(h=>h.size>1n).map(h=>ranges(h.actor+1n)[0])});
  const residenceRegions=[...new Set(l.residences.map(h=>h.home))];
  for(const region of residenceRegions)world.defineGroup({id:"local.town.home."+region,members:l.residences.filter(h=>h.home===region).map(h=>({start:h.actor,end:h.actor+h.size}))});
- for(const h of l.residences){world.defineResource(stock(h.pantry,0n,h.home));world.defineCondition(routeCondition(l,h))}
+ for(const h of l.residences){world.defineResource(stock(h.pantry,0n,h.home));world.defineCondition(routeCondition(l,h));if(agencyModel?.daily?.cargoDestinations)world.defineCondition(cond(h.home,"cargo-approach-open"));}
  if(agencyModel?.daily?.awayRecovery)world.defineCondition(cond(market,"public-rest-open"));
  if(agencyModel?.daily?.alternativeRestSite)world.defineCondition(cond("journey-alternate","public-rest-open"));
  if(agencyModel?.daily?.destinationDetours)world.defineCondition(cond("journey-junction","market-open"));
@@ -200,7 +201,25 @@ function createTown({controls={},checkpoint=null,agencyModel=null,branch=checkpo
   if(workAt>=contract.until||paidAt>=l.duration||travelTicks+duration>48n)return null;
   return {duration,minimum:{effort},delta:{effort:-effort,cash:contract.rate},successBps:8000};
  }
- const agency=agencyModel?.install({scheduler,ledger,competition,commitments,households,layout:l,route:h=>routeCondition(l,h),seed,...(daily?.purchaseDestinations?{purchaseForecast}:{}),...(daily?.workDestinations?{workForecast}:{})});
+ // Bound storage access is valued only by an actual held lot and a future
+ // separately selected local deposit. Remote pantry or access state is not read.
+ function cargoForecast({actor,destination,travelTicks}){
+  const h=homes.get(actor);
+  if(!daily?.cargoDestinations||!h||destination.kind!=="storage"||destination.source.kind!=="firsthand"||destination.region!==h.home||destination.site!=="storage."+h.home||typeof travelTicks!=="bigint"||travelTicks<=0n||travelTicks+1n>48n||world.time+travelTicks+1n>=l.duration)return null;
+  const hh=households.household(h.home,h.index);if(!hh.members.some(m=>m.ordinal===actor&&m.age==="adult"))return null;
+  const candidates=destinations(l,h).flatMap(m=>{
+   const c=purchaseBindings.get(String(actor)+"-"+m.id);if(!c)return [];
+   const route=ledger.purchaseRoute(m.id,actor,c.tenderAccount),end=route.stops.at(-1);
+   if(!route.portableAsset||end.region!==destination.region||end.stock!==h.pantry)return [];
+   const p=ledger.custodyState({kind:"purchase",id:route.portableAsset});
+   const quantity=sum(p.lots.filter(x=>x.holder.kind==="person"&&x.holder.id===actor),x=>x.amount),cargo={merchant:m.id,asset:p.asset.id,quantity,sourceEvent:p.lastEvent};
+   return portableCargoWitness(world,actor,cargo)?[{cargo,duration:c.stepTicks}]:[];
+  }).sort((a,b)=>a.cargo.quantity>b.cargo.quantity?-1:a.cargo.quantity<b.cargo.quantity?1:a.cargo.merchant<b.cargo.merchant?-1:a.cargo.merchant>b.cargo.merchant?1:0);
+  const best=candidates[0];if(!best)return null;
+  const q=best.cargo.quantity;
+  return {duration:best.duration,minimum:{heldCargo:q},delta:{heldCargo:-q,food:q},successBps:10000,cargo:best.cargo};
+ }
+ const agency=agencyModel?.install({scheduler,ledger,competition,commitments,households,layout:l,route:h=>routeCondition(l,h),seed,...(daily?.purchaseDestinations?{purchaseForecast}:{}),...(daily?.workDestinations?{workForecast}:{}),...(daily?.cargoDestinations?{cargoForecast}:{})});
  if(checkpoint)scheduler.restoreCheckpoint(checkpoint.scheduler);
  const citizenHistory=new CitizenHistory({world,ledger,households,branch,contextPolicy:{id:"synthetic-town-context-v1",source:"authored illustrative name and age pools; not empirical calibration",seed:"town-context-v1",adult:[18,85],minor:[0,17],givenNames:["Alex","Jordan","Morgan","Casey","Jamie","Taylor","Robin","Sam","Avery","Riley","Cameron","Drew"],familyNames:["Rivera","Lee","Martin","Patel","Brown","Garcia","Wilson","Chen","Reed","Santos","Clark","Nguyen"]}});
  return {...(agency?{agency}:{}),world,ledger,scheduler,households,commitments,competition,experience,consumption,citizenHistory,layout:l,contracts,expenses,checkpoint:()=>({version:1,...(branch==="town"?{}:{branch}),...(consumptionExecution==="legacy"?{}:{consumptionExecution}),controls:l.controls,contracts:structuredClone(contracts),...(l.financial?{expenses:structuredClone(expenses)}:{}),world:world.checkpoint(),scheduler:scheduler.checkpoint()})};

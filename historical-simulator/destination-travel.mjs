@@ -5,6 +5,7 @@ import {PerceivedNavigation} from "./perceived-navigation.mjs";
 import {inspectConditions,conditionDiscontinuities} from "./situated-affordances.mjs";
 import {encodeCheckpoint} from "./checkpoint-codec.mjs";
 import {rankIndividualChoices} from "./individual-decision.mjs";
+import {portableCargoWitness} from "./portable-cargo-destination.mjs";
 import {createObjectiveLifecycle,objectiveTransitionAllowed} from "./objective-lifecycle.mjs";
 const startActivity="activity.destination-travel-start.v1",blockedActivity="activity.destination-travel-blocked.v1",movement="activity.destination-travel.v1",exploratoryArrival="activity.destination-exploratory-arrival.v1",homeArrival="activity.destination-home-inquiry.v1";
 const same=(a,b)=>encodeCheckpoint(a)===encodeCheckpoint(b);
@@ -27,6 +28,22 @@ function selectedOffer(world,actor,owner,decision,at,context){
     root?.delta.time!==-o.input.duration||root.delta.effort!==-legOf(context.journey).effort||
     context.journey.causes.some(n=>!o.causes.includes(n)||n>=decision))throw Error("Invalid ranked destination travel");
  const j=context.journey;
+ if(j.destination.kind==="storage"){
+  const c=j.cargo,source=event(world,j.destination.source.event),v=source.evidence?.situatedDiscovery,graph=d.input.graph;
+  if(j.destination.source.kind!=="firsthand"||source.activityId!=="shared.situated-discovery.v1"||!source.assessment||!owned(source,actor)||source.region!==j.destination.region||
+     v?.actor!==actor||v.site!==j.destination.site||v.kind!=="storage"||v.profile!==j.destination.profile||v.region!==j.destination.region||
+     !portableCargoWitness(world,actor,c,decision)||!j.causes.includes(c.sourceEvent)||typeof graph.initial.heldCargo!=="bigint"||graph.initial.heldCargo<c.quantity||j.arrivalDelta!==undefined||
+     root.delta.food!==undefined||root.delta.cargo!==undefined||root.delta.heldCargo!==undefined||root.delta.ownedSupplies!==undefined)
+   throw Error("Invalid ranked storage cargo witness");
+  if(!j.exploratory&&!j.backtracking){
+   const q=c.quantity,a=j.activity,leg=legOf(j),final=leg.region===j.destination.region;
+   const next=graph.actions.filter(x=>x.requires.includes(root.id)),remaining=final?null:next[0],suffix=final?next:graph.actions.filter(x=>x.requires.includes(remaining?.id));
+   if(!a||!same(a.minimum,{heldCargo:q})||!same(a.delta,{heldCargo:-q,food:q})||a.successBps!==10000||
+      next.length!==1||!final&&(!remaining||remaining.delta.food!==undefined||remaining.delta.cargo!==undefined||remaining.delta.heldCargo!==undefined||remaining.delta.ownedSupplies!==undefined)||
+      suffix.length!==1||suffix[0].minimum.heldCargo!==q||suffix[0].delta.heldCargo!==-q||suffix[0].delta.food!==q||suffix[0].delta.ownedSupplies!==undefined||BigInt(suffix[0].ticks)!==a.duration)
+    throw Error("Invalid ranked storage deposit forecast");
+  }
+ }else if(j.cargo!==undefined)throw Error("Unexpected portable cargo destination witness");
  if(j.arrivalDelta!==undefined){
   const leg=legOf(j),final=leg.region===j.destination.region,source=event(world,j.destination.source.event),v=source.evidence?.situatedDiscovery;
   const suffix=d.input.graph.actions.filter(a=>a.requires.includes(root.id));
@@ -137,6 +154,7 @@ function verifyDestinationTravel(world,e,legCost){
  if(v.actor!==d.actor||v.decision!==d.decision||e.at!==d.due||e.from!==start.e.region||e.to!==legOf(d.context.journey).region||
     legOf(d.context.journey).effort!==legCost||!checks.available||disruptions(world,start,e.id).length||
     !same(v.checks,checks.checks)||!same(e.causes,links([v.start,...checks.causes])))throw Error("Invalid destination travel arrival");
+ return d.context.journey;
 }
 // Actor history supplies the last causal boundary. No second location or
 // active intention table; unrelated external movement breaks continuity.
@@ -532,9 +550,10 @@ function installDestinationTravel(scheduler,{ledger,commitments,competition,navi
   const leg={edge:edge.id,from,to:edge.to,origin:person.region,region:nodes.get(edge.to),ticks:edge.ticks,effort:j.leg,successBps:Number(next.k.confidence/100n)};
   // Require an existing recognizable destination activity, but do not
   // insert its projected benefits into this unknown-route forecast.
-  if(!forecast({actor,destination:structuredClone(destination),balance:structuredClone(balance),travelEffort:j.leg,travelTicks:leg.ticks}))return null;
+  const future=forecast({actor,destination:structuredClone(destination),balance:structuredClone(balance),travelEffort:j.leg,travelTicks:leg.ticks});if(!future)return null;
   const descriptor={version:1,owner:owner(j),destination:structuredClone(destination),route:structuredClone(route),leg,exploratory:true,previous,survey:observation.sourceEvent,activity:null,
    travelEffort:j.leg,routeSuccessBps:leg.successBps,...(exploratoryHopLimit!==1?{explorationLimit:exploratoryHopLimit,explorationLineage:lineage}:{}),causes:links([destination.source.event,previous,observation.sourceEvent,...(exploratoryHopLimit!==1?[lineage.root]:[])])};
+  if(future.cargo){descriptor.cargo=structuredClone(future.cargo);descriptor.causes=links([...descriptor.causes,future.cargo.sourceEvent]);}
   delete descriptor.destination.revision;delete descriptor.route.revision;
   return {actor,owner:owner(j),duration:leg.ticks,weight:1,context:{kind:"destination",recognition:recognized,journey:descriptor,
    actions:[{id:"journey-travel",ticks:Number(leg.ticks),requires:[],minimum:{time:leg.ticks,effort:j.leg},delta:{time:-leg.ticks,effort:-j.leg,explorationAccess:1n},successBps:leg.successBps}]}};
@@ -566,11 +585,13 @@ function installDestinationTravel(scheduler,{ledger,commitments,competition,navi
       v?.available!==true||v.edge!==e.id||v.node!==from||v.mode!==j.mode)return [];
    return [{edge:e,k}];
   }).sort((a,b)=>cmp(b.k.confidence,a.k.confidence)||cmp(a.edge.ticks,b.edge.ticks)||cmp(a.edge.id,b.edge.id));
-  const next=options[0];if(!next||!forecast({actor,destination:structuredClone(destination),balance:structuredClone(balance),travelEffort:j.leg,travelTicks:next.edge.ticks}))return null;
+  const next=options[0];if(!next)return null;
+  const future=forecast({actor,destination:structuredClone(destination),balance:structuredClone(balance),travelEffort:j.leg,travelTicks:next.edge.ticks});if(!future)return null;
   const edge=next.edge,survey=next.k.observation.sourceEvent;
   const leg={edge:edge.id,from,to:edge.to,origin:person.region,region:p.from,ticks:edge.ticks,effort:j.leg,successBps:Number(next.k.confidence/100n)};
   const descriptor={version:1,owner:owner(j),destination:structuredClone(destination),route:structuredClone(route),leg,backtracking:true,previous,survey,activity:null,
    travelEffort:j.leg,routeSuccessBps:leg.successBps,explorationLineage:lineage,causes:links([destination.source.event,previous,survey,lineage.root])};
+  if(future.cargo){descriptor.cargo=structuredClone(future.cargo);descriptor.causes=links([...descriptor.causes,future.cargo.sourceEvent]);}
   delete descriptor.destination.revision;delete descriptor.route.revision;
   return {actor,owner:owner(j),duration:leg.ticks,weight:1,context:{kind:"destination",recognition:recognized,journey:descriptor,
    actions:[{id:"journey-travel",ticks:Number(leg.ticks),requires:[],minimum:{time:leg.ticks,effort:j.leg},delta:{time:-leg.ticks,effort:-j.leg,backtrackAccess:1n},successBps:leg.successBps}]}};
@@ -595,13 +616,15 @@ function installDestinationTravel(scheduler,{ledger,commitments,competition,navi
   const rows=route.edges.map(r=>known.find(k=>k.observation.edge===r.edge)),routeEdges=route.edges.map(r=>edges.get(r.edge));
   if(routeEdges.some((e,i)=>!e||!candidates.has(e.id)||!nodes.has(e.from)||!nodes.has(e.to)||nodes.get(e.from)===nodes.get(e.to)||e.requires.length||e.capacity<1n||e.ticks!==route.edges[i].expectedTicks))return null;
   const probability=rs=>rs.reduce((p,r)=>Math.floor(p*Number(r.confidence/100n)/10000),10000),travelEffort=j.leg*BigInt(route.edges.length);
-  const activity=forecast({actor,destination:structuredClone(destination),balance:structuredClone(balance),travelEffort,travelTicks:route.expectedTravelTicks});
-  if(!activity)return null;
+  const future=forecast({actor,destination:structuredClone(destination),balance:structuredClone(balance),travelEffort,travelTicks:route.expectedTravelTicks});
+  if(!future)return null;
+  const {cargo,...activity}=future;
   const arrival=j.kind==="home";
   if(arrival&&(destination.source.kind!=="firsthand"||!multi||!same(activity,{arrivalDelta:{atHome:1n}})))return null;
   const input={id:"journey",owner:owner(j),destination,route,binding:{from:{node:from,region:person.region},to:{node:j.to,region:j.region}},travelEffort,routeSuccessBps:probability(rows),activity:arrival?null:activity,...(arrival?{arrivalDelta:activity.arrivalDelta}:{})};
   const edge=routeEdges[0],leg={edge:edge.id,from:edge.from,to:edge.to,origin:person.region,region:nodes.get(edge.to),ticks:edge.ticks,effort:j.leg,successBps:probability(rows.slice(0,1))};
   const p=multi?firstLegJourneyProjection(input,{leg,remainingSuccessBps:probability(rows.slice(1)),previous:priorBoundary(w,actor,owner(j),j.site)}):destinationJourneyProjection(input);
+  if(cargo){p.descriptor.cargo=structuredClone(cargo);p.descriptor.causes=links([...p.descriptor.causes,cargo.sourceEvent]);}
   // Frontier revisions are checked during projection, but unrelated journal
   // events (including the ranking itself) must not invalidate equal offers.
   if(disposition?.event&&event(w,disposition.event).evidence?.destinationObjective?.status==="readopted")p.descriptor.causes=links([...p.descriptor.causes,disposition.event]);

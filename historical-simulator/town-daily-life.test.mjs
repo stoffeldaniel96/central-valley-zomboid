@@ -489,3 +489,69 @@ test("portable operations cannot use a checkout decision or offer remote collect
  assert.ok(!a.world.entityHistory(localActor).some(e=>e.id>sale.id&&e.evidence?.cognitiveChoice?.offers.some(o=>o.input.context?.kind==="portablePurchase")));
  assert.ok(Object.values(townSummary(a).checks).every(Boolean));
 });
+
+const cargoDestinationOptions={localPurchase:true,portablePurchases:true,cargoDestinations:true,siteDiscovery:true,destinationTravel:true,destinationDetours:true,initial:12n};
+const cargoDestinationOwner="activity.destination-travel:cargo-0";
+const cargoDestinationTown=(checkpoint=null)=>createAgencyTown({corpus,checkpoint,controls:{households:4,days:4},confidence:1000000n,dailyLife:cargoDestinationOptions,informationValuation:{inspection:0n,recall:0n,evaluation:0n,comparison:0n,repeatSource:0n}});
+function cargoDestinationOpening({held=true,knownSite=true,knownRoute=true}={}){
+ const a=cargoDestinationTown(),w=a.world,l=a.ledger,nav=a.agency.discovery;
+ const observe=(node,edge)=>{while(!nav.sync({budget:2048}).complete){};nav.observe({actor:localActor,node,edge,mode:"walk",expectedRevision:w.revision});};
+ if(knownSite)a.agency.siteKnowledge.observe({actor:localActor,site:"storage."+localHome,expectedRevision:w.revision});
+ for(const h of a.layout.homes)localCondition(a,h.home,"route-open",false);
+ if(knownRoute){
+  localAt(a,"journey-junction");observe("journey-junction","junction."+localHome);observe("journey-junction","junction.alternate");
+  localAt(a,"journey-alternate");observe("journey-alternate","alternate."+localHome);
+ }
+ localAt(a,localRegion);if(knownRoute)observe(localRegion,"market.junction");
+ const seller=a.layout.merchants.find(m=>m.id==="grocer").actor;
+ const sale=l.checkout({merchant:"grocer",quantity:1n,buyerAssent:true,offer:{buyer:localActor,seller,purpose:"Authored settled cargo opening",legs:[{from:"cash.0",to:"cash."+seller,amount:2n,method:"cash"}],assessments:[{actor:seller,value:9000,basis:"Local assent"}]}},{expectedRevision:w.revision});
+ assert.equal(sale.outcome,"settled");
+ const pickup=held?l.movePortablePurchase({merchant:"grocer",buyer:localActor,phase:"pickup",quantity:1n,assent:true},{expectedRevision:w.revision}):null;
+ return {a,pickup,sale};
+}
+const cargoStarts=t=>localEvents(t,destinationStart).filter(e=>e.evidence.destinationTravel.owner===cargoDestinationOwner);
+const cargoMoves=t=>{const starts=new Set(cargoStarts(t).map(e=>e.id));return localEvents(t,destinationMovement).filter(e=>starts.has(e.evidence.destinationTravel.start));};
+const cargoBlocked=t=>localEvents(t,"activity.destination-travel-blocked.v1").filter(e=>e.evidence.destinationTravel.owner===cargoDestinationOwner);
+test("held cargo motivates multi-edge storage travel, survives an encountered closure and reroutes before independent deposit",()=>{
+ const {a,pickup}=cargoDestinationOpening(),b=cargoDestinationTown(a.checkpoint()),asset={kind:"purchase",id:"purchase.grocer.0"};
+ const first=advanceUntil(a,b,()=>cargoStarts(a)[0],12n);assert.ok(first,"Expected held cargo to motivate travel");
+ const j=first.evidence.destinationTravel.context.journey,d=a.world.events(first.evidence.destinationTravel.decision-1,1)[0].evidence.cognitiveChoice;
+ assert.deepEqual(j.route.nodes,[localRegion,"journey-junction",localHome]);assert.deepEqual(j.cargo,{merchant:"grocer",asset:asset.id,quantity:1n,sourceEvent:pickup.eventId});
+ assert.ok(j.causes.includes(pickup.eventId));assert.deepEqual(j.activity.delta,{heldCargo:-1n,food:1n});
+ const root=d.input.graph.actions.find(x=>x.id===d.input.graph.roots[cargoDestinationOwner]),suffix=d.input.graph.actions.find(x=>x.requires.includes(root.id)),deposit=d.input.graph.actions.find(x=>x.requires.includes(suffix.id));
+ assert.equal(root.delta.food,undefined);assert.equal(suffix.delta.food,undefined);assert.equal(deposit.delta.food,1n);assert.equal(deposit.delta.ownedSupplies,undefined);
+ localPair(a,b,first.at+1n);
+ const checkHeld=region=>{const v=a.ledger.custodyLocations(asset);assert.equal(v.quantity,1n);assert.equal(v.lastEvent,pickup.eventId);assert.equal(v.lots[0].region,region);assert.equal(a.world.resource(localHome,"pantry").amount,0n);assert.ok(Object.values(townSummary(a).checks).every(Boolean));};
+ assert.equal(cargoMoves(a)[0].to,"journey-junction");checkHeld("journey-junction");
+ for(const t of [a,b])localCondition(t,localHome,"cargo-approach-open",false);
+ const restored=cargoDestinationTown(a.checkpoint());
+ let blocked,arrived;
+ for(let at=a.world.time+1n;at<=22n&&!arrived;at++){
+  localPair(a,b,at);localPair(b,restored,at);
+  blocked=cargoBlocked(a)[0];arrived=cargoMoves(a).find(e=>e.to===localHome);
+  if(!arrived)checkHeld(a.world.locate(localActor).region);
+ }
+ assert.ok(blocked,"Expected actual encountered cargo approach closure");assert.ok(arrived,"Expected alternate route to storage");
+ assert.deepEqual(cargoMoves(a).map(e=>e.to),["journey-junction","journey-alternate",localHome]);
+ assert.ok(cargoStarts(a).some(e=>e.evidence.destinationTravel.context.journey.previous===blocked.id));
+ const flows=portableFlows(a),final=flows.find(e=>e.evidence.request.phase==="deposit");
+ // Deposit may be separately selected on the same tick as arrival.
+ if(!final)checkHeld(localHome);
+ let deposited=final;
+ for(let at=a.world.time+1n;at<=23n&&!deposited;at++){localPair(a,b,at);localPair(b,restored,at);deposited=portableFlows(a).find(e=>e.evidence.request.phase==="deposit");}
+ assert.ok(deposited);assert.ok(deposited.id>arrived.id);assert.ok(deposited.evidence.request.localDecision>arrived.id);
+ assert.equal(a.ledger.custodyLocations(asset).quantity,0n);assert.equal(a.world.resource(localHome,"pantry").amount,1n);
+ assert.equal(localEvents(a,cargoDelivery).length,0);assert.ok(Object.values(townSummary(a).checks).every(Boolean));
+});
+test("storage travel requires held cargo, recognized storage and known route",()=>{
+ for(const options of [{held:false},{knownSite:false},{knownRoute:false}]){
+  const {a}=cargoDestinationOpening(options),b=cargoDestinationTown(a.checkpoint());
+  // No held cargo at the initial decision is not the same as no owned stock.
+  // A later independently selected pickup may make travel eligible.
+  localPair(a,b,1n);
+  assert.equal(cargoStarts(a).length,0);
+  assert.ok(!a.world.entityHistory(localActor).some(e=>e.evidence?.cognitiveChoice?.offers.some(o=>o.id===cargoDestinationOwner)));
+  assert.equal(a.world.resource(localHome,"pantry").amount,0n);
+  assert.ok(Object.values(townSummary(a).checks).every(Boolean));
+ }
+});

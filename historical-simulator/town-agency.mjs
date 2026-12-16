@@ -26,7 +26,7 @@ import {restTerms} from "./activity-effort.mjs";
 const topologyVersion="town.local.v1",mode="walk";
 const road=h=>"approach."+h.home,returnRoad=h=>"return."+h.home;
 const sync=p=>{while(!p.sync({budget:2048}).complete){}};
-function localRoads(world,layout,route,confidence,strandedReturns=false,destinationDetours=false,destinationLongDetour=false,destinationBacktrackFixture=false){
+function localRoads(world,layout,route,confidence,strandedReturns=false,destinationDetours=false,destinationLongDetour=false,destinationBacktrackFixture=false,cargoDestinations=false){
  const nodes=[...layout.homes.map(h=>h.home),layout.merchants[0].region,...(destinationDetours?["journey-junction","journey-alternate"]:[]),...(destinationLongDetour?["journey-far"]:[])].map(id=>({id,region:id}));
  const globalGraph={version:1,id:topologyVersion,scopes:[{id:"town",parent:null,kind:"region"}],
   nodes:nodes.map(({id})=>({id,scope:"town",kind:"point"})),
@@ -51,6 +51,13 @@ function localRoads(world,layout,route,confidence,strandedReturns=false,destinat
   if(destinationLongDetour){add("alternate.far","journey-alternate","journey-far");add("far.market","journey-far",layout.merchants[0].region);}
   else if(destinationBacktrackFixture)add("alternate.junction","journey-alternate","journey-junction");
   else add("alternate.market","journey-alternate",layout.merchants[0].region);
+  if(cargoDestinations){
+   add("market.junction",layout.merchants[0].region,"journey-junction");
+   for(const h of layout.homes){
+    add("junction."+h.home,"journey-junction",h.home,{region:h.home,id:"cargo-approach-open"});
+    add("alternate."+h.home,"journey-alternate",h.home);
+   }
+  }
  }
  return new NavigationDiscovery({world,globalGraph,topologyVersion,nodes,candidates});
 }
@@ -64,8 +71,8 @@ function createAgencyTown({corpus,confidence=850000n,capacity=12n,inspectionCost
    if(daily)return layout.homes.map(({actor,home,area})=>daily.profile(actor,home,area));
    return layout.homes.map(({actor})=>({actor,capacity,initial:capacity,restDuration:1n,restRecovery:1n}));
   },
-  install({scheduler,ledger,competition,commitments,households,layout,route,seed,purchaseForecast=null,workForecast=null}){
-   const world=scheduler.world,discovery=localRoads(world,layout,route,confidence,daily?.strandedReturns??false,daily?.destinationDetours??false,daily?.destinationLongDetour??false,daily?.destinationBacktrackFixture??false);
+  install({scheduler,ledger,competition,commitments,households,layout,route,seed,purchaseForecast=null,workForecast=null,cargoForecast=null}){
+   const world=scheduler.world,discovery=localRoads(world,layout,route,confidence,daily?.strandedReturns??false,daily?.destinationDetours??false,daily?.destinationLongDetour??false,daily?.destinationBacktrackFixture??false,daily?.cargoDestinations??false);
    const homes=new Map(layout.homes.map(h=>[h.actor,h]));
    const capabilities=["communication.speak_local",perceptionCapability,navigationObservationCapability,...(daily?.restRecognition?[restCapability]:[])];
    const knowledge=new ActorSemanticKnowledge({world,corpus,id:"town.residents",capabilities,
@@ -97,7 +104,7 @@ function createAgencyTown({corpus,confidence=850000n,capacity=12n,inspectionCost
     appraisalProfile:"town.usage.v1",appraise:intake,commitments,channels:["encoding"]});
    const unavailable=()=>{throw Error("No town communication model installed")};
    const recognition=daily?.restRecognition?createSituatedRecognition({world,knowledge,id:"town.rest-recognition",requirements:{knowledge:[physicalAction],capabilities:[restCapability]}}):null;
-   const siteKnowledge=daily?.siteDiscovery?new SituatedDiscovery({world,corpus,knowledge,id:"town.rest-sites",sites:[...[...new Set([...layout.homes.map(h=>h.area),...(daily.alternativeRestSite?["journey-alternate"]:[])])].map(region=>({id:"public-rest."+region,region,kind:"rest",visible:true})),...(daily.homeDestination?layout.homes.map(h=>({id:"residence."+h.home,region:h.home,kind:"home",visible:true})):[]),...(daily.purchaseDestinations?layout.merchants.map(m=>({id:"merchant."+m.id,region:m.region,kind:"merchant",visible:true})):[]),...(daily.workDestinations?layout.employers.map(e=>({id:"workplace."+e.id,region:e.region,kind:"workplace",visible:true})):[])],requirements:{knowledge:[observeAction,physicalAction],capabilities:[perceptionCapability,restCapability]}}):null;
+   const siteKnowledge=daily?.siteDiscovery?new SituatedDiscovery({world,corpus,knowledge,id:"town.rest-sites",sites:[...[...new Set([...layout.homes.map(h=>h.area),...(daily.alternativeRestSite?["journey-alternate"]:[])])].map(region=>({id:"public-rest."+region,region,kind:"rest",visible:true})),...(daily.homeDestination?layout.homes.map(h=>({id:"residence."+h.home,region:h.home,kind:"home",visible:true})):[]),...(daily.cargoDestinations?layout.homes.map(h=>({id:"storage."+h.home,region:h.home,kind:"storage",visible:true})):[]),...(daily.purchaseDestinations?layout.merchants.map(m=>({id:"merchant."+m.id,region:m.region,kind:"merchant",visible:true})):[]),...(daily.workDestinations?layout.employers.map(e=>({id:"workplace."+e.id,region:e.region,kind:"workplace",visible:true})):[])],requirements:{knowledge:[observeAction,physicalAction],capabilities:[perceptionCapability,restCapability]}}):null;
    const siteReports=siteKnowledge?installSituatedReports(scheduler,{exchange,knowledge}):null;
    if(siteKnowledge)installSituatedDiscovery(scheduler,{discovery:siteKnowledge,actors:layout.homes.map(h=>h.actor)});
    daily?.install({scheduler,ledger,competition,commitments,layout,seed,recognition,discovery:siteKnowledge,reports:daily?.reportPlanning?siteReports:null});
@@ -110,10 +117,12 @@ function createAgencyTown({corpus,confidence=850000n,capacity=12n,inspectionCost
       {id:"rest-"+h.actor,actor:h.actor,...(daily.destinationDetours?{destinationNode:h.area}:{edge:road(h)}),mode,profile:"town.rest-sites",site:"public-rest."+h.area,kind:"rest"},
       ...(daily.alternativeRestSite?(profiles.get(h.actor).restSites??[]).filter(s=>s.discovery&&s.region!==h.area).map(s=>({id:"rest-"+h.actor+"-alternate",actor:h.actor,destinationNode:s.region,mode,profile:s.discovery.profile,site:s.discovery.site,kind:"rest"})):[]),
       ...(daily.homeDestination?[{id:"home-"+h.actor,actor:h.actor,destinationNode:h.home,mode,profile:"town.rest-sites",site:"residence."+h.home,kind:"home"}]:[]),
+      ...(daily.cargoDestinations?[{id:"cargo-"+h.actor,actor:h.actor,destinationNode:h.home,mode,profile:"town.rest-sites",site:"storage."+h.home,kind:"storage"}]:[]),
       ...(daily.purchaseDestinations?layout.merchants.map(m=>({id:"purchase-"+h.actor+"-"+m.id,actor:h.actor,destinationNode:m.region,mode,profile:"town.rest-sites",site:"merchant."+m.id,kind:"merchant"})):[]),
       ...(daily.workDestinations?layout.employers.filter(e=>h.access.includes(e.id)).map(e=>({id:"work-"+h.actor+"-"+e.id,actor:h.actor,destinationNode:e.region,mode,profile:"town.rest-sites",site:"workplace."+e.id,kind:"workplace"})):[])
      ]),
      forecast({actor,destination,balance,travelEffort,travelTicks}){
+      if(destination.kind==="storage")return cargoForecast?.({actor,destination,travelTicks})??null;
       if(destination.kind==="merchant")return purchaseForecast?.({actor,destination,travelTicks})??null;
       if(destination.kind==="workplace")return workForecast?.({actor,destination,travelTicks})??null;
       if(destination.kind==="home")return daily.homeDestination&&homes.get(actor)?.home===destination.region&&destination.site==="residence."+destination.region?{arrivalDelta:{atHome:1n}}:null;
