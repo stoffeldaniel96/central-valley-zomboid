@@ -57,6 +57,25 @@ class AssetCustody{
   return {asset:{kind:asset.kind,id:asset.id},titleOwner:owner,quantity,lots:structuredClone(lots),lastEvent:record?.event??null};
  }
  state(asset,account){return this.#lots(asset,account)}
+ // Current physical projection: a held lot follows the actual holder's
+ // location, not its title owner or an authored transport route. A stored
+ // lot stays at its site. No custody event is created by merely reading it.
+ locatedState(asset,account,world){
+  const revision=world.revision,at=world.time,state=this.#lots(asset,account);
+  const lots=state.lots.map(l=>{
+   if(l.holder.kind==="person"){
+    const p=world.locate(l.holder.id);
+    if(p.template!=="human")throw Error("Physical custody requires a human holder");
+    return {...l,region:p.region,holderState:p.state};
+   }
+   const s=this.#sites.get(l.holder.id);
+   if(!s)throw Error("Unknown physical custody site");
+   world.summary(s.region);
+   return {...l,region:s.region};
+  });
+  if(world.revision!==revision||world.time!==at)throw Error("Custody location projection changed frontier");
+  return {...state,lots,at,revision};
+ }
  #amount(lots,holder){return lots.find(l=>eq(l.holder,holder))?.amount??0n}
  #shift(lots,holder,delta){
   const n=this.#amount(lots,holder)+delta;if(n<0n)throw Error("Insufficient physical custody");

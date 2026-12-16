@@ -1093,6 +1093,8 @@ class EconomicLedger{
  serviceContract(id){this.#sync();if(!this.#services)throw Error("Service contracts not enabled");return this.#services.state(id)}
  obligation(id){this.#sync();if(!this.#deferred)throw Error("Deferred payment profile not enabled");return this.#deferred.state(id)}
  custodyState(asset){this.#sync();if(!this.#custody)throw Error("Custody profile not enabled");return this.#custody.state(asset,id=>this.#lookup(id))}
+ // Present-only authoritative location view, not a perception or load limit.
+ custodyLocations(asset){this.#sync();if(!this.#custody)throw Error("Custody profile not enabled");return this.#custody.locatedState(asset,id=>this.#lookup(id),this.#world)}
  account(id){this.#sync();return structuredClone(this.#lookup(id))}
  stats(){
   this.#sync();const totals=new Map(),poolStats=new Map();

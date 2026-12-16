@@ -1,0 +1,16 @@
+# R4 portable custody and cargo navigation
+
+Owner reported `52c3920c3bd6c42732a8c5fa87a0f643f57b647b` all green (1,209 expected native). This increment is based on `28b381307a223f1d31dd9aeb09ef66b36771c9c8`, preserving the intervening CV and host-neutral narrative/target-first design changes. Standalone ordinary life remains the priority.
+
+## Existing authority and implemented increment
+
+`MacroWorld.transferRanges` transports declared region-bound stock atomically with a person movement. `EconomicLedger.carryPurchase` restricts buyer-bound collection stock to configured delivery stops. It does not establish free portable custody. Separately, `AssetCustody` already partitions physical account/credential quantities between exact people and storage sites independently of title, and records store, retrieve and handoff. A person-held lot has no independent location to update on travel.
+
+Expose `EconomicLedger.custodyLocations(asset)` as a current authoritative read-only view. Resolve person-held lots through the world's current exact holder location (including holder state), and stored lots through their bound storage site. The view carries the custody event frontier, world revision and time; movement alone does not change title, quantity or custody event. It is not a historical-prefix query or actor-facing knowledge/availability assertion. No new events or persistent state are added. Two native tests cover multiple waypoint movement, non-owner custody, site stock, actual local retrieval and restore parity; 1,211 expected, pending owner execution.
+
+## Next implementation boundaries (prospective)
+
+- Connect settled merchant collection stock to explicit local pickup and later local deposit. Each transition must conserve exactly once across the region resource and held representation, preserve buyer/household title and source provenance, and reject stale or remote access. Audit whether physical account/custody can represent these conserved lots without adding a second title authority; do not create a parallel inventory merely to make the reference route work.
+- Generic destination travel should carry actually held cargo by identity, not auto-pickup owned collection stock or deposit it at waypoints. Rerank from actual location; interruption, diversion and changing objectives must leave cargo with the actual custodian. Arrival alone is not pantry credit. Preserve original delivery path as an opt-in-compatible reference until equivalent conservation/replay and behavior pass.
+- Load is not a universal lot counter: preserve separate physical dimensions, mass, volume, body/container distribution and accessibility as appropriate to supported fidelity. Title, custody, location, capacity, effort and actor knowledge remain separate. No invented capacities or hunger-based inventory reductions. The CV guidance is a host-facing application of host-neutral material contracts; neither game integration nor CV-specific lore is added to engine code.
+- Verify pickup/deposit with exact causal witnesses, alternate multi-edge travel, interrupted travel, stored or handed-off goods, absence/unknown distinctions, household reserve accounting, no double-credit or teleportation, deterministic reconstruction and bounded projection work. Only then migrate ordinary cargo travel and revisit sustained-autonomy reference workloads.
