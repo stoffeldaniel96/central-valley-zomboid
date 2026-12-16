@@ -4,6 +4,8 @@ A geographically faithful, 1:1 Project Zomboid Build 42 world. **Central Valley:
 
 Modern geography, 1993 material culture. Minimum final visual target: comparable to Google Earth 3D, with functional, explorable environments. Physical and gameplay fidelity precede artistic polish. Native compatibility is strongly preferred, not mandatory.
 
+**Central Valley (CV)** covers the mapping project, its supporting submods and its canon. **Central Valley Universe (CVU)** is the working title for the intended player experience, combining CV with broader simulation and gameplay changes, including the [Historical Engine (HE)](historical-simulator/README.md). See the [project boundaries](docs/charter.md#project-boundaries).
+
 ## Start here
 - [Project charter](docs/charter.md)
 - [Architecture](docs/architecture.md)

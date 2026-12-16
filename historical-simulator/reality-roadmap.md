@@ -2,6 +2,8 @@
 
 Status: governing architectural direction and prospective delivery plan, 2026-12-10. H1–H8 reference acceptance remains closed; H9A–D reference implementation and focused native evidence are retained. H9E is explicitly parked by project owner direction at fdabceee0409e74494f55ff072e05d4a27de747f. Standalone HE development takes priority until the engine is self-sustaining. This is not a claim of implemented reality-track capabilities.
 
+[Project boundaries](../docs/charter.md#project-boundaries) distinguish Central Valley (CV), the mapping project with its supporting submods and canon, from Central Valley Universe (CVU, working title), the intended combined experience. CVU includes HE. Standalone HE remains independent of CVU, CV and the host game.
+
 ## Current standalone work — R3 and initial R4 connections
 
 The owner confirmed the corrected 1,061-test baseline at `76220632`. The latest work builds on the existing persistent concern, individual ranking, communication and action authorities.
@@ -146,7 +148,7 @@ Keep the standalone ordinary-life work active. The [R3 delta reference](r3-prope
 | R2/R3 | [Actor information, memory and records](actor-information-design.md). Separate observations, working assumptions, accessible memories, documents and administrative history. | A remembered change can prompt inquiry. Incorrect information can change a plan without changing stock. A copy keeps its provenance and a lost notebook limits access. |
 | R3/R4 | [Health, inspection and care](health-and-care-design.md). Execute and snapshot observation, diagnosis, prognosis, communication and reassessment. | An ordinary injury yields different patient and examiner beliefs. Repeated checks cannot mine hidden facts. Care consumes resources and changes useful time or function. |
 | R4/R5 | Connect condition, agency, public services, ecology and recovery at supported detail. | Compare histories with and without disruption. Separate physical capability from motivation, residual habit from acquired skill, and population decline from environmental recovery. Audit individual explanations, costs and parity after restore. |
-| Later CV consumer | [Knox condition and behavior](cv-knox-condition.md) alongside [default CV history](cv-default-canon.md). | Separate the optional condition from outbreak events. Verify ordinary operation with both omitted. Keep fictional CV rules, interface and mod choices out of the kernel. |
+| Later CVU integration | Apply the [Knox condition and behavior](cv-knox-condition.md) in the [default CV history](cv-default-canon.md). | Separate the optional condition from outbreak events. Verify ordinary operation with both omitted. Keep CV canon and CVU interface and mod choices out of the kernel. |
 
 Recommended first exercise is a disputed fuel estimate feeding an ordinary travel decision, followed by record transfer and a household care case as those systems become available. The order is a proposal. Preserve current employment and provisioning work and the existing standalone gate.
 

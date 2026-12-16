@@ -1,7 +1,21 @@
 # Project charter
 Status: adopted architectural direction, 2026-11-26.
 
-Central Valley is the overarching map family and reusable world-generation technology. Turlock is the first finished product and development laboratory. Deliver fidelity before coverage, automation before repetitive hand authoring. Preserve modern geography at nominal 1 meter per native ground tile, with 1993 material culture. The final visual minimum is comparable to Google Earth 3D; aim to exceed it through clean architecture, functional interiors, accurate infrastructure and gameplay. This is a target, not a demonstrated capability.
+## Project boundaries
+
+| Name | Scope | Examples |
+| --- | --- | --- |
+| Central Valley (CV) | The mapping project, the submods that support it and its canon | Turlock geography, elevation, world generation, authored places and the default Knox history |
+| Central Valley Universe (CVU, working title) | The intended player experience combining CV with broader upgrades and changes | Simulated daily life, character knowledge, medical care, inventory interactions and integration of the Historical Engine |
+| Historical Engine (HE) | An independent, general-purpose civilization simulator included in the CVU vision | Autonomous history, causal reconstruction and actor-local evidence across scenarios |
+
+Use CV for what the map and its canon establish. Use CVU when describing how the combined experience plays. For example, CV can supply a particular home and mailbox. HE can retain a resident's history of collecting mail. CVU can let the player observe that habit resurfacing after the resident turns.
+
+A feature can involve all three. These terms describe scope and leave packaging, required dependencies and release order open. HE remains usable independently of CV, CVU and Project Zomboid.
+
+## Mapping goals
+
+Turlock is the first finished product and development laboratory. Deliver fidelity before coverage, automation before repetitive hand authoring. Preserve modern geography at nominal 1 meter per native ground tile, with 1993 material culture. The final visual minimum is comparable to Google Earth 3D; aim to exceed it through clean architecture, functional interiors, accurate infrastructure and gameplay. This is a target, not a demonstrated capability.
 
 ## Physical-first production
 AI operates like a level designer: interpret evidence, compose dimensionally accurate grayboxes, assign semantic construction/material/interaction properties, flag missing primitives and uncertainty. Gameplay-relevant geometry, access, collision, rooms, elevation and period-sensitive objects belong in the functional graybox. Graphical finish can follow without replacing the authoritative physical representation. Unknown interiors are plausible inference, not claims about actual private buildings or occupants.

@@ -1,6 +1,6 @@
 # Historical / Live Simulator
 
-An independent, headless simulation engine. Central Valley and Project Zomboid are its first consumers, not its dependencies. This workstream is independent of the terrain/elevation branch of development.
+The Historical Engine (HE) is an independent, headless civilization simulator. Central Valley Universe (CVU, working title) is its intended first player-facing application in Project Zomboid. Central Valley (CV) supplies the map, supporting submods and canon. See the [project boundaries](../docs/charter.md#project-boundaries). HE development remains independent of the terrain and elevation work.
 
 ## Current direction and delivery order (2026-12-10)
 

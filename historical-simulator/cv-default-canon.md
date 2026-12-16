@@ -4,9 +4,11 @@ Status: consolidated owner direction, 2026-12-15. Spoiler-bearing internal desig
 
 **Working tagline:** The world forgot Knox. Death came to the Valley.
 
-## 1. Scope and experience
+## 1. CV scope and the CVU experience
 
 CV is a modern, near-1:1 representation of real geography and ordinary civilization, beginning in/near Turlock. California is the absolute ceiling of physically explorable geography, not a promised completion milestone. Kentucky is never a physically explorable CV region; it exists in history, references, media and possible Easter eggs. The HE timeline is universal, including events outside the represented map. Physical boundary and simulation scope are separate. Preserve actual geography, quantities, population, possessions, transportation, infrastructure and history as far as practical; variable computational fidelity is not spatial compression. Turlock is a meaningful full-system scope in its own right.
+
+[Central Valley Universe (CVU, working title)](../docs/charter.md#project-boundaries) combines CV with HE and broader gameplay changes. The following inventory, interaction and NPC goals describe CVU. The map, supporting submods and authored history belong to CV.
 
 More represented reality should not mean more compulsory UI, grinding or administrative friction. Preserve legitimate advantages, realistic abundance and durable item value rather than balancing via arbitrary scarcity or churn. Inventories should generally be much smaller; model mass, volume, dimensions, location on body, distribution and accessibility separately. Balanced loads matter; small articles may be abundant with negligible individual burden. Duplicate ownership can emerge from redundancy, disorganization, forgotten stock, acquisition and history. Derive stock and scarcity from the circumstances before encounter rather than arbitrary loot settings. Aggregate/refine deterministically where practical. Prefer coherent systems and proportionate consequences, with room for emergency exertion beyond sustainable effort. Avoid hunger/thirst mechanically reducing arbitrary inventory capacity. Examine time compression and interface burden; expose optional depth without mandatory meter management. Ordinary life, not just survival loops, must remain meaningful.
 
@@ -73,7 +75,7 @@ Long-term cultural memory, faction survival and later interpretations are emerge
 
 ## 8. Preset and mod boundaries
 
-Apply [character information and record access](actor-information-design.md) when selecting or adapting mods. Prefer actions and interfaces that use the acting character's perception and expertise, expose source and recency, allow errors and respect actual access to records. Preserve the benefits of playing a skilled character without requiring the same training of the player.
+Apply [character information and record access](actor-information-design.md) when selecting or adapting mods for CVU. Prefer actions and interfaces that use the acting character's perception and expertise, expose source and recency, allow errors and respect actual access to records. Preserve the benefits of playing a skilled character without requiring the same training of the player.
 
 Default CV has a recognizable historical backbone, while alternative presets may allow divergence, no outbreak, different origins of recurrence, different outcomes or ordinary life. HE is not Knox-specific. A world can have consistent procedurally resolved underlying properties without a defined ultimate origin. The default narrative constrains observable history, not one hidden universal scientific explanation. See [HE narrative seeds](narrative-seeding-design.md).
 

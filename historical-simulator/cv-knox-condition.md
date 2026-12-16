@@ -5,6 +5,11 @@ explanations. They make no claims about official Zomboid lore, real biology or
 implemented gameplay. [Default canon](cv-default-canon.md) governs the history.
 [Health and care](health-and-care-design.md) describes the prospective HE systems.
 
+[Central Valley (CV)](../docs/charter.md#project-boundaries) establishes the
+fictional condition and its history. The encounter, behavior and recovery
+goals describe how Central Valley Universe (CVU, working title) should let
+players experience those premises.
+
 ## What a CV world commits to
 
 Knox has a natural origin. Supernatural causation is excluded and fungus is

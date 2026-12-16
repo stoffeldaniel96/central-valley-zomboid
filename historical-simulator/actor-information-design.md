@@ -1,7 +1,8 @@
 # Actor information, memory and records
 
 Design direction, 2026-12-16. Shared semantics for HE, future COGR consumers
-and CV. HE must run independently of those consumers. The implemented
+and [Central Valley Universe (CVU, working title)](../docs/charter.md#project-boundaries).
+HE must run independently of those consumers. The implemented
 [delta reference](r3-property-deltas.md) covers a bounded part of this design.
 Everything below that goes beyond that reference is prospective.
 
