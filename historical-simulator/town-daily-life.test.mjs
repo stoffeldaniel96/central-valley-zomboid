@@ -120,7 +120,7 @@ test("a co-located contracted worker can select an actual shift without home tra
  assert.equal(root.successBps,10000);assert.equal(localChoiceCost(a),1n);
  assert.equal(choice.input.opening.quantities.effort,11n);localWorkBalance(a,0n);
  const restored=localTown({},a.checkpoint());
- localPair(a,b,5n);localPair(b,restored,5n);
+ localPair(a,b,a.world.time+2n);localPair(b,restored,a.world.time);
  assert.equal(a.ledger.serviceContract(a.contracts[0].id).credited,1);
  localWorkBalance(a,2n);
  const production=a.world.events().find(e=>e.kind==="resource-flow"&&e.evidence?.localStart===start.id);
@@ -669,7 +669,7 @@ test("local employer recognizes actual start and completion from workplace roste
  const query={contract,actor,due:5n},view=t=>t.employmentAttendance.assessment(query);
  localPair(a,b,2n);assert.equal(view(a).start,"local-start-recorded");assert.equal(view(a).completion,"unknown");
  const restored=localTown(attendanceOptions,a.checkpoint());
- localPair(a,b,5n);localPair(b,restored,5n);
+ localPair(a,b,a.world.time+2n);localPair(b,restored,a.world.time);
  const r=view(a);assert.equal(r.start,"local-start-recorded");assert.equal(r.completion,"local-completion-recorded");assert.equal(r.reason,"unknown");assert.equal(r.causes.length,2);
  const rows=a.employmentAttendance.observations({contract,actor}),duty=a.employmentObligations.history({contract,party:actor})[0];
  assert.equal(rows[0].witness,duty.outcome.started);assert.equal(rows[1].witness,duty.outcome.fulfilled);
@@ -694,7 +694,7 @@ test("remote employer misses local start sample and cannot recover it from autho
  localPair(a,b,2n);assert.equal(a.employmentAttendance.assessment({contract,actor,due:5n}).start,"unknown");
  const restored=localTown(attendanceOptions,a.checkpoint());
  for(const t of [a,b,restored])move(t,localRegion);
- localPair(a,b,5n);localPair(b,restored,5n);
+ localPair(a,b,a.world.time+2n);localPair(b,restored,a.world.time);
  const r=a.employmentAttendance.assessment({contract,actor,due:5n});
  assert.equal(r.start,"unknown");assert.equal(r.completion,"local-completion-recorded");assert.equal(r.reason,"unknown");assert.equal(r.causes.length,1);
  const duty=a.employmentObligations.history({contract,party:actor})[0];assert.equal(duty.outcome.status,"fulfilled");assert.ok(duty.outcome.started);
@@ -790,7 +790,7 @@ test("an actual interrupted shift can produce an autonomous local explanation an
  assert.ok(interruption.id<appraisal.id);
  for(const t of [a,b])localCondition(t,localRegion,"work-grower",true);
  const restored=localTown(relationshipOptions,a.checkpoint());
- localPair(a,b,5n);localPair(b,restored,5n);
+ localPair(a,b,a.world.time+2n);localPair(b,restored,a.world.time);
  const r=a.employmentRelationship.history(q);
  assert.ok(r.reviews.length);
  // The scheduled due-boundary retry must not repeat an already appraised claim.
@@ -817,7 +817,7 @@ test("interruption opportunity does not communicate with a remote employer and d
  assert.equal(a.employmentRelationship.history(q).explanations.length,0);
  assert.ok(!a.world.events().some(e=>e.evidence?.informationPayload?.sourceEvent===interruption.id));
  const restored=localTown(relationshipOptions,a.checkpoint());
- localPair(a,b,5n);localPair(b,restored,5n);
+ localPair(a,b,a.world.time+2n);localPair(b,restored,a.world.time);
  assert.deepEqual(a.employmentRelationship.history(q),{explanations:[],reviews:[]});
  assert.equal(a.employmentRelationship.verifyHistory(),restored.employmentRelationship.verifyHistory());
 });
@@ -1091,4 +1091,80 @@ test("unemployed resident ranks an actual inquiry destination without advance va
   const movement=localEvents(x,destinationMovement).find(e=>e.evidence.destinationTravel.start===start.id);assert.ok(movement);assert.ok(interactions[0].causes.includes(movement.id));
   assert.ok(Object.values(townSummary(x).checks).every(Boolean));
  }
+});
+
+const returnWorkOptions={...workDestinationOptions,homeDestination:true,workReturnForecast:true,homeWeight:0.1};
+const returnWorkTown=(checkpoint=null,options={})=>createAgencyTown({corpus,checkpoint,controls:{households:4,days:4},confidence:1000000n,dailyLife:{...returnWorkOptions,...options},informationValuation:{inspection:0n,recall:0n,evaluation:0n,comparison:0n,repeatSource:0n}});
+function returnWorkOpening({knownHome=true,knownReturn=true,closedReturn=false,options={}}={}){
+ const a=returnWorkTown(null,options),nav=a.agency.discovery;
+ const inspect=(node,edge)=>{while(!nav.sync({budget:2048}).complete){};nav.observe({actor:localActor,node,edge,mode:"walk",...revision(a)});};
+ if(knownHome)a.agency.siteKnowledge.observe({actor:localActor,site:"residence."+localHome,...revision(a)});
+ localAt(a,localRegion);a.agency.siteKnowledge.observe({actor:localActor,site:workSite,...revision(a)});
+ if(knownReturn)inspect(localRegion,"return."+localHome);
+ localAt(a,"journey-junction");
+ inspect("journey-junction","junction.market");
+ if(closedReturn)localCondition(a,localHome,"route-open",false);
+ return a;
+}
+const workOffers=t=>t.world.entityHistory(localActor).flatMap(e=>(e.evidence?.cognitiveChoice?.offers??[]).filter(o=>o.id===workDestinationOwner).map(o=>({event:e,offer:o})));
+test("a remote work forecast can account for a separately possible perceived return without reserving labor or paying wages",()=>{
+ const a=returnWorkOpening(),b=returnWorkTown(a.checkpoint());
+ localPair(a,b,1n);
+ const found=workOffers(a).find(x=>x.offer.input.context.journey.activity.homeRoute);
+ assert.ok(found,"Expected a ranked return-inclusive work offer");
+ assert.ok(workStarts(a)[0],"Expected actual independently selected work travel");
+ const {event,offer:o}=found,j=o.input.context.journey,r=j.activity.homeRoute,d=event.evidence.cognitiveChoice;
+ assert.deepEqual(r.nodes,[localRegion,localHome]);
+ assert.equal(r.travelTicks,1n);assert.equal(r.travelEffort,1n);
+ assert.ok(r.causes.every(id=>o.causes.includes(id)&&event.causes.includes(id)));
+ assert.ok(event.causes.includes(j.activity.workAgreement));
+ const root=d.input.graph.actions.find(x=>x.id===d.input.graph.roots[o.id]),activity=d.input.graph.actions.find(x=>x.requires.includes(root.id)),ret=d.input.graph.actions.find(x=>x.requires.includes(activity.id));
+ assert.equal(root.delta.cash,undefined);assert.equal(root.delta.atHome,undefined);
+ assert.equal(activity.delta.cash,3n);assert.equal(activity.delta.atHome,undefined);
+ assert.deepEqual(ret.delta,{effort:-1n,atHome:1n,time:-1n});
+ assert.equal(ret.minimum.effort,1n);assert.equal(d.input.limits.maxDepth,4);
+ assert.equal(a.ledger.serviceContract(j.activity.workAgreement).credited,0);
+ assert.equal(a.ledger.account("cash.0").balance,3n);
+ const restored=returnWorkTown(a.checkpoint());
+ localPair(a,b,5n);localPair(b,restored,5n);
+ assert.ok(Object.values(townSummary(a).checks).every(Boolean));
+ assert.throws(()=>returnWorkTown(a.checkpoint(),{workReturnForecast:false}),/Incompatible/);
+});
+test("return-inclusive planning uses own observed home and directed route, never an unseen return closure",()=>{
+ assert.throws(()=>returnWorkTown(null,{homeDestination:false}),/work return forecast policy/);
+ for(const opening of [{knownHome:false},{knownReturn:false}]){
+  const a=returnWorkOpening(opening),b=returnWorkTown(a.checkpoint());localPair(a,b,1n);
+  const offers=workOffers(a);assert.ok(offers.length);
+  assert.ok(offers.every(x=>x.offer.input.context.journey.activity.homeRoute===undefined));
+ }
+ const a=returnWorkOpening(),b=returnWorkOpening({closedReturn:true});
+ for(const t of [a,b])t.scheduler.advance(1n);
+ const route=t=>workOffers(t)[0].offer.input.context.journey.activity.homeRoute;
+ assert.deepEqual(route(a),route(b));
+});
+
+test("a home-origin multi-leg work forecast charges departure and only conditionally restores home presence",()=>{
+ const a=returnWorkOpening(),nav=a.agency.discovery;
+ localAt(a,localHome);
+ localCondition(a,localHome,"route-open",false);
+ for(const edge of ["approach."+localHome,"detour."+localHome]){
+  while(!nav.sync({budget:2048}).complete){}
+  nav.observe({actor:localActor,node:localHome,edge,mode:"walk",...revision(a)});
+ }
+ const b=returnWorkTown(a.checkpoint());
+ localPair(a,b,1n);
+ const found=workOffers(a)[0];assert.ok(found);
+ const {event,offer:o}=found,j=o.input.context.journey,d=event.evidence.cognitiveChoice;
+ assert.deepEqual(j.route.nodes,[localHome,"journey-junction",localRegion]);
+ assert.equal(j.activity.homeRoute.region,localHome);
+ const root=d.input.graph.actions.find(x=>x.id===d.input.graph.roots[o.id]),chain=[root];
+ while(true){const next=d.input.graph.actions.find(x=>x.requires.includes(chain.at(-1).id));if(!next)break;chain.push(next);}
+ assert.equal(chain.length,4);assert.equal(root.delta.atHome,-1n);assert.equal(root.delta.cash,undefined);
+ assert.equal(chain[1].delta.effort,-1n);assert.equal(chain[1].delta.atHome,undefined);
+ assert.equal(chain[2].delta.cash,3n);assert.equal(chain[2].delta.atHome,undefined);
+ assert.equal(chain[3].delta.atHome,1n);assert.equal(chain[3].delta.effort,-1n);
+ assert.equal(a.ledger.serviceContract(j.activity.workAgreement).credited,0);
+ assert.equal(a.ledger.account("cash.0").balance,3n);
+ localPair(a,b,5n);
+ assert.ok(Object.values(townSummary(a).checks).every(Boolean));
 });

@@ -51,6 +51,7 @@ function selectedOffer(world,actor,owner,decision,at,context){
   const suffix=d.input.graph.actions.filter(x=>x.requires.includes(root.id)),final=legOf(j).region===j.destination.region,activity=final?suffix[0]:d.input.graph.actions.find(x=>x.requires.includes(suffix[0]?.id));
   if(!activity||activity.delta.jobSearchProgress!==1n||activity.delta.cash!==undefined||activity.ticks!==1||activity.successBps!==6500)throw Error("Invalid ranked job inquiry suffix");
  }
+ if(j.activity?.homeRoute&&(j.activity.storageRoute||j.activity.jobSearch))throw Error("Conflicting destination followup forecasts");
  if(j.activity?.storageRoute){
   const a=j.activity,r=a.storageRoute,q=a.delta.cargo,site=event(world,r.siteEvent),v=site.evidence?.situatedDiscovery;
   if(j.destination.kind!=="merchant"||typeof q!=="bigint"||q<=0n||r.origin!==j.destination.region||r.site!=="storage."+r.region||
@@ -91,6 +92,41 @@ function selectedOffer(world,actor,owner,decision,at,context){
       !same(next[0].delta,f.delta))throw Error("Invalid ranked prospective provisioning suffix");
    node=next[0];
   }
+ }else if(j.activity?.homeRoute){
+  const a=j.activity,r=a.homeRoute,site=event(world,r.siteEvent),v=site.evidence?.situatedDiscovery,
+   agreement=event(world,a.workAgreement),c=agreement.evidence?.contract;
+  if(j.destination.kind!=="workplace"||j.destination.site!=="workplace."+c?.policy||agreement.id>=decision||
+     agreement.interactionId!=="economy.service-agreement.v1"||!agreement.observation||!agreement.participants.some(p=>owned(p,actor))||
+     c?.worker!==actor||c.region!==j.destination.region||c.accrual!=="automatic"||!j.causes.includes(agreement.id)||
+     world.entityHistory(actor).some(e=>e.id<decision&&e.interactionId==="economy.service-termination.v1"&&e.evidence?.request?.contract===agreement.id)||
+     !pos(a.minimum.effort)||!same(a.minimum,{effort:a.minimum.effort})||!same(a.delta,{effort:-a.minimum.effort,cash:c.rate})||
+     a.successBps!==8000||!pos(a.duration)||at+j.route.expectedTravelTicks+a.duration>c.until||
+     r.origin!==j.destination.region||r.site!=="residence."+r.region||site.id>=decision||
+     site.activityId!=="shared.situated-discovery.v1"||!site.assessment||!owned(site,actor)||site.region!==r.region||
+     v?.actor!==actor||v.profile!==r.profile||v.site!==r.site||v.kind!=="home"||v.region!==r.region||
+     !Array.isArray(r.nodes)||r.nodes[0]!==r.origin||r.nodes.at(-1)!==r.region||!Array.isArray(r.edges)||r.edges.length!==r.nodes.length-1||!r.edges.length||
+     r.edges.some((x,i)=>{const e=event(world,x.sourceEvent),o=e.evidence?.discovery;return e.id>=decision||!owned(e,actor)||e.activityId!=="reference.navigation-discovery.v1"||o?.node!==r.nodes[i]||o.edge!==x.edge||o.mode!==j.route.mode||!o.available||o.expectedTicks!==x.ticks||!pos(x.ticks)})||
+     r.travelTicks!==r.edges.reduce((s,x)=>s+x.ticks,0n)||r.travelEffort!==legOf(j).effort*BigInt(r.edges.length)||
+     r.successBps!==r.edges.reduce((p,x)=>Math.floor(p*Number(event(world,x.sourceEvent).evidence.discovery.confidence/100n)/10000),10000)||
+     !same(r.causes,links([r.siteEvent,...r.edges.map(x=>x.sourceEvent)]))||r.causes.some(id=>!j.causes.includes(id))||
+     !Array.isArray(a.followups)||a.followups.length!==1||
+     !same(a.followups[0],{duration:r.travelTicks,minimum:{effort:r.travelEffort},delta:{effort:-r.travelEffort,atHome:1n},successBps:r.successBps}))
+   throw Error("Invalid prospective work return witness");
+  const graph=d.input.graph,leg=legOf(j),homeOpening=j.destination.origin===r.region?1n:0n,final=leg.region===j.destination.region,
+   successor=node=>graph.actions.filter(x=>x.requires.includes(node.id));
+  if(graph.initial.atHome!==homeOpening||!same(root.delta,{time:-leg.ticks,effort:-leg.effort,...(homeOpening?{atHome:-1n}:{})}))
+   throw Error("Invalid prospective work return opening");
+  let node=root;
+  const expected=final?[]:[{duration:j.route.expectedTravelTicks-leg.ticks,minimum:{effort:j.travelEffort-leg.effort},delta:{effort:-(j.travelEffort-leg.effort)}}];
+  expected.push(a,a.followups[0]);
+  for(const f of expected){
+   const next=successor(node);
+   if(next.length!==1||BigInt(next[0].ticks)!==f.duration||f.successBps!==undefined&&next[0].successBps!==f.successBps||
+      !same(next[0].minimum,{...f.minimum,time:f.duration})||!same(next[0].delta,{...f.delta,time:-f.duration}))
+    throw Error("Invalid ranked prospective work return suffix");
+   node=next[0];
+  }
+  if(successor(node).length)throw Error("Unexpected prospective work return action");
  }else if(j.activity?.followups!==undefined)throw Error("Unbound destination followup forecast");
  if(j.arrivalDelta!==undefined){
   const leg=legOf(j),final=leg.region===j.destination.region,source=event(world,j.destination.source.event),v=source.evidence?.situatedDiscovery;
@@ -700,6 +736,7 @@ function installDestinationTravel(scheduler,{ledger,commitments,competition,navi
   const p=multi?firstLegJourneyProjection(input,{leg,remainingSuccessBps:probability(rows.slice(1)),previous:priorBoundary(w,actor,owner(j),j.site)}):destinationJourneyProjection(input);
   if(cargo){p.descriptor.cargo=structuredClone(cargo);p.descriptor.causes=links([...p.descriptor.causes,cargo.sourceEvent]);}
   if(activity.storageRoute)p.descriptor.causes=links([...p.descriptor.causes,...activity.storageRoute.causes]);
+  if(activity.homeRoute)p.descriptor.causes=links([...p.descriptor.causes,...activity.homeRoute.causes,activity.workAgreement]);
   if(activity.jobSearch)p.descriptor.causes=links([...p.descriptor.causes,...activity.jobSearch.causes]);
   // Frontier revisions are checked during projection, but unrelated journal
   // events (including the ranking itself) must not invalidate equal offers.

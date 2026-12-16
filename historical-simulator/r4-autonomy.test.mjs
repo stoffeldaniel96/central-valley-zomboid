@@ -43,3 +43,20 @@ test("integrated provisioning comparison has identical opening reality and exact
   for(const h of r.provisioning.holdings){assert.ok(h.collection>=0n&&h.heldByBuyer>=0n&&h.pantry>=0n);}
  }
 });
+
+test("work-return diagnostic comparison retains identical opening reality with separately pinned return forecast policy",()=>{
+ const variants=["work-return-control","work-return-enabled"],a=variants.map(scenario=>createR4Town({scenario}));
+ for(const t of a)provisioningOpening(t,{recognizeHome:true});
+ assert.deepEqual(a[0].world.checkpoint(),a[1].world.checkpoint());
+ assert.throws(()=>createR4Town({scenario:variants[1],checkpoint:a[0].checkpoint()}),/Incompatible/);
+ for(const [i,t] of a.entries()){
+  const scenario=variants[i],b=createR4Town({scenario,checkpoint:t.checkpoint()});
+  t.scheduler.advance(24n);while(!b.scheduler.advance(24n,{budget:31}).complete){}
+  assert.deepEqual(t.checkpoint(),b.checkpoint());
+  const r=auditR4Town(t,{requireSelection:false});assert.deepEqual(auditR4Town(b,{requireSelection:false}),r);
+  assert.ok(Object.values(r.summary.checks).every(Boolean));
+  const workOffers=t.world.events().flatMap(e=>(e.evidence?.cognitiveChoice?.offers??[]).filter(o=>o.input?.context?.journey?.destination?.kind==="workplace"));
+  assert.ok(workOffers.length);
+  assert.equal(workOffers.some(o=>!!o.input.context.journey.activity?.homeRoute),i===1);
+ }
+});

@@ -1,10 +1,10 @@
 // Optional local diagnostic. No machine-dependent pass threshold.
 import {performance} from "node:perf_hooks";
-import {runR4Reference,integratedScenarios,legacyScenarios,scenarios} from "./r4-autonomy.mjs";
+import {runR4Reference,integratedScenarios,workReturnScenarios,legacyScenarios,scenarios} from "./r4-autonomy.mjs";
 const args=process.argv.slice(2),days=args.length?Number(args[0]):8,selection=args[1]??"all";
-if(args.length>2||!Number.isSafeInteger(days)||days<8||days>28||!["all","provisioning-pair",...scenarios].includes(selection))throw Error("Usage: node historical-simulator/run-r4-autonomy.mjs [8-28 days] [all|ordinary|substitute|mixed|provisioning|provisioning-moderate|provisioning-pair]");
+if(args.length>2||!Number.isSafeInteger(days)||days<8||days>28||!["all","provisioning-pair","work-return-pair",...scenarios].includes(selection))throw Error("Usage: node historical-simulator/run-r4-autonomy.mjs [8-28 days] [all|ordinary|substitute|mixed|provisioning|provisioning-moderate|provisioning-pair|work-return-control|work-return-enabled|work-return-pair]");
 const results=[];
-for(const scenario of selection==="all"?legacyScenarios:selection==="provisioning-pair"?integratedScenarios:[selection]){
+for(const scenario of selection==="all"?legacyScenarios:selection==="provisioning-pair"?integratedScenarios:selection==="work-return-pair"?workReturnScenarios:[selection]){
  const start=performance.now(),result=runR4Reference({scenario,days});
  results.push({...result,elapsedMs:Math.round(performance.now()-start),rssMiB:Math.round(process.memoryUsage().rss/1048576)});
 }

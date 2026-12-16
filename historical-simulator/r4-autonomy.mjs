@@ -10,10 +10,10 @@ import {verifyDestinationTravel,destinationTravelMovement,destinationTravelStart
 const corpus=resolveCorpus(JSON.parse(readFileSync(new URL("./corpus/cogr-source.v1.json",import.meta.url))));
 const actor=0n,home="home-000",junction="journey-junction",alternate="journey-alternate",market="market";
 const owner="activity.destination-travel:rest-0",site="public-rest.market",alternativeOwner=owner+"-alternate",alternativeSite="public-rest."+alternate;
-const integratedScenarios=["provisioning","provisioning-moderate"],legacyScenarios=["ordinary","substitute","mixed"],scenarios=[...legacyScenarios,...integratedScenarios];
+const integratedScenarios=["provisioning","provisioning-moderate"],workReturnScenarios=["work-return-control","work-return-enabled"],legacyScenarios=["ordinary","substitute","mixed"],scenarios=[...legacyScenarios,...integratedScenarios,...workReturnScenarios];
 function createR4Town({scenario="ordinary",days=8,checkpoint=null}={}){
  if(!scenarios.includes(scenario)||!Number.isSafeInteger(days)||days<8||days>28)throw Error("Invalid R4 reference workload");
- const integrated=integratedScenarios.includes(scenario),substitute=scenario==="substitute"||scenario==="mixed",mixed=scenario==="mixed";
+ const workReturn=workReturnScenarios.includes(scenario),integrated=integratedScenarios.includes(scenario)||workReturn,substitute=scenario==="substitute"||scenario==="mixed",mixed=scenario==="mixed";
  return createAgencyTown({corpus,checkpoint,controls:{households:4,days},confidence:substitute?1000000n:850000n,inspectionCost:substitute?1n:2n,
   informationValuation:substitute?{inspection:1000000n,recall:0n,evaluation:0n,comparison:0n,repeatSource:0n,exploration:0n,objectiveAbandonment:1000000n,objectiveReliefWeight:100,objectiveReadoption:1000000n,objectiveOpportunityWeight:100}:
    {inspection:650000n,exploration:500000n,objectiveDeferral:300000n,objectiveAbandonment:200000n,objectiveReadoption:500000n},
@@ -21,6 +21,7 @@ function createR4Town({scenario="ordinary",days=8,checkpoint=null}={}){
    exploratoryWalkWeight:substitute?1:0.2,exploratoryArrivalInquiry:true,exploratoryHopLimit:3,backtrackWeight:substitute?1:0.2,
    objectiveReview:true,objectiveReadoption:true,alternativeRestSite:true,
    ...(integrated?{localWork:true,workDestinations:true,localPurchase:true,purchaseDestinations:true,portablePurchases:true,cargoDestinations:true,persistentFoodPressure:true,homeWeight:scenario==="provisioning-moderate"?0.5:2}:{}),
+   ...(workReturn?{homeDestination:true,workReturnForecast:scenario==="work-return-enabled"}:{}),
    ...(substitute?{initial:5n,restEvery:1n,restRecovery:1n,awayRestRecovery:12n,awayRestDuration:1n,weight:mixed?0.4:40,...(mixed?{actorEnergyWeights:[{actor:0n,weight:40}]}:{})}:{})}});
 }
 function condition(t,region,id,value){
@@ -43,12 +44,13 @@ function opening(t){
 // Identical opening encounters for both integrated scenarios. Initial
 // awareness already supplies the directed home approach; return is a
 // separately observed directed edge, not inferred from the outbound edge.
-function provisioningOpening(t){
+function provisioningOpening(t,{recognizeHome=false}={}){
  const w=t.world,nav=t.agency.discovery;
  if(w.time!==0n)throw Error("Provisioning familiarity must precede execution");
  for(const h of t.layout.homes){
   const actor=h.actor,move=to=>w.transferEntity({ordinal:actor,to,reason:"R4 authored opening familiarity",expectedRevision:w.revision});
   t.agency.siteKnowledge.observe({actor,site:"storage."+h.home,expectedRevision:w.revision});
+  if(recognizeHome)t.agency.siteKnowledge.observe({actor,site:"residence."+h.home,expectedRevision:w.revision});
   move(h.area);
   for(const m of t.layout.merchants.filter(m=>m.region===h.area))t.agency.siteKnowledge.observe({actor,site:"merchant."+m.id,expectedRevision:w.revision});
   for(const e of t.layout.employers.filter(e=>e.region===h.area))t.agency.siteKnowledge.observe({actor,site:"workplace."+e.id,expectedRevision:w.revision});
@@ -115,8 +117,8 @@ function auditR4Town(t,{requireSelection=true}={}){
 }
 function runR4Reference({scenario="ordinary",days=8,budget=31,compare=true}={}){
  if(!Number.isSafeInteger(budget)||budget<1||budget>100000||typeof compare!=="boolean")throw Error("Invalid R4 reference run budget");
- const options={scenario,days},a=createR4Town(options),integrated=integratedScenarios.includes(scenario),substitute=scenario==="substitute"||scenario==="mixed";
- if(substitute)opening(a);else if(integrated)provisioningOpening(a);
+ const options={scenario,days},a=createR4Town(options),workReturn=workReturnScenarios.includes(scenario),integrated=integratedScenarios.includes(scenario)||workReturn,substitute=scenario==="substitute"||scenario==="mixed";
+ if(substitute)opening(a);else if(integrated)provisioningOpening(a,{recognizeHome:workReturn});
  let b=compare?createR4Town({...options,checkpoint:a.checkpoint()}):null,passes=0;
  const advance=target=>{
   settle(a,target);
@@ -164,4 +166,4 @@ function runR4Reference({scenario="ordinary",days=8,budget=31,compare=true}={}){
  }
  return {version:1,scenario,days,compare,passes,daily,...result};
 }
-export {createR4Town,auditR4Town,runR4Reference,provisioningOpening,integratedScenarios,legacyScenarios,scenarios};
+export {createR4Town,auditR4Town,runR4Reference,provisioningOpening,integratedScenarios,workReturnScenarios,legacyScenarios,scenarios};
