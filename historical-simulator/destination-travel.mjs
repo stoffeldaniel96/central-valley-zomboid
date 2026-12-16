@@ -596,7 +596,9 @@ function installDestinationTravel(scheduler,{ledger,commitments,competition,navi
   return {actor,owner:owner(j),duration:leg.ticks,weight:1,context:{kind:"destination",recognition:recognized,journey:descriptor,
    actions:[{id:"journey-travel",ticks:Number(leg.ticks),requires:[],minimum:{time:leg.ticks,effort:j.leg},delta:{time:-leg.ticks,effort:-j.leg,backtrackAccess:1n},successBps:leg.successBps}]}};
  }
- function offer(j,actor){
+ // Shared perceived route opening. Instrumental callers can estimate a
+ // future trip without creating an actual destination activity or commitment.
+ function routeOpening(j,actor){
   const person=w.locate(actor),balance=ledger.effortState(actor);
   const multi=j.destinationNode!==undefined,from=multi?[...nodes].find(([,region])=>region===person.region)?.[0]:j.from;
   const disposition=objectivePolicy?.state(actor,owner(j),j.site);
@@ -608,14 +610,34 @@ function installDestinationTravel(scheduler,{ledger,commitments,competition,navi
   while(!navigation.sync({budget:2048}).complete){}
   const retained=navigation.knowledge(actor,{mode:j.mode}),known=multi?encounteredObservations(w,actor,retained,j.mode):retained;
   const route=planner.choose({actor,at:w.time,revision:w.revision,from,to:j.to,mode:j.mode,observations:known.map(k=>k.observation)});
+  return {person,balance,multi,from,disposition,recognized,destination,known,route};
+ }
+ const probability=rs=>rs.reduce((p,r)=>Math.floor(p*Number(r.confidence/100n)/10000),10000);
+ function foundRoute(j,{route,known,multi}){
+  if(route.status!=="found"||!route.edges.length||route.edges.length>16||!multi&&(route.edges.length!==1||route.edges[0].edge!==j.edge))return null;
+  const rows=route.edges.map(r=>known.find(k=>k.observation.edge===r.edge)),routeEdges=route.edges.map(r=>edges.get(r.edge));
+  if(routeEdges.some((e,i)=>!e||!rows[i]||!candidates.has(e.id)||!nodes.has(e.from)||!nodes.has(e.to)||nodes.get(e.from)===nodes.get(e.to)||e.requires.length||e.capacity<1n||e.ticks!==route.edges[i].expectedTicks))return null;
+  return {rows,routeEdges,travelEffort:j.leg*BigInt(route.edges.length)};
+ }
+ function previewKnownRoute({actor,kind,site}){
+  const j=[...specs.values()].find(x=>x.actor===actor&&x.kind===kind&&x.site===site);
+  if(!j)return null;
+  const opening=routeOpening(j,actor);if(!opening)return null;
+  const found=foundRoute(j,opening),{destination,route}=opening;
+  if(!found||destination.source.kind!=="firsthand")return null;
+  return {version:1,profile:destination.profile,site:destination.site,origin:destination.origin,region:destination.region,
+   siteEvent:destination.source.event,nodes:structuredClone(route.nodes),edges:route.edges.map(e=>({edge:e.edge,ticks:e.expectedTicks,sourceEvent:e.sourceEvent})),
+   travelTicks:route.expectedTravelTicks,travelEffort:found.travelEffort,successBps:probability(found.rows),causes:links([destination.source.event,...route.sourceEvents])};
+ }
+ function offer(j,actor){
+  const opening=routeOpening(j,actor);if(!opening)return null;
+  const {person,balance,multi,from,disposition,recognized,destination,known,route}=opening;
   if(route.status!=="found"){
    if(j.kind==="home"&&(!homeArrivalInquiry||destination.source.kind!=="firsthand"))return null;
    return exploratoryOffer(j,actor,recognized,destination,route,known,from,person,balance)??backtrackOffer(j,actor,recognized,destination,route,known,from,person,balance);
   }
-  if(!route.edges.length||route.edges.length>16||!multi&&(route.edges.length!==1||route.edges[0].edge!==j.edge))return null;
-  const rows=route.edges.map(r=>known.find(k=>k.observation.edge===r.edge)),routeEdges=route.edges.map(r=>edges.get(r.edge));
-  if(routeEdges.some((e,i)=>!e||!candidates.has(e.id)||!nodes.has(e.from)||!nodes.has(e.to)||nodes.get(e.from)===nodes.get(e.to)||e.requires.length||e.capacity<1n||e.ticks!==route.edges[i].expectedTicks))return null;
-  const probability=rs=>rs.reduce((p,r)=>Math.floor(p*Number(r.confidence/100n)/10000),10000),travelEffort=j.leg*BigInt(route.edges.length);
+  const found=foundRoute(j,opening);if(!found)return null;
+  const {rows,routeEdges,travelEffort}=found;
   const future=forecast({actor,destination:structuredClone(destination),balance:structuredClone(balance),travelEffort,travelTicks:route.expectedTravelTicks});
   if(!future)return null;
   const {cargo,...activity}=future;
@@ -685,5 +707,6 @@ function installDestinationTravel(scheduler,{ledger,commitments,competition,navi
   }finally{commitments.release(actor,o);}
  }});
  if(seed)for(const j of specs.values())scheduler.schedule(id,task(j,first,"start"));
+ return {previewKnownRoute};
 }
 export {installDestinationTravel,verifyDestinationTravel,createDestinationObstructionCue,createExploratoryArrivalCue,createHomeArrivalCue,homeArrival as destinationHomeArrival,createDestinationSurveyOptions,createDestinationObjectivePolicy,objectiveActivity as destinationObjectiveActivity,deferObjective,abandonObjective,readoptObjective,exploratoryArrival as destinationExploratoryArrival,movement as destinationTravelMovement,startActivity as destinationTravelStart,blockedActivity as destinationTravelBlocked};

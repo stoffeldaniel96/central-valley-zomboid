@@ -29,8 +29,9 @@ function nextProvisioningEncounter(c,time){
  for(const offset of c.departureOffsets??[0n])if(base+offset>time)return base+offset;
  return base+c.departureEvery;
 }
-function installProvisioningJourneys(scheduler,{households,ledger,journeys,offers=null,commitments=null,competition=null,observeArrival=null,onReturn=null,reserveFor=null,strandedReturns=false},{rule="household.provision",priority=10,seed=true}={}){
+function installProvisioningJourneys(scheduler,{households,ledger,journeys,offers=null,commitments=null,competition=null,observeArrival=null,onReturn=null,reserveFor=null,strandedReturns=false,pickupRoute=null},{rule="household.provision",priority=10,seed=true}={}){
  if(typeof strandedReturns!=="boolean"||strandedReturns&&(!competition||!commitments))throw Error("Invalid provisioning stranded return policy");
+ if(pickupRoute!==null&&typeof pickupRoute!=="function")throw Error("Invalid pickup route provider");
  if(reserveFor!==null&&typeof reserveFor!=="function")throw Error("Invalid purchase reserve provider");
  if(observeArrival!==null&&typeof observeArrival!=="function")throw Error("Invalid arrival observation provider");
  if(competition&&!commitments)throw Error("Activity competition requires commitments");
@@ -259,7 +260,11 @@ function installProvisioningJourneys(scheduler,{households,ledger,journeys,offer
    // Only a source occurrence this exact actor participated in enters a decision.
    const e=w.events(sourceEvent-1,1)[0],own=r=>r?.template==="human"&&r.count===1n&&r.ranges?.length===1&&r.ranges[0].start===actor&&r.ranges[0].end===actor+1n;
    if(!(e?.kind==="activity"&&own(e)||e?.kind==="transfer"&&own(e)||e?.kind==="resource-flow"&&e.flowKind==="custody"&&e.flowId==="economy.portable-purchase.v1"&&own(e.participants)||e?.kind==="interaction"&&e.observation===true&&e.batches===1n&&e.participants.every(r=>r.count===1n&&r.ranges?.length===1&&r.ranges[0].end===r.ranges[0].start+1n)&&e.participants.some(own)))return null;
-   return {actor,owner:portableRule+":"+c.id+":"+phase,duration:c.stepTicks,weight:1,context:{kind:"portablePurchase",merchant:b.merchant,asset:a.asset.id,phase,region:p.region,home:destination.region,quantity,sourceEvent,custodyEvent:a.lastEvent,travelTicks:c.stepTicks}};
+   const revision=w.revision,storageRoute=pickup&&pickupRoute?pickupRoute({actor,merchant:b.merchant,region:destination.region}):null;
+   if(w.revision!==revision)throw Error("Pickup route projection mutated world");
+   // In route-aware mode an unknown path does not imply an invented trip.
+   if(pickup&&pickupRoute&&!storageRoute)return null;
+   return {actor,owner:portableRule+":"+c.id+":"+phase,duration:c.stepTicks,weight:1,context:{kind:"portablePurchase",merchant:b.merchant,asset:a.asset.id,phase,region:p.region,home:destination.region,quantity,sourceEvent,custodyEvent:a.lastEvent,travelTicks:c.stepTicks,...(storageRoute?{storageRoute}: {})}};
   }
   competition.registerSource(portableRule,offerPortable,portablePriority);
   scheduler.register({id:portableRule,execute:({world,time,activation,schedule})=>{

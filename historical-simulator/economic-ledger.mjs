@@ -801,6 +801,20 @@ class EconomicLedger{
       c.sourceEvent!==sourceEvent||c.custodyEvent!==opening.lastEvent||!o.causes.includes(sourceEvent)||!e.causes.includes(sourceEvent)||
       !exactTerms(rankIndividualChoices(d.input),d.decision))throw Error("Invalid ranked portable purchase");
    if(this.#world.entityHistory(buyer,id).some(x=>x.id<before&&(x.kind==="transfer"||x.kind==="transition"&&!eligible.includes(x.to)||x.activityId==="shared.cognitive-choice.v1"||x.flowId===portableMechanism&&x.evidence?.request?.localDecision===id)))throw Error("Consumed or displaced portable purchase decision");
+   if(c.storageRoute!==undefined){
+    const r=c.storageRoute,g=d.input.graph,root=g.actions.find(x=>x.id===g.roots[o.id]),travel=g.actions.filter(x=>x.requires.includes(root?.id)),deposit=g.actions.filter(x=>x.requires.includes(travel[0]?.id));
+    const site=Number.isSafeInteger(r.siteEvent)&&r.siteEvent>0&&r.siteEvent<id?this.#world.events(r.siteEvent-1,1)[0]:null,v=site?.evidence?.situatedDiscovery;
+    if(!pickup||r.version!==1||r.origin!==region||r.region!==route.at(-1).region||r.site!=="storage."+r.region||r.siteEvent>=id||
+       site?.activityId!=="shared.situated-discovery.v1"||!site.assessment||site.template!=="human"||site.count!==1n||site.ranges?.[0]?.start!==buyer||site.region!==r.region||
+       v?.actor!==buyer||v.kind!=="storage"||v.site!==r.site||v.profile!==r.profile||v.region!==r.region||
+       !Array.isArray(r.nodes)||r.nodes[0]!==region||r.nodes.at(-1)!==r.region||!Array.isArray(r.edges)||!r.edges.length||r.edges.length!==r.nodes.length-1||
+       r.edges.some(x=>typeof x.ticks!=="bigint"||x.ticks<=0n||!Number.isSafeInteger(x.sourceEvent)||x.sourceEvent<1||x.sourceEvent>=id)||
+       r.travelTicks!==r.edges.reduce((n,x)=>n+x.ticks,0n)||typeof r.travelEffort!=="bigint"||r.travelEffort<=0n||
+       !Array.isArray(r.causes)||!exactTerms(r.causes,unique([r.siteEvent,...r.edges.map(x=>x.sourceEvent)]).sort(cmp))||r.causes.some(x=>!o.causes.includes(x)||!e.causes.includes(x))||
+       root?.delta.cargo!==-quantity||root.delta.heldCargo!==quantity||root.delta.food!==undefined||root.delta.ownedSupplies!==undefined||
+       travel.length!==1||BigInt(travel[0].ticks)!==r.travelTicks||travel[0].minimum.effort!==r.travelEffort||travel[0].delta.effort!==-r.travelEffort||travel[0].successBps!==r.successBps||travel[0].delta.food!==undefined||
+       deposit.length!==1||deposit[0].delta.heldCargo!==-quantity||deposit[0].delta.food!==quantity||deposit[0].delta.ownedSupplies!==undefined)throw Error("Invalid ranked pickup storage route forecast");
+   }
    localDecision=id;
   }
   const causes=unique([stock.lastEvent,change.prior,localDecision].filter(Number.isSafeInteger)).sort(cmp);

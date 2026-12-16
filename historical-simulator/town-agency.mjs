@@ -110,9 +110,10 @@ function createAgencyTown({corpus,confidence=850000n,capacity=12n,inspectionCost
    daily?.install({scheduler,ledger,competition,commitments,layout,seed,recognition,discovery:siteKnowledge,reports:daily?.reportPlanning?siteReports:null});
    const homeArrivals=daily?.homeArrivalInquiry?layout.homes.map(h=>({actor:h.actor,node:h.home,region:h.home,site:"residence."+h.home,profile:"town.rest-sites"})):null;
    const objectivePolicy=daily?.objectiveReview?createDestinationObjectivePolicy({world,navigation:discovery,deferTicks:daily.objectiveDeferTicks,readoption:daily.objectiveReadoption}):null;
+   let destinationTravel=null;
    if(daily?.destinationTravel){
     const profiles=new Map(ledger.configuration.effort.map(p=>[p.actor,p]));
-    installDestinationTravel(scheduler,{ledger,commitments,competition,navigation:discovery,discovery:siteKnowledge,reports:daily.reportPlanning?siteReports:null,recognition,seed,every:1n,exploratoryWalk:daily.exploratoryWalkWeight>0,exploratoryArrivalInquiry:daily.exploratoryArrivalInquiry,exploratoryHopLimit:daily.exploratoryHopLimit,backtracking:daily.backtrackWeight>0,homeArrivalInquiry:daily.homeArrivalInquiry,objectivePolicy,
+    destinationTravel=installDestinationTravel(scheduler,{ledger,commitments,competition,navigation:discovery,discovery:siteKnowledge,reports:daily.reportPlanning?siteReports:null,recognition,seed,every:1n,exploratoryWalk:daily.exploratoryWalkWeight>0,exploratoryArrivalInquiry:daily.exploratoryArrivalInquiry,exploratoryHopLimit:daily.exploratoryHopLimit,backtracking:daily.backtrackWeight>0,homeArrivalInquiry:daily.homeArrivalInquiry,objectivePolicy,
      journeys:layout.homes.flatMap(h=>[
       {id:"rest-"+h.actor,actor:h.actor,...(daily.destinationDetours?{destinationNode:h.area}:{edge:road(h)}),mode,profile:"town.rest-sites",site:"public-rest."+h.area,kind:"rest"},
       ...(daily.alternativeRestSite?(profiles.get(h.actor).restSites??[]).filter(s=>s.discovery&&s.region!==h.area).map(s=>({id:"rest-"+h.actor+"-alternate",actor:h.actor,destinationNode:s.region,mode,profile:s.discovery.profile,site:s.discovery.site,kind:"rest"})):[]),
@@ -150,7 +151,7 @@ function createAgencyTown({corpus,confidence=850000n,capacity=12n,inspectionCost
     const support=value=>b.scores.find(x=>x.value===value).support;
     return 5000+Number((support(true)-support(false))/200n);
    }
-   return {concerns,beliefs,discovery,knowledge,routeExpectation,...(objectivePolicy?{objectivePolicy}:{}),...(siteKnowledge?{siteKnowledge,siteReports}:{}),...(daily?{arrivals,reports,memory,exchange,credibility}:{})};
+   return {concerns,beliefs,discovery,knowledge,routeExpectation,...(destinationTravel?{previewKnownRoute:destinationTravel.previewKnownRoute}:{}),...(objectivePolicy?{objectivePolicy}:{}),...(siteKnowledge?{siteKnowledge,siteReports}:{}),...(daily?{arrivals,reports,memory,exchange,credibility}:{})};
   }
  };
  return createTown({...options,agencyModel});

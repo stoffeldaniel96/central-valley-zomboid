@@ -112,9 +112,10 @@ function createTown({controls={},checkpoint=null,agencyModel=null,branch=checkpo
   const c=x.context,q=c.quantity;
   if(c.phase==="pickup"){
    add(id,Number(x.duration),{cargo:q},{cargo:-q,heldCargo:q});
-   // Reference direct return forecast only; no movement or deposit is admitted by pickup.
-   const effort=ledger.configuration.effort.find(p=>p.actor===actor).scheduled.leg;
-   add(id+"-travel",Number(c.travelTicks),{heldCargo:q,effort},{effort:-effort},[id],agency?agency.routeExpectation(actor,"return"):5000);
+   // A route-aware pickup uses the same perceived path as storage travel.
+   // The legacy direct reference remains available only outside that mode.
+   const route=c.storageRoute,effort=route?.travelEffort??ledger.configuration.effort.find(p=>p.actor===actor).scheduled.leg;
+   add(id+"-travel",Number(route?.travelTicks??c.travelTicks),{heldCargo:q,effort},{effort:-effort},[id],route?.successBps??(agency?agency.routeExpectation(actor,"return"):5000));
    add(id+"-deposit",1,{heldCargo:q},{heldCargo:-q,food:q},[id+"-travel"]);
   }else add(id,Number(x.duration),{heldCargo:q},{heldCargo:-q,food:q});
  }
@@ -158,7 +159,7 @@ function createTown({controls={},checkpoint=null,agencyModel=null,branch=checkpo
   for(const m of l.merchants){const suppliers=[...suppliersFor(l,m).map(e=>({procurement:m.id+"-"+e.id,seller:e.actor})),...(l.freight&&m.id==="grocer"?[{procurement:freightId,seller:l.employers[1].actor}]:[])];capital.set(m.id,installTownCapital(scheduler,{ledger,merchant:m,agreements:expenses.filter(x=>x.debtor===m.actor).map(x=>x.agreement),suppliers,target:BigInt(l.controls.households)*2n,offer},{seed}))}
  }
  const provisioningJourneys=l.residences.flatMap(h=>destinations(l,h).map(m=>({id:String(h.actor)+"-"+m.id,binding:binding(h,m),requirements,policy,tenderAccount:acct(h.actor),firstAt:h.startAt,idleTicks:20n,stepTicks:1n,maxQuantity:2n,...(daily?.localPurchase?{localPurchase:true}:{}),...(daily?.localDelivery?{localDelivery:true}:{}),departureEvery:day,departureOffsets:h.operator?[0n]:[0n,10n,16n]})));
- installProvisioningJourneys(scheduler,{households,ledger,commitments,competition,onReturn,strandedReturns:daily?.cargoReturns??false,observeArrival:({world,buyer,merchant})=>experience.observe(buyer,merchant,{expectedRevision:world.revision}),journeys:provisioningJourneys,offers:({journey,maximum})=>{const m=merchants.get(journey.binding.merchant);return Array.from({length:Number(maximum)},(_,i)=>{const quantity=BigInt(i+1);return {id:String(quantity),request:{merchant:m.id,quantity,buyerAssent:true,offer:offer(journey.binding.buyer,m.actor,quantity*m.price,"town household supplies")}}})}},{seed});
+ installProvisioningJourneys(scheduler,{households,ledger,commitments,competition,onReturn,strandedReturns:daily?.cargoReturns??false,...(daily?.cargoDestinations?{pickupRoute:({actor,region})=>agency.previewKnownRoute({actor,kind:"storage",site:"storage."+region})}:{}),observeArrival:({world,buyer,merchant})=>experience.observe(buyer,merchant,{expectedRevision:world.revision}),journeys:provisioningJourneys,offers:({journey,maximum})=>{const m=merchants.get(journey.binding.merchant);return Array.from({length:Number(maximum)},(_,i)=>{const quantity=BigInt(i+1);return {id:String(quantity),request:{merchant:m.id,quantity,buyerAssent:true,offer:offer(journey.binding.buyer,m.actor,quantity*m.price,"town household supplies")}}})}},{seed});
  if(l.freight)installSupplierFreight(scheduler,{ledger,commitments,routes:[{id:"packer-east",carrier:l.employers[1].actor,buyer:l.merchants[0].actor,account:acct(l.merchants[0].actor),procurement:freightId,firstAt:11n,every:day,stepTicks:1n,capacity:BigInt(l.controls.households),reserve:0n,stops:[{region:west,stock:supplier(l.employers[1]),requires:[]},{region:crossing,stock:freightStock,requires:[crossCondition()]},{region:east,stock:remoteStock,requires:[crossCondition()]}]}],dispatch:({maximum})=>maximum,offer:({route,state,maximum})=>{
   if(l.financial)return capital.get("grocer").freightOffer(route.procurement);
   const target=BigInt(l.controls.households)*2n,quantity=state.stock.amount<target?min(maximum,target-state.stock.amount):0n;
