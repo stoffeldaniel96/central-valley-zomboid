@@ -46,7 +46,7 @@ function installEmploymentRelationship(scheduler,{ledger,obligations,attendance,
   if(specs.has(c.id))throw Error("Duplicate employment relationship");
   specs.set(c.id,{duty,region:c.region});
  }
- const config={version:1,rule,priority,policy:choiceProfile,historyLimit:8,specs:[...specs.values()],exchange:exchange.configuration(),information:runtime.informationDefinitions()};
+ const config={version:2,rule,priority,policy:choiceProfile,historyLimit:8,interruptionOpportunity:"after-commitment-release-and-due-retry",specs:[...specs.values()],exchange:exchange.configuration(),information:runtime.informationDefinitions()};
  const expressionChoice=createLocalExpressionChoice({world:w,runtime,observe:()=>({perceived:true,permission:true})});
  const event=id=>{if(!eid(id)||id>w.eventCount)throw Error("Invalid employment relationship event");return w.events(id-1,1)[0]};
  function spec(contract,actor,role){
@@ -163,20 +163,30 @@ function installEmploymentRelationship(scheduler,{ledger,obligations,attendance,
   });
   return chooseCognitiveOperation({world:w,actor,profile:choiceProfile,operations,discover:()=>offers,appraise:({alternatives})=>ranking(alternatives,reviewValue),expectedRevision});
  }
- // First autonomous opportunity: a real interrupted shift, followed by
- // co-presence at the due boundary. The worker does not consult the neutral
- // outcome journal. No communication is manufactured for remote parties.
- function attemptExplanation(s,due){
+ // Consider an explanation when actual interruption releases the worker,
+ // with a second opportunity at the due boundary if the first was missed.
+ // An occupied worker is not assumed to remain available until the due tick.
+ function attemptExplanation(s,due,basis=null){
   const actor=s.duty.obligor,employer=s.duty.obligee,p=w.locate(actor),q=w.locate(employer);
   if(!eligible(p)||!eligible(q)||p.region!==q.region||commitments?.owner(actor)||commitments?.owner(employer))return;
-  const basis=w.entityHistory(actor).findLast(e=>e.activityId==="employment.shift-interrupted.v1"&&owned(e,actor)&&e.evidence?.contract===s.duty.agreement&&e.evidence.workBoundary===due);
+  basis??=w.entityHistory(actor).findLast(e=>e.activityId==="employment.shift-interrupted.v1"&&owned(e,actor)&&e.evidence?.contract===s.duty.agreement&&e.evidence.workBoundary===due);
   if(!basis)return;
+  sync();
+  // An understood and appraised explanation is not repeated at the due
+  // boundary. The journal, not an ephemeral callback flag, owns this check.
+  if(appraisals.some(x=>x.actor===employer&&x.reporter===actor&&x.occurrence.agreement===s.duty.agreement&&x.occurrence.due===due&&x.reason==="unable-to-complete"))return;
   const payload=prepare({actor,contract:s.duty.agreement,due,reason:"unable-to-complete",basis:basis.id,...current()});
   const chosen=express({actor,payload:payload.id,...current()});
   if(chosen.expression===null)return;
   // Attentive local reception here is an explicit reference assumption.
   const interpreted=receive({actor:employer,expression:chosen.expression,attentive:true,...current()});
   if(interpreted?.evidence.localSignal.information?.status==="understood")appraise({actor:employer,expression:chosen.expression,...current()});
+ }
+ function onInterrupted(actor,id){
+  const basis=event(id),v=basis.evidence,s=spec(v?.contract,actor,"obligor");
+  if(!owned(basis,actor)||basis.activityId!=="employment.shift-interrupted.v1"||basis.at!==w.time||v.version!==1)throw Error("Invalid current employment interruption opportunity");
+  scheduledDutyOccurrence(s.duty,v.workBoundary);
+  attemptExplanation(s,v.workBoundary,basis);
  }
  const task=(s,due)=>({key:"relationship:"+s.duty.agreement,at:due,priority,payload:{contract:s.duty.agreement,due}});
  scheduler.register({id:rule,saveState:()=>config,loadState:v=>{if(!same(v,config))throw Error("Incompatible employment relationship profile")},execute:({time,activation,schedule})=>{
@@ -203,6 +213,6 @@ function installEmploymentRelationship(scheduler,{ledger,obligations,attendance,
   if([...appraisals,...reviews].some(x=>!effects.has(x.event)))throw Error("Employment assessment lacks selected cognitive operation");
   return appraisals.length+reviews.length;
  }
- return {prepare,express,receive,appraise,review,history,verifyHistory,replay:eventId=>{sync();return replayCognitiveChoice(w,eventId,operations)}};
+ return {prepare,express,receive,appraise,review,history,verifyHistory,onInterrupted,replay:eventId=>{sync();return replayCognitiveChoice(w,eventId,operations)}};
 }
 export {installEmploymentRelationship,appraisalActivity,reviewActivity};

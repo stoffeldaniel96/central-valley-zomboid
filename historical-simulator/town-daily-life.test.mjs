@@ -782,14 +782,20 @@ test("an actual interrupted shift can produce an autonomous local explanation an
  for(const t of [a,b])localCondition(t,localRegion,"work-grower",false);
  localPair(a,b,3n);
  const interruption=localEvents(a,"employment.shift-interrupted.v1")[0];assert.ok(interruption);
+ const early=a.employmentRelationship.history(q);
+ assert.equal(early.explanations.length,1,"Interrupted local worker can communicate before competing activities occupy the later due boundary");
+ assert.equal(early.reviews.length,0);
+ const appraisal=a.world.events(early.explanations[0].event-1,1)[0];
+ assert.equal(appraisal.at,interruption.at);
+ assert.ok(interruption.id<appraisal.id);
  for(const t of [a,b])localCondition(t,localRegion,"work-grower",true);
  const restored=localTown(relationshipOptions,a.checkpoint());
  localPair(a,b,5n);localPair(b,restored,5n);
  const r=a.employmentRelationship.history(q);
  assert.ok(r.reviews.length);
- // If the employee was occupied or had left, no explanation is fabricated.
- // In this authored local-work fixture both parties remain on site.
+ // The scheduled due-boundary retry must not repeat an already appraised claim.
  assert.equal(r.explanations.length,1);
+ assert.deepEqual(r.explanations,early.explanations);
  assert.equal(r.explanations[0].reason,"unable-to-complete");
  const prepared=a.world.events().find(e=>e.evidence?.informationPayload?.sourceEvent===interruption.id);
  assert.ok(prepared);
@@ -798,4 +804,20 @@ test("an actual interrupted shift can produce an autonomous local explanation an
  assert.deepEqual(restored.employmentRelationship.history(q),r);
  assert.equal(a.employmentRelationship.verifyHistory(),restored.employmentRelationship.verifyHistory());
  assert.ok(Object.values(townSummary(a).checks).every(Boolean));
+});
+
+test("interruption opportunity does not communicate with a remote employer and due-boundary retry does not invent a meeting",()=>{
+ const a=localOpening(relationshipOptions),q=relationQuery(a);
+ a.world.transferEntity({ordinal:q.actor,to:localHome,reason:"Employer away during interruption",...revision(a)});
+ const b=localTown(relationshipOptions,a.checkpoint());
+ localPair(a,b,2n);
+ for(const t of [a,b])localCondition(t,localRegion,"work-grower",false);
+ localPair(a,b,3n);
+ const interruption=localEvents(a,"employment.shift-interrupted.v1")[0];assert.ok(interruption);
+ assert.equal(a.employmentRelationship.history(q).explanations.length,0);
+ assert.ok(!a.world.events().some(e=>e.evidence?.informationPayload?.sourceEvent===interruption.id));
+ const restored=localTown(relationshipOptions,a.checkpoint());
+ localPair(a,b,5n);localPair(b,restored,5n);
+ assert.deepEqual(a.employmentRelationship.history(q),{explanations:[],reviews:[]});
+ assert.equal(a.employmentRelationship.verifyHistory(),restored.employmentRelationship.verifyHistory());
 });

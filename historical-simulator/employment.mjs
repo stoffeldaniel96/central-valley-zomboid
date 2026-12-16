@@ -32,8 +32,9 @@ function normalizeEmployment(raw){
  }
  return structuredClone({...raw,inputs,outputs,requires,...(commute?{commute}:{})});
 }
-function installEmployment(scheduler,{ledger,jobs,payment,onReturn=null,commitments=null,competition=null,immediateInterruptions=false,strandedReturns=false},{rule="employment",workPriority=5,payPriority=6,seed=true}={}){
+function installEmployment(scheduler,{ledger,jobs,payment,onReturn=null,onInterrupted=null,commitments=null,competition=null,immediateInterruptions=false,strandedReturns=false},{rule="employment",workPriority=5,payPriority=6,seed=true}={}){
  if(competition&&!commitments)throw Error("Activity competition requires commitments");
+ if(onInterrupted!==null&&typeof onInterrupted!=="function")throw Error("Invalid employment interruption observer");
  if(typeof strandedReturns!=="boolean"||strandedReturns&&(!competition||!commitments))throw Error("Invalid stranded return policy");
  if(typeof immediateInterruptions!=="boolean"||immediateInterruptions&&!commitments)throw Error("Invalid immediate employment interruption policy");
  if(!token(rule)||!Array.isArray(jobs)||!jobs.length||jobs.length>4096||typeof payment!=="function"||!Number.isSafeInteger(workPriority)||!Number.isSafeInteger(payPriority)||typeof seed!=="boolean")throw Error("Invalid bounded employment provider");
@@ -226,7 +227,7 @@ function installEmployment(scheduler,{ledger,jobs,payment,onReturn=null,commitme
    const person=world.locate(s.worker),member=c.group===undefined?true:world.groupMembershipBefore(c.group,s.worker).member;
    const local=p.localStart!==undefined,continuous=c.commute&&scheduledEffort.has(s.worker);
    const arrival=continuous?shiftArrival(s,p,time):null,interruptions=arrival?shiftInterruptions(s,arrival):[];
-   if(interruptions.length&&person.template==="human"&&eligible.has(person.state))recordInterruptedShift(s,arrival,interruptions,time,person);
+   const interruptedEvent=interruptions.length&&person.template==="human"&&eligible.has(person.state)?recordInterruptedShift(s,arrival,interruptions,time,person):null;
    const ready=interruptions.length===0&&(!commitments||c.commute?(!c.commute||commitments.owner(s.worker)===s.owner):commitments.owner(s.worker)===null)&&person.template==="human"&&eligible.has(person.state)&&person.region===s.region&&member&&c.requires.every(q=>world.condition(q.region,q.id)?.value===q.value)&&c.inputs.every(x=>world.resource(x.region,x.id)?.amount>=x.amount);
    if(ready&&ledger.canFundActivity?.(s.worker,BigInt(c.commute&&!local?c.commute.route.length-1:0),1n)!==false){
     const e=world.commitResourceFlow({expectedRevision:world.revision,flowId:s.mechanism,kind:"production",inputs:c.inputs,outputs:c.outputs,requirements:c.requires,workers:{region:s.region,template:"human",state:person.state,count:1n,ranges:[{start:s.worker,end:s.worker+1n}],...(c.group===undefined?{}:{group:c.group})},reason:"Contracted individual performs finite productive work",causes:links([contract.id,contract.lastEvent,p.commuteEvent,p.localStart]),evidence:{version:1,employment:c.id,contract:c.contract,workBoundary:time,...(local?{localStart:p.localStart}:{})}});
@@ -237,6 +238,7 @@ function installEmployment(scheduler,{ledger,jobs,payment,onReturn=null,commitme
    if(local){if(commitments.owner(s.worker)===s.owner)commitments.release(s.worker,s.owner);}
    else if(c.commute){if(commitments.owner(s.worker)===s.owner)schedule(rule,edgeTask(s,time+c.payDelay+c.commute.edgeTicks,"return",time,p.commuteEvent??null));}
    else if(time+c.workEvery<s.until)schedule(rule,workTask(s,time+c.workEvery));
+   if(interruptedEvent)onInterrupted?.(s.worker,interruptedEvent.id);
    return;
   }
   if(p.kind!=="pay"||!Number.isSafeInteger(p.event)||p.event<1||p.event>world.eventCount||activation.key!==payKey(c.id,p.event)||!Number.isSafeInteger(p.attempt)||p.attempt<1||p.attempt>c.maxPayAttempts)throw Error("Invalid payroll activation");
@@ -288,6 +290,8 @@ function installEmployment(scheduler,{ledger,jobs,payment,onReturn=null,commitme
    // resident is not teleported back onto the commute route.
    if(index>0&&task.payload.localStart===undefined)schedule(rule,edgeTask(s,time+q.edgeTicks,"return",task.at,e.id));
    else if(!commitments.release(s.worker,s.owner))throw Error("Missing interrupted shift commitment");
+   // Only after the existing authority resolves the actual commitment.
+   onInterrupted?.(s.worker,e.id);
   }});
  }
  if(seed)for(const s of specs.values()){
