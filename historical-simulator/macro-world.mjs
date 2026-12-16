@@ -875,7 +875,10 @@ class MacroWorld {
   commitResourceFlow({expectedRevision,flowId,kind,inputs=[],outputs=[],boundary,requirements=[],workers=null,supportingWorkers=[],subject=null,reason,causes=[],evidence}){this.#assertWritable();
     if(expectedRevision!==this.#revision)throw new Error("Stale resource flow");
     name(flowId,"flow id");name(reason,"reason");
-    if(!["production","transport"].includes(kind)||!Array.isArray(inputs)||!Array.isArray(outputs)||!outputs.length)throw new Error("Invalid flow");
+    if(!["production","transport","custody"].includes(kind)||!Array.isArray(inputs)||!Array.isArray(outputs)||kind!=="custody"&&!outputs.length)throw new Error("Invalid flow");
+    // A custody conversion is one local stock side of an atomic domain
+    // event. The owning ledger must validate the matching held quantity.
+    if(kind==="custody"&&(inputs.length+outputs.length!==1||boundary!==undefined||!workers||quantity(workers.count)!==1n||workers.template!=="human"||!Array.isArray(workers.ranges)||workers.ranges.length!==1||workers.ranges[0].end-workers.ranges[0].start!==1n||workers.region!==(inputs[0]??outputs[0]).region||supportingWorkers.length||subject!==null||requirements.length))throw Error("Invalid local custody conversion");
     if(kind==="production"&&!inputs.length&&!boundary)throw new Error("Production requires inputs or declared boundary source");
     if(boundary!==undefined){name(boundary,"boundary source");if(kind!=="production"||inputs.length)throw new Error("Invalid boundary source");}
     if(kind==="transport"&&(inputs.length!==1||outputs.length!==1||inputs[0].region===outputs[0].region||inputs[0].id!==outputs[0].id||inputs[0].unit!==outputs[0].unit||quantity(inputs[0].amount)!==quantity(outputs[0].amount)))throw new Error("Transport must conserve stock");

@@ -24,7 +24,7 @@ import {destinationTravelMovement,verifyDestinationTravel} from "./destination-t
 const journeys=["employment.commute.v1","household.provisioning-travel.v1",destinationTravelMovement];
 const choiceEffort="activity.effort-choice.v1";
 const arrangedTransfer="economy.arranged-transfer.v1";
-const mechanism="economy.exchange.v1",tradeMechanism="economy.settlement.v1",custodyMechanism="economy.custody.v1",clearingMechanism="economy.clearing.v1",repaymentMechanism="economy.repayment.v1",agreementMechanism="economy.service-agreement.v1",earnMechanism="economy.service-earned.v1",recurringAgreementMechanism="economy.recurring-agreement.v1",recurringDueMechanism="economy.recurring-due.v1",merchantMechanism="economy.merchant-checkout.v1",procurementMechanism="economy.procurement.v1",creditProcurementMechanism="economy.credit-procurement.v1",extensionMechanism="economy.obligation-extension.v1",deliveryMechanism="economy.merchant-delivery.v1",distributionMechanism="economy.claim-distribution.v1",debitMechanism="economy.claim-collection.v1",consumptionMechanism="economy.physical-consumption.v1",eligible=["susceptible","resistant","incubating"];
+const mechanism="economy.exchange.v1",tradeMechanism="economy.settlement.v1",custodyMechanism="economy.custody.v1",clearingMechanism="economy.clearing.v1",repaymentMechanism="economy.repayment.v1",agreementMechanism="economy.service-agreement.v1",earnMechanism="economy.service-earned.v1",recurringAgreementMechanism="economy.recurring-agreement.v1",recurringDueMechanism="economy.recurring-due.v1",merchantMechanism="economy.merchant-checkout.v1",procurementMechanism="economy.procurement.v1",creditProcurementMechanism="economy.credit-procurement.v1",extensionMechanism="economy.obligation-extension.v1",deliveryMechanism="economy.merchant-delivery.v1",portableMechanism="economy.portable-purchase.v1",distributionMechanism="economy.claim-distribution.v1",debitMechanism="economy.claim-collection.v1",consumptionMechanism="economy.physical-consumption.v1",eligible=["susceptible","resistant","incubating"];
 const kinds=["individual","household","organization","public","boundary"];
 const validId=x=>typeof x==="string"&&x.trim()===x&&x.length>0&&x.length<=200;
 const plain=(x,keys)=>{if(!x||typeof x!=="object"||Array.isArray(x)||Object.keys(x).some(k=>!keys.includes(k)))throw Error("Invalid economic contract")};
@@ -229,10 +229,11 @@ function normalizeEconomy(raw){
  return {version:1,source:raw.source,accounts,...(effort?{effort}:{}),...(production?{production}:{}),...(consumption.length?{consumables:consumption}:{}),...(pools.length?{pools}:{}),...(settlement?{settlement}:{}),...(raw.distributions===undefined?{}:{distributions:normalizeDistributions(raw.distributions,poolMap,accounts,settlement)}),...(raw.collections===undefined?{}:{collections:normalizeCollections(raw.collections,poolMap,accounts,settlement)})};
 }
 class EconomicLedger{
- #arrangements=null;#arrangedTransfers=new Map();
+ #arrangements=null;#arrangedTransfers=new Map();#portableBindings=new Map();#portableQuantities=new Map();
  #world;#config;#accounts=new Map();#personalAccounts=new Map();#householdReserves=new Map();#pools=new Map();#credits=new Map();#distributed=new Set();#collected=new Set();#cursor=0;#transactions=0;#attempts=0;#refused=0;#infeasible=0;#custody=null;#deferred=null;#services=null;#recurring=null;#tradeCredit=new Map();#production=null;#effort=null;
  constructor(world,raw){this.#world=world;this.#config=normalizeEconomy(raw);if(this.#config.settlement?.arrangedExchange)this.#arrangements=new ArrangementState(world,{intentions:new IntentionState(world,{maxActivePerActor:128}),maxActivePerActor:128});
  for(const p of this.#config.pools??[])this.#pools.set(p.id,p);
+ for(const m of this.#config.settlement?.merchants??[])for(const c of m.collection){if(c.delivery?.portableAsset)this.#portableBindings.set(c.delivery.portableAsset,{merchant:m.id,buyer:c.buyer});}
  for(const m of this.#config.settlement?.merchants??[])for(const c of m.collection)if(c.delivery?.household){
   const h=c.delivery.household,k=JSON.stringify([h.home,String(h.index),m.unit]),r=this.#householdReserves.get(k)??[];
   r.push({merchant:m.id,buyer:c.buyer,upstream:[{region:m.region,stock:c.stock},...c.delivery.stops.slice(0,-1)]});this.#householdReserves.set(k,r);
@@ -248,7 +249,7 @@ class EconomicLedger{
    }
   }
  }
- for(const x of this.#config.accounts){this.#accounts.set(x.id,{...x,balance:x.opening,lastEvent:null});if(x.owner.kind==="individual"){const ids=this.#personalAccounts.get(x.owner.id)??[];ids.push(x.id);this.#personalAccounts.set(x.owner.id,ids)}}if(this.#config.settlement?.custody)this.#custody=new AssetCustody(this.#config.settlement);if(this.#config.production)this.#production=new PhysicalProduction(this.#config.production);if(this.#config.effort){for(const p of this.#config.effort)if(world.locate(p.actor).template!=="human")throw Error("Invalid effort individual");this.#effort=new ActivityEffort(this.#config.effort)}if(this.#config.settlement?.deferred)this.#deferred=new DeferredPayments(this.#config.settlement);if(this.#config.settlement?.deferred?.services)this.#services=new ServiceContracts(this.#config.settlement.deferred.services);if(this.#config.settlement?.deferred?.recurring)this.#recurring=new RecurringObligations(this.#config.settlement.units)}
+ for(const x of this.#config.accounts){this.#accounts.set(x.id,{...x,balance:x.opening,lastEvent:null});if(x.owner.kind==="individual"){const ids=this.#personalAccounts.get(x.owner.id)??[];ids.push(x.id);this.#personalAccounts.set(x.owner.id,ids)}}if(this.#config.settlement?.custody)this.#custody=new AssetCustody(this.#config.settlement,{purchase:id=>{const b=this.#portableBindings.get(id);return b?{owner:b.buyer,quantity:this.#portableQuantities.get(id)??0n}:null}});if(this.#config.production)this.#production=new PhysicalProduction(this.#config.production);if(this.#config.effort){for(const p of this.#config.effort)if(world.locate(p.actor).template!=="human")throw Error("Invalid effort individual");this.#effort=new ActivityEffort(this.#config.effort)}if(this.#config.settlement?.deferred)this.#deferred=new DeferredPayments(this.#config.settlement);if(this.#config.settlement?.deferred?.services)this.#services=new ServiceContracts(this.#config.settlement.deferred.services);if(this.#config.settlement?.deferred?.recurring)this.#recurring=new RecurringObligations(this.#config.settlement.units)}
  get configuration(){return structuredClone(this.#config)}
  boundTo(world){return this.#world===world}
  // Validate authoritative history without scanning aggregate account totals.
@@ -716,16 +717,23 @@ class EconomicLedger{
   this.#sync();return {eventId:e.id,outcome:result.evidence.outcome,issues:structuredClone(result.evidence.issues),postings:structuredClone(result.evidence.postings),resources:structuredClone(e.resources)};
  }
  #purchaseReserveStocks(m,slot,before){
-  const stops=slot.delivery?.stops??[],final=stops.at(-1),route=[{region:m.region,stock:slot.stock},...stops],others=[];
+  const stops=slot.delivery?.stops??[],final=stops.at(-1),route=[{region:m.region,stock:slot.stock},...stops],others=[],related=[[m,slot]];
   if(slot.delivery?.household){
    const h=slot.delivery.household,k=JSON.stringify([h.home,String(h.index),m.unit]);
-   for(const entry of this.#householdReserves.get(k)??[])if(entry.merchant!==m.id||entry.buyer!==slot.buyer)others.push(...entry.upstream);
+   for(const entry of this.#householdReserves.get(k)??[])if(entry.merchant!==m.id||entry.buyer!==slot.buyer){others.push(...entry.upstream);const other=this.#config.settlement.merchants.find(x=>x.id===entry.merchant);related.push([other,other.collection.find(x=>x.buyer===entry.buyer)]);}
   }else if(slot.delivery?.sharedFinal)for(const other of this.#config.settlement.merchants){
    if(other.id===m.id||other.unit!==m.unit)continue;
    const c=other.collection.find(x=>x.buyer===slot.buyer&&x.delivery?.sharedFinal&&!x.delivery.household),end=c?.delivery.stops.at(-1);
-   if(end?.region===final.region&&end.stock===final.stock)others.push({region:other.region,stock:c.stock},...c.delivery.stops.slice(0,-1));
+   if(end?.region===final.region&&end.stock===final.stock){others.push({region:other.region,stock:c.stock},...c.delivery.stops.slice(0,-1));related.push([other,c]);}
   }
-  return [...others,...route].map(s=>{const v=this.#world.resourceBefore(s.region,s.stock,before);if(!v||v.unit!==m.unit)throw Error("Missing purchase reserve stock");return v});
+  const stocks=[...others,...route].map(s=>{const v=this.#world.resourceBefore(s.region,s.stock,before);if(!v||v.unit!==m.unit)throw Error("Missing purchase reserve stock");return v});
+  const held=related.flatMap(([merchant,c])=>{
+   if(!c.delivery?.portableAsset)return [];
+   const state=this.#custody.state({kind:"purchase",id:c.delivery.portableAsset},id=>this.#lookup(id));
+   return [{kind:"portablePurchase",asset:state.asset,merchant:merchant.id,buyer:c.buyer,unit:m.unit,amount:state.quantity,lastEvent:state.lastEvent}];
+  });
+  // Keep the physical final destination last for existing provisioning proof.
+  stocks.splice(Math.max(0,stocks.length-1),0,...held);return stocks;
  }
  #deliveryRoute(merchant,buyer){
   const m=this.#config.settlement?.merchants?.find(x=>x.id===merchant),slot=m?.collection.find(x=>x.buyer===buyer);
@@ -769,6 +777,38 @@ class EconomicLedger{
   }
   return {evidence:{version:1,source:this.#config.source,request:{merchant:m.id,buyer,to:dest.region,quantity:amount,...(returnContext?{returnContext}:{}),...(deliveryContext?{deliveryContext}:{})},sourceStock:source,targetStock:target,checks},resources,causes:unique(causes),cargo:[{from:source.id,to:target.id,unit:m.unit,amount}]};
  }
+ #portablePurchasePlan(request,region,before){
+  plain(request,["merchant","buyer","phase","quantity","assent"]);
+  const buyer=integer(request.buyer),quantity=integer(request.quantity),{m,slot,route}=this.#deliveryRoute(request.merchant,buyer),id=slot.delivery.portableAsset;
+  if(!id||request.assent!==true||!["pickup","deposit"].includes(request.phase)||quantity<=0n)throw Error("Invalid portable purchase request");
+  const pickup=request.phase==="pickup",stop=pickup?route[0]:route.at(-1);
+  if(region!==stop.region)throw Error("Portable purchase requires local collection or deposit");
+  const stock=this.#world.resourceBefore(region,stop.stock,before),asset={kind:"purchase",id};
+  if(!stock||stock.unit!==m.unit||pickup&&stock.amount<quantity)throw Error("Insufficient or missing portable purchase stock");
+  const opening=this.#custody.state(asset,k=>this.#lookup(k)),delta=pickup?quantity:-quantity,after=opening.quantity+delta;
+  if(after<0n||pickup&&after>slot.delivery.carryLimit)throw Error("Invalid portable purchase quantity or carrying limit");
+  const change=this.#custody.purchaseChange(asset,buyer,delta,k=>this.#lookup(k));
+  const resources=[{region,id:stock.id,unit:m.unit,before:stock.amount,after:stock.amount-delta,debit:pickup?quantity:0n,credit:pickup?0n:quantity}];
+  const causes=unique([stock.lastEvent,change.prior].filter(Number.isSafeInteger)).sort(cmp);
+  return {evidence:{version:1,source:this.#config.source,request:{merchant:m.id,buyer,phase:request.phase,quantity,assent:true},stock,asset,before:opening.quantity,after,custody:change},resources,causes,change};
+ }
+ #applyPortablePurchase(e){
+  const p=e.evidence,worker=e.participants,buyer=p?.request?.buyer;
+  if(e.kind!=="resource-flow"||e.flowKind!=="custody"||p?.version!==1||p.source!==this.#config.source||worker?.template!=="human"||!eligible.includes(worker.state)||worker.count!==1n||worker.ranges?.length!==1||worker.ranges[0].start!==buyer||worker.ranges[0].end!==buyer+1n||e.boundary!==null||e.requirements?.length||e.supportingWorkers?.length||e.effects?.length)throw Error("Invalid portable purchase journal");
+  const plan=this.#portablePurchasePlan(p.request,worker.region,e.id);
+  if(!exactTerms(p,plan.evidence)||!exactTerms(e.resources,plan.resources)||!exactTerms(e.causes,plan.causes))throw Error("Portable purchase replay mismatch");
+  if(p.after===0n)this.#portableQuantities.delete(p.asset.id);else this.#portableQuantities.set(p.asset.id,p.after);
+  this.#custody.applyTrade([plan.change],e.id);
+ }
+ // Trusted local action boundary; ranking/admission is a separate provider.
+ movePortablePurchase(request,{expectedRevision}={}){
+  const w=this.#world;if(expectedRevision!==w.revision)throw Error("Stale portable purchase transfer");
+  this.#sync();const buyer=integer(request?.buyer),person=w.locate(buyer);
+  if(person.template!=="human"||!eligible.includes(person.state))throw Error("Invalid portable purchase actor");
+  const plan=this.#portablePurchasePlan(request,person.region,w.eventCount+1),r=plan.resources[0],entry={region:r.region,id:r.id,unit:r.unit,amount:plan.evidence.request.quantity};
+  const e=w.commitResourceFlow({expectedRevision,flowId:portableMechanism,kind:"custody",inputs:r.debit?[entry]:[],outputs:r.credit?[entry]:[],workers:{region:person.region,template:"human",state:person.state,count:1n,ranges:[{start:buyer,end:buyer+1n}]},reason:r.debit?"Buyer collects owned merchandise into physical custody":"Buyer deposits held merchandise into bound household stock",causes:plan.causes,evidence:plan.evidence});
+  this.#sync();return {eventId:e.id,asset:this.custodyLocations(plan.evidence.asset)};
+ }
  #applyDelivery(e){
   const p=e.evidence;
   if(p?.version!==1||p.source!==this.#config.source||e.kind!=="transfer"||e.template!=="human"||!eligible.includes(e.state)||e.count!==1n||e.ranges?.length!==1||e.ranges[0].start!==p.request?.buyer||e.ranges[0].end!==p.request.buyer+1n||e.to!==p.request.to)throw Error("Invalid purchased cargo journal");
@@ -784,7 +824,7 @@ class EconomicLedger{
  }
  deliveryState(merchant,buyer){
   this.#sync();const {m,slot,route}=this.#deliveryRoute(merchant,integer(buyer));
-  return {merchant:m.id,buyer:slot.buyer,unit:m.unit,carryLimit:slot.delivery.carryLimit,location:this.#world.locate(slot.buyer).region,...(slot.delivery.household?{household:structuredClone(slot.delivery.household)}:{}),stocks:route.map(s=>{const v=this.#world.resourceBefore(s.region,s.stock);if(!v||v.unit!==m.unit)throw Error("Missing delivery stock");return v}),...(slot.delivery.sharedFinal?{reserveStocks:this.#purchaseReserveStocks(m,slot,this.#world.eventCount+1)}:{})};
+  return {merchant:m.id,buyer:slot.buyer,unit:m.unit,carryLimit:slot.delivery.carryLimit,location:this.#world.locate(slot.buyer).region,...(slot.delivery.household?{household:structuredClone(slot.delivery.household)}:{}),stocks:route.map(s=>{const v=this.#world.resourceBefore(s.region,s.stock);if(!v||v.unit!==m.unit)throw Error("Missing delivery stock");return v}),...(slot.delivery.portableAsset?{portable:this.#custody.state({kind:"purchase",id:slot.delivery.portableAsset},id=>this.#lookup(id))}:{}),...(slot.delivery.sharedFinal||slot.delivery.portableAsset?{reserveStocks:this.#purchaseReserveStocks(m,slot,this.#world.eventCount+1)}:{})};
  }
  carryPurchase(request,{expectedRevision}={}){
   const w=this.#world;if(expectedRevision!==w.revision)throw Error("Stale purchased cargo transfer");
@@ -882,7 +922,7 @@ class EconomicLedger{
   const e=w.recordParticipation({expectedRevision,region:person.region,activityId:debitMechanism,template:"human",state:person.state,ranges:[{start:actor,end:actor+1n}],reason:"Authorized individual collects standing mandated claims from financially qualified prior participants",causes:plan.causes,evidence:plan.evidence});
   this.#sync();return {eventId:e.id,posting:structuredClone(plan.evidence.posting),debit:structuredClone(plan.evidence.debit),excludedCount:plan.evidence.excludedCount,unaffordableCount:plan.evidence.qualification.counts.unaffordable};
  }
- #sync(){const r=this.#world.mechanismEvents(this.#cursor,[mechanism,tradeMechanism,arrangedTransfer,consumptionMechanism,startActivity,finishActivity,restActivity,choiceEffort,custodyMechanism,clearingMechanism,repaymentMechanism,agreementMechanism,earnMechanism,recurringAgreementMechanism,recurringDueMechanism,merchantMechanism,procurementMechanism,creditProcurementMechanism,extensionMechanism,deliveryMechanism,distributionMechanism,debitMechanism,...(this.#effort?.scheduled?journeys:[]),...(this.#services?.automaticMechanisms??[])]);for(const e of r.events){if(e.interactionId===tradeMechanism)this.#applyTrade(e);else if(e.interactionId===arrangedTransfer)this.#applyArrangedTransfer(e);else if(e.activityId===consumptionMechanism)this.#applyPhysicalConsumption(e);else if((e.activityId??e.interactionId)===startActivity||e.activityId===finishActivity)this.#applyProduction(e);else if(e.activityId===restActivity)this.#applyRest(e);else if(e.activityId===choiceEffort)this.#applyChoiceEffort(e);else if((e.activityId??e.interactionId)===custodyMechanism)this.#applyCustody(e);else if(e.activityId===clearingMechanism)this.#applyClearing(e);else if(e.interactionId===repaymentMechanism)this.#applyRepayment(e);else if(e.interactionId===agreementMechanism)this.#applyAgreement(e);else if(e.activityId===earnMechanism)this.#applyEarned(e);else if(e.interactionId===recurringAgreementMechanism)this.#applyRecurringAgreement(e);else if(e.activityId===recurringDueMechanism)this.#applyRecurringDue(e);else if(e.interactionId===merchantMechanism)this.#applyMerchant(e);else if(e.interactionId===procurementMechanism)this.#applyProcurement(e);else if(e.interactionId===creditProcurementMechanism)this.#applyCreditProcurement(e);else if(e.interactionId===extensionMechanism)this.#applyExtension(e);else if(e.movementId===deliveryMechanism){this.#applyDelivery(e);this.#effort?.applyLeg(e)}
+ #sync(){const r=this.#world.mechanismEvents(this.#cursor,[mechanism,tradeMechanism,arrangedTransfer,consumptionMechanism,startActivity,finishActivity,restActivity,choiceEffort,custodyMechanism,clearingMechanism,repaymentMechanism,agreementMechanism,earnMechanism,recurringAgreementMechanism,recurringDueMechanism,merchantMechanism,procurementMechanism,creditProcurementMechanism,extensionMechanism,deliveryMechanism,portableMechanism,distributionMechanism,debitMechanism,...(this.#effort?.scheduled?journeys:[]),...(this.#services?.automaticMechanisms??[])]);for(const e of r.events){if(e.interactionId===tradeMechanism)this.#applyTrade(e);else if(e.interactionId===arrangedTransfer)this.#applyArrangedTransfer(e);else if(e.activityId===consumptionMechanism)this.#applyPhysicalConsumption(e);else if((e.activityId??e.interactionId)===startActivity||e.activityId===finishActivity)this.#applyProduction(e);else if(e.activityId===restActivity)this.#applyRest(e);else if(e.activityId===choiceEffort)this.#applyChoiceEffort(e);else if((e.activityId??e.interactionId)===custodyMechanism)this.#applyCustody(e);else if(e.activityId===clearingMechanism)this.#applyClearing(e);else if(e.interactionId===repaymentMechanism)this.#applyRepayment(e);else if(e.interactionId===agreementMechanism)this.#applyAgreement(e);else if(e.activityId===earnMechanism)this.#applyEarned(e);else if(e.interactionId===recurringAgreementMechanism)this.#applyRecurringAgreement(e);else if(e.activityId===recurringDueMechanism)this.#applyRecurringDue(e);else if(e.interactionId===merchantMechanism)this.#applyMerchant(e);else if(e.interactionId===procurementMechanism)this.#applyProcurement(e);else if(e.interactionId===creditProcurementMechanism)this.#applyCreditProcurement(e);else if(e.interactionId===extensionMechanism)this.#applyExtension(e);else if(e.flowId===portableMechanism)this.#applyPortablePurchase(e);else if(e.movementId===deliveryMechanism){this.#applyDelivery(e);this.#effort?.applyLeg(e)}
   else if(this.#effort?.scheduled&&journeys.includes(e.movementId)){if(e.movementId===destinationTravelMovement)verifyDestinationTravel(this.#world,e,this.#config.effort.find(p=>p.actor===e.ranges[0].start)?.scheduled?.leg);this.#effort.applyLeg(e); }
   else if(e.activityId===distributionMechanism)this.#applyDistribution(e);else if(e.activityId===debitMechanism)this.#applyCollection(e);else if(this.#services?.automaticMechanisms.includes(e.activityId??e.interactionId??e.flowId??e.opportunity?.id)){for(const plan of this.#services.accrue(e)){
    this.#deferred.applyIssue(plan.obligation);

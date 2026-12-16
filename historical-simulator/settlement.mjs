@@ -70,7 +70,7 @@ function normalizeQuoteCalibration(raw,perLot){
 }
 function normalizeMerchants(raw,accounts,units,authority,custody){
  if(!custody||!Array.isArray(raw)||!raw.length||raw.length>1024)throw Error("Invalid merchant profile or missing custody");
- const ids=new Set(),sources=new Set(),slots=new Set(),shared=new Map(),householdRoutes=new Map(),byUnit=new Map(units.map(u=>[u.unit,u]));
+ const ids=new Set(),sources=new Set(),slots=new Set(),shared=new Map(),householdRoutes=new Map(),portableAssets=new Set(),byUnit=new Map(units.map(u=>[u.unit,u]));
  const result=raw.map(x=>{
   plain(x,["id","region","stock","unit","owner","prices","collection"]);plain(x.owner,["kind","id"]);
   const key=JSON.stringify([x.region,x.stock]);
@@ -80,8 +80,13 @@ function normalizeMerchants(raw,accounts,units,authority,custody){
   const collection=x.collection.map(c=>{
    plain(c,["buyer","stock","delivery"]);const buyer=integer(c.buyer),k=JSON.stringify([x.region,c.stock]);if(buyer<0n||buyers.has(buyer)||!valid(c.stock)||slots.has(k)||c.stock===x.stock)throw Error("Invalid merchant collection slot");buyers.add(buyer);slots.add(k);
    if(c.delivery===undefined)return {buyer,stock:c.stock};
-   plain(c.delivery,["carryLimit","stops","sharedFinal","household"]);if(c.delivery.sharedFinal!==undefined&&typeof c.delivery.sharedFinal!=="boolean")throw Error("Invalid shared final delivery flag");const carryLimit=integer(c.delivery.carryLimit),regions=new Set([x.region]);
+   plain(c.delivery,["carryLimit","stops","sharedFinal","household","portableAsset"]);if(c.delivery.sharedFinal!==undefined&&typeof c.delivery.sharedFinal!=="boolean")throw Error("Invalid shared final delivery flag");const carryLimit=integer(c.delivery.carryLimit),regions=new Set([x.region]);
    if(carryLimit<=0n||!Array.isArray(c.delivery.stops)||!c.delivery.stops.length||c.delivery.stops.length>32)throw Error("Invalid delivery route");
+   const portableAsset=c.delivery.portableAsset;
+   if(portableAsset!==undefined){
+    if(!valid(portableAsset)||portableAssets.has(portableAsset)||c.delivery.stops.length!==1)throw Error("Invalid portable purchase binding");
+    portableAssets.add(portableAsset);
+   }
    let household=null;
    if(c.delivery.household!==undefined){
     plain(c.delivery.household,["home","index"]);const {home}=c.delivery.household,index=integer(c.delivery.household.index);
@@ -105,7 +110,7 @@ function normalizeMerchants(raw,accounts,units,authority,custody){
     if(prior&&prior.destination!==destination||(prior?.upstream??0)+stops.length>47)throw Error("Conflicting or oversized shared household reserve");
     householdRoutes.set(hk,{destination,upstream:(prior?.upstream??0)+stops.length});
    }
-   return {buyer,stock:c.stock,delivery:{carryLimit,stops,...(c.delivery.sharedFinal===true?{sharedFinal:true}:{}),...(household?{household}:{})}};
+   return {buyer,stock:c.stock,delivery:{carryLimit,stops,...(c.delivery.sharedFinal===true?{sharedFinal:true}:{}),...(household?{household}:{}),...(portableAsset===undefined?{}:{portableAsset})}};
   }).sort((a,b)=>cmp(a.buyer,b.buyer));
   return {id:x.id,region:x.region,stock:x.stock,unit:x.unit,owner:{...x.owner},prices,collection};
  }).sort((a,b)=>cmp(a.id,b.id));

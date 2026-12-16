@@ -36,8 +36,9 @@ function normalizeCustody(raw,accounts,units,credentials){
  return {version:1,sites,initial};
 }
 class AssetCustody{
- #profile;#initial;#changed=new Map();#sites;#units;#credentials;
- constructor(profile){
+ #profile;#initial;#changed=new Map();#sites;#units;#credentials;#purchase;
+ constructor(profile,{purchase=null}={}){
+  this.#purchase=purchase;
   this.#profile=profile.custody;this.#initial=new Map(this.#profile.initial.map(x=>[assetKey(x.asset),x.lots]));
   this.#sites=new Map(this.#profile.sites.map(s=>[s.id,s]));this.#units=new Set(profile.units.filter(u=>u.form==="physical").map(u=>u.unit));this.#credentials=new Map(profile.credentials.map(c=>[c.id,c]));
  }
@@ -48,6 +49,7 @@ class AssetCustody{
    return {owner:integer(a.owner.id),quantity:a.balance};
   }
   if(asset.kind==="credential"){const c=this.#credentials.get(asset.id);if(c)return {owner:c.holder,quantity:1n}}
+  if(asset.kind==="purchase"){const p=this.#purchase?.(asset.id);if(p)return p;}
   throw Error("Unknown physical asset");
  }
  #lots(asset,account){
@@ -106,6 +108,12 @@ class AssetCustody{
   }else throw Error("Unknown custody action");
   const lots=this.#shift(this.#shift(state.lots,from,-amount),to,amount);
   return {request:normalized,actors,from,to,amount,titleOwner:state.titleOwner,prior:state.lastEvent,lots};
+ }
+ // Only the economic stock bridge changes the quantity of a purchase asset.
+ purchaseChange(asset,actor,delta,account){
+  const state=this.#lots(asset,account);
+  if(asset.kind!=="purchase"||state.titleOwner!==actor||typeof delta!=="bigint"||!delta)throw Error("Invalid portable purchase custody change");
+  return {asset:state.asset,prior:state.lastEvent,lots:this.#shift(state.lots,person(actor),delta)};
  }
  apply(plan,event){this.#changed.set(assetKey(plan.request.asset),{lots:plan.lots,event})}
  // Account ownership remains authoritative, so settlement only conveys lots
