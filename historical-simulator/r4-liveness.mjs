@@ -3,7 +3,7 @@
 import {rankIndividualChoices} from "./individual-decision.mjs";
 const cmp=(a,b)=>a<b?-1:a>b?1:0;
 const tally=()=>({offered:0,eligible:0,selected:0,insufficientOpening:0,otherRejected:0,reasons:{},counterfactual:null});
-const actorRow=actor=>({actor,decisions:0,noSelection:0,incomplete:0,opportunities:{employment:tally(),provisioning:tally(),rest:tally(),destination:tally(),return:tally()},restCompletions:0});
+const actorRow=actor=>({actor,decisions:0,noSelection:0,incomplete:0,opportunities:{employment:tally(),provisioning:tally(),rest:tally(),destination:tally(),return:tally(),portablePurchase:tally()},restCompletions:0});
 function summarizeR4Liveness({rows,actors,produced,consumed,workFlows}){
  const byActor=new Map(actors.map(actor=>[actor,actorRow(actor)])),food=new Map();
  let presentDemand=0n,allocated=0n,shortfall=0n,periods=0;
@@ -62,4 +62,70 @@ function summarizeR4Liveness({rows,actors,produced,consumed,workFlows}){
   warnings,food:{periods,presentDemand,consumed:allocated,shortfall,households:[...food.values()].sort((a,b)=>cmp(a.household,b.household))},
   actors:[...byActor.values()].sort((a,b)=>cmp(a.actor,b.actor))};
 }
-export {summarizeR4Liveness};
+// Additional event-derived outcome funnel. Selected offers and realized
+// operations are counted separately; stage totals are not matched cohorts.
+const flowCounts=()=>({checkout:0,purchased:0n,pickup:0,pickedUp:0n,deposit:0,deposited:0n,merchantStarts:0,merchantArrivals:0,storageStarts:0,storageArrivals:0,storageLegs:0,workplaceStarts:0,workplaceArrivals:0,workFlows:0,wagesPaid:0n,presentDemand:0n,consumed:0n,shortfall:0n,presentPeriods:0,absentPeriods:0,unknownPeriods:0});
+const stageNames=["merchant","storage","workplace","pickup","deposit"];
+function summarizeR4Provisioning({rows,actors}){
+ const result=new Map(actors.map(actor=>[actor,{actor,...flowCounts(),offers:Object.fromEntries(stageNames.map(k=>[k,{offered:0,eligible:0,selected:0,reasons:{}}]))}]));
+ const starts=new Map();
+ for(const e of rows){
+  const d=e.evidence?.cognitiveChoice,p=result.get(d?.actor);
+  if(d?.profile==="town.approach"&&p)for(const o of d.offers){
+   const c=o.input?.context,k=c?.kind==="destination"?c.journey?.destination?.kind:c?.kind==="portablePurchase"?c.phase:null;
+   if(!stageNames.includes(k))continue;
+   const b=p.offers[k],r=d.decision.candidates.find(x=>x.id===o.id);if(!r)throw Error("Missing provisioning candidate");
+   b.offered++;if(r.eligible)b.eligible++;else{const reason=r.reason??"unspecified";b.reasons[reason]=(b.reasons[reason]??0)+1;}
+   if(d.decision.selected===o.id)b.selected++;
+  }
+  if(e.activityId==="activity.destination-travel-start.v1"){
+   const v=e.evidence.destinationTravel,j=v.context.journey,k=j.destination.kind,p=result.get(v.actor);
+   starts.set(e.id,{actor:v.actor,kind:k,region:j.destination.region});
+   if(p&&["merchant","storage","workplace"].includes(k))p[k+"Starts"]++;
+  }
+  if(e.movementId==="activity.destination-travel.v1"){
+   const s=starts.get(e.evidence.destinationTravel.start);if(!s)throw Error("Missing provisioning travel start");
+   const p=result.get(s.actor);
+   if(p&&s.kind==="storage")p.storageLegs++;
+   if(p&&["merchant","storage","workplace"].includes(s.kind)&&e.to===s.region)p[s.kind+"Arrivals"]++;
+  }
+  if(e.interactionId==="economy.merchant-checkout.v1"&&e.evidence.outcome==="settled"){
+   const q=e.evidence.request,p=result.get(q.offer.buyer);if(p){p.checkout++;p.purchased+=q.quantity;}
+  }
+  if(e.flowId==="economy.portable-purchase.v1"){
+   const q=e.evidence.request,p=result.get(q.buyer);
+   if(p){if(q.phase==="pickup"){p.pickup++;p.pickedUp+=q.quantity;}else if(q.phase==="deposit"){p.deposit++;p.deposited+=q.quantity;}else throw Error("Invalid provisioning custody phase");}
+  }
+  if(e.flowId?.startsWith("town.production.")){
+   const p=result.get(e.participants?.ranges?.[0]?.start);if(p)p.workFlows++;
+  }
+  if(e.interactionId==="economy.repayment.v1"&&e.evidence.outcome==="settled"&&!e.evidence.request.id.startsWith("recurring:")){
+   const p=result.get(e.evidence.request.offer.seller);if(p)p.wagesPaid+=e.evidence.change.applied;
+  }
+  if(e.interactionId!=="household.consumption.v1"&&e.activityId!=="household.provisioning-shortfall.v1")continue;
+  const v=e.evidence;if(v.firstEvent!==e.id||v.sequence!==0)continue;
+  for(const m of v.plan.rows??[]){
+   const p=result.get(m.ordinal);if(!p)continue;
+   if(!m.present){p.absentPeriods++;continue;}
+   if(m.required===null){p.unknownPeriods++;continue;}
+   if(typeof m.required!=="bigint"||typeof m.allocated!=="bigint"||m.allocated<0n||m.required<m.allocated)throw Error("Invalid provisioning meal allocation");
+   p.presentPeriods++;p.presentDemand+=m.required;p.consumed+=m.allocated;p.shortfall+=m.required-m.allocated;
+  }
+ }
+ return [...result.values()].sort((a,b)=>cmp(a.actor,b.actor));
+}
+function provisioningHoldings(t){
+ return t.layout.homes.map(h=>{
+  const row={actor:h.actor,collection:0n,intermediateStock:0n,heldByBuyer:0n,heldByOther:0n,storedCustody:0n,pantry:t.world.resource(h.home,h.pantry).amount,cash:t.ledger.account("cash."+h.actor).balance};
+  for(const m of t.layout.merchants.filter(m=>m.region!==h.home&&m.actor!==h.actor)){
+   const v=t.ledger.deliveryState(m.id,h.actor);
+   row.collection+=v.stocks[0].amount;for(const s of v.stocks.slice(1,-1))row.intermediateStock+=s.amount;
+   for(const l of v.portable?.lots??[]){
+    if(l.holder.kind==="person"){if(l.holder.id===h.actor)row.heldByBuyer+=l.amount;else row.heldByOther+=l.amount;}
+    else row.storedCustody+=l.amount;
+   }
+  }
+  return row;
+ });
+}
+export {summarizeR4Liveness,summarizeR4Provisioning,provisioningHoldings};

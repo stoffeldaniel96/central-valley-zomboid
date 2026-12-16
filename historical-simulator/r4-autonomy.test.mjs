@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {runR4Reference} from "./r4-autonomy.mjs";
+import {runR4Reference,createR4Town,provisioningOpening,auditR4Town} from "./r4-autonomy.mjs";
 test("R4 eight-day ordinary town preserves conservation and exact replay with combined objective policies",()=>{
  const r=runR4Reference({scenario:"ordinary",days:8});
  assert.equal(r.summary.time,192n);assert.equal(r.daily.length,8);
@@ -22,4 +22,24 @@ test("R4 mixed stress isolates the obstructed resident's high energy valuation w
  assert.ok(r.counts.obstructions>0&&r.counts.dispositions>0&&r.counts.journeyArrivals>=2);
  assert.equal(r.liveness.classification,"economic-activity-observed");
  assert.ok(r.summary.produced>0n&&r.summary.consumed>0n);
+});
+
+test("integrated provisioning comparison has identical opening reality and exact one-day continuation across restoration",()=>{
+ const a=createR4Town({scenario:"provisioning"}),m=createR4Town({scenario:"provisioning-moderate"});
+ provisioningOpening(a);provisioningOpening(m);
+ assert.deepEqual(a.world.checkpoint(),m.world.checkpoint());
+ for(const [scenario,t] of [["provisioning",a],["provisioning-moderate",m]]){
+  const b=createR4Town({scenario,checkpoint:t.checkpoint()});
+  t.scheduler.advance(12n);while(!b.scheduler.advance(12n,{budget:31}).complete){}
+  assert.deepEqual(t.checkpoint(),b.checkpoint());
+  const restored=createR4Town({scenario,checkpoint:b.checkpoint()});
+  t.scheduler.advance(24n);while(!restored.scheduler.advance(24n,{budget:31}).complete){}
+  assert.deepEqual(t.checkpoint(),restored.checkpoint());
+  const before=t.checkpoint(),r=auditR4Town(t,{requireSelection:false});
+  assert.deepEqual(auditR4Town(restored,{requireSelection:false}),r);assert.deepEqual(t.checkpoint(),before);
+  assert.equal(r.provisioning.actors.length,4);assert.equal(r.provisioning.holdings.length,4);
+  assert.ok(Object.values(r.summary.checks).every(Boolean));
+  for(const p of r.provisioning.actors){assert.equal(p.presentDemand,p.consumed+p.shortfall);assert.ok(p.storageArrivals<=p.storageLegs);}
+  for(const h of r.provisioning.holdings){assert.ok(h.collection>=0n&&h.heldByBuyer>=0n&&h.pantry>=0n);}
+ }
 });

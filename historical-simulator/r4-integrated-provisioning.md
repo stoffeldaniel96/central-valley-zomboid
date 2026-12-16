@@ -1,0 +1,11 @@
+# R4 integrated sustained provisioning diagnostic
+
+The legacy ordinary/substitute/mixed scenarios and their assertions remain available. The new paired scenarios enable local and remote work, local and remote merchant access, portable pickup/deposit, cargo navigation and persistent observed food preparedness together with the existing navigation/objective policies. All four purchasing adults begin with identical authored prior encounters of own storage, both merchants, workplaces and their direct return edge, then start at home. No further interventions, forced decisions, authored movements, new supplies or preference tuning occur during the run. Opening familiarity is a controlled condition, not spontaneous learning. The only between-pair difference is the home preference channel weight (2 default versus 0.5). Other policy choices are reference assumptions.
+
+Existing structural daily conservation and full decision/movement replay plus sliced/restored continuation remain in force. The integrated cases do not require nonzero economic activity: stagnation is a useful result. Daily cumulative and final per-adult diagnostics distinguish offers, eligible/selected roots, actual checkout/pickup/deposit quantities, destination starts, final destination arrivals versus storage legs, work and wage outcomes, present-person food allocations and absence. Snapshot balances distinguish collection, intermediate stock, buyer-held, other-held and site-held custody, pantry and cash. Counts are not matched purchase cohorts, and per-adult food totals are not total household food demand (minors excluded). Present absence is counted only in committed meal plans; missing entire plans are not assumed to imply presence or starvation.
+
+Run separately from the ordinary regression:
+```powershell
+node historical-simulator/run-r4-autonomy.mjs 8 provisioning-pair > r4-provisioning-8.json
+```
+For older controls the existing `all` selection is unchanged. The paired diagnostic has no runtime or economic pass target and has not been executed in the editing environment. Two native tests cover diagnostic event semantics and one-day checkpoint parity; the 8-day and 28-day runs are optional owner-executed experiments. Investigate actual per-stage bottlenecks and food/effort/cash trends before claiming behavioral acceptance. H9E/H10 deferred.

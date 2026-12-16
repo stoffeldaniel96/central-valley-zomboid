@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {summarizeR4Liveness} from "./r4-liveness.mjs";
+import {summarizeR4Liveness,summarizeR4Provisioning} from "./r4-liveness.mjs";
 const plan={complete:true,demand:3n,consumed:1n,shortfall:2n},binding={id:"home-000"};
 const food=[{id:1,interactionId:"household.consumption.v1",evidence:{firstEvent:1,sequence:0,binding,plan}},
  {id:2,activityId:"household.provisioning-shortfall.v1",evidence:{firstEvent:1,sequence:1,binding,plan}}];
@@ -35,4 +35,22 @@ test("recorded rejection counterfactual changes valuation alone, never authorita
  assert.equal(q.reasons["no-demonstrated-delayed-improvement"],1);
  assert.equal(q.counterfactual.comparisonEligible,true);assert.equal(q.counterfactual.comparisonSelected,"work");
  assert.equal(q.counterfactual.originalWeight,40);assert.deepEqual(rows,before);
+});
+
+test("provisioning funnel distinguishes selected intent, physical legs, conversions and per-person meal allocation",()=>{
+ const actor=0n,choice={profile:"town.approach",actor,decision:{selected:"travel",candidates:[{id:"travel",eligible:true},{id:"pickup",eligible:false,reason:"no-demonstrated-delayed-improvement"}]},offers:[{id:"travel",input:{context:{kind:"destination",journey:{destination:{kind:"storage"}}}}},{id:"pickup",input:{context:{kind:"portablePurchase",phase:"pickup"}}}]};
+ const rows=[{id:1,evidence:{cognitiveChoice:choice}},
+  {id:2,interactionId:"economy.merchant-checkout.v1",evidence:{outcome:"settled",request:{offer:{buyer:actor},quantity:2n}}},
+  {id:3,flowId:"economy.portable-purchase.v1",evidence:{request:{buyer:actor,phase:"pickup",quantity:2n}}},
+  {id:4,activityId:"activity.destination-travel-start.v1",evidence:{destinationTravel:{actor,context:{journey:{destination:{kind:"storage",region:"home"}}}}}},
+  {id:5,movementId:"activity.destination-travel.v1",to:"junction",evidence:{destinationTravel:{start:4}}},
+  {id:6,activityId:"activity.destination-travel-start.v1",evidence:{destinationTravel:{actor,context:{journey:{destination:{kind:"storage",region:"home"}}}}}},
+  {id:7,movementId:"activity.destination-travel.v1",to:"home",evidence:{destinationTravel:{start:6}}},
+  {id:8,flowId:"economy.portable-purchase.v1",evidence:{request:{buyer:actor,phase:"deposit",quantity:1n}}},
+  {id:9,interactionId:"household.consumption.v1",evidence:{firstEvent:9,sequence:0,plan:{rows:[{ordinal:actor,present:true,required:2n,allocated:1n},{ordinal:2n,present:false,required:0n,allocated:0n}]}}},
+  {id:10,activityId:"household.provisioning-shortfall.v1",evidence:{firstEvent:9,sequence:1,plan:{rows:[{ordinal:actor,present:true,required:2n,allocated:1n}]}}}];
+ const before=structuredClone(rows),[a,b]=summarizeR4Provisioning({rows,actors:[actor,2n]});
+ assert.equal(a.offers.storage.selected,1);assert.equal(a.offers.pickup.eligible,0);assert.equal(a.offers.pickup.reasons["no-demonstrated-delayed-improvement"],1);
+ assert.equal(a.purchased,2n);assert.equal(a.pickedUp,2n);assert.equal(a.storageLegs,2);assert.equal(a.storageArrivals,1);assert.equal(a.deposited,1n);
+ assert.equal(a.presentDemand,2n);assert.equal(a.consumed,1n);assert.equal(a.shortfall,1n);assert.equal(a.presentPeriods,1);assert.equal(b.absentPeriods,1);assert.deepEqual(rows,before);
 });
