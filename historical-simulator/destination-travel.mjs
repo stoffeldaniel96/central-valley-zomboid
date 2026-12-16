@@ -6,6 +6,7 @@ import {inspectConditions,conditionDiscontinuities} from "./situated-affordances
 import {encodeCheckpoint} from "./checkpoint-codec.mjs";
 import {rankIndividualChoices} from "./individual-decision.mjs";
 import {portableCargoWitness} from "./portable-cargo-destination.mjs";
+import {applyObservedFoodPressure} from "./observed-need.mjs";
 import {createObjectiveLifecycle,objectiveTransitionAllowed} from "./objective-lifecycle.mjs";
 const startActivity="activity.destination-travel-start.v1",blockedActivity="activity.destination-travel-blocked.v1",movement="activity.destination-travel.v1",exploratoryArrival="activity.destination-exploratory-arrival.v1",homeArrival="activity.destination-home-inquiry.v1";
 const same=(a,b)=>encodeCheckpoint(a)===encodeCheckpoint(b);
@@ -59,12 +60,29 @@ function selectedOffer(world,actor,owner,decision,at,context){
      a.followups[1].duration!==r.travelTicks||a.followups[1].successBps!==r.successBps||
      !same(a.followups[2].minimum,{heldCargo:q})||!same(a.followups[2].delta,{heldCargo:-q,food:q}))
    throw Error("Invalid prospective provisioning route witness");
-  // The projected chain must be the same chain which was actually ranked.
+  // The ranked graph adds owned-reserve accounting and, when enabled,
+  // persistent observed food preparedness. Reconstruct both exact derived
+  // quantities with the same policy used by the town, including zero delta
+  // when a food-changing suffix has a zero shortfall streak.
+  const graph=d.input.graph,opening=graph.initial,prepared=Object.hasOwn(opening,"foodNeedStreak");
+  const suffixes=context.actions.slice(1).map(f=>{
+   const ownedDelta=(f.delta.food??0n)+(f.delta.cargo??0n)+(f.delta.heldCargo??0n);
+   return {...f,delta:{...f.delta,...(ownedDelta!==0n?{ownedSupplies:ownedDelta}:{})}};
+  });
+  if(prepared){
+   if(!nat(opening.foodNeedStreak)||!nat(opening.foodNeedSource)||opening.foodNeedSource>=BigInt(decision)||
+      !nat(opening.food)||!pos(graph.metrics.food?.scale))throw Error("Invalid ranked provisioning preparedness opening");
+   const expected=applyObservedFoodPressure({initial:{food:opening.food},metrics:{},actions:suffixes},
+    {shortfallStreak:opening.foodNeedStreak,event:opening.foodNeedSource},graph.metrics.food.scale);
+   if(opening.foodPreparedness!==expected.initial.foodPreparedness||
+      !same(graph.metrics.foodPreparedness,expected.metrics.foodPreparedness))throw Error("Invalid ranked provisioning preparedness projection");
+  }
+  // Match the entire suffix, not an allowlist of selected fields.
   let node=root;
-  for(const f of context.actions.slice(1)){
-   const next=d.input.graph.actions.filter(x=>x.requires.includes(node.id));
+  for(const f of suffixes){
+   const next=graph.actions.filter(x=>x.requires.includes(node.id));
    if(next.length!==1||next[0].ticks!==f.ticks||next[0].successBps!==f.successBps||!same(next[0].minimum,f.minimum)||
-      !same(next[0].delta,{...f.delta,...((f.delta.food??0n)+(f.delta.cargo??0n)+(f.delta.heldCargo??0n)!==0n?{ownedSupplies:(f.delta.food??0n)+(f.delta.cargo??0n)+(f.delta.heldCargo??0n)}:{})}))throw Error("Invalid ranked prospective provisioning suffix");
+      !same(next[0].delta,f.delta))throw Error("Invalid ranked prospective provisioning suffix");
    node=next[0];
   }
  }else if(j.activity?.followups!==undefined)throw Error("Unbound destination followup forecast");

@@ -14,6 +14,11 @@ function advanceObservedNeed(prior,{event,at,required,allocated}){
 // shortfall. This changes hypothetical value, not actual historical relief.
 // The same stock and acquisition delta are represented on a separate metric.
 const pressureCap=4n,pressureWeight=8;
+function foodPreparednessDelta(foodDelta,shortfallStreak){
+ if(typeof foodDelta!=="bigint"||!nat(shortfallStreak))throw Error("Invalid food preparedness delta");
+ const streak=shortfallStreak<pressureCap?shortfallStreak:pressureCap;
+ return foodDelta*streak;
+}
 function applyObservedFoodPressure(graph,need,target){
  if(!nat(target)||target===0n||!nat(need.shortfallStreak)||!nat(graph.initial.food))throw Error("Invalid food preparedness projection");
  const streak=need.shortfallStreak<pressureCap?need.shortfallStreak:pressureCap;
@@ -21,7 +26,7 @@ function applyObservedFoodPressure(graph,need,target){
  graph.initial.foodNeedSource=BigInt(need.event??0);
  graph.initial.foodPreparedness=(pressureCap-streak)*target+graph.initial.food*streak;
  graph.metrics.foodPreparedness={quantity:"foodPreparedness",unit:"ratio",scale:pressureCap*target};
- for(const a of graph.actions)if(a.delta.food)a.delta.foodPreparedness=a.delta.food*streak;
+ for(const a of graph.actions)if(a.delta.food)a.delta.foodPreparedness=foodPreparednessDelta(a.delta.food,need.shortfallStreak);
  return graph;
 }
-export {empty as emptyObservedNeed,advanceObservedNeed,applyObservedFoodPressure,pressureCap,pressureWeight};
+export {empty as emptyObservedNeed,advanceObservedNeed,applyObservedFoodPressure,foodPreparednessDelta,pressureCap,pressureWeight};

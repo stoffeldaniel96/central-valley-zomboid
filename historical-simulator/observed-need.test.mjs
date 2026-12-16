@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {emptyObservedNeed,advanceObservedNeed,applyObservedFoodPressure} from "./observed-need.mjs";
+import {emptyObservedNeed,advanceObservedNeed,applyObservedFoodPressure,foodPreparednessDelta} from "./observed-need.mjs";
 test("persistent observed need retains historical shortfall after an adequately satisfied period",()=>{
  const a=advanceObservedNeed(null,{event:1,at:24n,required:2n,allocated:0n});
  const b=advanceObservedNeed(a,{event:2,at:48n,required:2n,allocated:1n});
@@ -18,4 +18,6 @@ test("persistent food preparedness is bounded and hypothetical stock never repay
  assert.equal(b.initial.foodPreparedness,0n);assert.equal(b.metrics.foodPreparedness.scale,8n);
  assert.equal(b.actions[0].delta.foodPreparedness,4n);assert.equal(b.actions[1].delta.foodPreparedness,undefined);
  assert.deepEqual(need,prior);
+ assert.equal(foodPreparednessDelta(2n,0n),0n);assert.equal(foodPreparednessDelta(2n,3n),6n);assert.equal(foodPreparednessDelta(-2n,7n),-8n);
+ assert.throws(()=>foodPreparednessDelta(2n,-1n),/Invalid food preparedness delta/);
 });

@@ -9,3 +9,5 @@ Run separately from the ordinary regression:
 node historical-simulator/run-r4-autonomy.mjs 8 provisioning-pair > r4-provisioning-8.json
 ```
 For older controls the existing `all` selection is unchanged. The paired diagnostic has no runtime or economic pass target and has not been executed in the editing environment. Two native tests cover diagnostic event semantics and one-day checkpoint parity; the 8-day and 28-day runs are optional owner-executed experiments. Investigate actual per-stage bottlenecks and food/effort/cash trends before claiming behavioral acceptance. H9E/H10 deferred.
+
+Owner's first native run found a composition mismatch between persistent food preparedness and the prospective merchant suffix verifier. The correction applies the existing preparedness projection to a private copy of the forecast suffixes, using the recorded opening streak and food scale. It checks the derived opening and metric and compares the entire augmented suffix, including zero-valued preparedness deltas. The integrated regression remains unchanged; no liveness or replay check was relaxed. Native rerun pending.
