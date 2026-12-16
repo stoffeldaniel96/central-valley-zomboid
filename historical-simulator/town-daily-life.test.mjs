@@ -662,3 +662,41 @@ test("interrupted shift duty is not classified as nonattendance or credited prod
  assert.equal(r.outcome.status,"interrupted");assert.equal(r.outcome.started,start.id);assert.equal(r.outcome.interrupted,interruption.id);assert.equal(r.outcome.fulfilled,null);
  assert.equal(a.ledger.serviceContract(contract).credited,0);assert.ok(Object.values(townSummary(a).checks).every(Boolean));
 });
+
+const attendanceOptions={employmentDuties:true,employmentAttendance:true};
+test("local employer recognizes actual start and completion from workplace roster without acquiring private worker motives",()=>{
+ const a=localOpening(attendanceOptions),b=localTown(attendanceOptions,a.checkpoint()),contract=a.contracts[0].id,actor=a.ledger.serviceContract(contract).debtor;
+ const query={contract,actor,due:5n},view=t=>t.employmentAttendance.assessment(query);
+ localPair(a,b,2n);assert.equal(view(a).start,"local-start-recorded");assert.equal(view(a).completion,"unknown");
+ const restored=localTown(attendanceOptions,a.checkpoint());
+ localPair(a,b,5n);localPair(b,restored,5n);
+ const r=view(a);assert.equal(r.start,"local-start-recorded");assert.equal(r.completion,"local-completion-recorded");assert.equal(r.reason,"unknown");assert.equal(r.causes.length,2);
+ const rows=a.employmentAttendance.observations({contract,actor}),duty=a.employmentObligations.history({contract,party:actor})[0];
+ assert.equal(rows[0].witness,duty.outcome.started);assert.equal(rows[1].witness,duty.outcome.fulfilled);
+ for(const row of rows){const e=a.world.events(row.event-1,1)[0];assert.equal(e.ranges[0].start,actor);assert.equal(e.region,localRegion);assert.ok(!e.causes.includes(duty.event));}
+ assert.deepEqual(view(restored),r);assert.throws(()=>a.employmentAttendance.observations({contract,actor:localActor}),/observing employer/);
+ const before=a.checkpoint();a.employmentAttendance.verifyHistory();assert.deepEqual(a.checkpoint(),before);
+});
+test("local roster with no qualifying shift records does not diagnose worker absence or misconduct",()=>{
+ const a=localOpening(attendanceOptions);localCondition(a,localRegion,"work-grower",false);
+ const b=localTown(attendanceOptions,a.checkpoint()),contract=a.contracts[0].id,actor=a.ledger.serviceContract(contract).debtor;
+ localPair(a,b,5n);
+ const r=a.employmentAttendance.assessment({contract,actor,due:5n});
+ assert.equal(r.start,"no-local-start-record");assert.equal(r.completion,"no-local-completion-record");assert.equal(r.reason,"unknown");
+ assert.equal(a.world.locate(localActor).region,localRegion);
+ assert.equal(a.employmentObligations.history({contract,party:actor})[0].outcome.status,"not-started");
+ assert.ok(a.employmentAttendance.observations({contract,actor}).every(x=>x.witness===null));
+});
+test("remote employer misses local start sample and cannot recover it from authoritative duty history",()=>{
+ const a=localOpening(attendanceOptions),contract=a.contracts[0].id,actor=a.ledger.serviceContract(contract).debtor;
+ const move=(t,to)=>t.world.transferEntity({ordinal:actor,to,reason:"Authored employer location for attendance test",expectedRevision:t.world.revision});
+ move(a,localHome);const b=localTown(attendanceOptions,a.checkpoint());
+ localPair(a,b,2n);assert.equal(a.employmentAttendance.assessment({contract,actor,due:5n}).start,"unknown");
+ const restored=localTown(attendanceOptions,a.checkpoint());
+ for(const t of [a,b,restored])move(t,localRegion);
+ localPair(a,b,5n);localPair(b,restored,5n);
+ const r=a.employmentAttendance.assessment({contract,actor,due:5n});
+ assert.equal(r.start,"unknown");assert.equal(r.completion,"local-completion-recorded");assert.equal(r.reason,"unknown");assert.equal(r.causes.length,1);
+ const duty=a.employmentObligations.history({contract,party:actor})[0];assert.equal(duty.outcome.status,"fulfilled");assert.ok(duty.outcome.started);
+ assert.deepEqual(restored.employmentAttendance.assessment({contract,actor,due:5n}),r);
+});
