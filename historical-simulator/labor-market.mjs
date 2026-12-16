@@ -14,7 +14,7 @@ const U=1000000n;
 function installLaborMarket(scheduler,{ledger,commitments,openingContracts,workers,employers,duration,seed=true,onHire,rule="employment.labor-market",priority=16,every=4n}){
  const w=scheduler.world,byEmployer=new Map(employers.map(e=>[e.id,e])),workerSet=new Set(workers),rows=new Map(openingContracts.map(c=>[c.id,clone(c)])),vacant=new Map(),replaced=new Set(),hires=[],inquiries=new Map(),appraisals=new Map(),acceptances=new Map();let cursor=0;
  if(!openingContracts.length||!workers.length||typeof onHire!=="function"||typeof duration!=="bigint"||every<=0n||workers.length>128)throw Error("Invalid local labor market profile");
- const config={version:1,profile,rule,priority,every,duration,openingContracts:clone(openingContracts),workers:clone(workers),employers:clone(employers),policy:"unemployed-local-inquiry-independent-assent"};
+ const config={version:2,profile,rule,priority,every,retry:"occupied-local-pair-until-next-period",duration,openingContracts:clone(openingContracts),workers:clone(workers),employers:clone(employers),policy:"unemployed-local-inquiry-independent-assent"};
  function event(id){if(!eid(id)||id>w.eventCount)throw Error("Invalid labor market witness");return w.events(id-1,1)[0]}
  function pair(e,a,b,region){return e?.kind==="interaction"&&e.observation&&e.batches===1n&&e.region===region&&e.participants?.length===2&&e.participants.some(p=>exact(p,a))&&e.participants.some(p=>exact(p,b))}
  // Historical own contract state, based only on agreements and delivered
@@ -74,7 +74,8 @@ function installLaborMarket(scheduler,{ledger,commitments,openingContracts,worke
   const offers=["accept","decline"].map(disposition=>({id:disposition,operation:op,input:{request,disposition},view:{disposition,affordable},causes:[request]}));
   return chooseCognitiveOperation({world:w,actor,profile,operations,discover:()=>offers,appraise:({alternatives})=>({initial:{usefulness:0n},metrics:{usefulness:{quantity:"usefulness",unit:"ratio",scale:U}},resources:[],motivation:{version:1,id:"employment.hiring",forces:[{id:"useful",metric:"usefulness",unit:"ratio",channel:"employment",lower:1,scale:1}],activation:[{force:"useful",above:0}],tradeoff:{channelWeights:{employment:1}}},limits:{horizonTicks:1,discountTicks:1,maxDepth:1,maxNodes:16},candidates:alternatives.map(a=>({id:a.id,costs:{},delta:{usefulness:a.view.disposition==="accept"?(a.view.affordable?750000n:200000n):450000n}}))}),expectedRevision:w.revision});
  }
- function colocated(actor,employer){const a=w.locate(actor),b=w.locate(employer.actor);return eligible(a)&&eligible(b)&&a.region===employer.region&&b.region===employer.region&&!commitments?.owner(actor)&&!commitments?.owner(employer.actor)}
+ function present(actor,employer){const a=w.locate(actor),b=w.locate(employer.actor);return eligible(a)&&eligible(b)&&a.region===employer.region&&b.region===employer.region}
+ function colocated(actor,employer){return present(actor,employer)&&!commitments?.owner(actor)&&!commitments?.owner(employer.actor)}
  function encounter(id,actors,region,reason,causes,evidence){
   return w.commitInteraction({expectedRevision:w.revision,region,interactionId:id,batches:1n,observation:true,roles:[...actors].sort(cmp).map((a,i)=>({id:"party."+i,template:"human",state:w.locate(a).state,count:1n,ranges:[{start:a,end:a+1n}]})),reason,causes,evidence});
  }
@@ -103,15 +104,24 @@ function installLaborMarket(scheduler,{ledger,commitments,openingContracts,worke
  function status(actor){sync();if(!workerSet.has(actor))throw Error("Unknown jobseeker");const own=[...rows.values()].filter(r=>r.actor===actor);return {actor,employed:workerContext(actor,w.eventCount+1,w.time).active,contracts:own.map(r=>({contract:r.id,employer:r.employer,active:serviceOccurrenceActive(ledger.serviceContract(r.id),w.time)}))}}
  function vacancies(employer){sync();if(!byEmployer.has(employer))throw Error("Unknown employer");return [...vacant.keys()].flatMap(id=>{const v=vacancy(id,w.eventCount+1);return v?.row.employer===employer?[{contract:id,notice:v.notice.event,rate:v.employer.rate}]:[]})}
  function verifyHistory(){sync();const selected=new Set();for(const e of w.mechanismEvents(0,["shared.cognitive-choice.v1"]).events)if(e.evidence?.cognitiveChoice?.profile===profile){const r=replayCognitiveChoice(w,e.id,operations);if(r.result?.effect)selected.add(r.result.effect)}if([...appraisals.values()].some(a=>!selected.has(a.event)))throw Error("Hiring appraisal lacks independent cognitive choice");return hires.length}
- const task=at=>({key:"market",at,priority,payload:{at}});
+ // Fixed period boundaries can coincide forever with a recurring rest or
+ // other commitment. Retry only a real co-present unresolved opportunity
+ // between those boundaries; never override the existing activity.
+ const task=(base,offset=0n)=>({key:"market",at:base+offset,priority,payload:{base,offset}});
  scheduler.register({id:rule,saveState:()=>config,loadState:v=>{if(!same(v,config))throw Error("Incompatible labor market profile")},execute:({time,activation,schedule})=>{
-  if(time<1n||(time-1n)%every!==0n||activation.key!=="market"||activation.priority!==priority||!same(activation.payload,{at:time}))throw Error("Invalid labor market activation");
+  const {base,offset}=activation.payload??{};
+  if(typeof base!=="bigint"||base<1n||(base-1n)%every!==0n||typeof offset!=="bigint"||offset<0n||offset>=every||time!==base+offset||activation.key!=="market"||activation.priority!==priority||!same(activation.payload,task(base,offset).payload))throw Error("Invalid labor market activation");
   sync();
   if([...vacant.keys()].some(id=>vacancy(id,w.eventCount+1)))for(const actor of workers){
    if(workerContext(actor,w.eventCount+1,time).active)continue;
    for(const e of employers){const r=consider({actor,employer:e.id,expectedRevision:w.revision});if(r?.contract)break;}
   }
-  if(time+every<duration)schedule(rule,task(time+every));
+  // Re-evaluate after all hires: another applicant may already have
+  // consumed the vacancy, in which case there is no pending local chance.
+  const retry=offset+1n<every&&workers.some(actor=>!workerContext(actor,w.eventCount+1,time).active&&employers.some(e=>
+   present(actor,e)&&!colocated(actor,e)&&![...inquiries.entries()].some(([id,i])=>i.actor===actor&&i.policy===e.id&&event(id).at/24n===time/24n)&&[...vacant.keys()].some(id=>vacancy(id,w.eventCount+1)?.row.employer===e.id&&inquiryPlan(actor,id,time+1n,w.eventCount+1))));
+  const next=retry?task(base,offset+1n):task(base+every);
+  if(next.at<duration)schedule(rule,next);
  }});
  if(seed)scheduler.schedule(rule,task(1n));
  return {consider,status,vacancies,replacements,verifyHistory};

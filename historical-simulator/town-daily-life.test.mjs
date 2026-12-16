@@ -965,12 +965,18 @@ test("local unemployed worker independently accepts replacement position and new
 test("autonomous local replacement search respects remote people and reproduces new bindings across restoration",()=>{
  const a=localOpening(marketOptions),{q,other}=twoVacancies(a);
  a.world.transferEntity({ordinal:other.actor,to:a.layout.homes.find(h=>h.actor===other.actor).home,reason:"Applicant away from actual employer",...revision(a)});
+ // Do not assume a resident is idle at the first market sample. A
+ // co-present applicant may be resting or occupied by another activity.
  const b=localTown(marketOptions,a.checkpoint());
  localPair(a,b,1n);
- assert.ok(a.laborMarket.status(localActor).employed);
+ const restored=localTown(marketOptions,a.checkpoint());
+ let at=1n;
+ while(!a.laborMarket.status(localActor).employed&&at<9n){
+  at++;localPair(a,b,at);localPair(b,restored,at);
+ }
+ assert.ok(a.laborMarket.status(localActor).employed,"An actual later available local opportunity must not be lost to the periodic market phase");
  assert.equal(a.laborMarket.status(other.actor).employed,false);
  assert.equal(a.laborMarket.vacancies("grower").length,1);
- const restored=localTown(marketOptions,a.checkpoint());
  localPair(a,b,12n);localPair(b,restored,12n);
  assert.deepEqual(a.laborMarket.replacements(),restored.laborMarket.replacements());
  assert.equal(a.laborMarket.verifyHistory(),restored.laborMarket.verifyHistory());
@@ -1004,4 +1010,25 @@ test("termination of a replacement opens a distinct vacancy and checkpoint contr
  const bad=structuredClone(saved);bad.contracts.pop();
  assert.throws(()=>localTown(marketOptions,bad),/Replacement employment checkpoint does not match journal/);
  assert.equal(b.laborMarket.verifyHistory(),a.laborMarket.verifyHistory());
+});
+
+test("occupied co-present hiring parties retain a bounded retry without bypassing their commitments",()=>{
+ const a=localOpening(marketOptions),{other,p}=twoVacancies(a);
+ a.world.transferEntity({ordinal:other.actor,to:a.layout.homes.find(h=>h.actor===other.actor).home,reason:"Other applicant away",...revision(a)});
+ // Explicit fixture reservations isolate the first sample. Actual release
+ // remains the commitment owner's responsibility; the market cannot seize it.
+ for(const actor of [localActor,p.debtor])assert.ok(a.commitments.acquire(actor,"test:reserved",2n));
+ const b=localTown(marketOptions,a.checkpoint());
+ localPair(a,b,1n);
+ assert.equal(a.laborMarket.status(localActor).employed,false);
+ assert.equal(a.laborMarket.vacancies("packer").length,1);
+ assert.equal(a.world.events().filter(e=>e.interactionId==="employment.job-inquiry.v1").length,0);
+ assert.ok(a.scheduler.pendingExplicit("employment.labor-market").some(x=>x.at===2n));
+ const restored=localTown(marketOptions,a.checkpoint());
+ for(const t of [a,b,restored])for(const actor of [localActor,p.debtor])assert.ok(t.commitments.release(actor,"test:reserved"));
+ localPair(a,b,2n);localPair(b,restored,2n);
+ assert.equal(a.laborMarket.status(localActor).employed,true);
+ assert.equal(a.laborMarket.replacements()[0].replaces,other.id);
+ assert.equal(a.world.events().filter(e=>e.interactionId==="employment.job-inquiry.v1").length,1);
+ assert.equal(a.laborMarket.verifyHistory(),restored.laborMarket.verifyHistory());
 });
