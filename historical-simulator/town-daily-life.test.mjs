@@ -120,7 +120,7 @@ test("a co-located contracted worker can select an actual shift without home tra
  assert.equal(root.successBps,10000);assert.equal(localChoiceCost(a),1n);
  assert.equal(choice.input.opening.quantities.effort,11n);localWorkBalance(a,0n);
  const restored=localTown({},a.checkpoint());
- localPair(a,b,a.world.time+2n);localPair(b,restored,a.world.time);
+ localPair(a,b,5n);localPair(b,restored,5n);
  assert.equal(a.ledger.serviceContract(a.contracts[0].id).credited,1);
  localWorkBalance(a,2n);
  const production=a.world.events().find(e=>e.kind==="resource-flow"&&e.evidence?.localStart===start.id);
@@ -669,7 +669,7 @@ test("local employer recognizes actual start and completion from workplace roste
  const query={contract,actor,due:5n},view=t=>t.employmentAttendance.assessment(query);
  localPair(a,b,2n);assert.equal(view(a).start,"local-start-recorded");assert.equal(view(a).completion,"unknown");
  const restored=localTown(attendanceOptions,a.checkpoint());
- localPair(a,b,a.world.time+2n);localPair(b,restored,a.world.time);
+ localPair(a,b,5n);localPair(b,restored,5n);
  const r=view(a);assert.equal(r.start,"local-start-recorded");assert.equal(r.completion,"local-completion-recorded");assert.equal(r.reason,"unknown");assert.equal(r.causes.length,2);
  const rows=a.employmentAttendance.observations({contract,actor}),duty=a.employmentObligations.history({contract,party:actor})[0];
  assert.equal(rows[0].witness,duty.outcome.started);assert.equal(rows[1].witness,duty.outcome.fulfilled);
@@ -694,7 +694,7 @@ test("remote employer misses local start sample and cannot recover it from autho
  localPair(a,b,2n);assert.equal(a.employmentAttendance.assessment({contract,actor,due:5n}).start,"unknown");
  const restored=localTown(attendanceOptions,a.checkpoint());
  for(const t of [a,b,restored])move(t,localRegion);
- localPair(a,b,a.world.time+2n);localPair(b,restored,a.world.time);
+ localPair(a,b,5n);localPair(b,restored,5n);
  const r=a.employmentAttendance.assessment({contract,actor,due:5n});
  assert.equal(r.start,"unknown");assert.equal(r.completion,"local-completion-recorded");assert.equal(r.reason,"unknown");assert.equal(r.causes.length,1);
  const duty=a.employmentObligations.history({contract,party:actor})[0];assert.equal(duty.outcome.status,"fulfilled");assert.ok(duty.outcome.started);
@@ -790,7 +790,7 @@ test("an actual interrupted shift can produce an autonomous local explanation an
  assert.ok(interruption.id<appraisal.id);
  for(const t of [a,b])localCondition(t,localRegion,"work-grower",true);
  const restored=localTown(relationshipOptions,a.checkpoint());
- localPair(a,b,a.world.time+2n);localPair(b,restored,a.world.time);
+ localPair(a,b,5n);localPair(b,restored,5n);
  const r=a.employmentRelationship.history(q);
  assert.ok(r.reviews.length);
  // The scheduled due-boundary retry must not repeat an already appraised claim.
@@ -817,7 +817,7 @@ test("interruption opportunity does not communicate with a remote employer and d
  assert.equal(a.employmentRelationship.history(q).explanations.length,0);
  assert.ok(!a.world.events().some(e=>e.evidence?.informationPayload?.sourceEvent===interruption.id));
  const restored=localTown(relationshipOptions,a.checkpoint());
- localPair(a,b,a.world.time+2n);localPair(b,restored,a.world.time);
+ localPair(a,b,5n);localPair(b,restored,5n);
  assert.deepEqual(a.employmentRelationship.history(q),{explanations:[],reviews:[]});
  assert.equal(a.employmentRelationship.verifyHistory(),restored.employmentRelationship.verifyHistory());
 });
