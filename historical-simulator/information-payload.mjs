@@ -12,10 +12,14 @@ const definition=Object.freeze({id:navigationReportSchema,version:1,intent:repor
 const questionDefinition=Object.freeze({id:navigationQuestionSchema,version:1,intent:requestMeaning,concepts:[...definition.concepts],sourceActivity:null,fields:{topologyVersion:"id",node:"id",edge:"id",mode:"id"}});
 const situatedReportSchema="he.information.situated-site";
 const situatedDefinition=Object.freeze({id:situatedReportSchema,version:1,intent:reportMeaning,concepts:["cogr.common-spatial/concept/location"],sourceActivity:"shared.situated-discovery.v1",fields:{profile:"id",site:"id",region:"id",kind:"id",observedAt:"tick"}});
-const validators={id:token,boolean:x=>typeof x==="boolean",positive:pos,ratio,tick:nat,"path-kind":x=>["established","constructed","improvised"].includes(x)};
+// An explanation is an assertion by a person, not a sourced objective fact.
+const employmentExplanationSchema="he.information.employment-explanation";
+const employmentDefinition=Object.freeze({id:employmentExplanationSchema,version:1,intent:reportMeaning,concepts:[],sourceActivity:null,fields:{agreement:"event",due:"tick",reason:"employment-claim"}});
+const employmentReasons=["unable-to-attend","unable-to-complete","other-commitment","personal-circumstance","declined-to-attend"];
+const validators={event:eid,"employment-claim":x=>employmentReasons.includes(x),id:token,boolean:x=>typeof x==="boolean",positive:pos,ratio,tick:nat,"path-kind":x=>["established","constructed","improvised"].includes(x)};
 const definitions=new Map([[definition.id,definition],[questionDefinition.id,questionDefinition]]);
-function informationSchemas({situated=false}={}){return [...definitions.values(),...(situated?[situatedDefinition]:[])].map(clone)}
-function informationSchema(id,version){const d=id===situatedReportSchema?situatedDefinition:definitions.get(id);return d?.version===version?clone(d):null}
+function informationSchemas({situated=false,employment=false}={}){return [...definitions.values(),...(situated?[situatedDefinition]:[]),...(employment?[employmentDefinition]:[])].map(clone)}
+function informationSchema(id,version){const d=id===situatedReportSchema?situatedDefinition:id===employmentExplanationSchema?employmentDefinition:definitions.get(id);return d?.version===version?clone(d):null}
 function validateFields(def,values){
  if(!exact(values,Object.keys(def.fields))||Object.entries(def.fields).some(([k,t])=>!validators[t]?.(values[k])))throw Error("Invalid typed information fields");
  return clone(values);
@@ -27,6 +31,11 @@ function sourceValues(world,actor,sourceEvent,def){
  if(def.id===situatedReportSchema){const s=e.evidence?.situatedDiscovery;if(!owned(e,actor)||!e.assessment||e.activityId!==def.sourceActivity||s?.version!==1||s.actor!==actor||s.region!==e.region)throw Error("Information source is not an actor-owned situated discovery");return validateFields(def,{profile:s.profile,site:s.site,region:s.region,kind:s.kind,observedAt:e.at});}
  if(def.id!==navigationReportSchema||!owned(e,actor)||e.assessment||e.activityId!==def.sourceActivity||d?.version!==1)throw Error("Information source is not an actor-owned navigation observation");
  return validateFields(def,Object.fromEntries(Object.keys(def.fields).map(k=>[k,k==="observedAt"?e.at:d[k]])));
+}
+function explanationBasis(world,actor,id,values){
+ if(id===null)return;
+ const e=event(world,id),r=e.evidence;
+ if(!owned(e,actor)||!e.assessment||e.activityId!=="employment.shift-interrupted.v1"||r?.version!==1||r.contract!==values.agreement||r.workBoundary!==values.due||values.reason!=="unable-to-complete")throw Error("Invalid employee explanation basis");
 }
 function sameValues(a,b){return Object.keys(a).length===Object.keys(b).length&&Object.entries(a).every(([k,v])=>b[k]===v)}
 function validateKnowledgeRows(world,actor,rows,concepts,before){
@@ -55,6 +64,8 @@ function projectInformationPayload(world,id,depth=0){
   const source=relaySource(world,p.actor,p.sourceEvent,depth+1);
   const expected=relayValues(source,p.relay);
   if(p.corpusRevision!==source.parent.corpusRevision||!sameValues(values,expected)||values.observedAt>e.at)throw Error("Invalid relayed information values");
+ }else if(def.id===employmentExplanationSchema){
+  explanationBasis(world,p.actor,p.sourceEvent,values);
  }else if(def.sourceActivity!==null){
   if(p.sourceEvent===null)throw Error("Missing information source observation");
   const expected=sourceValues(world,p.actor,p.sourceEvent,def);
@@ -86,6 +97,22 @@ function prepareSituatedReport({world,knowledge,discovery,actor,site,expectedRev
  const def=situatedDefinition,sourceEvent=known.event,values=sourceValues(world,actor,sourceEvent,def),required=[def.intent,...def.concepts],recognition=knowledge.evidence(actor,{knowledge:required}).rows;
  const links=validateKnowledgeRows(world,actor,recognition,required,world.eventCount+1),informationPayload={version:1,schema:def.id,schemaVersion:1,actor,corpusRevision:knowledge.configuration().source.revision,sourceEvent,values,recognition};
  return world.recordAssessment({expectedRevision,region:person.region,activityId:"shared.information-payload.v1",template:person.template,state:person.state,ranges:[{start:actor,end:actor+1n}],reason:"Prepared source-linked situated site report",causes:[...new Set([sourceEvent,...links])].sort(cmp),evidence:{informationPayload}});
+}
+// The calendar validates the agreed occurrence and speaker identity, not
+// whether their asserted reason is true. A basis is optional; where present
+// it identifies a retained personal interruption, not a recipient belief.
+function prepareEmploymentExplanation({world,knowledge,obligations,actor,agreement,due,reason,basis=null,expectedRevision}){
+ if(world.revision!==expectedRevision||!knowledge?.boundTo(world)||!obligations)throw Error("Invalid employment explanation boundary");
+ const duty=obligations.calendar({contract:agreement,party:actor});
+ if(duty.obligor!==actor||typeof due!=="bigint"||due<duty.firstDue||due>=duty.until||(due-duty.firstDue)%duty.every!==0n)throw Error("Explanation requires an employee's agreed duty occurrence");
+ const person=world.locate(actor);
+ if(person.template!=="human"||!["susceptible","resistant","incubating","ill"].includes(person.state))throw Error("Ineligible explanation author");
+ const def=employmentDefinition,values=validateFields(def,{agreement,due,reason});
+ explanationBasis(world,actor,basis,values);
+ const required=[def.intent,...def.concepts],recognition=knowledge.evidence(actor,{knowledge:required}).rows;
+ const links=validateKnowledgeRows(world,actor,recognition,required,world.eventCount+1);
+ const informationPayload={version:1,schema:def.id,schemaVersion:def.version,actor,corpusRevision:knowledge.configuration().source.revision,sourceEvent:basis,values,recognition};
+ return world.recordAssessment({expectedRevision,region:person.region,activityId:"shared.information-payload.v1",template:person.template,state:person.state,ranges:[{start:actor,end:actor+1n}],reason:"Prepared employee assertion about agreed duty",causes:[...new Set([...links,...(basis===null?[]:[basis])])].sort(cmp),evidence:{informationPayload}});
 }
 // A query identifies a locally perceived candidate, without observing its
 // state. The configured model supplies attention to that candidate; the
@@ -151,4 +178,4 @@ function informationContext(world,actor,contextEvents,corpusRevision,meaning){
  return p;
 }
 const reportContext=(world,actor,contextEvents,corpusRevision)=>informationContext(world,actor,contextEvents,corpusRevision,reportMeaning);
-export {situatedReportSchema,prepareSituatedReport,informationSchemas,informationSchema,reportMeaning,requestMeaning,navigationReportSchema,navigationQuestionSchema,prepareNavigationReport,prepareNavigationQuestion,prepareNavigationRelay,navigationReportLineage,projectInformationPayload,informationContext,reportContext};
+export {employmentExplanationSchema,prepareEmploymentExplanation,situatedReportSchema,prepareSituatedReport,informationSchemas,informationSchema,reportMeaning,requestMeaning,navigationReportSchema,navigationQuestionSchema,prepareNavigationReport,prepareNavigationQuestion,prepareNavigationRelay,navigationReportLineage,projectInformationPayload,informationContext,reportContext};

@@ -3,6 +3,7 @@
 import {homecoming,conversation,expression,trust,intake} from "./town-homecoming.mjs";
 import {installNavigationIntake} from "./navigation-intake.mjs";
 import {townDailyLife} from "./town-daily-life.mjs";
+import {installEmploymentRelationship} from "./employment-relationship.mjs";
 import {createTown} from "./heterogeneous-town.mjs";
 import {ActorSemanticKnowledge} from "./actor-semantic-knowledge.mjs";
 import {createReferenceActionRuntime} from "./reference-shared-actions.mjs";
@@ -65,21 +66,22 @@ function createAgencyTown({corpus,confidence=850000n,capacity=12n,inspectionCost
  const daily=dailyLife===null?null:townDailyLife(dailyLife,capacity);
  const communication=dailyLife?.communication??!!daily,householdObservations=dailyLife?.householdObservations??communication;
  if(typeof communication!=="boolean"||typeof householdObservations!=="boolean"||householdObservations&&!communication)throw Error("Invalid household communication policy");
+ if(daily?.employmentExplanations&&!communication)throw Error("Employment explanations require local communication");
  const agencyModel={daily,
   effort(layout){
    if(layout.connected)throw Error("Town agency requires direct single-market routes");
    if(daily)return layout.homes.map(({actor,home,area})=>daily.profile(actor,home,area));
    return layout.homes.map(({actor})=>({actor,capacity,initial:capacity,restDuration:1n,restRecovery:1n}));
   },
-  install({scheduler,ledger,competition,commitments,households,layout,route,seed,purchaseForecast=null,workForecast=null,cargoForecast=null}){
+  install({scheduler,ledger,competition,commitments,households,layout,route,seed,purchaseForecast=null,workForecast=null,cargoForecast=null,employment=null}){
    const world=scheduler.world,discovery=localRoads(world,layout,route,confidence,daily?.strandedReturns??false,daily?.destinationDetours??false,daily?.destinationLongDetour??false,daily?.destinationBacktrackFixture??false,daily?.cargoDestinations??false);
    const homes=new Map(layout.homes.map(h=>[h.actor,h]));
    const capabilities=["communication.speak_local",perceptionCapability,navigationObservationCapability,...(daily?.restRecognition?[restCapability]:[])];
    const knowledge=new ActorSemanticKnowledge({world,corpus,id:"town.residents",capabilities,
     cohorts:[{id:"residents",ranges:layout.homes.map(h=>({start:h.actor,end:h.actor+(communication?h.size:1n)})),
-     knowledge:[observeAction,...informationSchemas()[0].concepts,...(communication?conversation:[]),...(daily?.restRecognition?[physicalAction]:[])],capabilities:communication?capabilities:[perceptionCapability,navigationObservationCapability,...(daily?.restRecognition?[restCapability]:[])]}]});
-   const {runtime}=createReferenceActionRuntime({world,corpus,actorKnowledge:knowledge,discovery,speechProjectionTicks:1,informationReports:true,situatedReports:daily?.siteDiscovery??false});
-   const exchange=new LocalSemanticExchange({world,corpus,actorKnowledge:knowledge,informationReports:true,situatedReports:daily?.siteDiscovery??false});
+     knowledge:[observeAction,...informationSchemas()[0].concepts,...(communication?conversation:[]),...(daily?.restRecognition?[physicalAction]:[])],capabilities:communication?capabilities:[perceptionCapability,navigationObservationCapability,...(daily?.restRecognition?[restCapability]:[])]},...(daily?.employmentExplanations?[{id:"employers",ranges:layout.employers.map(e=>({start:e.actor,end:e.actor+1n})),knowledge:conversation,capabilities:["communication.speak_local",perceptionCapability]}]:[])]});
+   const {runtime}=createReferenceActionRuntime({world,corpus,actorKnowledge:knowledge,discovery,speechProjectionTicks:1,informationReports:true,situatedReports:daily?.siteDiscovery??false,employmentExplanations:daily?.employmentExplanations??false});
+   const exchange=new LocalSemanticExchange({world,corpus,actorKnowledge:knowledge,informationReports:true,situatedReports:daily?.siteDiscovery??false,employmentExplanations:daily?.employmentExplanations??false});
    const reports=new NavigationReports({world,knowledge,exchange,topologyVersion,credibilityProfile:"reference.source-credibility"});
    const credibility=createNavigationCredibility({world,reports,discovery});
    const memory=createNavigationMemory({world,reports}),beliefs=createNavigationBeliefs({world,discovery,reports,memory});
@@ -151,7 +153,8 @@ function createAgencyTown({corpus,confidence=850000n,capacity=12n,inspectionCost
     const support=value=>b.scores.find(x=>x.value===value).support;
     return 5000+Number((support(true)-support(false))/200n);
    }
-   return {concerns,beliefs,discovery,knowledge,routeExpectation,...(destinationTravel?{previewKnownRoute:destinationTravel.previewKnownRoute}:{}),...(objectivePolicy?{objectivePolicy}:{}),...(siteKnowledge?{siteKnowledge,siteReports}:{}),...(daily?{arrivals,reports,memory,exchange,credibility}:{})};
+   const employmentRelationship=daily?.employmentExplanations?installEmploymentRelationship(scheduler,{...employment,runtime,knowledge,exchange,commitments,seed}):null;
+   return {concerns,beliefs,discovery,knowledge,routeExpectation,...(employmentRelationship?{employmentRelationship}:{}),...(destinationTravel?{previewKnownRoute:destinationTravel.previewKnownRoute}:{}),...(objectivePolicy?{objectivePolicy}:{}),...(siteKnowledge?{siteKnowledge,siteReports}:{}),...(daily?{arrivals,reports,memory,exchange,credibility}:{})};
   }
  };
  return createTown({...options,agencyModel});

@@ -700,3 +700,102 @@ test("remote employer misses local start sample and cannot recover it from autho
  const duty=a.employmentObligations.history({contract,party:actor})[0];assert.equal(duty.outcome.status,"fulfilled");assert.ok(duty.outcome.started);
  assert.deepEqual(restored.employmentAttendance.assessment({contract,actor,due:5n}),r);
 });
+
+const relationshipOptions={...attendanceOptions,employmentExplanations:true};
+const relationQuery=t=>({contract:t.contracts[0].id,actor:t.ledger.serviceContract(t.contracts[0].id).debtor});
+const revision=t=>({expectedRevision:t.world.revision});
+function employeeExpression(t,reason,due=5n){
+ const {contract}=relationQuery(t),r=t.employmentRelationship;
+ const payload=r.prepare({actor:localActor,contract,due,reason,...revision(t)});
+ const choice=r.express({actor:localActor,payload:payload.id,...revision(t)});
+ assert.ok(choice.expression);
+ return {payload,choice,expression:choice.expression};
+}
+test("employment explanation medium is opt-in and requires attendance and communication",()=>{
+ assert.throws(()=>localTown({employmentExplanations:true}),/employment explanation policy/);
+ assert.throws(()=>localTown({...relationshipOptions,communication:false}),/local communication/);
+ const a=localOpening(attendanceOptions);
+ assert.equal(a.employmentRelationship,undefined);
+});
+test("an employee assertion is not received knowledge, and a considered claim does not establish excusal or truth",()=>{
+ const a=localOpening(relationshipOptions),q=relationQuery(a),r=a.employmentRelationship;
+ localCondition(a,localRegion,"work-grower",false);
+ a.scheduler.advance(5n);
+ assert.equal(r.history(q).reviews[0].disposition,"seek-discussion");
+ const {payload,expression}=employeeExpression(a,"personal-circumstance");
+ assert.equal(payload.evidence.informationPayload.sourceEvent,null);
+ assert.throws(()=>r.appraise({actor:q.actor,expression,...revision(a)}),/understood local interpretation/);
+ assert.equal(r.history(q).explanations.length,0);
+ const interpretation=r.receive({actor:q.actor,expression,attentive:true,...revision(a)});
+ const decision=r.appraise({actor:q.actor,expression,...revision(a)});
+ assert.equal(decision.result.status,"consider");
+ const row=r.history(q).explanations[0];
+ assert.equal(row.interpretation,interpretation.id);
+ assert.ok(row.causes.includes(interpretation.id));
+ assert.equal(row.reason,"personal-circumstance");
+ assert.equal(Object.hasOwn(row,"sourceEvent"),false);
+ const next=r.review({...q,due:5n,...revision(a)});
+ assert.equal(next.result.status,"defer");
+ assert.equal(r.history(q).reviews[1].previous,r.history(q).reviews[0].event);
+ assert.equal(a.employmentAttendance.assessment({...q,due:5n}).reason,"unknown");
+ assert.equal(a.ledger.serviceContract(q.contract).credited,0);
+ assert.throws(()=>r.appraise({actor:q.actor,expression,...revision(a)}),/already appraised/);
+ assert.equal(r.review({...q,due:5n,...revision(a)}),null);
+ const checkpoint=a.checkpoint(),b=localTown(relationshipOptions,checkpoint);
+ assert.deepEqual(b.employmentRelationship.history(q),r.history(q));
+ assert.equal(b.employmentRelationship.verifyHistory(),r.verifyHistory());
+ assert.deepEqual(a.checkpoint(),checkpoint);
+ localPair(a,b,8n);
+});
+test("conflicting claimed inability is withheld on local evidence without retroactive changes to earned work",()=>{
+ const a=localOpening(relationshipOptions),q=relationQuery(a),r=a.employmentRelationship;
+ a.scheduler.advance(5n);
+ assert.equal(a.employmentObligations.history({contract:q.contract,party:localActor})[0].outcome.status,"fulfilled");
+ assert.equal(r.history(q).reviews[0].disposition,"retain");
+ const {expression}=employeeExpression(a,"unable-to-attend");
+ r.receive({actor:q.actor,expression,attentive:true,...revision(a)});
+ const decision=r.appraise({actor:q.actor,expression,...revision(a)});
+ assert.equal(decision.result.status,"withhold");
+ const e=r.history(q).explanations[0];assert.equal(e.conflict,true);
+ assert.ok(e.attendance.some(x=>x.status==="local-start-recorded"));
+ assert.equal(a.ledger.serviceContract(q.contract).credited,1);
+ assert.throws(()=>r.history({contract:q.contract,actor:localActor}),/relevant contract party/);
+ assert.throws(()=>r.prepare({actor:q.actor,contract:q.contract,due:5n,reason:"personal-circumstance",...revision(a)}),/relevant contract party/);
+ assert.ok(r.verifyHistory()>=2);
+});
+test("unattended explanation is not appraised and a remote employer receives no automatic knowledge",()=>{
+ const a=localOpening(relationshipOptions),q=relationQuery(a),r=a.employmentRelationship;
+ const {expression}=employeeExpression(a,"unable-to-attend");
+ assert.equal(r.receive({actor:q.actor,expression,attentive:false,...revision(a)}),null);
+ assert.throws(()=>r.appraise({actor:q.actor,expression,...revision(a)}),/understood local interpretation/);
+ a.world.transferEntity({ordinal:q.actor,to:localHome,reason:"Employer away from roster",...revision(a)});
+ localCondition(a,localRegion,"work-grower",false);
+ const b=localTown(relationshipOptions,a.checkpoint());
+ localPair(a,b,5n);
+ assert.deepEqual(r.history(q),{explanations:[],reviews:[]});
+ assert.equal(r.review({...q,due:5n,...revision(a)}),null);
+ assert.equal(a.employmentAttendance.assessment({...q,due:5n}).completion,"unknown");
+});
+test("an actual interrupted shift can produce an autonomous local explanation and independent employer review across restoration",()=>{
+ const a=localOpening(relationshipOptions),b=localTown(relationshipOptions,a.checkpoint()),q=relationQuery(a);
+ localPair(a,b,2n);
+ for(const t of [a,b])localCondition(t,localRegion,"work-grower",false);
+ localPair(a,b,3n);
+ const interruption=localEvents(a,"employment.shift-interrupted.v1")[0];assert.ok(interruption);
+ for(const t of [a,b])localCondition(t,localRegion,"work-grower",true);
+ const restored=localTown(relationshipOptions,a.checkpoint());
+ localPair(a,b,5n);localPair(b,restored,5n);
+ const r=a.employmentRelationship.history(q);
+ assert.ok(r.reviews.length);
+ // If the employee was occupied or had left, no explanation is fabricated.
+ // In this authored local-work fixture both parties remain on site.
+ assert.equal(r.explanations.length,1);
+ assert.equal(r.explanations[0].reason,"unable-to-complete");
+ const prepared=a.world.events().find(e=>e.evidence?.informationPayload?.sourceEvent===interruption.id);
+ assert.ok(prepared);
+ assert.ok(prepared.causes.includes(interruption.id));
+ assert.ok(!r.explanations[0].causes.includes(interruption.id));
+ assert.deepEqual(restored.employmentRelationship.history(q),r);
+ assert.equal(a.employmentRelationship.verifyHistory(),restored.employmentRelationship.verifyHistory());
+ assert.ok(Object.values(townSummary(a).checks).every(Boolean));
+});
