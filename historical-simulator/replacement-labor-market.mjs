@@ -4,7 +4,7 @@
 import {chooseCognitiveOperation,replayCognitiveChoice} from "./cognitive-cycle.mjs";
 import {serviceOccurrenceActive} from "./service-contracts.mjs";
 import {encodeCheckpoint} from "./checkpoint-codec.mjs";
-const profile="reference.labor-market",op="he.cognition.hiring-assent",inquiry="employment.job-inquiry.v1",assessment="employment.hiring-appraisal.v1",acceptance="employment.hiring-acceptance.v1",agreement="economy.service-agreement.v1",termination="economy.service-termination.v1";
+const profile="reference.labor-market",op="he.cognition.hiring-assent",inquiry="employment.job-inquiry.v1",noOffer="employment.job-no-offer.v1",assessment="employment.hiring-appraisal.v1",acceptance="employment.hiring-acceptance.v1",agreement="economy.service-agreement.v1",termination="economy.service-termination.v1";
 const clone=structuredClone,cmp=(a,b)=>a<b?-1:a>b?1:0,eid=x=>Number.isSafeInteger(x)&&x>0,links=xs=>[...new Set(xs)].sort(cmp);
 const canonical=x=>Array.isArray(x)?x.map(canonical):x&&typeof x==="object"?Object.fromEntries(Object.keys(x).sort(cmp).map(k=>[k,canonical(x[k])])):x;
 const same=(a,b)=>encodeCheckpoint(canonical(a))===encodeCheckpoint(canonical(b));
@@ -12,7 +12,7 @@ const eligible=p=>p?.template==="human"&&["susceptible","resistant","incubating"
 const exact=(p,a)=>p?.template==="human"&&p.count===1n&&p.ranges?.length===1&&p.ranges[0].start===a&&p.ranges[0].end===a+1n;
 const U=1000000n;
 function installLaborMarket(scheduler,{ledger,commitments,openingContracts,workers,employers,duration,seed=true,onHire,rule="employment.labor-market",priority=16,every=4n}){
- const w=scheduler.world,byEmployer=new Map(employers.map(e=>[e.id,e])),workerSet=new Set(workers),rows=new Map(openingContracts.map(c=>[c.id,clone(c)])),vacant=new Map(),replaced=new Set(),hires=[],inquiries=new Map(),appraisals=new Map(),acceptances=new Map();let cursor=0;
+ const w=scheduler.world,byEmployer=new Map(employers.map(e=>[e.id,e])),workerSet=new Set(workers),rows=new Map(openingContracts.map(c=>[c.id,clone(c)])),vacant=new Map(),replaced=new Set(),hires=[],inquiries=new Map(),unsuccessful=new Map(),appraisals=new Map(),acceptances=new Map();let cursor=0;
  if(!openingContracts.length||!workers.length||typeof onHire!=="function"||typeof duration!=="bigint"||every<=0n||workers.length>128)throw Error("Invalid local labor market profile");
  const config={version:2,profile,rule,priority,every,retry:"occupied-local-pair-until-next-period",duration,openingContracts:clone(openingContracts),workers:clone(workers),employers:clone(employers),policy:"unemployed-local-inquiry-independent-assent"};
  function event(id){if(!eid(id)||id>w.eventCount)throw Error("Invalid labor market witness");return w.events(id-1,1)[0]}
@@ -26,12 +26,13 @@ function installLaborMarket(scheduler,{ledger,commitments,openingContracts,worke
   return {active,causes};
  }
  function vacancy(id,before){const r=rows.get(id),v=vacant.get(id);if(!r||!v||v.event>=before||hires.some(x=>x.replaces===id&&x.id<before))return null;return {row:r,notice:v,employer:byEmployer.get(r.employer)}}
- function inquiryPlan(actor,id,at,before){
+ function inquiryPlan(actor,id,at,before,arrival=null){
   const v=vacancy(id,before),own=workerContext(actor,before,at);
   if(!v||!workerSet.has(actor)||actor===v.row.actor||own.active||at+v.employer.lead>=duration||own.causes.length>=120||[...rows.values()].filter(r=>r.actor===actor&&r.id<before).length>=64||[...rows.keys()].filter(n=>n<before).length>=4096)return null;
   // Only the employer knows the vacancy; this encounter exposes the actual
   // terms and the jobseeker's own assertion of availability to both.
-  return {version:1,actor,employer:v.employer.actor,policy:v.row.employer,vacancy:id,notice:v.notice.event,rate:v.employer.rate,firstDue:at+v.employer.lead,until:duration,causes:links([v.notice.event,...own.causes])};
+  if(arrival!==null&&(!arrivalMatches(actor,v.employer,arrival,before)||event(arrival).at!==at))return null;
+  return {version:1,actor,employer:v.employer.actor,policy:v.row.employer,vacancy:id,notice:v.notice.event,rate:v.employer.rate,firstDue:at+v.employer.lead,until:duration,...(arrival===null?{}:{arrival}),causes:links([v.notice.event,...own.causes,...(arrival===null?[]:[arrival])])};
  }
  function appraisalPlan(actor,request,disposition,before){
   const r=inquiries.get(request);
@@ -39,15 +40,19 @@ function installLaborMarket(scheduler,{ledger,commitments,openingContracts,worke
   return {version:1,actor,request,role:actor===r.actor?"worker":"employer",disposition,rate:r.rate,causes:[request]};
  }
  function sync(){
-  const page=w.mechanismEvents(cursor,[termination,inquiry,assessment,acceptance,agreement]);
+  const page=w.mechanismEvents(cursor,[termination,inquiry,noOffer,assessment,acceptance,agreement]);
   for(const e of page.events){
    if(e.interactionId===termination){
     const t=e.evidence?.termination,id=e.evidence?.request?.contract;
     if(rows.has(id)){if(vacant.has(id)||t?.event!==e.id||t.worker!==rows.get(id).actor)throw Error("Invalid replacement vacancy notice");vacant.set(id,clone(t));}
    }else if(e.interactionId===inquiry){
-    const r=e.evidence?.jobInquiry,p=inquiryPlan(r?.actor,r?.vacancy,e.at,e.id);
+    const r=e.evidence?.jobInquiry,p=inquiryPlan(r?.actor,r?.vacancy,e.at,e.id,r?.arrival??null);
     if(!p||!same(r,p)||!pair(e,p.actor,p.employer,byEmployer.get(p.policy).region)||!same(e.causes,p.causes))throw Error("Invalid local job inquiry");
     inquiries.set(e.id,clone(r));
+   }else if(e.interactionId===noOffer){
+    const r=e.evidence?.jobNoOffer,p=byEmployer.get(r?.employer),own=r&&workerContext(r.actor,e.id,e.at);
+    if(!p||!workerSet.has(r.actor)||own.active||!pair(e,r.actor,p.actor,p.region)||!same(r,{version:1,actor:r.actor,employer:p.id,arrival:r.arrival,causes:links([r.arrival,...own.causes])})||!same(e.causes,r.causes)||!arrivalMatches(r.actor,p,r.arrival,e.id)||[...vacant.keys()].some(id=>vacancy(id,e.id)?.row.employer===p.id&&inquiryPlan(r.actor,id,e.at,e.id)))throw Error("Invalid local unsuccessful job inquiry");
+    unsuccessful.set(e.id,clone(r));
    }else if(e.activityId===assessment){
     const r=e.evidence?.hiringAppraisal,p=appraisalPlan(r?.actor,r?.request,r?.disposition,e.id),key=r?.request+":"+r?.actor;
     if(!p||appraisals.has(key)||event(r.request).at!==e.at||e.region!==byEmployer.get(inquiries.get(r.request).policy).region||!e.assessment||!exact(e,r.actor)||!same(r,p)||!same(e.causes,p.causes))throw Error("Invalid hiring appraisal");
@@ -79,7 +84,7 @@ function installLaborMarket(scheduler,{ledger,commitments,openingContracts,worke
  function encounter(id,actors,region,reason,causes,evidence){
   return w.commitInteraction({expectedRevision:w.revision,region,interactionId:id,batches:1n,observation:true,roles:[...actors].sort(cmp).map((a,i)=>({id:"party."+i,template:"human",state:w.locate(a).state,count:1n,ranges:[{start:a,end:a+1n}]})),reason,causes,evidence});
  }
- function consider({actor,employer,expectedRevision}){
+ function consider({actor,employer,expectedRevision,arrival=null}){
   if(w.revision!==expectedRevision||!workerSet.has(actor)||!byEmployer.has(employer))throw Error("Invalid local job search boundary");
   sync();const e=byEmployer.get(employer);
   if(!colocated(actor,e)||workerContext(actor,w.eventCount+1,w.time).active)return null;
@@ -87,10 +92,10 @@ function installLaborMarket(scheduler,{ledger,commitments,openingContracts,worke
   // one own open position, never the global vacancy catalog.
   const slot=[...vacant.keys()].sort(cmp).find(id=>{const v=vacancy(id,w.eventCount+1);return v?.row.employer===employer&&v.row.actor!==actor});
   if(slot===undefined)return null;
-  const p=inquiryPlan(actor,slot,w.time,w.eventCount+1);
+  const p=inquiryPlan(actor,slot,w.time,w.eventCount+1,arrival);
   if(!p)return null;
   // Do not repeatedly approach the same employer on the same day.
-  if([...inquiries.entries()].some(([id,i])=>i.actor===actor&&i.policy===employer&&event(id).at/24n===w.time/24n))return null;
+  if([...inquiries.entries()].some(([id,i])=>i.actor===actor&&i.policy===employer&&event(id).at/24n===w.time/24n)||[...unsuccessful.entries()].some(([id,i])=>i.actor===actor&&i.employer===employer&&event(id).at+24n>w.time))return null;
   const i=encounter(inquiry,[actor,e.actor],e.region,"Local jobseeker asks employer about an available position",p.causes,{jobInquiry:p});sync();
   const a=choose(actor,i.id,true),b=choose(e.actor,i.id,ledger.account("cash."+e.actor).balance>=e.rate);
   if(a.result?.status!=="accept"||b.result?.status!=="accept")return {inquiry:i.id,contract:null};
@@ -99,6 +104,39 @@ function installLaborMarket(scheduler,{ledger,commitments,openingContracts,worke
   const c=ledger.agreeService({policy:employer,debtor:e.actor,worker:actor,duration:duration-w.time,debtorAssent:true,workerAssent:true},{expectedRevision:w.revision,basis:joined.id});
   sync();const row=rows.get(c.eventId);if(!row)throw Error("Missing committed replacement employment");
   onHire(clone(row));return {inquiry:i.id,contract:c.eventId};
+ }
+ function arrivalMatches(actor,employer,id,before){
+  if(!eid(id)||id>=before)return false;
+  const e=event(id),start=e.evidence?.destinationTravel?.start;
+  if(e.kind!=="transfer"||e.movementId!=="activity.destination-travel.v1"||!exact(e,actor)||e.to!==employer.region||!eid(start)||start>=id)return false;
+  const j=event(start).evidence?.destinationTravel?.context?.journey;
+  return j?.destination?.site==="workplace."+employer.id&&j.activity?.jobSearch?.actor===actor&&j.activity.jobSearch.employer===employer.id;
+ }
+ function recent(actor,employer,at){
+  return [...inquiries.entries()].some(([id,i])=>i.actor===actor&&i.policy===employer&&event(id).at+24n>at)||[...unsuccessful.entries()].some(([id,i])=>i.actor===actor&&i.employer===employer&&event(id).at+24n>at);
+ }
+ // Actor-local forecast; intentionally never reads vacancies, employer
+ // cash, presence, production, or another worker's employment.
+ function searchContext(actor,employer){
+  sync();const p=byEmployer.get(employer);
+  if(!p||!workerSet.has(actor)||recent(actor,employer,w.time)||w.time+p.lead>=duration)return null;
+  const own=workerContext(actor,w.eventCount+1,w.time);
+  if(own.active||!own.causes.length||own.causes.length>=120)return null;
+  return {version:1,actor,employer,causes:own.causes};
+ }
+ function arrivalInquiry({actor,search,arrival,expectedRevision}){
+  if(w.revision!==expectedRevision||search?.actor!==actor||!byEmployer.has(search.employer))throw Error("Invalid job search arrival");
+  sync();const p=byEmployer.get(search.employer);
+  if(!arrivalMatches(actor,p,arrival,w.eventCount+1)||event(arrival).at!==w.time)throw Error("Job search requires actual current arrival");
+  if(!colocated(actor,p)||!searchContext(actor,p.id))return null;
+  const result=consider({actor,employer:p.id,expectedRevision:w.revision,arrival});
+  if(result)return result;
+  // If a genuine eligible opening exists but the reference cannot admit
+  // it, do not claim an employer said there was no offer.
+  if([...vacant.keys()].some(id=>vacancy(id,w.eventCount+1)?.row.employer===p.id&&inquiryPlan(actor,id,w.time,w.eventCount+1)))return null;
+  const own=workerContext(actor,w.eventCount+1,w.time),r={version:1,actor,employer:p.id,arrival,causes:links([arrival,...own.causes])};
+  const e=encounter(noOffer,[actor,p.actor],p.region,"Actual local employment inquiry yields no eligible offer",r.causes,{jobNoOffer:r});sync();
+  return {inquiry:e.id,contract:null};
  }
  function replacements(){sync();return clone(hires)}
  function status(actor){sync();if(!workerSet.has(actor))throw Error("Unknown jobseeker");const own=[...rows.values()].filter(r=>r.actor===actor);return {actor,employed:workerContext(actor,w.eventCount+1,w.time).active,contracts:own.map(r=>({contract:r.id,employer:r.employer,active:serviceOccurrenceActive(ledger.serviceContract(r.id),w.time)}))}}
@@ -124,6 +162,6 @@ function installLaborMarket(scheduler,{ledger,commitments,openingContracts,worke
   if(next.at<duration)schedule(rule,next);
  }});
  if(seed)scheduler.schedule(rule,task(1n));
- return {consider,status,vacancies,replacements,verifyHistory};
+ return {consider,searchContext,arrivalInquiry,status,vacancies,replacements,verifyHistory};
 }
 export {installLaborMarket};

@@ -133,6 +133,7 @@ function createTown({controls={},checkpoint=null,agencyModel=null,branch=checkpo
  }
  const reserve=l.financial?liquidityBudget({world,ledger},{actor,account:acct(actor),agreements:expenses.filter(x=>x.debtor===actor).map(x=>x.agreement),through:world.time+day,expectedRevision:world.revision}).reserve:0n;
  const graph={initial,roots,actions,metrics:{cash:{quantity:"cash",unit:"ratio",scale:h.size*3n+2n+reserve},food:{quantity:"food",unit:"ratio",scale:h.size}}};
+ if(agencyModel?.daily?.jobSearchDestinations){graph.initial.jobSearchProgress=h.operator||laborMarket?.status(actor).employed?1n:0n;graph.metrics.jobSearchProgress={quantity:"jobSearchProgress",unit:"ratio",scale:1n};}
  if(agencyModel?.daily?.strandedReturns){graph.initial.atHome=world.locate(actor).region===h.home?1n:0n;graph.metrics.atHome={quantity:"atHome",unit:"ratio",scale:1n};}
  if(agencyModel?.daily?.localPurchase){
   graph.initial.ownedSupplies=food+cargo+sum(portableStates,s=>s.quantity);graph.metrics.ownedSupplies={quantity:"ownedSupplies",unit:"ratio",scale:h.size};
@@ -143,6 +144,7 @@ function createTown({controls={},checkpoint=null,agencyModel=null,branch=checkpo
  return graph;
  }
  const daily=agencyModel?.daily;
+ let laborMarket=null;
  const competition=installActivityCompetition(scheduler,{commitments,motivation:daily?daily.motivation(motivation):motivation,...(daily?{actorMotivations:daily.actorMotivations(motivation,l)}:{}),instrumental:{horizonTicks:48,discountTicks:24,maxDepth:daily?.cargoDestinations&&daily?.purchaseDestinations?6:3,maxNodes:128},individualResources:daily?["cash","time","effort"]:["cash","time"],effortLedger:daily?ledger:null,plan});
  const consumption=new HouseholdConsumption({world,households,trackNeeds:daily?.persistentFoodPressure??false,bindings:l.residences.map(h=>({id:h.id,household:{home:h.home,index:h.index},delivery:{region:h.home,stock:h.pantry},requirements,firstAt:day}))});
  installHouseholdConsumption(scheduler,consumption,{seed,execution:consumptionExecution});
@@ -210,8 +212,16 @@ function createTown({controls={},checkpoint=null,agencyModel=null,branch=checkpo
  function workForecast({actor,destination,travelTicks}){
   if(!daily?.workDestinations||destination.kind!=="workplace"||typeof travelTicks!=="bigint"||travelTicks<=0n)return null;
   const employer=destination.site.slice("workplace.".length),c=workBindings.get(String(actor)+"-"+employer);
-  if(!c?.localWork||destination.site!=="workplace."+employer)return null;
-  const contract=ledger.serviceContract(c.contract),effort=effortProfiles.get(actor)?.scheduled?.shift;
+  if(destination.site!=="workplace."+employer)return null;
+  const contract=c?.localWork?ledger.serviceContract(c.contract):null,effort=effortProfiles.get(actor)?.scheduled?.shift;
+  if(!contract||contract.termination||world.time>=contract.until){
+   if(!daily.jobSearchDestinations||destination.source.kind!=="firsthand"||!laborMarket||world.time+travelTicks+1n>=l.duration)return null;
+   const search=laborMarket.searchContext(actor,employer);
+   if(!search)return null;
+   // Conditional value of a local inquiry, not a remote vacancy, expected
+   // wage, production reservation, or guarantee of employer presence.
+   return {duration:1n,minimum:{},delta:{jobSearchProgress:1n},successBps:6500,jobSearch:search};
+  }
   if(contract.worker!==actor||contract.region!==destination.region||contract.accrual!=="automatic"||typeof effort!=="bigint"||effort<=0n)return null;
   const arrival=world.time+travelTicks,first=c.firstAt-c.commute.shiftTicks;
   // Strictly later: arrival does not reserve a same-tick shift boundary.
@@ -238,8 +248,7 @@ function createTown({controls={},checkpoint=null,agencyModel=null,branch=checkpo
   const q=best.cargo.quantity;
   return {duration:best.duration,minimum:{heldCargo:q},delta:{heldCargo:-q,food:q},successBps:10000,cargo:best.cargo};
  }
- const agency=agencyModel?.install({scheduler,ledger,competition,commitments,households,layout:l,route:h=>routeCondition(l,h),seed,...(daily?.purchaseDestinations?{purchaseForecast}:{}),...(daily?.workDestinations?{workForecast}:{}),...(daily?.cargoDestinations?{cargoForecast}:{}),...(daily?.employmentExplanations?{employment:{ledger,obligations:employmentObligations,attendance:employmentAttendance,jobs:employmentJobs}}:{})});
- let laborMarket=null;
+ const agency=agencyModel?.install({scheduler,ledger,competition,commitments,households,layout:l,route:h=>routeCondition(l,h),seed,...(daily?.purchaseDestinations?{purchaseForecast}:{}),...(daily?.workDestinations?{workForecast}:{}),...(daily?.jobSearchDestinations?{onJobSearchArrival:({actor,search,arrival})=>laborMarket.arrivalInquiry({actor,search,arrival,expectedRevision:world.revision})}:{}),...(daily?.cargoDestinations?{cargoForecast}:{}),...(daily?.employmentExplanations?{employment:{ledger,obligations:employmentObligations,attendance:employmentAttendance,jobs:employmentJobs}}:{})});
  if(daily?.laborMarket){
   function registerReplacement(c,live){
    const job=jobFor(c);

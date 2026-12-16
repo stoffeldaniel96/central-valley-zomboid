@@ -74,7 +74,7 @@ function createAgencyTown({corpus,confidence=850000n,capacity=12n,inspectionCost
    if(daily)return layout.homes.map(({actor,home,area})=>daily.profile(actor,home,area));
    return layout.homes.map(({actor})=>({actor,capacity,initial:capacity,restDuration:1n,restRecovery:1n}));
   },
-  install({scheduler,ledger,competition,commitments,households,layout,route,seed,purchaseForecast=null,workForecast=null,cargoForecast=null,employment=null}){
+  install({scheduler,ledger,competition,commitments,households,layout,route,seed,purchaseForecast=null,workForecast=null,cargoForecast=null,employment=null,onJobSearchArrival=null}){
    const world=scheduler.world,discovery=localRoads(world,layout,route,confidence,daily?.strandedReturns??false,daily?.destinationDetours??false,daily?.destinationLongDetour??false,daily?.destinationBacktrackFixture??false,daily?.cargoDestinations??false);
    const homes=new Map(layout.homes.map(h=>[h.actor,h]));
    const capabilities=["communication.speak_local",perceptionCapability,navigationObservationCapability,...(daily?.restRecognition?[restCapability]:[])];
@@ -116,7 +116,7 @@ function createAgencyTown({corpus,confidence=850000n,capacity=12n,inspectionCost
    let destinationTravel=null;
    if(daily?.destinationTravel){
     const profiles=new Map(ledger.configuration.effort.map(p=>[p.actor,p]));
-    destinationTravel=installDestinationTravel(scheduler,{ledger,commitments,competition,navigation:discovery,discovery:siteKnowledge,reports:daily.reportPlanning?siteReports:null,recognition,seed,every:1n,exploratoryWalk:daily.exploratoryWalkWeight>0,exploratoryArrivalInquiry:daily.exploratoryArrivalInquiry,exploratoryHopLimit:daily.exploratoryHopLimit,backtracking:daily.backtrackWeight>0,homeArrivalInquiry:daily.homeArrivalInquiry,objectivePolicy,
+    destinationTravel=installDestinationTravel(scheduler,{ledger,commitments,competition,navigation:discovery,discovery:siteKnowledge,reports:daily.reportPlanning?siteReports:null,recognition,seed,every:1n,onJobSearchArrival,exploratoryWalk:daily.exploratoryWalkWeight>0,exploratoryArrivalInquiry:daily.exploratoryArrivalInquiry,exploratoryHopLimit:daily.exploratoryHopLimit,backtracking:daily.backtrackWeight>0,homeArrivalInquiry:daily.homeArrivalInquiry,objectivePolicy,
      journeys:layout.homes.flatMap(h=>[
       {id:"rest-"+h.actor,actor:h.actor,...(daily.destinationDetours?{destinationNode:h.area}:{edge:road(h)}),mode,profile:"town.rest-sites",site:"public-rest."+h.area,kind:"rest"},
       ...(daily.alternativeRestSite?(profiles.get(h.actor).restSites??[]).filter(s=>s.discovery&&s.region!==h.area).map(s=>({id:"rest-"+h.actor+"-alternate",actor:h.actor,destinationNode:s.region,mode,profile:s.discovery.profile,site:s.discovery.site,kind:"rest"})):[]),

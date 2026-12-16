@@ -1041,3 +1041,54 @@ test("occupied co-present hiring parties retain a bounded retry without bypassin
  assert.equal(a.world.events().filter(e=>e.interactionId==="employment.job-inquiry.v1").length,1);
  assert.equal(a.laborMarket.verifyHistory(),restored.laborMarket.verifyHistory());
 });
+
+const jobSearchOptions={...marketOptions,...workDestinationOptions,jobSearchDestinations:true,jobSearchWeight:8};
+const jobSearchTown=(checkpoint=null,options={})=>createAgencyTown({corpus,checkpoint,controls:{households:4,days:4},confidence:1000000n,dailyLife:{...jobSearchOptions,...options},informationValuation:{inspection:0n,recall:0n,evaluation:0n,comparison:0n,repeatSource:0n}});
+function jobSearchOpening({knownSite=true,knownRoute=true,vacancy=false}={}){
+ const a=jobSearchTown();localAt(a,localRegion);
+ const q=relationQuery(a);
+ if(knownSite)a.agency.siteKnowledge.observe({actor:localActor,site:"workplace.packer",...revision(a)});
+ a.ledger.terminateService(q,revision(a));
+ if(vacancy){
+  const other=a.contracts.find(c=>c.employer==="packer"&&a.contracts.filter(r=>r.actor===c.actor).length===1),p=a.ledger.serviceContract(other.id);
+  a.world.transferEntity({ordinal:other.actor,to:localRegion,reason:"Local notice fixture",...revision(a)});
+  a.ledger.terminateService({contract:other.id,actor:p.debtor},revision(a));
+  a.world.transferEntity({ordinal:other.actor,to:a.layout.homes.find(h=>h.actor===other.actor).home,reason:"Other resident away",...revision(a)});
+ }
+ localAt(a,"journey-junction");
+ if(knownRoute){const nav=a.agency.discovery;while(!nav.sync({budget:2048}).complete){};nav.observe({actor:localActor,node:"journey-junction",edge:"junction.market",mode:"walk",...revision(a)});}
+ for(const h of a.layout.homes)localCondition(a,h.home,"route-open",false);
+ return a;
+}
+const searchStarts=t=>localEvents(t,destinationStart).filter(e=>e.evidence.destinationTravel.context.journey.activity?.jobSearch);
+test("job search destinations require the replacement labor market and known workplace travel",()=>{
+ assert.throws(()=>localTown({jobSearchDestinations:true}),/job search destination policy/);
+ for(const opening of [{knownSite:false},{knownRoute:false}]){
+  const a=jobSearchOpening(opening),b=jobSearchTown(a.checkpoint());
+  localPair(a,b,9n);assert.equal(searchStarts(a).length,0);assert.equal(a.laborMarket.status(localActor).employed,false);
+ }
+});
+test("unemployed resident ranks an actual inquiry destination without advance vacancy or wage knowledge",()=>{
+ const a=jobSearchOpening(),b=jobSearchOpening({vacancy:true});
+ assert.deepEqual(a.laborMarket.searchContext(localActor,"packer").causes,b.laborMarket.searchContext(localActor,"packer").causes);
+ const a2=jobSearchTown(a.checkpoint()),b2=jobSearchTown(b.checkpoint());
+ for(const [x,y] of [[a,a2],[b,b2]]){
+  let start;
+  for(let at=1n;at<=9n&&!start;at++){localPair(x,y,at);start=searchStarts(x)[0];}
+  assert.ok(start,"Expected independently ranked employment inquiry travel");
+  const j=start.evidence.destinationTravel.context.journey;
+  assert.equal(j.destination.site,"workplace.packer");assert.deepEqual(j.activity.delta,{jobSearchProgress:1n});
+  assert.equal(j.activity.successBps,6500);assert.ok(j.activity.jobSearch.causes.every(id=>j.causes.includes(id)));
+  assert.equal(x.laborMarket.status(localActor).employed,false);assert.equal(x.ledger.account("cash.0").balance,3n);
+  const restored=jobSearchTown(x.checkpoint()),arrival=start.at+j.route.expectedTravelTicks;
+  localPair(x,y,arrival);localPair(y,restored,arrival);
+  assert.equal(x.laborMarket.status(localActor).employed,x===b);
+  assert.equal(x.ledger.account("cash.0").balance,3n);
+  assert.equal(x.laborMarket.searchContext(localActor,"packer"),null);
+  const interactions=localEvents(x,x===b?"employment.job-inquiry.v1":"employment.job-no-offer.v1");
+  assert.equal(interactions.length,1);
+  assert.ok(interactions[0].at>=arrival);
+  const movement=localEvents(x,destinationMovement).find(e=>e.evidence.destinationTravel.start===start.id);assert.ok(movement);assert.ok(interactions[0].causes.includes(movement.id));
+  assert.ok(Object.values(townSummary(x).checks).every(Boolean));
+ }
+});

@@ -1,0 +1,9 @@
+# R4 purposeful local employment inquiry
+
+The optional jobSearchDestinations profile requires the replacement labor market, known workplace destinations, and multi-leg route support. A resident whose own agreements have ended can rank travel to an actually recognized employer using a perceived route. The projected suffix values the opportunity to inquire, not future wages, guaranteed availability, or production. Its illustrative success prior is 6500 basis points; the job-search motivation competes with other daily motives and effort costs. No actual employment or income is awarded on the journey.
+
+The forecast uses only the resident's own agreement and delivered termination history and their recent actual local inquiries. The actor can neither inspect remote vacancies nor know whether the employer is present, able to hire, or financially viable. A completed selected leg into the intended workplace releases the journey commitment before evaluating a separate actual local inquiry. Positive and unsuccessful encounters link the arrival. Actual bilateral assent and authoritative service agreement are still required for hiring. An actual no-eligible-offer encounter is distinct from an employer not being present. Actual negative inquiries suppress repeat approaches for 24 ticks. An unavailable employer is not treated as a rejection.
+
+Existing periodic local hiring remains available. Unknown-route exploratory job search, explicit persistent meeting retries after a vacancy-free arrival, heterogeneous wage valuation and bargaining, and broader labor demand remain deferred. The inquiry opportunity score is illustrative and not a calibrated search model.
+
+Two integrated regressions check dependencies, lack of route/site knowledge, prospective inquiry without remote vacancy knowledge, actual arrival outcomes with and without a vacancy, and exact restored continuation. Native owner execution pending.
