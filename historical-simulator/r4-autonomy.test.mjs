@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import {validateRemoteEarningsGraph} from "./work-earnings-journey.mjs";
 import {verifyEarningsUse} from "./earnings-use.mjs";
 import {nextProvisioningEncounter} from "./household-journeys.mjs";
 import {runR4Reference,createR4Town,provisioningOpening,auditR4Town} from "./r4-autonomy.mjs";
@@ -159,4 +160,69 @@ test("prospective local earnings use isolates wage-funded checkout and replays b
    }
   }
  }
+});
+
+test("remote earnings comparison admits a real workplace journey without committing its hypothetical spending",()=>{
+ const variants=["remote-earnings-control","remote-earnings-enabled"],a=variants.map(scenario=>createR4Town({scenario}));
+ for(const t of a)provisioningOpening(t,{recognizeHome:true});
+ assert.deepEqual(a[0].world.checkpoint(),a[1].world.checkpoint());
+ assert.throws(()=>createR4Town({scenario:variants[1],checkpoint:a[0].checkpoint()}),/Incompatible/);
+ const results=[];
+ for(const [i,t] of a.entries()){
+  const scenario=variants[i],b=createR4Town({scenario,checkpoint:t.checkpoint()});
+  t.scheduler.advance(12n);while(!b.scheduler.advance(12n,{budget:31}).complete){};assert.deepEqual(t.checkpoint(),b.checkpoint());
+  const restored=createR4Town({scenario,checkpoint:b.checkpoint()});
+  t.scheduler.advance(48n);while(!restored.scheduler.advance(48n,{budget:31}).complete){};assert.deepEqual(t.checkpoint(),restored.checkpoint());
+  const opts={requireSelection:false,earningsUse:true,remoteEarnings:true,routeSlack:true,shoppingWindow:4n},r=auditR4Town(t,opts);
+  assert.deepEqual(auditR4Town(restored,opts),r);assert.ok(Object.values(r.summary.checks).every(Boolean));
+  results.push(r.remoteEarnings);
+  for(const e of t.world.events()){
+   const d=e.evidence?.cognitiveChoice;
+   for(const o of d?.offers??[]){
+    const u=o.input?.context?.journey?.activity?.earningsUse;if(!u)continue;
+    assert.equal(validateRemoteEarningsGraph(t.world,{d,offer:o}),true);
+    const id=d.input.graph.roots[o.id],g=d.input.graph,checkout=g.actions.find(x=>x.id===id+"-earnings-0"),direct=g.actions.find(x=>x.id===id+"-followup-0");
+    if(direct)assert.equal(direct.exclusiveGroup,checkout.exclusiveGroup);
+    assert.equal(g.calendar.arrivals[id+"-earnings-2"],u.storageRoute.region);
+    const tampered=structuredClone(d);tampered.input.graph.actions.find(x=>x.id===checkout.id).delta.cargo++;
+    assert.throws(()=>validateRemoteEarningsGraph(t.world,{d:tampered,offer:o}),/Invalid ranked remote earnings/);
+    if(direct){
+     const changed=structuredClone(d);delete changed.input.graph.actions.find(x=>x.id===direct.id).exclusiveGroup;
+     assert.throws(()=>validateRemoteEarningsGraph(t.world,{d:changed,offer:o}),/Invalid ranked remote earnings/);
+    }
+    if(d.decision.selected===o.id){
+     assert.equal(d.result.effect,null);
+     // At a subsequent boundary the ordinarily admitted journey has an
+     // authoritative movement, not a fictitious completed shift/purchase.
+     if(e.at<48n)assert.ok(t.world.events().some(m=>m.movementId==="activity.destination-travel.v1"&&m.evidence.destinationTravel.decision===e.id));
+    }
+   }
+  }
+ }
+ assert.equal(results[0].wageFundedOffers,0);assert.equal(results[0].eligible,0);
+ assert.ok(results[1].wageFundedOffers>0&&results[1].spendingPath>0&&results[1].wageFundedSelected>0);
+});
+
+test("remote earnings across a recognized multileg approach replays the additional leg and both post-pay branches",()=>{
+ const scenario="remote-earnings-enabled",t=createR4Town({scenario}),w=t.world,nav=t.agency.discovery,actor=0n,home="home-000",junction="journey-junction";
+ provisioningOpening(t,{recognizeHome:true});
+ const move=to=>w.transferEntity({ordinal:actor,to,reason:"Authored opening approach survey",expectedRevision:w.revision});
+ const observe=(node,edge)=>{while(!nav.sync({budget:2048}).complete){};nav.observe({actor,node,edge,mode:"walk",expectedRevision:w.revision});};
+ w.setCondition({region:home,id:"route-open",value:false,reason:"Authored opening route closure"});
+ observe(home,"approach."+home);observe(home,"detour."+home);move(junction);observe(junction,"junction.market");move(home);
+ const restored=createR4Town({scenario,checkpoint:t.checkpoint()});
+ t.scheduler.advance(3n);while(!restored.scheduler.advance(3n,{budget:31}).complete){};assert.deepEqual(t.checkpoint(),restored.checkpoint());
+ let found=0;
+ for(const e of w.events()){
+  const d=e.evidence?.cognitiveChoice;
+  for(const o of d?.offers??[]){
+   const j=o.input?.context?.journey;if(!j?.activity?.earningsUse||j.route.edges.length<2)continue;
+   found++;assert.equal(validateRemoteEarningsGraph(w,{d,offer:o}),true);
+   const g=d.input.graph,id=g.roots[o.id],remaining=g.actions.find(a=>a.id===id+"-remaining"),work=g.actions.find(a=>a.id===id+"-activity");
+   assert.deepEqual(remaining.requires,[id]);assert.deepEqual(work.requires,[remaining.id]);assert.equal(d.input.limits.maxDepth,7);
+   const changed=structuredClone(d);changed.input.graph.actions.find(a=>a.id===remaining.id).successBps=0;
+   assert.throws(()=>validateRemoteEarningsGraph(w,{d:changed,offer:o}),/Invalid ranked remote earnings/);
+  }
+ }
+ assert.ok(found>0);assert.deepEqual(auditR4Town(t,{requireSelection:false,remoteEarnings:true}),auditR4Town(restored,{requireSelection:false,remoteEarnings:true}));
 });

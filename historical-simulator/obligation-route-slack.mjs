@@ -27,6 +27,7 @@ function routeSlackCalendar(calendar,{alternatives,roots,home,workplace,blockedR
    }
    const a=j.activity;
    if(a?.homeRoute){known(a.homeRoute);arrivals[id+"-followup-0"]=a.homeRoute.region;}
+   if(a?.earningsUse){known(a.earningsUse.storageRoute);arrivals[id+"-earnings-2"]=a.earningsUse.storageRoute.region;}
    if(a?.storageRoute){known(a.storageRoute);arrivals[id+"-followup-1"]=a.storageRoute.region;}
   }else if(c.kind==="return")arrivals[id]=c.home;
   else if(c.kind==="portablePurchase"&&c.phase==="pickup"){

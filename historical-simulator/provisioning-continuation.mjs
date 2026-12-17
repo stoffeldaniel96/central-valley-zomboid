@@ -12,13 +12,13 @@ function storageContinuation({quantity,stepTicks,route,alreadyPickedUp=false}){
   {duration:stepTicks,minimum:{heldCargo:quantity},delta:{heldCargo:-quantity,food:quantity},successBps:10000}
  ];
 }
-function validateStorageContinuationRoute(world,{route:r,actor,region,home,leg,choice,offer}){
+function validateStorageContinuationRoute(world,{route:r,actor,region,home,leg,choice,offer,kind="storage"}){
  const fail=()=>{throw Error("Invalid ranked local provisioning route witness")};
  const decision=choice.id,get=id=>Number.isSafeInteger(id)&&id>0&&id<decision?world.events(id-1,1)[0]:null;
  const site=get(r?.siteEvent),v=site?.evidence?.situatedDiscovery;
- if(r?.version!==1||r.origin!==region||r.region!==home||region===home||r.site!=="storage."+home||
+ if(r?.version!==1||r.origin!==region||r.region!==home||region===home||r.site!==(kind==="home"?"residence.":"storage.")+home||
     !own(site,actor)||!site.assessment||site.activityId!=="shared.situated-discovery.v1"||site.region!==home||
-    v?.actor!==actor||v.profile!==r.profile||v.site!==r.site||v.region!==home||v.kind!=="storage"||
+    v?.actor!==actor||v.profile!==r.profile||v.site!==r.site||v.region!==home||v.kind!==kind||
     !Array.isArray(r.nodes)||r.nodes[0]!==region||r.nodes.at(-1)!==home||!Array.isArray(r.edges)||!r.edges.length||r.edges.length!==r.nodes.length-1||!pos(leg))fail();
  let confidence=10000,ticks=0n,mode=null;
  for(const [i,x] of r.edges.entries()){

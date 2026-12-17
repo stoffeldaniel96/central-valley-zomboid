@@ -51,3 +51,18 @@ test("arrival-only projection credits a destination metric only at the final leg
  assert.equal(p.descriptor.activity,null);
  assert.throws(()=>destinationJourneyProjection({...f,arrivalDelta:{effort:1n}}),/Invalid destination activity/);
 });
+
+test("workplace projection keeps both post-pay branches exclusive after a multi-leg approach",()=>{
+ const f=fixture();f.destination.kind="workplace";f.route.nodes=[f.route.from,"junction",f.route.to];
+ f.route.edges=[{edge:"first",expectedTicks:1n},{edge:"second",expectedTicks:1n}];f.travelEffort=2n;
+ const storageRoute={travelTicks:1n,travelEffort:1n,successBps:8500};
+ f.activity={duration:3n,minimum:{effort:2n},delta:{effort:-2n,cash:3n},successBps:8000,workAgreement:1,
+  homeRoute:{},followups:[{duration:1n,minimum:{effort:1n},delta:{effort:-1n,atHome:1n},successBps:8500}],
+  earningsUse:{quantity:1n,price:2n,paidAt:5n,encounter:6n,stepTicks:1n,successBps:7500,storageRoute}};
+ const p=firstLegJourneyProjection(f,{leg:{edge:"first",from:f.route.from,to:"junction",origin:f.destination.origin,region:"junction",ticks:1n,effort:1n,successBps:10000},remainingSuccessBps:10000});
+ assert.equal(p.actions.length,8);
+ const root=p.actions[0],remaining=p.actions[1],work=p.actions[2],direct=p.actions[3],checkout=p.actions[4],deposit=p.actions[7];
+ assert.deepEqual(remaining.requires,[root.id]);assert.deepEqual(work.requires,[remaining.id]);
+ assert.deepEqual(direct.requires,[work.id]);assert.deepEqual(checkout.requires,[work.id]);assert.ok(direct.exclusiveGroup);assert.equal(direct.exclusiveGroup,checkout.exclusiveGroup);
+ assert.equal(root.delta.cash,undefined);assert.equal(work.delta.cash,3n);assert.equal(deposit.delta.food,1n);
+});

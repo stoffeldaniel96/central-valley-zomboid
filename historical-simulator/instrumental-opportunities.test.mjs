@@ -26,3 +26,16 @@ test("instrumental choice diagnostics and history survive checkpoint continuatio
  a.scheduler.advance(672n);while(!b.scheduler.advance(672n,{budget:7}).complete){}
  assert.deepEqual(b.checkpoint(),a.checkpoint());assert.deepEqual(referenceSummary(a),referenceSummary(b));
 });
+
+test("exclusive continuations cannot both contribute to an instrumental path",()=>{
+ const graph={initial:{goods:0n},metrics:{goods:{quantity:"goods",unit:"ratio",scale:2n}},roots:{work:"work"},
+  actions:[{id:"work",ticks:1,requires:[],minimum:{},delta:{}},
+   {id:"a",ticks:1,requires:["work"],minimum:{},delta:{goods:1n},exclusiveGroup:"post-work"},
+   {id:"b",ticks:1,requires:["work"],minimum:{},delta:{goods:1n},exclusiveGroup:"post-work"}]};
+ const r=compileInstrumental(graph,limits).evaluate({owner:"work",model,subject});
+ assert.deepEqual(r.path.map(x=>x.id),["work","a"]);assert.equal(r.after.goods,1n);
+ delete graph.actions[2].exclusiveGroup;
+ assert.equal(compileInstrumental(graph,limits).evaluate({owner:"work",model,subject}).after.goods,2n);
+ graph.actions[2].exclusiveGroup="invalid group";
+ assert.throws(()=>compileInstrumental(graph,limits),/Invalid instrumental action/);
+});

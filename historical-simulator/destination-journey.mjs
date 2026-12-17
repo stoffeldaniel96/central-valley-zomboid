@@ -1,5 +1,6 @@
 // Destination-conditioned instrumental forecasts. No world writes, movement
 // admission, capacity reservation, or actual downstream activity.
+import {earningsContinuation} from "./earnings-use.mjs";
 const cmp=(a,b)=>a<b?-1:a>b?1:0;
 const token=x=>typeof x==="string"&&/^[a-zA-Z][a-zA-Z0-9._:-]{0,127}$/.test(x)&&!["constructor","prototype","__proto__"].includes(x);
 const nat=x=>typeof x==="bigint"&&x>=0n;
@@ -52,6 +53,11 @@ function destinationJourneyProjection({id,owner,destination,route,binding,travel
     (!quantities(arrivalDelta,true)||!Object.keys(arrivalDelta).length||Object.values(arrivalDelta).some(v=>v===0n)||Object.hasOwn(arrivalDelta,"effort")))throw Error("Invalid destination activity quantities");
  const followups=activity?.followups??[];
  if(!Array.isArray(followups)||followups.length>3||followups.some(a=>!duration(a?.duration)||!bps(a.successBps)||!quantities(a.minimum,true)||!quantities(a.delta,false)))throw Error("Invalid destination followup forecast");
+ const earnings=activity?.earningsUse;
+ if(earnings&&(destination.kind!=="workplace"||activity.storageRoute||activity.jobSearch||!event(activity.workAgreement)||followups.length!==(activity.homeRoute?1:0)))throw Error("Invalid destination earnings continuation");
+ const spending=earnings?earningsContinuation(earnings):[];
+ if(spending.some(a=>!duration(a.duration)||!bps(a.successBps)||!quantities(a.minimum,true)||!quantities(a.delta,false)))throw Error("Invalid destination earnings actions");
+ const exclusive=earnings&&followups.length?{exclusiveGroup:id+"-post-work"}:{};
  const root=id+"-travel",next=id+"-activity",ticks=route.expectedTravelTicks,after=activity?.duration;
  return {
   descriptor:{version:1,owner,destination:structuredClone(destination),route:structuredClone(route),binding:structuredClone(binding),travelEffort,routeSuccessBps,activity:structuredClone(activity),...(arrivalDelta===null?{}:{arrivalDelta:structuredClone(arrivalDelta)}),
@@ -60,7 +66,8 @@ function destinationJourneyProjection({id,owner,destination,route,binding,travel
   actions:[
    {id:root,ticks:Number(ticks),requires:[],minimum:{time:ticks,effort:travelEffort},delta:{time:-ticks,effort:-travelEffort,...(arrivalDelta??{})},successBps:routeSuccessBps},
    ...(activity===null?[]:[{id:next,ticks:Number(after),requires:[root],minimum:{...activity.minimum,time:after},delta:{...activity.delta,time:-after},successBps:activity.successBps}]),
-   ...followups.map((a,i)=>({id:id+"-followup-"+i,ticks:Number(a.duration),requires:[i===0?next:id+"-followup-"+(i-1)],minimum:{...a.minimum,time:a.duration},delta:{...a.delta,time:-a.duration},successBps:a.successBps}))
+   ...followups.map((a,i)=>({id:id+"-followup-"+i,ticks:Number(a.duration),requires:[i===0?next:id+"-followup-"+(i-1)],minimum:{...a.minimum,time:a.duration},delta:{...a.delta,time:-a.duration},successBps:a.successBps,...(i===0?exclusive:{})})),
+   ...spending.map((a,i)=>({id:id+"-earnings-"+i,ticks:Number(a.duration),requires:[i===0?next:id+"-earnings-"+(i-1)],minimum:{...a.minimum,time:a.duration},delta:{...a.delta,time:-a.duration},successBps:a.successBps,...(i===0?exclusive:{})}))
   ]
  };
 }

@@ -1,5 +1,6 @@
 // Exact-person journey admission, one physical edge per selected root. Perceived route and site identity
 // enter the existing competition; actual movement remains a separate event.
+import {validateRemoteEarningsGraph} from "./work-earnings-journey.mjs";
 import {knownDestinations,destinationJourneyProjection,firstLegJourneyProjection} from "./destination-journey.mjs";
 import {PerceivedNavigation} from "./perceived-navigation.mjs";
 import {inspectConditions,conditionDiscontinuities} from "./situated-affordances.mjs";
@@ -92,6 +93,8 @@ function selectedOffer(world,actor,owner,decision,at,context){
       !same(next[0].delta,f.delta))throw Error("Invalid ranked prospective provisioning suffix");
    node=next[0];
   }
+ }else if(j.activity?.earningsUse){
+  validateRemoteEarningsGraph(world,{d,offer:o});
  }else if(j.activity?.homeRoute){
   const a=j.activity,r=a.homeRoute,site=event(world,r.siteEvent),v=site.evidence?.situatedDiscovery,
    agreement=event(world,a.workAgreement),c=agreement.evidence?.contract;
@@ -737,6 +740,7 @@ function installDestinationTravel(scheduler,{ledger,commitments,competition,navi
   if(cargo){p.descriptor.cargo=structuredClone(cargo);p.descriptor.causes=links([...p.descriptor.causes,cargo.sourceEvent]);}
   if(activity.storageRoute)p.descriptor.causes=links([...p.descriptor.causes,...activity.storageRoute.causes]);
   if(activity.workDuty)p.descriptor.causes=links([...p.descriptor.causes,activity.workDuty.agreement]);
+  if(activity.earningsUse)p.descriptor.causes=links([...p.descriptor.causes,...activity.earningsUse.causes]);
   if(activity.homeRoute)p.descriptor.causes=links([...p.descriptor.causes,...activity.homeRoute.causes,activity.workAgreement]);
   if(activity.jobSearch)p.descriptor.causes=links([...p.descriptor.causes,...activity.jobSearch.causes]);
   // Frontier revisions are checked during projection, but unrelated journal

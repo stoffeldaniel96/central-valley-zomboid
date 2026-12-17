@@ -1,4 +1,5 @@
 import {routeSlackCalendar} from "./obligation-route-slack.mjs";
+import {verifyRemoteEarningsUse} from "./work-earnings-journey.mjs";
 import {earningsUseQuantity,earningsContinuation,verifyEarningsUse} from "./earnings-use.mjs";
 import {storageContinuation} from "./provisioning-continuation.mjs";
 // H6I-D1: shared bounded synthetic town, not cloned economies.
@@ -110,8 +111,8 @@ function createTown({controls={},checkpoint=null,agencyModel=null,branch=checkpo
  for(const [i,x] of alternatives.entries()){const id="choice-"+i;roots[x.owner]=id;
  if(x.context.kind==="rest")add(id,Number(x.duration),{},{effort:x.context.recovery});
  else if(x.context.kind==="destination"){
-  const chain=x.context.actions,names=new Map(chain.map((a,i)=>[a.id,i===0?id:a.id.startsWith("journey-followup-")?id+"-"+a.id.slice("journey-".length):a.id==="journey-activity"?id+"-activity":id+"-remaining"]));
-  for(const [i,a] of chain.entries())actions.push({...a,id:names.get(a.id),requires:a.requires.map(k=>names.get(k)),delta:{...a.delta,...(i===0&&agencyModel.daily.strandedReturns&&world.locate(actor).region===h.home?{atHome:-1n}:{})}});
+  const chain=x.context.actions,names=new Map(chain.map((a,i)=>[a.id,i===0?id:(a.id.startsWith("journey-followup-")||a.id.startsWith("journey-earnings-"))?id+"-"+a.id.slice("journey-".length):a.id==="journey-activity"?id+"-activity":id+"-remaining"]));
+  for(const [i,a] of chain.entries())actions.push({...a,id:names.get(a.id),requires:a.requires.map(k=>names.get(k)),...(a.exclusiveGroup?{exclusiveGroup:id+"-"+a.exclusiveGroup.slice("journey-".length)}:{}),delta:{...a.delta,...(i===0&&agencyModel.daily.strandedReturns&&world.locate(actor).region===h.home?{atHome:-1n}:{})}});
  }
  else if(x.context.kind==="return"){const carried=x.context.cargo??0n;add(id,Number(x.duration),carried?{cargo:carried}:{},{atHome:1n,...(carried?{cargo:-carried,food:carried}:{})});}
  else if(x.context.kind==="portablePurchase"){
@@ -178,7 +179,7 @@ function createTown({controls={},checkpoint=null,agencyModel=null,branch=checkpo
    blockedRegion:id=>Number.isSafeInteger(id)&&id<before?world.events(id-1,1)[0]?.region:null}):calendar;
  }
  let laborMarket=null;
- const competition=installActivityCompetition(scheduler,{commitments,motivation:daily?daily.motivation(motivation):motivation,...(daily?{actorMotivations:daily.actorMotivations(motivation,l)}:{}),instrumental:{horizonTicks:48,discountTicks:24,maxDepth:daily?.cargoDestinations&&daily?.purchaseDestinations?6:daily?.workReturnForecast?4:3,maxNodes:128},individualResources:daily?["cash","time","effort"]:["cash","time"],effortLedger:daily?ledger:null,...(daily?.obligationAnticipation?{anticipation:{configuration:{version:1,kind:daily.routeAwareObligations?"employment-route-calendar":"employment-calendar",lookahead:48n},project:anticipate}}:{}),...(daily?.workEarningsUse?{planVerification:{configuration:{version:1,kind:"local-earnings-use"},verify:verifyEarningsPlan}}:{}),plan});
+ const competition=installActivityCompetition(scheduler,{commitments,motivation:daily?daily.motivation(motivation):motivation,...(daily?{actorMotivations:daily.actorMotivations(motivation,l)}:{}),instrumental:{horizonTicks:48,discountTicks:24,maxDepth:daily?.remoteEarningsUse?7:daily?.cargoDestinations&&daily?.purchaseDestinations?6:daily?.workReturnForecast?4:3,maxNodes:128},individualResources:daily?["cash","time","effort"]:["cash","time"],effortLedger:daily?ledger:null,...(daily?.obligationAnticipation?{anticipation:{configuration:{version:1,kind:daily.routeAwareObligations?"employment-route-calendar":"employment-calendar",lookahead:48n},project:anticipate}}:{}),...(daily?.workEarningsUse?{planVerification:{configuration:{version:1,kind:daily.remoteEarningsUse?"local-and-remote-earnings-use":"local-earnings-use"},verify:verifyEarningsPlan}}:{}),plan});
  const consumption=new HouseholdConsumption({world,households,trackNeeds:daily?.persistentFoodPressure??false,bindings:l.residences.map(h=>({id:h.id,household:{home:h.home,index:h.index},delivery:{region:h.home,stock:h.pantry},requirements,firstAt:day}))});
  installHouseholdConsumption(scheduler,consumption,{seed,execution:consumptionExecution});
  const onReturn=daily?(actor,id)=>agency.arrivals.recognize(actor,id):null;
@@ -236,7 +237,14 @@ function createTown({controls={},checkpoint=null,agencyModel=null,branch=checkpo
  }
  function verifyEarningsPlan(d){
   for(const o of d.offers){
-   const c=o.input?.context;
+   const c=o.input?.context,j=c?.journey,a=j?.activity;
+   if(a?.earningsUse){
+    if(!daily.remoteEarningsUse)return false;
+    const u=a.earningsUse,b=purchaseBindings.get(String(d.actor)+"-"+u.merchant),contractRow=contracts.find(x=>x.id===a.workAgreement),job=contractRow&&jobFor(contractRow),profile=effortProfiles.get(d.actor)?.scheduled;
+    if(!b||!job||!profile)return false;
+    verifyRemoteEarningsUse(world,{d,offer:o,job,contract:ledger.serviceContract(a.workAgreement),binding:b,quote:ledger.purchaseRoute(u.merchant,d.actor,b.tenderAccount),home:homes.get(d.actor).home,...profile,duration:l.duration,nextEncounter:nextProvisioningEncounter});
+   }
+   if(j&&!a?.earningsUse&&d.input.graph.actions.some(x=>x.id.startsWith(d.input.graph.roots[o.id]+"-earnings-")))return false;
    if(!c?.earningsUse){
     if(c?.kind==="employment"&&c.localWork){
      const g=d.input.graph,pay=g.roots[o.id]+"-pay";
@@ -298,12 +306,14 @@ function createTown({controls={},checkpoint=null,agencyModel=null,branch=checkpo
   const workAt=shiftStart+c.commute.shiftTicks,paidAt=workAt+c.payDelay,duration=paidAt-arrival;
   if(workAt>=(contract.termination?.at??contract.until)||paidAt>=l.duration||travelTicks+duration>48n)return null;
   const activity={duration,minimum:{effort},delta:{effort:-effort,cash:contract.rate},successBps:8000,...(daily.obligationAnticipation?{workDuty:{agreement:contract.id,due:workAt}}:{})};
-  if(!daily.workReturnForecast)return activity;
+  const earningsUse=daily.remoteEarningsUse?localEarningsForecast({actor,workplace:destination.region,contract:contract.id,workAt,rate:contract.rate,payDelay:c.payDelay}):null;
+  const funded=earningsUse?{...activity,workAgreement:contract.id,earningsUse}:activity;
+  if(!daily.workReturnForecast)return funded;
   const home=homes.get(actor)?.home,homeRoute=home&&agency.previewKnownRoute({actor,kind:"home",site:"residence."+home,origin:destination.region});
-  if(!homeRoute||travelTicks+duration+homeRoute.travelTicks>48n||paidAt+homeRoute.travelTicks>=l.duration)return activity;
+  if(!homeRoute||travelTicks+duration+homeRoute.travelTicks>48n||paidAt+homeRoute.travelTicks>=l.duration)return funded;
   // A conditional return is not a scheduled commute, a reservation or a
   // guaranteed wage. It relies on retained directed observations.
-  return {...activity,homeRoute,workAgreement:contract.id,followups:[
+  return {...funded,homeRoute,workAgreement:contract.id,followups:[
    {duration:homeRoute.travelTicks,minimum:{effort:homeRoute.travelEffort},delta:{effort:-homeRoute.travelEffort,atHome:1n},successBps:homeRoute.successBps}
   ]};
  }

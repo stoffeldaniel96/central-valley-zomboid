@@ -23,14 +23,14 @@ function compileInstrumental(raw,options){
  });
  if(!Array.isArray(raw.actions)||!raw.actions.length||raw.actions.length>128)throw Error("Invalid instrumental actions");
  const ids=new Set(),actions=raw.actions.map(a=>{
-  plain(a,["id","ticks","requires","minimum","delta","successBps"]);
-  if(!token(a.id)||ids.has(a.id)||!finite(a.ticks,1,limits.horizonTicks)||!Array.isArray(a.requires)||a.requires.length>32||new Set(a.requires).size!==a.requires.length||a.requires.some(x=>!token(x)||x===a.id))throw Error("Invalid instrumental action");
+  plain(a,["id","ticks","requires","minimum","delta","successBps","exclusiveGroup"]);
+  if(!token(a.id)||ids.has(a.id)||!finite(a.ticks,1,limits.horizonTicks)||!Array.isArray(a.requires)||a.requires.length>32||new Set(a.requires).size!==a.requires.length||a.requires.some(x=>!token(x)||x===a.id)||a.exclusiveGroup!==undefined&&!token(a.exclusiveGroup))throw Error("Invalid instrumental action");
   ids.add(a.id);
   for(const [name,x] of [["minimum",a.minimum],["delta",a.delta]]){
    if(!x||typeof x!=="object"||Array.isArray(x)||Object.entries(x).some(([k,v])=>!quantities.has(k)||typeof v!=="bigint"||name==="minimum"&&v<0n))throw Error("Invalid instrumental quantity effect");
   }
   const successBps=a.successBps??10000;if(!finite(successBps,0,10000))throw Error("Invalid instrumental success probability");
-  return {id:a.id,ticks:a.ticks,requires:[...a.requires].sort(cmp),minimum:{...a.minimum},delta:{...a.delta},successBps};
+  return {id:a.id,ticks:a.ticks,requires:[...a.requires].sort(cmp),minimum:{...a.minimum},delta:{...a.delta},successBps,...(a.exclusiveGroup===undefined?{}:{exclusiveGroup:a.exclusiveGroup})};
  }).sort((a,b)=>cmp(a.id,b.id));
  for(const a of actions)if(a.requires.some(x=>!ids.has(x)))throw Error("Unknown instrumental prerequisite");
  const byId=new Map(actions.map(a=>[a.id,a])),visiting=new Set(),visited=new Set();
@@ -45,7 +45,7 @@ function compileInstrumental(raw,options){
   return [m.id,{unit:m.unit,value:Number(scaled)/1000000,evidence:"bounded hypothetical quantity projection"}];
  }));
  function advance(state,a,done){
-  if(a.requires.some(x=>!done.has(x))||Object.entries(a.minimum).some(([k,v])=>state[k]<v))return null;
+  if(a.exclusiveGroup!==undefined&&[...done].some(id=>byId.get(id).exclusiveGroup===a.exclusiveGroup)||a.requires.some(x=>!done.has(x))||Object.entries(a.minimum).some(([k,v])=>state[k]<v))return null;
   const after={...state};for(const [k,v] of Object.entries(a.delta)){after[k]+=v;if(after[k]<0n)return null}
   return after;
  }
