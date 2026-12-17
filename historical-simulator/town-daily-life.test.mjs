@@ -296,9 +296,9 @@ test("local cargo delivery cannot be offered without stock or while the buyer is
 
 const purchaseDestinationOptions={siteDiscovery:true,destinationTravel:true,destinationDetours:true,localPurchase:true,purchaseDestinations:true,initial:12n};
 const merchantSite="merchant.grocer",merchantDestinationOwner="activity.destination-travel:purchase-0-grocer",destinationStart="activity.destination-travel-start.v1",destinationMovement="activity.destination-travel.v1";
-const purchaseDestinationTown=(checkpoint=null)=>createAgencyTown({corpus,checkpoint,controls:{households:4,days:4},confidence:1000000n,dailyLife:purchaseDestinationOptions,informationValuation:{inspection:0n,recall:0n,evaluation:0n,comparison:0n,repeatSource:0n}});
-function purchaseDestinationOpening({knownSite=true,knownRoute=true,absentSeller=false}={}){
- const a=purchaseDestinationTown();
+const purchaseDestinationTown=(checkpoint=null,options={})=>createAgencyTown({corpus,checkpoint,controls:{households:4,days:4},confidence:1000000n,dailyLife:{...purchaseDestinationOptions,...options},informationValuation:{inspection:0n,recall:0n,evaluation:0n,comparison:0n,repeatSource:0n}});
+function purchaseDestinationOpening({knownSite=true,knownRoute=true,absentSeller=false,options={}}={}){
+ const a=purchaseDestinationTown(null,options);
  if(knownSite){
   localAt(a,localRegion);a.agency.siteKnowledge.observe({actor:localActor,site:merchantSite,expectedRevision:a.world.revision});
  }
@@ -1235,4 +1235,107 @@ test("a work destination only anticipates fulfillment of the matching future shi
  assert.ok(later.offer.causes.includes(contract));
  assert.equal(a.ledger.serviceContract(contract).credited,0);
  assert.deepEqual(a.agency.concerns.replay(later.event.id).decision,later.event.evidence.cognitiveChoice.decision);
+});
+
+const flexibleOptions={flexibleShopping:true,shoppingWindowTicks:4n};
+const flexibleTown=(options={},checkpoint=null)=>createAgencyTown({corpus,checkpoint,controls:{households:4,days:4},confidence:1000000n,dailyLife:{localPurchase:true,initial:12n,...options},informationValuation:{inspection:0n,recall:0n,evaluation:0n,comparison:0n,repeatSource:0n}});
+function flexibleOpening(options={}){
+ const a=flexibleTown(options);
+ localAt(a,localRegion);localCondition(a,localHome,"route-open",false);return a;
+}
+test("a resident occupied at a shopping anchor can independently shop later in its bounded window",()=>{
+ const a=flexibleOpening(flexibleOptions),legacy=flexibleOpening(),b=flexibleTown(flexibleOptions,a.checkpoint());
+ assert.deepEqual(a.world.checkpoint(),legacy.world.checkpoint());
+ for(const t of [a,b,legacy])assert.ok(t.commitments.acquire(localActor,"test:occupied",1n));
+ localPair(a,b,1n);legacy.scheduler.advance(1n);
+ for(const t of [a,b,legacy]){assert.equal(localSales(t).length,0);assert.ok(t.commitments.release(localActor,"test:occupied"));}
+ const restored=flexibleTown(flexibleOptions,a.checkpoint());
+ assert.throws(()=>flexibleTown({},a.checkpoint()),/Incompatible/);
+ assert.throws(()=>flexibleTown({...flexibleOptions,shoppingWindowTicks:3n},a.checkpoint()),/Incompatible/);
+ localPair(a,b,4n);localPair(b,restored,4n);legacy.scheduler.advance(4n);
+ const sales=localSales(a);assert.equal(sales.length,1);
+ assert.ok(sales[0].at>1n&&sales[0].at<5n);assert.equal(localSales(legacy).length,0);
+ const sale=sales[0],d=a.world.events(sale.evidence.request.localDecision-1,1)[0];
+ assert.equal(d.at,sale.at);assert.equal(d.evidence.cognitiveChoice.offers.find(o=>o.id===d.evidence.cognitiveChoice.decision.selected).input.context.localPurchase,true);
+ assert.equal(a.ledger.account("cash.0").balance,3n-sale.evidence.request.offer.legs[0].amount);
+ assert.equal(a.world.resource(localHome,"pantry").amount,0n);
+ assert.equal(a.ledger.deliveryState(sale.evidence.request.merchant,localActor).stocks[0].amount,sale.evidence.request.quantity);
+ localPair(a,b,10n);legacy.scheduler.advance(10n);
+ assert.equal(localSales(a).length,1);assert.equal(localSales(legacy).length,0);
+ assert.ok(Object.values(townSummary(a).checks).every(Boolean));
+});
+test("an entirely missed flexible shopping window does not cause a catch-up burst or a purchase between windows",()=>{
+ const a=flexibleOpening(flexibleOptions),b=flexibleTown(flexibleOptions,a.checkpoint());
+ for(const t of [a,b])assert.ok(t.commitments.acquire(localActor,"test:occupied",4n));
+ localPair(a,b,4n);
+ for(const t of [a,b])assert.ok(t.commitments.release(localActor,"test:occupied"));
+ localPair(a,b,10n);
+ assert.equal(localSales(a).length,0);
+ assert.ok(!a.world.entityHistory(localActor).some(e=>e.at>4n&&e.at<11n&&e.evidence?.cognitiveChoice?.offers.some(o=>o.input.context?.localPurchase===true)));
+ localPair(a,b,14n);
+ // Other households may have exhausted the actual available supply; the
+ // reopened window is a fresh decision opportunity, not a guaranteed sale.
+ const decisions=a.world.entityHistory(localActor).filter(e=>e.evidence?.cognitiveChoice?.offers.some(o=>o.input.context?.localPurchase===true));
+ assert.deepEqual(decisions.map(e=>e.at),[11n,12n,13n,14n]);
+ for(const e of decisions){const d=e.evidence.cognitiveChoice;assert.ok(d.offers.some(o=>o.id===d.decision.selected&&o.input.context?.localPurchase===true));}
+ assert.ok(localSales(a).every(e=>e.at>=11n&&e.at<15n));
+ assert.ok(Object.values(townSummary(a).checks).every(Boolean));
+});
+test("remote merchant planning uses the same flexible encounter calendar without guaranteeing actual checkout",()=>{
+ for(const absentSeller of [false,true]){
+  const a=purchaseDestinationOpening({options:flexibleOptions,absentSeller}),b=purchaseDestinationTown(a.checkpoint(),flexibleOptions);
+  let start;
+  for(let at=1n;at<=4n&&!start;at++){localPair(a,b,at);start=merchantStarts(a)[0];}
+  assert.ok(start);
+  const j=start.evidence.destinationTravel.context.journey,arrival=start.at+j.route.expectedTravelTicks;
+  const encounter=arrival<4n?arrival+1n:11n;
+  assert.equal(j.activity.duration,encounter-arrival+1n);
+  assert.equal(a.ledger.account("cash.0").balance,3n);
+  assert.equal(localSales(a).length,0);
+  const r=purchaseDestinationTown(a.checkpoint(),flexibleOptions);
+  localPair(a,b,14n);localPair(b,r,14n);
+  const move=merchantArrivals(a)[0];assert.ok(move);
+  const sale=localSales(a)[0];
+  assert.equal(!!sale,!absentSeller);
+  if(sale){
+   assert.ok(sale.id>move.id&&sale.evidence.request.localDecision>move.id);
+   assert.notEqual(sale.evidence.request.localDecision,start.evidence.destinationTravel.decision);
+   assert.ok(sale.at>=arrival&&sale.at<5n);
+  }else assert.equal(a.ledger.account("cash.0").balance,3n);
+  assert.ok(Object.values(townSummary(a).checks).every(Boolean));
+ }
+});
+
+test("after actual local labor a still-open shopping window can admit a separate buyer decision rather than interrupting the shift",()=>{
+ const policy={localWork:true,employmentDuties:true,obligationAnticipation:true,obligationWeight:4,flexibleShopping:true,shoppingWindowTicks:6n};
+ const a=flexibleOpening(policy),legacy=flexibleOpening({...policy,flexibleShopping:false}),b=flexibleTown(policy,a.checkpoint());
+ assert.deepEqual(a.world.checkpoint(),legacy.world.checkpoint());
+ for(const t of [a,b,legacy])assert.ok(t.commitments.acquire(localActor,"test:occupied",1n));
+ localPair(a,b,1n);legacy.scheduler.advance(1n);
+ for(const t of [a,b,legacy])assert.ok(t.commitments.release(localActor,"test:occupied"));
+ localPair(a,b,2n);legacy.scheduler.advance(2n);
+ assert.equal(localEvents(a,localStart).length,1);
+ assert.equal(localEvents(legacy,localStart).length,1);
+ assert.equal(localSales(a).length,0);
+ const restored=flexibleTown(policy,a.checkpoint());localPair(a,b,4n);localPair(b,restored,4n);
+ assert.equal(localSales(a).length,0);
+ const contract=a.contracts[0].id;
+ localPair(a,b,6n);legacy.scheduler.advance(6n);localPair(b,restored,6n);
+ const outcome=a.employmentObligations.history({contract,party:localActor})[0];
+ assert.equal(outcome.outcome.status,"fulfilled");
+ assert.equal(a.ledger.serviceContract(contract).credited,1);
+ const sale=localSales(a)[0];assert.ok(sale);assert.ok(sale.at>=5n&&sale.at<7n);
+ assert.ok(sale.id>outcome.outcome.fulfilled);
+ assert.equal(localSales(legacy).length,0);
+ assert.ok(Object.values(townSummary(a).checks).every(Boolean));
+});
+
+test("flexible shopping rejects invalid policy and forged off-window pending activation",()=>{
+ assert.throws(()=>flexibleTown({localPurchase:false,flexibleShopping:true}),/flexible shopping policy/);
+ assert.throws(()=>flexibleTown({...flexibleOptions,shoppingWindowTicks:7n}),/flexible shopping policy/);
+ const a=flexibleOpening(flexibleOptions),checkpoint=a.checkpoint();
+ const task=checkpoint.scheduler.explicit.find(t=>t.rule==="household.provision"&&t.key==="0-grocer");
+ assert.equal(task.at,1n);task.at=5n;
+ const restored=flexibleTown(flexibleOptions,checkpoint);
+ assert.throws(()=>restored.scheduler.advance(5n),/Invalid provisioning window boundary/);
 });

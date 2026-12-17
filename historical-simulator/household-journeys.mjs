@@ -10,7 +10,7 @@ const cmp=(a,b)=>a<b?-1:a>b?1:0,min=(a,b)=>a<b?a:b;
 const links=xs=>[...new Set(xs.filter(Number.isSafeInteger))].sort((a,b)=>a-b);
 const same=(a,b)=>JSON.stringify(a,(_,v)=>typeof v==="bigint"?String(v)+"n":v)===JSON.stringify(b,(_,v)=>typeof v==="bigint"?String(v)+"n":v);
 function normalizeJourney(raw){
- plain(raw,["id","binding","requirements","policy","tenderAccount","firstAt","idleTicks","stepTicks","maxQuantity","departureEvery","departureOffsets","encounterWaitTicks","localPurchase","localDelivery"]);
+ plain(raw,["id","binding","requirements","policy","tenderAccount","firstAt","idleTicks","stepTicks","maxQuantity","departureEvery","departureOffsets","departureWindowTicks","encounterWaitTicks","localPurchase","localDelivery"]);
  const b=raw.binding;plain(b,["household","buyer","merchant","delivery"]);plain(b.household,["home","index"]);plain(b.delivery,["region","stock"]);
  plain(raw.policy,["motivation","bindings","tenderReserve"]);
  if(!token(raw.id)||!token(b.household.home)||typeof b.household.index!=="bigint"||b.household.index<0n||typeof b.buyer!=="bigint"||b.buyer<0n||!token(b.merchant)||!token(b.delivery.region)||!token(b.delivery.stock)||!token(raw.tenderAccount)||typeof raw.firstAt!=="bigint"||raw.firstAt<0n||!pos(raw.idleTicks)||!pos(raw.stepTicks)||!pos(raw.maxQuantity)||raw.maxQuantity>64n)throw Error("Invalid provisioning journey binding");
@@ -19,6 +19,14 @@ function normalizeJourney(raw){
  if(raw.encounterWaitTicks!==undefined&&(!pos(raw.encounterWaitTicks)||raw.encounterWaitTicks>10000n))throw Error("Invalid encounter shopping window");
  if(raw.departureEvery!==undefined&&(!pos(raw.departureEvery)||raw.departureEvery<raw.stepTicks))throw Error("Invalid recurring departure cadence");
  if(raw.departureOffsets!==undefined&&(!raw.departureEvery||!Array.isArray(raw.departureOffsets)||!raw.departureOffsets.length||raw.departureOffsets.length>32||raw.departureOffsets[0]!==0n||raw.departureOffsets.some((x,i,a)=>typeof x!=="bigint"||x<0n||x>=raw.departureEvery||i>0&&x-a[i-1]<raw.stepTicks)||raw.departureEvery-raw.departureOffsets.at(-1)<raw.stepTicks))throw Error("Invalid recurring departure offsets");
+ // A flexible window contains regularly sampled opportunities, not stock,
+ // merchant presence, exclusive access or a reservation. The exclusive end
+ // must not overlap the next authored anchor (including across periods).
+ if(raw.departureWindowTicks!==undefined){
+  const n=raw.departureWindowTicks,offsets=raw.departureOffsets??[0n];
+  if(!raw.departureEvery||!pos(n)||n%raw.stepTicks!==0n||n/raw.stepTicks>64n||
+     offsets.some((x,i)=>n>(offsets[i+1]??raw.departureEvery)-x))throw Error("Invalid recurring provisioning window");
+ }
  return structuredClone({...raw,requirements:normalizeRequirements(raw.requirements)});
 }
 // Strictly later encounter, preserving the authored periodic calendar.
@@ -26,9 +34,17 @@ function nextProvisioningEncounter(c,time){
  if(time<c.firstAt)return c.firstAt;
  if(c.departureEvery===undefined)return time+c.idleTicks;
  const base=c.firstAt+(time-c.firstAt)/c.departureEvery*c.departureEvery;
- for(const offset of c.departureOffsets??[0n])if(base+offset>time)return base+offset;
+ for(const offset of c.departureOffsets??[0n]){
+  const start=base+offset;
+  if(start>time)return start;
+  if(c.departureWindowTicks!==undefined){
+   const next=start+((time-start)/c.stepTicks+1n)*c.stepTicks;
+   if(next<start+c.departureWindowTicks)return next;
+  }
+ }
  return base+c.departureEvery;
 }
+const windowSample=(c,time)=>time>=c.firstAt&&(time===c.firstAt||nextProvisioningEncounter(c,time-1n)===time);
 function installProvisioningJourneys(scheduler,{households,ledger,journeys,offers=null,commitments=null,competition=null,observeArrival=null,onReturn=null,reserveFor=null,strandedReturns=false,pickupRoute=null},{rule="household.provision",priority=10,seed=true}={}){
  if(typeof strandedReturns!=="boolean"||strandedReturns&&(!competition||!commitments))throw Error("Invalid provisioning stranded return policy");
  if(pickupRoute!==null&&typeof pickupRoute!=="function")throw Error("Invalid pickup route provider");
@@ -62,6 +78,8 @@ function installProvisioningJourneys(scheduler,{households,ledger,journeys,offer
   if(c.localDelivery&&(!strandedReturns||route.stops.length!==2))throw Error("Local delivery requires direct ranked return policy");
   if(route.household&&(route.household.home!==b.household.home||route.household.index!==b.household.index)||route.unit!==c.requirements.unit||route.stops.at(-1).region!==b.delivery.region||route.stops.at(-1).stock!==b.delivery.stock)throw Error("Journey does not match bound delivery route");
  }
+ const flexible=[...specs.values()].filter(c=>c.departureWindowTicks!==undefined).sort((a,b)=>cmp(a.id,b.id));
+ const windowProfile=flexible.length?{version:1,windows:flexible.map(({id,firstAt,departureEvery,departureOffsets,departureWindowTicks,stepTicks})=>({id,firstAt,departureEvery,departureOffsets:departureOffsets??[0n],departureWindowTicks,stepTicks}))}:null;
  // Collection is already purchased stock, not a new merchant offer.
  // The single direct delivery option does not assume road availability.
  function localDeliveryOffer(world,c,route){
@@ -218,6 +236,7 @@ function installProvisioningJourneys(scheduler,{households,ledger,journeys,offer
  }
  if(competition)competition.registerSource(rule,(task,actor,prospective)=>{
   const c=specs.get(task.key),p=task.payload;if(!c||c.binding.buyer!==actor||!["home","recover"].includes(p?.mode)||!same(p.config,c))return null;
+  if(c.departureWindowTicks!==undefined&&p.mode==="home"&&!windowSample(c,task.at))throw Error("Invalid provisioning window boundary");
   const world=scheduler.world,b=c.binding,person=world.locate(actor),route=ledger.purchaseRoute(b.merchant,actor,c.tenderAccount),home=route.stops.length-1;
   if(p.mode==="recover"){
    const blocked=recoveryWitness(world,c,route,p.last);
@@ -235,9 +254,10 @@ function installProvisioningJourneys(scheduler,{households,ledger,journeys,offer
   if((q.routeOutstanding??q.outstanding)===0n&&(!q.complete||!q.shortfall||balance<route.quote.perLot))return null;
   return {actor,owner:rule+":"+c.id,duration:(BigInt(2*home+1)*c.stepTicks+(c.encounterWaitTicks??0n)),weight:1,context:{kind:"provisioning",merchant:b.merchant,routeOutstanding:q.routeOutstanding??q.outstanding,target:q.target,available:q.available,outstanding:q.outstanding,shortfall:q.shortfall,balance,price:route.quote.perLot}};
  },priority);
- scheduler.register({id:rule,execute:({world,time,activation,schedule})=>{
+ scheduler.register({id:rule,...(windowProfile?{saveState:()=>windowProfile,loadState:v=>{if(!same(v,windowProfile))throw Error("Incompatible provisioning window profile")}}:{}),execute:({world,time,activation,schedule})=>{
   const c=specs.get(activation.key),p=activation.payload;
   if(!c||!same(p?.config,c)||!["home","out","back","encounter","recover"].includes(p.mode)||p.mode==="recover"&&!strandedReturns||p.mode==="encounter"&&c.encounterWaitTicks===undefined||!(p.last===null||Number.isSafeInteger(p.last)&&p.last>0&&p.last<=world.eventCount))throw Error("Invalid provisioning activation payload");
+  if(c.departureWindowTicks!==undefined&&p.mode==="home"&&!windowSample(c,time))throw Error("Invalid provisioning window boundary");
   const result=step(world,c,p,activation);
   if(result.mode==="home"||result.mode==="recover")commitments?.release(c.binding.buyer,rule+":"+c.id);
   schedule(rule,{key:c.id,at:time+result.delay,priority,payload:{config:c,mode:result.mode,last:result.last}});

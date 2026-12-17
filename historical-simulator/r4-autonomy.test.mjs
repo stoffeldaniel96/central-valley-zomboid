@@ -60,3 +60,19 @@ test("work-return diagnostic comparison retains identical opening reality with s
   assert.equal(workOffers.some(o=>!!o.input.context.journey.activity?.homeRoute),i===1);
  }
 });
+
+test("shopping-window pair isolates flexible sampling in identical obligation-aware towns and restores both exactly",()=>{
+ const scenarios=["shopping-window-control","shopping-window-enabled"],a=scenarios.map(scenario=>createR4Town({scenario}));
+ for(const t of a)provisioningOpening(t,{recognizeHome:true});
+ assert.deepEqual(a[0].world.checkpoint(),a[1].world.checkpoint());
+ assert.throws(()=>createR4Town({scenario:scenarios[1],checkpoint:a[0].checkpoint()}),/Incompatible/);
+ for(const [i,t] of a.entries()){
+  const scenario=scenarios[i],b=createR4Town({scenario,checkpoint:t.checkpoint()}),shoppingWindow=i===1?4n:1n;
+  for(const target of [12n,24n]){t.scheduler.advance(target);while(!b.scheduler.advance(target,{budget:31}).complete){};assert.deepEqual(t.checkpoint(),b.checkpoint());}
+  const r=auditR4Town(t,{requireSelection:false,shoppingWindow});assert.deepEqual(auditR4Town(b,{requireSelection:false,shoppingWindow}),r);
+  assert.ok(Object.values(r.summary.checks).every(Boolean));
+  assert.ok(r.shopping.actors.some(p=>p.anchor.offered>0||p.inside.offered>0));
+  assert.equal(r.shopping.actors.some(p=>p.inside.offered>0),i===1);
+  assert.equal(Object.values(r.shopping.duties).reduce((a,b)=>a+b,0),t.contracts.length);
+ }
+});

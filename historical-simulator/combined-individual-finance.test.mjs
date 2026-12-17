@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {createReferenceEconomy,referenceSummary,runReferenceEconomy} from "./reference-economy.mjs";
-import {nextProvisioningEncounter} from "./household-journeys.mjs";
+import {nextProvisioningEncounter,normalizeJourney} from "./household-journeys.mjs";
 test("multiple authored encounter slots advance strictly without catch-up bursts",()=>{
  const c={firstAt:1n,departureEvery:24n,departureOffsets:[0n,10n,16n]};
  assert.deepEqual([1n,5n,11n,17n,22n,25n,35n].map(t=>nextProvisioningEncounter(c,t)),[11n,11n,17n,25n,25n,35n,41n]);
@@ -36,4 +36,17 @@ test("combined reference restores active commitments and financial encounters de
  for(let i=0;i<1000&&b.scheduler.time<168n;i++)b.scheduler.advance(168n,{budget:3});
  b.scheduler.advance(168n);
  assert.deepEqual(a.checkpoint(),b.checkpoint());assert.deepEqual(referenceSummary(a),referenceSummary(b));
+});
+
+test("bounded flexible provisioning windows preserve strict future sampling and authored periodic gaps",()=>{
+ const c={id:"window",binding:{household:{home:"home",index:0n},buyer:1n,merchant:"shop",delivery:{region:"home",stock:"pantry"}},
+  requirements:{version:1,source:"test",unit:"food",horizonPeriods:1n,periodTicks:24n,rates:[{age:"adult",state:"susceptible",perPeriod:1n}]},
+  policy:{},tenderAccount:"cash",firstAt:1n,idleTicks:20n,stepTicks:1n,maxQuantity:2n,departureEvery:24n,departureOffsets:[0n,10n,16n],departureWindowTicks:4n};
+ const v=normalizeJourney(c);
+ assert.deepEqual([0n,1n,2n,3n,4n,10n,11n,14n,17n,20n,24n,25n,1001n].map(t=>nextProvisioningEncounter(v,t)),[1n,2n,3n,4n,11n,11n,12n,17n,18n,25n,25n,26n,1002n]);
+ const coarser=normalizeJourney({...c,stepTicks:2n});
+ assert.deepEqual([0n,1n,2n,3n,11n,12n,13n,23n].map(t=>nextProvisioningEncounter(coarser,t)),[1n,3n,3n,11n,13n,13n,17n,25n]);
+ for(const invalid of [{departureEvery:undefined,departureOffsets:undefined},{departureWindowTicks:7n},{departureWindowTicks:0n},{stepTicks:2n,departureWindowTicks:3n},{departureOffsets:[0n,22n]}])
+  assert.throws(()=>normalizeJourney({...c,...invalid}),/window/);
+ assert.equal(nextProvisioningEncounter(normalizeJourney({...c,departureWindowTicks:1n}),1n),11n);
 });
