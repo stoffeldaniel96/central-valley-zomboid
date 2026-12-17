@@ -99,12 +99,16 @@ function chooseCognitiveOperation({world,actor,profile,operations,discover,appra
  const selectedOperation=selected?.operation??null,record=w.recordAssessment({expectedRevision:w.revision,region:person.region,activityId:mechanism,template:person.template,state:person.state,ranges:[{start:actor,end:actor+1n}],reason:!cognitive.length?"Considering scheduled activities":departures?"Considering scheduled departures and a persistent concern":"Modeled internal cognitive choice",causes:links([...causes,...(result?.effect?[result.effect]:[])]),evidence:{cognitiveChoice:{version:1,profile,actor,at,previous,operations:definitions(map),openingEventCount,offers,input,decision,selectedOperation,result}}});
  return {record,decision,result};
 }
-function replayCognitiveChoice(world,eventId,operations){
+function replayCognitiveChoice(world,eventId,operations,verifyInput=null){
  const map=operationRegistry(operations),e=event(world,eventId),d=e.evidence?.cognitiveChoice;
  if(!d||d.version!==1||!owned(e,d.actor)||!e.assessment||e.activityId!==mechanism||!living.has(e.state)||!token(d.profile)||d.at!==e.at||!same(d.operations,definitions(map))||!Number.isSafeInteger(d.openingEventCount)||d.openingEventCount<0||d.openingEventCount>=e.id||d.input?.actor!==d.actor||d.input.opening?.actor!==d.actor||d.input.opening.at!==e.at||d.input.subject?.template!==e.template||d.input.subject.state!==e.state)throw Error("Invalid cognitive choice history");
  previousChoice(world,d.actor,d.profile,d.previous,d.openingEventCount+1);
  const offers=normalizeOffers(world,d.actor,map,d.offers,d.openingEventCount+1);
  if(!offers.length||!same(offers,d.offers)||d.input.choices.some(c=>!offers.some(o=>o.id===c.id)))throw Error("Invalid cognitive choice alternatives");
+ if(verifyInput!==null){
+  const revision=world.revision,at=world.time;
+  if(typeof verifyInput!=="function"||verifyInput(clone(d))!==true||world.revision!==revision||world.time!==at)throw Error("Invalid cognitive choice input projection");
+ }
  const decision=rankIndividualChoices(d.input),selected=offers.find(o=>o.id===decision.selected);
  if(!same(decision,d.decision)||(selected?.operation??null)!==d.selectedOperation)throw Error("Cognitive ranking does not reproduce");
  if(selected)checkResult(world,d.actor,map.get(selected.operation),selected,d.result,eventId,e.at,d.openingEventCount);

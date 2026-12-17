@@ -736,6 +736,7 @@ function installDestinationTravel(scheduler,{ledger,commitments,competition,navi
   const p=multi?firstLegJourneyProjection(input,{leg,remainingSuccessBps:probability(rows.slice(1)),previous:priorBoundary(w,actor,owner(j),j.site)}):destinationJourneyProjection(input);
   if(cargo){p.descriptor.cargo=structuredClone(cargo);p.descriptor.causes=links([...p.descriptor.causes,cargo.sourceEvent]);}
   if(activity.storageRoute)p.descriptor.causes=links([...p.descriptor.causes,...activity.storageRoute.causes]);
+  if(activity.workDuty)p.descriptor.causes=links([...p.descriptor.causes,activity.workDuty.agreement]);
   if(activity.homeRoute)p.descriptor.causes=links([...p.descriptor.causes,...activity.homeRoute.causes,activity.workAgreement]);
   if(activity.jobSearch)p.descriptor.causes=links([...p.descriptor.causes,...activity.jobSearch.causes]);
   // Frontier revisions are checked during projection, but unrelated journal

@@ -11,6 +11,7 @@ function rankIndividualChoices({actor,subject,opening,resources,motivation,graph
  if(!nat(actor)||opening?.actor!==actor||!record(opening.quantities)||!Object.keys(opening.quantities).length||Object.keys(opening.quantities).length>128||Object.entries(opening.quantities).some(([k,v])=>!token(k)||!nat(v))||!Array.isArray(resources)||resources.length>128||new Set(resources).size!==resources.length||resources.some(k=>!Object.hasOwn(opening.quantities,k))||!Array.isArray(choices)||choices.length>64||!record(blocked))throw Error("Invalid individual decision");
  if(!choices.length){if(graph!==null||Object.keys(blocked).length)throw Error("Unbound individual projection");return {actor,selected:null,candidates:[],complete:true}}
  if(!record(graph?.initial)||Object.keys(graph.initial).length!==Object.keys(opening.quantities).length||Object.entries(opening.quantities).some(([k,v])=>graph.initial[k]!==v))throw Error("Individual opening quantities mismatch");
+ if(graph.calendar!==undefined&&graph.calendar.at!==opening.at)throw Error("Stale commitment anticipation");
  const ids=new Set(),roots=new Set(Object.keys(graph.roots??{})),actions=new Map((graph.actions??[]).map(a=>[a.id,a]));
  for(const c of choices){
   if(!token(c?.id)||ids.has(c.id)||!roots.has(c.id)||!record(c.costs)||Object.entries(c.costs).some(([k,v])=>!resources.includes(k)||!nat(v)))throw Error("Invalid individual choice");

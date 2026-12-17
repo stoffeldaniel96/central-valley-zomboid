@@ -1,5 +1,6 @@
 // Exact-person competition over simultaneously due departure opportunities.
 // A forecast is neither an occurrence nor permission to bypass domain checks.
+import {attachAnticipation} from "./commitment-anticipation.mjs";
 import {departure,restIntent,scheduled,departureIntent,departureChoices,combineActivityChoices} from "./activity-choice.mjs";
 import {encodeCheckpoint} from "./checkpoint-codec.mjs";
 import {compileMotivation} from "./motivation-template.mjs";
@@ -11,7 +12,7 @@ const token=x=>typeof x==="string"&&x.length>0&&x.length<=200&&x.trim()===x;
 const cmp=(a,b)=>a<b?-1:a>b?1:0;
 const same=(a,b)=>JSON.stringify(a,(_,v)=>typeof v==="bigint"?String(v)+"n":v)===JSON.stringify(b,(_,v)=>typeof v==="bigint"?String(v)+"n":v);
 const identical=(a,b)=>encodeCheckpoint(a)===encodeCheckpoint(b);
-function installActivityCompetition(scheduler,{commitments,motivation,measure,instrumental=null,plan=null,exploration=null,evidence=null,individualResources=null,effortLedger=null,actorMotivations=[],rule="activity.competition"}){
+function installActivityCompetition(scheduler,{commitments,motivation,measure,instrumental=null,plan=null,exploration=null,evidence=null,individualResources=null,effortLedger=null,actorMotivations=[],anticipation=null,rule="activity.competition"}){
  if(!commitments||!token(rule)||instrumental===null&&typeof measure!=="function"||instrumental!==null&&typeof plan!=="function")throw Error("Invalid activity competition");
  if(exploration!==null&&typeof evidence!=="function")throw Error("Exploration requires an evidence adapter");
  // The generic ranker has no legacy allocation or exploration weighting.
@@ -20,6 +21,11 @@ function installActivityCompetition(scheduler,{commitments,motivation,measure,in
  const resources=individualResources===null?null:[...individualResources].sort(cmp);
  const sharedEffort=effortLedger!==null;
  if(sharedEffort&&(!resources?.includes("effort")||!effortLedger.boundTo(scheduler.world)))throw Error("Invalid shared activity ledger");
+ if(anticipation!==null&&(!sharedEffort||anticipation.configuration?.version!==1||typeof anticipation.project!=="function"))throw Error("Invalid activity anticipation adapter");
+ function planned(actor,alternatives){
+  const world=scheduler.world,graph=plan({world,actor,alternatives:structuredClone(alternatives)});
+  return anticipation===null?graph:attachAnticipation(graph,anticipation.project({actor,alternatives,roots:graph.roots,at:world.time,before:world.eventCount+1}));
+ }
  const explorationPolicy=exploration===null?null:normalizeExploration(exploration);
  const model=compileMotivation(motivation),limits=instrumental===null?null:normalizeInstrumental(instrumental),sources=new Map(),decisions=new Map();
  const priorities=new Map(),personalModels=new Map();
@@ -64,7 +70,7 @@ function installActivityCompetition(scheduler,{commitments,motivation,measure,in
  function scheduledOffers(actor,alternatives,graph){
   const input=individual(actor,alternatives,graph);
   return {sharedEffort,
-   offers:alternatives.map(x=>({id:x.owner,operation:x.context.kind==="rest"?restIntent:departure,input:{...x,at:epoch},view:{kind:x.context.kind},causes:[...new Set([...(x.context.recognition?.rows??[]).map(r=>r.sourceEvent),x.context.discovery?.event,x.context.siteReport?.event,...(x.context.localDelivery||x.context.kind==="portablePurchase"?[x.context.sourceEvent]:[]),...(x.context.journey?.causes??[]),...(x.context.storageRoute?.causes??[])].filter(Number.isSafeInteger))].sort((a,b)=>a-b)})),
+   offers:alternatives.map(x=>({id:x.owner,operation:x.context.kind==="rest"?restIntent:departure,input:{...x,at:epoch},view:{kind:x.context.kind},causes:[...new Set([...(x.context.recognition?.rows??[]).map(r=>r.sourceEvent),x.context.discovery?.event,x.context.siteReport?.event,...(x.context.localDelivery||x.context.kind==="portablePurchase"?[x.context.sourceEvent]:[]),...(x.context.journey?.causes??[]),...(x.context.storageRoute?.causes??[]),...(graph.calendar?.windows.map(w=>w.agreement)??[])].filter(Number.isSafeInteger))].sort((a,b)=>a-b)})),
    compose:cognitive=>combineActivityChoices(input,cognitive,binding.configuration.duration,sharedEffort),
    remember({record,decision}){decisions.set(actor,{...summarizeRanking(decision),jointEvent:record.id})}
   };
@@ -72,7 +78,7 @@ function installActivityCompetition(scheduler,{commitments,motivation,measure,in
  function bindConcerns({scheduler:clock,commitments:shared,id,priority,duration,replay,record,ledger}){
   if(binding||!resources||sharedEffort&&ledger!==effortLedger||shared!==commitments||clock!==scheduler||!shared?.boundTo(clock.world)||
      [...priorities.values()].some(p=>!Number.isSafeInteger(p)||p<=priority))throw Error("Incompatible joint activity boundary");
-  const configuration={rule,id,priority,duration,...(sharedEffort?{sharedEffort:true}:{}),...(personalProfile.length?{actorMotivations:personalProfile}:{})};
+  const configuration={rule,id,priority,duration,...(sharedEffort?{sharedEffort:true}:{}),...(personalProfile.length?{actorMotivations:personalProfile}:{}),...(anticipation?{anticipation:structuredClone(anticipation.configuration)}:{})};
   function frontier(){
    refresh();
    return [...decisions.values()].filter(d=>d.jointEvent).map(d=>d.jointEvent).sort(cmp);
@@ -80,13 +86,18 @@ function installActivityCompetition(scheduler,{commitments,motivation,measure,in
   binding={configuration,replay,record};
   const operations=[departureIntent(configuration)];
   if(sharedEffort)operations.push(departureIntent(configuration,restIntent));
-  return {operations,frontier,decided(actor){refresh();return decisions.has(actor)},open(actor){
+  return {operations,frontier,verifyInput(d){
+   const alternatives=d.offers.filter(o=>scheduled(o.operation)).map(({input:{at,...x}})=>x);
+   if(!anticipation||!alternatives.length)return d.input.graph?.calendar===undefined;
+   const expected=anticipation.project({actor:d.actor,alternatives,roots:d.input.graph.roots,at:d.at,before:d.openingEventCount+1});
+   return identical(expected,d.input.graph.calendar)&&d.offers.filter(o=>scheduled(o.operation)).every(o=>expected.windows.every(w=>o.causes.includes(w.agreement)));
+  },decided(actor){refresh();return decisions.has(actor)},open(actor){
    refresh();
    if(decisions.has(actor))throw Error("Duplicate joint activity decision");
    const {alternatives}=collect(actor);
    if(!alternatives.length)return null;
    if(decisions.size>=4096)throw Error("Activity competition exceeds detailed decision budget");
-   const world=scheduler.world,graph=plan({world,actor,alternatives:structuredClone(alternatives)});
+   const graph=planned(actor,alternatives);
    return scheduledOffers(actor,alternatives,graph);
   }};
  }
@@ -104,9 +115,9 @@ function installActivityCompetition(scheduler,{commitments,motivation,measure,in
      world.locate(actor).state!==d.input.subject.state)return false;
   // Changes to another resident's journal need not invalidate this choice.
   // Rebuild this person's forecast with the original set of options.
-  const g=plan({world,actor,alternatives}),prior=d.input.graph;
+  const g=planned(actor,alternatives),prior=d.input.graph;
   if(world.revision!==revision||world.time!==epoch)throw Error("Activity measurement mutated world");
-  return ["initial","metrics","roots"].every(k=>Object.entries(g[k]).every(([key,value])=>identical(value,prior[k][key])))&&
+  return identical(g.calendar??null,prior.calendar??null)&&["initial","metrics","roots"].every(k=>Object.entries(g[k]).every(([key,value])=>identical(value,prior[k][key])))&&
    identical(g.actions,prior.actions.filter(a=>!d.offers.some(o=>!scheduled(o.operation)&&o.id===a.id)));
  }
  function authorize(task,actor,owner){
@@ -130,7 +141,7 @@ function installActivityCompetition(scheduler,{commitments,motivation,measure,in
    if(decisions.size>=4096)throw Error("Activity competition exceeds detailed decision budget");
    const {options,ids,alternatives}=collect(actor,current);
    const person=world.locate(actor),subject={template:person.template,state:person.state,tags:["scope:activity-choice"]};
-   const graph=limits===null?null:plan({world,actor,alternatives:structuredClone(alternatives)});
+   const graph=limits===null?null:planned(actor,alternatives);
    if(sharedEffort){
     if(!binding||world.revision!==rev||world.time!==epoch)throw Error("Invalid scheduled effort boundary");
     const scheduled=scheduledOffers(actor,alternatives,graph);

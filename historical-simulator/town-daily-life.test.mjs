@@ -1168,3 +1168,71 @@ test("a home-origin multi-leg work forecast charges departure and only condition
  localPair(a,b,5n);
  assert.ok(Object.values(townSummary(a).checks).every(Boolean));
 });
+
+const anticipationOptions={localWork:true,employmentDuties:true,obligationAnticipation:true,initial:8n,restEvery:1n};
+const anticipationTown=(options={},checkpoint=null)=>createAgencyTown({corpus,checkpoint,controls:{households:4,days:4},confidence:1000000n,dailyLife:{...anticipationOptions,...options},informationValuation:{inspection:0n,recall:0n,evaluation:0n,comparison:0n,repeatSource:0n}});
+function anticipationOpening(options={}){
+ const a=anticipationTown(options);localAt(a,localRegion);localCondition(a,localHome,"route-open",false);return a;
+}
+test("an upcoming shift can outweigh rest but a resident remains free to choose rest and miss the duty",()=>{
+ assert.throws(()=>anticipationTown({employmentDuties:false}),/obligation anticipation policy/);
+ for(const [weight,fulfilled] of [[2,true],[0.01,false]]){
+  const options={obligationWeight:weight},a=anticipationOpening(options),b=anticipationTown(options,a.checkpoint()),contract=a.contracts[0].id;
+  localPair(a,b,1n);
+  const e=localEvents(a,"shared.cognitive-choice.v1").find(e=>e.evidence.cognitiveChoice.input.graph?.calendar);
+  assert.ok(e);
+  const d=e.evidence.cognitiveChoice,g=d.input.graph;
+  assert.deepEqual(g.calendar.windows,[{agreement:contract,start:2n,due:5n}]);
+  const rest=d.offers.find(o=>o.input.context?.kind==="rest");assert.ok(rest);
+  assert.ok(rest.causes.includes(contract)&&e.causes.includes(contract));
+  const r=d.decision.candidates.find(c=>c.id===rest.id);assert.equal(r.eligible,!fulfilled);
+  assert.equal(d.decision.selected===rest.id,!fulfilled);
+  assert.deepEqual(a.agency.concerns.replay(e.id).decision,d.decision);
+  const restored=anticipationTown(options,a.checkpoint());
+  assert.throws(()=>anticipationTown({...options,obligationAnticipation:false},a.checkpoint()),/Incompatible/);
+  localPair(a,b,5n);localPair(b,restored,5n);
+  const history=a.employmentObligations.history({contract,party:localActor});
+  assert.equal(history[0].outcome.status,fulfilled?"fulfilled":"not-started");
+  assert.equal(a.ledger.serviceContract(contract).credited,fulfilled?1:0);
+  assert.deepEqual(restored.agency.concerns.replay(e.id).decision,d.decision);
+  assert.ok(Object.values(townSummary(a).checks).every(Boolean));
+ }
+});
+test("own future employment calendar excludes another worker and later local termination without rewriting the past",()=>{
+ const options={...marketOptions,obligationAnticipation:true},a=localOpening(options),contract=a.contracts[0].id,before=a.world.eventCount+1;
+ const get=(t,actor,frontier)=>t.employmentObligations.upcoming({actor,at:0n,through:48n,before:frontier});
+ const prior=get(a,localActor,before);
+ assert.equal(prior[0].agreement,contract);
+ const other=a.layout.homes.find(h=>h.actor!==localActor).actor;
+ assert.ok(get(a,other,before).every(o=>o.obligor===other&&o.agreement!==contract));
+ a.ledger.terminateService(relationQuery(a),revision(a));
+ assert.deepEqual(get(a,localActor,before),prior);
+ assert.deepEqual(get(a,localActor,a.world.eventCount+1),[]);
+ const b=localTown(options,a.checkpoint());
+ assert.deepEqual(get(b,localActor,before),prior);
+ assert.deepEqual(get(b,localActor,b.world.eventCount+1),[]);
+});
+
+test("a work destination only anticipates fulfillment of the matching future shift, never an earlier missed shift",()=>{
+ const options={employmentDuties:true,obligationAnticipation:true,obligationWeight:2};
+ const a=returnWorkOpening({options}),contract=a.contracts[0].id;
+ // A same-boundary arrival can forecast only a strictly later shift.
+ const early=returnWorkTown(a.checkpoint(),options);early.scheduler.advance(1n);
+ const first=workOffers(early)[0];assert.ok(first);
+ const d=first.event.evidence.cognitiveChoice,j=first.offer.input.context.journey;
+ assert.equal(j.activity.workDuty.agreement,contract);assert.equal(j.activity.workDuty.due,29n);
+ assert.deepEqual(d.input.graph.calendar.windows,[{agreement:contract,start:2n,due:5n}]);
+ assert.ok(!Object.values(d.input.graph.calendar.fulfills).includes(contract));
+ // After the first start, the next occurrence is the applicable window.
+ assert.ok(a.commitments.acquire(localActor,"test:reserved",3n));
+ a.scheduler.advance(3n);assert.ok(a.commitments.release(localActor,"test:reserved"));
+ const b=returnWorkTown(a.checkpoint(),options);localPair(a,b,5n);
+ const later=workOffers(a)[0];assert.ok(later);
+ const g=later.event.evidence.cognitiveChoice.input.graph,root=g.roots[later.offer.id];
+ assert.deepEqual(g.calendar.windows,[{agreement:contract,start:26n,due:29n}]);
+ assert.equal(g.calendar.fulfills[root],undefined);
+ assert.equal(g.calendar.fulfills[root+"-activity"],contract);
+ assert.ok(later.offer.causes.includes(contract));
+ assert.equal(a.ledger.serviceContract(contract).credited,0);
+ assert.deepEqual(a.agency.concerns.replay(later.event.id).decision,later.event.evidence.cognitiveChoice.decision);
+});

@@ -144,8 +144,22 @@ function createTown({controls={},checkpoint=null,agencyModel=null,branch=checkpo
  return graph;
  }
  const daily=agencyModel?.daily;
+ function anticipate({actor,alternatives,roots,at,before}){
+  const rows=employmentObligations.upcoming({actor,at,before,through:at+48n});
+  const windows=rows.map(({agreement,start,due})=>({agreement,start,due})),fulfills={};
+  for(const x of alternatives){
+   const v=x.context,journey=v.kind==="destination"?v.journey:null;
+   const work=v.kind==="employment"?{agreement:v.contract,due:v.workAt}:journey?.destination.kind==="workplace"?journey.activity?.workDuty:null;
+   if(!work||!windows.some(w=>w.agreement===work.agreement&&w.due===work.due))continue;
+   const contract=ledger.serviceContract(work.agreement);
+   if(contract.worker!==actor||contract.region!==(journey?journey.destination.region:v.workplace)||
+      journey&&journey.destination.site!=="workplace."+contract.policy)throw Error("Invalid anticipated work commitment");
+   fulfills[roots[x.owner]+(journey?"-activity":"")]=work.agreement;
+  }
+  return {version:1,at,windows,fulfills};
+ }
  let laborMarket=null;
- const competition=installActivityCompetition(scheduler,{commitments,motivation:daily?daily.motivation(motivation):motivation,...(daily?{actorMotivations:daily.actorMotivations(motivation,l)}:{}),instrumental:{horizonTicks:48,discountTicks:24,maxDepth:daily?.cargoDestinations&&daily?.purchaseDestinations?6:daily?.workReturnForecast?4:3,maxNodes:128},individualResources:daily?["cash","time","effort"]:["cash","time"],effortLedger:daily?ledger:null,plan});
+ const competition=installActivityCompetition(scheduler,{commitments,motivation:daily?daily.motivation(motivation):motivation,...(daily?{actorMotivations:daily.actorMotivations(motivation,l)}:{}),instrumental:{horizonTicks:48,discountTicks:24,maxDepth:daily?.cargoDestinations&&daily?.purchaseDestinations?6:daily?.workReturnForecast?4:3,maxNodes:128},individualResources:daily?["cash","time","effort"]:["cash","time"],effortLedger:daily?ledger:null,...(daily?.obligationAnticipation?{anticipation:{configuration:{version:1,kind:"employment-calendar",lookahead:48n},project:anticipate}}:{}),plan});
  const consumption=new HouseholdConsumption({world,households,trackNeeds:daily?.persistentFoodPressure??false,bindings:l.residences.map(h=>({id:h.id,household:{home:h.home,index:h.index},delivery:{region:h.home,stock:h.pantry},requirements,firstAt:day}))});
  installHouseholdConsumption(scheduler,consumption,{seed,execution:consumptionExecution});
  const onReturn=daily?(actor,id)=>agency.arrivals.recognize(actor,id):null;
@@ -228,7 +242,7 @@ function createTown({controls={},checkpoint=null,agencyModel=null,branch=checkpo
   const shiftStart=arrival<first?first:first+((arrival-first)/c.workEvery+1n)*c.workEvery;
   const workAt=shiftStart+c.commute.shiftTicks,paidAt=workAt+c.payDelay,duration=paidAt-arrival;
   if(workAt>=(contract.termination?.at??contract.until)||paidAt>=l.duration||travelTicks+duration>48n)return null;
-  const activity={duration,minimum:{effort},delta:{effort:-effort,cash:contract.rate},successBps:8000};
+  const activity={duration,minimum:{effort},delta:{effort:-effort,cash:contract.rate},successBps:8000,...(daily.obligationAnticipation?{workDuty:{agreement:contract.id,due:workAt}}:{})};
   if(!daily.workReturnForecast)return activity;
   const home=homes.get(actor)?.home,homeRoute=home&&agency.previewKnownRoute({actor,kind:"home",site:"residence."+home,origin:destination.region});
   if(!homeRoute||travelTicks+duration+homeRoute.travelTicks>48n||paidAt+homeRoute.travelTicks>=l.duration)return activity;

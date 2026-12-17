@@ -1,7 +1,7 @@
 // Opt-in neutral journal of due work occurrences. This adapter does not
 // infer culpability, confer actor knowledge, terminate a contract or pay wages.
 import {serviceOccurrenceActive} from "./service-contracts.mjs";
-import {normalizeScheduledDuty,scheduledDutyOccurrence,scheduledDutyOutcome} from "./scheduled-duty.mjs";
+import {normalizeScheduledDuty,scheduledDutyOccurrence,nextScheduledDuty,scheduledDutyOutcome} from "./scheduled-duty.mjs";
 import {clauseTerms} from "./service-clauses.mjs";
 import {encodeCheckpoint} from "./checkpoint-codec.mjs";
 const mechanism="employment.duty-outcome.v1",localStart="employment.local-shift-start.v1",commute="employment.commute.v1",interrupted="employment.shift-interrupted.v1";
@@ -10,14 +10,14 @@ const links=xs=>[...new Set(xs.filter(Number.isSafeInteger))].sort((a,b)=>a-b);
 const exact=(r,actor)=>r?.length===1&&r[0].start===actor&&r[0].end===actor+1n;
 const owned=(e,actor)=>e?.template==="human"&&e.count===1n&&exact(e.ranges,actor);
 function installEmploymentObligations(scheduler,{ledger,jobs,seed=true,rule="employment.obligations",priority=7}){
- const w=scheduler.world,specs=new Map(),byContract=new Map();
+ const w=scheduler.world,specs=new Map(),byContract=new Map(),byWorker=new Map();
  if(!Array.isArray(jobs)||!jobs.length||jobs.length>4096||typeof seed!=="boolean"||!Number.isSafeInteger(priority))throw Error("Invalid employment duty adapter");
  function bind(job){
   const c=ledger.serviceContract(job.contract),p=ledger.configuration.settlement.deferred.services.find(x=>x.id===c.policy),terms=p?.clauses?clauseTerms(p.clauses):p;
   if(!job.localWork||!job.commute||typeof c.debtor!=="bigint"||c.accrual!=="automatic"||terms?.kind!=="resource-flow"||specs.has(job.id)||byContract.has(c.id))throw Error("Employment duty requires a local personal production contract");
   const duty=normalizeScheduledDuty({id:job.id,agreement:c.id,obligor:c.worker,obligee:c.debtor,firstDue:job.firstAt,every:job.workEvery,duration:job.commute.shiftTicks,until:c.until});
   if(duty.firstDue-duty.duration<c.openedAt)throw Error("Employment duty precedes agreement");
-  const s={duty,region:c.region,flow:terms.mechanism};specs.set(job.id,s);byContract.set(c.id,s);return s;
+  const s={duty,region:c.region,flow:terms.mechanism};specs.set(job.id,s);byContract.set(c.id,s);const own=byWorker.get(c.worker)??[];own.push(s);byWorker.set(c.worker,own);return s;
  }
  for(const job of jobs)bind(job);
  const config={version:1,rule,priority,specs:[...specs.values()]},ids=[mechanism,localStart,commute,interrupted,...new Set([...specs.values()].map(x=>x.flow))];
@@ -96,6 +96,23 @@ function installEmploymentObligations(scheduler,{ledger,jobs,seed=true,rule="emp
   if(!s||party!==s.duty.obligor&&party!==s.duty.obligee)throw Error("Employment duty calendar requires a contract party");
   return structuredClone(s.duty);
  }
- return {register,history,calendar,verifyHistory:()=>{sync();return [...histories.values()].reduce((n,h)=>n+h.length,0)}};
+ // Actor-owned schedule projection at a journal frontier. A later local
+ // termination or later hiring must not rewrite an earlier anticipation.
+ function upcoming({actor,at=w.time,before=w.eventCount+1,through}){
+  if(typeof actor!=="bigint"||actor<0n||actor>=w.total||typeof at!=="bigint"||at<0n||at>w.time||
+     typeof through!=="bigint"||through<at||through-at>1000000n||!Number.isSafeInteger(before)||before<1||before>w.eventCount+1||
+     before>1&&w.events(before-2,1)[0].at>at)throw Error("Invalid employment anticipation frontier");
+  const rows=[];
+  for(const {duty} of byWorker.get(actor)??[]){
+   if(duty.agreement>=before)continue;
+   const c=ledger.serviceContract(duty.agreement);
+   // Personal agreements and actual local notices involve this worker.
+   const until=c.termination&&c.termination.event<before?c.termination.at:duty.until;
+   const next=nextScheduledDuty(duty,{at,through,until});
+   if(next)rows.push(next);
+  }
+  return rows.sort((a,b)=>a.start<b.start?-1:a.start>b.start?1:a.agreement-b.agreement);
+ }
+ return {register,history,calendar,upcoming,verifyHistory:()=>{sync();return [...histories.values()].reduce((n,h)=>n+h.length,0)}};
 }
 export {installEmploymentObligations,mechanism as employmentDutyOutcome};

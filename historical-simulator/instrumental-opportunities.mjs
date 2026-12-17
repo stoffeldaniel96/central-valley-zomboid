@@ -1,5 +1,6 @@
 // Bounded instrumental projections over exact hypothetical quantities.
 // No world mutation, historical facts, or automatically executed future actions.
+import {normalizeAnticipation,advanceAnticipation} from "./commitment-anticipation.mjs";
 const token=x=>typeof x==="string"&&/^[a-zA-Z][a-zA-Z0-9._:-]{0,127}$/.test(x)&&!["constructor","prototype","__proto__"].includes(x);
 const plain=(x,keys)=>{if(!x||typeof x!=="object"||Array.isArray(x)||Object.keys(x).some(k=>!keys.includes(k)))throw Error("Invalid instrumental projection contract")};
 const cmp=(a,b)=>a<b?-1:a>b?1:0;
@@ -11,7 +12,7 @@ function normalizeInstrumental(raw){
 }
 function compileInstrumental(raw,options){
  const limits=normalizeInstrumental(options);
- plain(raw,["initial","metrics","actions","roots"]);
+ plain(raw,["initial","metrics","actions","roots","calendar"]);
  const initial=raw.initial;
  if(!initial||typeof initial!=="object"||Array.isArray(initial)||!Object.keys(initial).length||Object.keys(initial).length>128||Object.entries(initial).some(([k,v])=>!token(k)||typeof v!=="bigint"||v<0n))throw Error("Invalid instrumental opening quantities");
  const quantities=new Set(Object.keys(initial)),keys=x=>Object.keys(x??{});
@@ -36,6 +37,7 @@ function compileInstrumental(raw,options){
  function visit(id){if(visiting.has(id))throw Error("Cyclic instrumental prerequisites");if(visited.has(id))return;visiting.add(id);for(const x of byId.get(id).requires)visit(x);visiting.delete(id);visited.add(id)}
  for(const a of actions)visit(a.id);
  if(!raw.roots||typeof raw.roots!=="object"||Array.isArray(raw.roots)||!keys(raw.roots).length||keys(raw.roots).length>64||Object.entries(raw.roots).some(([k,v])=>typeof k!=="string"||!k||k.length>200||!ids.has(v))||new Set(Object.values(raw.roots)).size!==keys(raw.roots).length)throw Error("Invalid instrumental root binding");
+ const calendar=raw.calendar===undefined?null:normalizeAnticipation(raw.calendar,raw,limits);
  const roots={...raw.roots},rootIds=new Set(Object.values(roots));
  const measurements=state=>Object.fromEntries(metrics.map(m=>{
   const n=state[m.quantity],scaled=(m.cap===false?n:n>m.scale?m.scale:n)*1000000n/m.scale;
@@ -58,6 +60,7 @@ function compileInstrumental(raw,options){
    if(nodes>=limits.maxNodes){complete=false;return}
    if(ticks+a.ticks>limits.horizonTicks||a.successBps===0)return;
    const after=advance(state,a,done);if(!after)return;
+   advanceAnticipation(calendar,after,a,ticks);
    nodes++;
    const step=model.evaluate({subject,current:measurements(state),after:measurements(after)});
    // Negative or zero intermediate relief is legitimate if the configured

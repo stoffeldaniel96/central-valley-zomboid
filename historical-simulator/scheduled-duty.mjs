@@ -15,6 +15,15 @@ function scheduledDutyOccurrence(duty,due){
  if(!nat(due)||due<duty.firstDue||due>=duty.until||(due-duty.firstDue)%duty.every!==0n)throw Error("Invalid scheduled duty boundary");
  return {duty:duty.id,agreement:duty.agreement,obligor:duty.obligor,obligee:duty.obligee,sequence:(due-duty.firstDue)/duty.every,start:due-duty.duration,due};
 }
+// First not-yet-started occurrence in a bounded interval; no iteration
+// through prior recurrences and no assumption that a past shift was missed.
+function nextScheduledDuty(duty,{at,through,until=duty.until}){
+ if(!nat(at)||!nat(through)||through<at||!nat(until)||until>duty.until)throw Error("Invalid duty anticipation interval");
+ const first=duty.firstDue-duty.duration;
+ const start=at<=first?first:first+((at-first+duty.every-1n)/duty.every)*duty.every;
+ const due=start+duty.duration;
+ return start<through&&due<until?scheduledDutyOccurrence(duty,due):null;
+}
 function scheduledDutyOutcome(occurrence,{started=null,fulfilled=null,interrupted=null}={}){
  if([started,fulfilled,interrupted].some(x=>x!==null&&(!event(x)||x<=occurrence.agreement))||
     fulfilled!==null&&interrupted!==null||
@@ -23,4 +32,4 @@ function scheduledDutyOutcome(occurrence,{started=null,fulfilled=null,interrupte
  const status=fulfilled!==null?"fulfilled":interrupted!==null?"interrupted":started!==null?"started-unfulfilled":"not-started";
  return {occurrence:structuredClone(occurrence),status,started,fulfilled,interrupted};
 }
-export {normalizeScheduledDuty,scheduledDutyOccurrence,scheduledDutyOutcome};
+export {normalizeScheduledDuty,scheduledDutyOccurrence,nextScheduledDuty,scheduledDutyOutcome};

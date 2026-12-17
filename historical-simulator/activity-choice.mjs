@@ -47,7 +47,7 @@ function combineActivityChoices(physical,cognitive,duration,sharedEffort=false){
  }
  const initial=merge(a.initial,extra);
  const timed=b.actions.map(x=>({...x,ticks:Number(duration),minimum:{...x.minimum,time:duration},delta:{...x.delta,time:-duration}}));
- const graph={initial,metrics:merge(a.metrics,b.metrics),roots:merge(a.roots,b.roots),actions:[...a.actions,...timed]};
+ const graph={initial,metrics:merge(a.metrics,b.metrics),roots:merge(a.roots,b.roots),actions:[...a.actions,...timed],...(a.calendar===undefined?{}:{calendar:a.calendar})};
  const tradeoff=Object.fromEntries(["channelWeights","maxPressure"].map(k=>[k,merge(p.tradeoff[k]??{},c.tradeoff[k]??{})]));
  const motivation={version:1,id:"joint.activity",forces:[...p.forces,...c.forces],activation:[...p.activation,...c.activation],tradeoff};
  return {...physical,subject:{...physical.subject,tags:["scope:activity-choice","scope:individual-choice"]},
