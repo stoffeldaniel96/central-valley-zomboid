@@ -10,10 +10,10 @@ import {verifyDestinationTravel,destinationTravelMovement,destinationTravelStart
 const corpus=resolveCorpus(JSON.parse(readFileSync(new URL("./corpus/cogr-source.v1.json",import.meta.url))));
 const actor=0n,home="home-000",junction="journey-junction",alternate="journey-alternate",market="market";
 const owner="activity.destination-travel:rest-0",site="public-rest.market",alternativeOwner=owner+"-alternate",alternativeSite="public-rest."+alternate;
-const integratedScenarios=["provisioning","provisioning-moderate"],workReturnScenarios=["work-return-control","work-return-enabled"],shoppingScenarios=["shopping-window-control","shopping-window-enabled"],continuationScenarios=["provisioning-continuation-control","provisioning-continuation-enabled"],routeSlackScenarios=["route-slack-control","route-slack-enabled"],earningsUseScenarios=["earnings-use-control","earnings-use-enabled"],remoteEarningsScenarios=["remote-earnings-control","remote-earnings-enabled"],legacyScenarios=["ordinary","substitute","mixed"],scenarios=[...legacyScenarios,...integratedScenarios,...workReturnScenarios,...shoppingScenarios,...continuationScenarios,...routeSlackScenarios,...earningsUseScenarios,...remoteEarningsScenarios];
+const integratedScenarios=["provisioning","provisioning-moderate"],workReturnScenarios=["work-return-control","work-return-enabled"],shoppingScenarios=["shopping-window-control","shopping-window-enabled"],continuationScenarios=["provisioning-continuation-control","provisioning-continuation-enabled"],routeSlackScenarios=["route-slack-control","route-slack-enabled"],earningsUseScenarios=["earnings-use-control","earnings-use-enabled"],remoteEarningsScenarios=["remote-earnings-control","remote-earnings-enabled"],readinessScenarios=["readiness-control","readiness-enabled"],legacyScenarios=["ordinary","substitute","mixed"],scenarios=[...legacyScenarios,...integratedScenarios,...workReturnScenarios,...shoppingScenarios,...continuationScenarios,...routeSlackScenarios,...earningsUseScenarios,...remoteEarningsScenarios,...readinessScenarios];
 function createR4Town({scenario="ordinary",days=8,checkpoint=null}={}){
  if(!scenarios.includes(scenario)||!Number.isSafeInteger(days)||days<8||days>28)throw Error("Invalid R4 reference workload");
- const remoteEarnings=remoteEarningsScenarios.includes(scenario),earningsUse=earningsUseScenarios.includes(scenario)||remoteEarnings,routeSlack=routeSlackScenarios.includes(scenario)||earningsUse,continuation=continuationScenarios.includes(scenario)||routeSlack,shopping=shoppingScenarios.includes(scenario)||continuation,workReturn=workReturnScenarios.includes(scenario)||shopping,integrated=integratedScenarios.includes(scenario)||workReturn,substitute=scenario==="substitute"||scenario==="mixed",mixed=scenario==="mixed";
+ const readiness=readinessScenarios.includes(scenario),remoteEarnings=remoteEarningsScenarios.includes(scenario)||readiness,earningsUse=earningsUseScenarios.includes(scenario)||remoteEarnings,routeSlack=routeSlackScenarios.includes(scenario)||earningsUse,continuation=continuationScenarios.includes(scenario)||routeSlack,shopping=shoppingScenarios.includes(scenario)||continuation,workReturn=workReturnScenarios.includes(scenario)||shopping,integrated=integratedScenarios.includes(scenario)||workReturn,substitute=scenario==="substitute"||scenario==="mixed",mixed=scenario==="mixed";
  return createAgencyTown({corpus,checkpoint,controls:{households:4,days},confidence:substitute?1000000n:850000n,inspectionCost:substitute?1n:2n,
   informationValuation:substitute?{inspection:1000000n,recall:0n,evaluation:0n,comparison:0n,repeatSource:0n,exploration:0n,objectiveAbandonment:1000000n,objectiveReliefWeight:100,objectiveReadoption:1000000n,objectiveOpportunityWeight:100}:
    {inspection:650000n,exploration:500000n,objectiveDeferral:300000n,objectiveAbandonment:200000n,objectiveReadoption:500000n},
@@ -22,7 +22,7 @@ function createR4Town({scenario="ordinary",days=8,checkpoint=null}={}){
    objectiveReview:true,objectiveReadoption:true,alternativeRestSite:true,
    ...(integrated?{localWork:true,workDestinations:true,localPurchase:true,purchaseDestinations:true,portablePurchases:true,cargoDestinations:true,persistentFoodPressure:true,homeWeight:scenario==="provisioning-moderate"?0.5:2}:{}),
    ...(workReturn?{homeDestination:true,workReturnForecast:scenario==="work-return-enabled"||shopping}:{}),
-   ...(shopping?{employmentDuties:true,obligationAnticipation:true,flexibleShopping:scenario==="shopping-window-enabled"||continuation,provisioningContinuation:scenario==="provisioning-continuation-enabled"||routeSlack,routeAwareObligations:scenario==="route-slack-enabled"||earningsUse,workEarningsUse:scenario==="earnings-use-enabled"||remoteEarnings,remoteEarningsUse:scenario==="remote-earnings-enabled"}:{}),
+   ...(shopping?{employmentDuties:true,obligationAnticipation:true,flexibleShopping:scenario==="shopping-window-enabled"||continuation,provisioningContinuation:scenario==="provisioning-continuation-enabled"||routeSlack,routeAwareObligations:scenario==="route-slack-enabled"||earningsUse,workEarningsUse:scenario==="earnings-use-enabled"||remoteEarnings,remoteEarningsUse:scenario==="remote-earnings-enabled"||readiness,workReadiness:scenario==="readiness-enabled"}:{}),
    ...(substitute?{initial:5n,restEvery:1n,restRecovery:1n,awayRestRecovery:12n,awayRestDuration:1n,weight:mixed?0.4:40,...(mixed?{actorEnergyWeights:[{actor:0n,weight:40}]}:{})}:{})}});
 }
 function condition(t,region,id,value){
@@ -99,7 +99,7 @@ function shoppingCalendar(t,rows,window){
  assert.equal(Object.values(duties).reduce((a,b)=>a+b,0),t.employmentObligations.verifyHistory());
  return {window,actors:[...people.values()],duties};
 }
-function auditR4Town(t,{requireSelection=true,shoppingWindow=null,routeSlack=false,earningsUse=false,remoteEarnings=false}={}){
+function auditR4Town(t,{requireSelection=true,shoppingWindow=null,routeSlack=false,earningsUse=false,remoteEarnings=false,readiness=false}={}){
  const w=t.world,revision=w.revision,frontier=w.eventCount,summary=townSummary(t),rows=w.events(),counts={choices:0,selected:0,journeyStarts:0,journeyArrivals:0,obstructions:0,dispositions:0,restCompletions:0,workFlows:0};
  const profiles=new Map(t.ledger.configuration.effort.map(p=>[p.actor,p]));
  for(const e of rows){
@@ -169,11 +169,22 @@ function auditR4Town(t,{requireSelection=true,shoppingWindow=null,routeSlack=fal
    if(c?.path.some(p=>p.id===d.input.graph.roots[o.id]+"-earnings-0"))remote.spendingPath++;
   }
  }
- return {summary,counts,liveness,provisioning,...(remote?{remoteEarnings:remote}:{}),...(earnings?{earningsUse:earnings}:{}),...(routeSlack?{routeSlack:summarizeR4RouteSlack(rows)}:{}),...(shoppingWindow===null?{}:{shopping:shoppingCalendar(t,rows,shoppingWindow)})};
+ const ready=readiness?{offered:0,eligible:0,selected:0,started:0,finished:0,restWithContinuation:0,restWithContinuationSelected:0}:null;
+ if(ready)for(const e of rows){
+  if(e.activityId==="employment.readiness-start.v1")ready.started++;
+  if(e.activityId==="employment.readiness-finish.v1")ready.finished++;
+  const d=e.evidence?.cognitiveChoice;if(d?.profile!=="town.approach")continue;
+  for(const o of d.offers){
+   const c=d.decision.candidates.find(c=>c.id===o.id);
+   if(o.input?.context?.kind==="workReadiness"){ready.offered++;if(c?.eligible)ready.eligible++;if(d.decision.selected===o.id)ready.selected++;}
+   if(o.input?.context?.kind==="rest"&&d.input.graph.actions.some(a=>a.id===d.input.graph.roots[o.id]+"-ready-work")){ready.restWithContinuation++;if(d.decision.selected===o.id)ready.restWithContinuationSelected++;}
+  }
+ }
+ return {summary,counts,liveness,provisioning,...(ready?{readiness:ready}:{}),...(remote?{remoteEarnings:remote}:{}),...(earnings?{earningsUse:earnings}:{}),...(routeSlack?{routeSlack:summarizeR4RouteSlack(rows)}:{}),...(shoppingWindow===null?{}:{shopping:shoppingCalendar(t,rows,shoppingWindow)})};
 }
 function runR4Reference({scenario="ordinary",days=8,budget=31,compare=true,onProgress=null}={}){
  if(!Number.isSafeInteger(budget)||budget<1||budget>100000||typeof compare!=="boolean"||onProgress!==null&&typeof onProgress!=="function")throw Error("Invalid R4 reference run budget or progress observer");
- const options={scenario,days},a=createR4Town(options),shopping=shoppingScenarios.includes(scenario)||continuationScenarios.includes(scenario)||routeSlackScenarios.includes(scenario)||earningsUseScenarios.includes(scenario)||remoteEarningsScenarios.includes(scenario),workReturn=workReturnScenarios.includes(scenario)||shopping,integrated=integratedScenarios.includes(scenario)||workReturn,substitute=scenario==="substitute"||scenario==="mixed";
+ const options={scenario,days},a=createR4Town(options),shopping=shoppingScenarios.includes(scenario)||continuationScenarios.includes(scenario)||routeSlackScenarios.includes(scenario)||earningsUseScenarios.includes(scenario)||remoteEarningsScenarios.includes(scenario)||readinessScenarios.includes(scenario),workReturn=workReturnScenarios.includes(scenario)||shopping,integrated=integratedScenarios.includes(scenario)||workReturn,substitute=scenario==="substitute"||scenario==="mixed";
  if(substitute)opening(a);else if(integrated)provisioningOpening(a,{recognizeHome:workReturn});
  const progress=(phase,day)=>onProgress?.({scenario,days,phase,day,compare});
  let b=compare?createR4Town({...options,checkpoint:a.checkpoint()}):null,passes=0;
@@ -202,7 +213,7 @@ function runR4Reference({scenario="ordinary",days=8,budget=31,compare=true,onPro
   progress("day",day);
  }
  progress("audit",days);
- const auditOptions={requireSelection:!integrated,earningsUse:earningsUseScenarios.includes(scenario)||remoteEarningsScenarios.includes(scenario),remoteEarnings:remoteEarningsScenarios.includes(scenario),routeSlack:routeSlackScenarios.includes(scenario)||earningsUseScenarios.includes(scenario)||remoteEarningsScenarios.includes(scenario),...(shopping?{shoppingWindow:scenario==="shopping-window-control"?1n:4n}:{})},before=a.checkpoint(),result=auditR4Town(a,auditOptions);
+ const auditOptions={requireSelection:!integrated,earningsUse:earningsUseScenarios.includes(scenario)||remoteEarningsScenarios.includes(scenario)||readinessScenarios.includes(scenario),remoteEarnings:remoteEarningsScenarios.includes(scenario)||readinessScenarios.includes(scenario),readiness:readinessScenarios.includes(scenario),routeSlack:routeSlackScenarios.includes(scenario)||earningsUseScenarios.includes(scenario)||remoteEarningsScenarios.includes(scenario)||readinessScenarios.includes(scenario),...(shopping?{shoppingWindow:scenario==="shopping-window-control"?1n:4n}:{})},before=a.checkpoint(),result=auditR4Town(a,auditOptions);
  assert.deepEqual(a.checkpoint(),before);
  if(b)assert.deepEqual(auditR4Town(b,auditOptions),result);
  if(scenario==="ordinary")assert.ok(result.counts.workFlows>0&&result.counts.restCompletions>0);
@@ -226,4 +237,4 @@ function runR4Reference({scenario="ordinary",days=8,budget=31,compare=true,onPro
  progress("complete",days);
  return {version:1,scenario,days,compare,passes,daily,...result};
 }
-export {createR4Town,auditR4Town,runR4Reference,provisioningOpening,integratedScenarios,workReturnScenarios,shoppingScenarios,continuationScenarios,routeSlackScenarios,earningsUseScenarios,remoteEarningsScenarios,legacyScenarios,scenarios};
+export {createR4Town,auditR4Town,runR4Reference,provisioningOpening,integratedScenarios,workReturnScenarios,shoppingScenarios,continuationScenarios,routeSlackScenarios,earningsUseScenarios,remoteEarningsScenarios,readinessScenarios,legacyScenarios,scenarios};

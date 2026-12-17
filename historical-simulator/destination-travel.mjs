@@ -563,10 +563,10 @@ function createDestinationObjectivePolicy({world,navigation,deferTicks=4n,readop
  }
  return Object.freeze({configuration:()=>structuredClone(configuration),boundTo:w=>w===world,state,suppressed,offers,identifyReadoption,readoptOffers,operations:[operation(deferObjective,"deferred"),operation(abandonObjective,"abandoned"),...(readoption?[readoptOperation]:[])]});
 }
-function installDestinationTravel(scheduler,{ledger,commitments,competition,navigation,discovery,reports=null,recognition,journeys,forecast,onJobSearchArrival=null,exploratoryWalk=false,exploratoryArrivalInquiry=false,exploratoryHopLimit=1,backtracking=false,homeArrivalInquiry=false,objectivePolicy=null,first=1n,every=4n,priority=9,seed=true,id="activity.destination-travel"}){
+function installDestinationTravel(scheduler,{ledger,commitments,competition,navigation,discovery,reports=null,recognition,journeys,forecast,onJobSearchArrival=null,onWorkplaceArrival=null,exploratoryWalk=false,exploratoryArrivalInquiry=false,exploratoryHopLimit=1,backtracking=false,homeArrivalInquiry=false,objectivePolicy=null,first=1n,every=4n,priority=9,seed=true,id="activity.destination-travel"}){
  const w=scheduler.world;
  if(!ledger?.boundTo(w)||!commitments?.boundTo(w)||!competition||!navigation?.boundTo(w)||!discovery?.boundTo(w)||
-    reports!==null&&!reports.boundTo(w)||!recognition?.boundTo(w)||typeof forecast!=="function"||onJobSearchArrival!==null&&typeof onJobSearchArrival!=="function"||
+    reports!==null&&!reports.boundTo(w)||!recognition?.boundTo(w)||typeof forecast!=="function"||onJobSearchArrival!==null&&typeof onJobSearchArrival!=="function"||onWorkplaceArrival!==null&&typeof onWorkplaceArrival!=="function"||
     typeof exploratoryWalk!=="boolean"||typeof exploratoryArrivalInquiry!=="boolean"||exploratoryArrivalInquiry&&!exploratoryWalk||!Number.isSafeInteger(exploratoryHopLimit)||exploratoryHopLimit<1||exploratoryHopLimit>16||exploratoryHopLimit>1&&!exploratoryArrivalInquiry||typeof backtracking!=="boolean"||backtracking&&!exploratoryArrivalInquiry||typeof homeArrivalInquiry!=="boolean"||objectivePolicy!==null&&!objectivePolicy.boundTo(w)||!Array.isArray(journeys)||!journeys.length||journeys.length>4096||!nat(first)||!pos(every)||seed&&first<w.time||!Number.isSafeInteger(priority)||!token(id))throw Error("Invalid destination travel provider");
  const nav=navigation.configuration(),planner=new PerceivedNavigation({knownGraph:nav.globalGraph});
  const edges=new Map(nav.globalGraph.edges.map(e=>[e.id,e])),nodes=new Map(nav.nodes.map(n=>[n.id,n.region])),candidates=new Map(nav.candidates.map(c=>[c.edge,c]));
@@ -592,7 +592,7 @@ function installDestinationTravel(scheduler,{ledger,commitments,competition,navi
   }
   if(!homeSpecs.size)throw Error("Missing home inquiry journeys");
  }
- const config={version:1,first,every,priority,...(onJobSearchArrival?{jobSearchArrival:true}:{}),...(homeArrivalInquiry?{homeArrivalInquiry:true}:{}),...(exploratoryWalk?{exploratoryWalk:true}:{}),...(exploratoryArrivalInquiry?{exploratoryArrivalInquiry:true}:{}),...(exploratoryHopLimit!==1?{exploratoryHopLimit}:{}),...(backtracking?{backtracking:true}:{}),...(objectivePolicy?{objectivePolicy:objectivePolicy.configuration()}:{}),nav,discovery:discovery.configuration(),reports:reports?.policy()??null,recognition:recognition.configuration(),journeys:[...specs.values()].sort((a,b)=>cmp(a.id,b.id))};
+ const config={version:1,first,every,priority,...(onJobSearchArrival?{jobSearchArrival:true}:{}),...(onWorkplaceArrival?{workplaceArrival:true}:{}),...(homeArrivalInquiry?{homeArrivalInquiry:true}:{}),...(exploratoryWalk?{exploratoryWalk:true}:{}),...(exploratoryArrivalInquiry?{exploratoryArrivalInquiry:true}:{}),...(exploratoryHopLimit!==1?{exploratoryHopLimit}:{}),...(backtracking?{backtracking:true}:{}),...(objectivePolicy?{objectivePolicy:objectivePolicy.configuration()}:{}),nav,discovery:discovery.configuration(),reports:reports?.policy()??null,recognition:recognition.configuration(),journeys:[...specs.values()].sort((a,b)=>cmp(a.id,b.id))};
  const task=(j,at,phase,start=null)=>({key:phase+":"+j.id,at,priority:phase==="finish"?priority-5:priority,payload:{id:j.id,phase,start}});
  const owner=j=>id+":"+j.id;
  // Bounded local exploratory steps per obstruction, each based on an actual newer
@@ -785,7 +785,7 @@ function installDestinationTravel(scheduler,{ledger,commitments,competition,navi
   if(d.actor!==actor||d.owner!==o||d.due!==time||d.context.journey.exploratory&&(d.context.journey.explorationLimit??1)!==exploratoryHopLimit||d.context.journey.backtracking&&!backtracking||d.context.journey.destination.kind==="home"&&(d.context.journey.exploratory||d.context.journey.backtracking)&&!homeArrivalInquiry||!same(d.requirements,requirements)||d.context.journey.destination.region!==j.region||
      !edge||edge.from!==leg.from||edge.to!==leg.to||edge.ticks!==leg.ticks||nodes.get(edge.from)!==leg.origin||nodes.get(edge.to)!==leg.region||leg.effort!==j.leg||
      j.destinationNode===undefined&&leg.edge!==j.edge||commitments.owner(actor)!==o)throw Error("Invalid pending destination journey");
-  let searchArrival=null;
+  let searchArrival=null,workplaceArrival=null;
   try{
    const changes=disruptions(w,opened,w.eventCount+1),checks=inspectConditions(w,requirements);
    if(changes.length||!checks.available||!eligible(person)||person.region!==leg.origin||!ledger.canFundActivity(actor,1n,0n)){
@@ -794,6 +794,7 @@ function installDestinationTravel(scheduler,{ledger,commitments,competition,navi
    const arrived=w.transferRanges({expectedRevision:w.revision,from:leg.origin,to:leg.region,template:"human",state:person.state,ranges:[{start:actor,end:actor+1n}],movementId:movement,
     reason:"Resident completes selected destination journey",causes:links([start,...checks.causes]),evidence:{destinationTravel:{version:1,actor,decision:d.decision,start,checks:checks.checks}}});
    ledger.effortState(actor); // verify and debit the actual leg exactly once
+   if(onWorkplaceArrival&&d.context.journey.destination.kind==="workplace"&&d.context.journey.activity?.workDuty&&leg.region===d.context.journey.destination.region)workplaceArrival={actor,arrival:arrived.id,journey:d.context.journey};
    if(onJobSearchArrival&&d.context.journey.activity?.jobSearch&&leg.region===d.context.journey.destination.region)searchArrival={actor,search:d.context.journey.activity.jobSearch,arrival:arrived.id};
    if(homeArrivalInquiry&&d.context.journey.destination.kind==="rest"&&!d.context.journey.exploratory&&!d.context.journey.backtracking&&leg.region===d.context.journey.destination.region){
     const home=homeSpecs.get(actor),known=home&&discovery.known(actor,home.site);
@@ -804,6 +805,7 @@ function installDestinationTravel(scheduler,{ledger,commitments,competition,navi
     reason:"Resident reaches an exploratory waypoint with unresolved destination",causes:[arrived.id],evidence:{exploratoryArrival:{version:1,actor,owner:o,site:j.site,arrival:arrived.id}}});
   }finally{commitments.release(actor,o);}
   if(searchArrival)onJobSearchArrival(searchArrival);
+  if(workplaceArrival)onWorkplaceArrival(workplaceArrival);
  }});
  if(seed)for(const j of specs.values())scheduler.schedule(id,task(j,first,"start"));
  return {previewKnownRoute};

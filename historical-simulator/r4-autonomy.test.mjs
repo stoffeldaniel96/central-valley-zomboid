@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import {verifyReadinessGraph} from "./work-readiness.mjs";
 import {validateRemoteEarningsGraph} from "./work-earnings-journey.mjs";
 import {verifyEarningsUse} from "./earnings-use.mjs";
 import {nextProvisioningEncounter} from "./household-journeys.mjs";
@@ -225,4 +226,58 @@ test("remote earnings across a recognized multileg approach replays the addition
   }
  }
  assert.ok(found>0);assert.deepEqual(auditR4Town(t,{requireSelection:false,remoteEarnings:true}),auditR4Town(restored,{requireSelection:false,remoteEarnings:true}));
+});
+
+test("arrival-scoped readiness independently competes with leaving and rest, and exactly restores the pending interval",()=>{
+ const variants=["readiness-control","readiness-enabled"],a=variants.map(scenario=>createR4Town({scenario}));
+ for(const t of a)provisioningOpening(t,{recognizeHome:true});
+ assert.deepEqual(a[0].world.checkpoint(),a[1].world.checkpoint());
+ assert.throws(()=>createR4Town({scenario:variants[1],checkpoint:a[0].checkpoint()}),/Incompatible|Missing saved rule/);
+ const opts={requireSelection:false,earningsUse:true,remoteEarnings:true,routeSlack:true,shoppingWindow:4n,readiness:true};
+ const control=a[0];control.scheduler.advance(48n);
+ assert.equal(auditR4Town(control,opts).readiness.offered,0);
+ const t=a[1],w=t.world,b=createR4Town({scenario:variants[1],checkpoint:t.checkpoint()});
+ // Find an actual in-flight interval, then checkpoint it before its completion.
+ let boundary=null;
+ for(let tick=1n;tick<=48n;tick++){
+  t.scheduler.advance(tick);while(!b.scheduler.advance(tick,{budget:31}).complete){}
+  const event=w.events().find(e=>e.at===tick&&e.activityId==="employment.readiness-start.v1");
+  if(event){boundary=tick;break;}
+ }
+ assert.ok(boundary!==null);assert.deepEqual(b.checkpoint(),t.checkpoint());
+ const restored=createR4Town({scenario:variants[1],checkpoint:b.checkpoint()});
+ t.scheduler.advance(72n);while(!restored.scheduler.advance(72n,{budget:31}).complete){}
+ assert.deepEqual(t.checkpoint(),restored.checkpoint());
+ const r=auditR4Town(t,opts);assert.deepEqual(auditR4Town(restored,opts),r);assert.ok(Object.values(r.summary.checks).every(Boolean));
+ assert.ok(r.readiness.started>0&&r.readiness.finished>0&&r.readiness.restWithContinuationSelected>0);
+ const rows=w.events();
+ let checked=0,rest=0;
+ for(const e of rows){
+  if(e.activityId==="employment.readiness-finish.v1"){
+   const start=rows[e.evidence.readiness.start-1];
+   assert.equal(start.activityId,"employment.readiness-start.v1");assert.equal(e.at,start.at+1n);
+   assert.deepEqual(e.causes,[start.id]);assert.equal(e.region,start.region);
+  }
+  const d=e.evidence?.cognitiveChoice;if(!d)continue;
+  const source=d.offers.find(o=>o.input?.context?.kind==="workReadiness"),ready=source?.input.context.readiness;
+  if(!ready)continue;
+  for(const o of d.offers){
+   const x=o.input,g=d.input.graph,id=g.roots[o.id];
+   if(!g.actions.some(a=>a.id===id+"-ready-work"))continue;
+   const h=t.layout.homes.find(h=>h.actor===d.actor),contract=t.ledger.serviceContract(ready.contract),
+    employer=t.layout.employers.find(e=>e.id===contract.policy),job={firstAt:h.startAt+1n+employer.shift,workEvery:24n,payDelay:1n,commute:{shiftTicks:employer.shift}},
+    u=ready.earningsUse,binding=u&&{firstAt:h.startAt,departureEvery:24n,departureOffsets:[0n,10n,16n],departureWindowTicks:4n,stepTicks:1n,maxQuantity:2n},
+    args={d,offer:o,ready,job,contract,binding,quote:u&&t.ledger.purchaseRoute(u.merchant,d.actor,"cash."+d.actor),home:h.home,leg:1n,shift:2n,duration:t.layout.duration,nextEncounter:nextProvisioningEncounter};
+   assert.equal(verifyReadinessGraph(w,args),true);
+   const work=g.actions.find(a=>a.id===id+"-ready-work");
+   assert.equal(BigInt(work.ticks)+d.at+x.duration,ready.paidAt);
+   assert.deepEqual(work.requires,[id]);assert.ok(ready.causes.every(c=>e.causes.includes(c)&&c<e.id));
+   const tampered=structuredClone(d);tampered.input.graph.actions.find(a=>a.id===work.id).delta.cash++;
+   assert.throws(()=>verifyReadinessGraph(w,{...args,d:tampered}),/Invalid ranked workplace readiness/);
+   if(x.context.kind==="rest")rest++;else assert.equal(x.duration,1n);
+   if(d.decision.selected===o.id)assert.equal(d.result.effect,null);
+   checked++;
+  }
+ }
+ assert.ok(checked>0&&rest>0);
 });

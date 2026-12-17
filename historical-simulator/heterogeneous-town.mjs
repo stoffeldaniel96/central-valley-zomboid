@@ -1,3 +1,4 @@
+import {installWorkReadiness,readinessFor,readinessActions,verifyReadinessGraph} from "./work-readiness.mjs";
 import {routeSlackCalendar} from "./obligation-route-slack.mjs";
 import {verifyRemoteEarningsUse} from "./work-earnings-journey.mjs";
 import {earningsUseQuantity,earningsContinuation,verifyEarningsUse} from "./earnings-use.mjs";
@@ -110,6 +111,7 @@ function createTown({controls={},checkpoint=null,agencyModel=null,branch=checkpo
  const shop=(id,m,ticks,balance,requires)=>{const quantity=min(h.size>food?h.size-food:1n,balance/m.price)||1n;add(id,ticks,{cash:quantity*m.price},{cash:-quantity*m.price,food:quantity},requires,experience.expectation(actor,m.id).probabilityBps)};
  for(const [i,x] of alternatives.entries()){const id="choice-"+i;roots[x.owner]=id;
  if(x.context.kind==="rest")add(id,Number(x.duration),{},{effort:x.context.recovery});
+ else if(x.context.kind==="workReadiness")add(id,Number(x.duration),{},{});
  else if(x.context.kind==="destination"){
   const chain=x.context.actions,names=new Map(chain.map((a,i)=>[a.id,i===0?id:(a.id.startsWith("journey-followup-")||a.id.startsWith("journey-earnings-"))?id+"-"+a.id.slice("journey-".length):a.id==="journey-activity"?id+"-activity":id+"-remaining"]));
   for(const [i,a] of chain.entries())actions.push({...a,id:names.get(a.id),requires:a.requires.map(k=>names.get(k)),...(a.exclusiveGroup?{exclusiveGroup:id+"-"+a.exclusiveGroup.slice("journey-".length)}:{}),delta:{...a.delta,...(i===0&&agencyModel.daily.strandedReturns&&world.locate(actor).region===h.home?{atHome:-1n}:{})}});
@@ -141,10 +143,12 @@ function createTown({controls={},checkpoint=null,agencyModel=null,branch=checkpo
    }
   }
  }
- else{const m=merchants.get(x.context.merchant),carried=sum(ledger.deliveryState(m.id,actor).stocks.slice(0,-1),s=>s.amount);if(carried>0n)add(id,Number(x.duration),{cargo:carried},{cargo:-carried,food:carried});else shop(id,m,Number(x.duration),cash,[])}}
+ else{const m=merchants.get(x.context.merchant),carried=sum(ledger.deliveryState(m.id,actor).stocks.slice(0,-1),s=>s.amount);if(carried>0n)add(id,Number(x.duration),{cargo:carried},{cargo:-carried,food:carried});else shop(id,m,Number(x.duration),cash,[])}
+ const ready=readinessFor(alternatives,x,world.time);if(ready)actions.push(...readinessActions(id,world.time,x.duration,ready));
+ }
  if(agency){
   const probability=agency.routeExpectation(actor);
-  const departures=new Set(alternatives.filter(x=>!x.context.localWork&&!x.context.localPurchase&&!["rest","destination","portablePurchase"].includes(x.context.kind)).map(x=>roots[x.owner]));
+  const departures=new Set(alternatives.filter(x=>!x.context.localWork&&!x.context.localPurchase&&!["rest","destination","portablePurchase","workReadiness"].includes(x.context.kind)).map(x=>roots[x.owner]));
   const returns=new Set(alternatives.filter(x=>x.context.kind==="return").map(x=>roots[x.owner]));
   for(const action of actions)if(departures.has(action.id))action.successBps=Math.floor(action.successBps*(returns.has(action.id)?agency.routeExpectation(actor,"return"):probability)/10000);
  }
@@ -165,6 +169,8 @@ function createTown({controls={},checkpoint=null,agencyModel=null,branch=checkpo
   const rows=employmentObligations.upcoming({actor,at,before,through:at+48n});
   const windows=rows.map(({agreement,start,due})=>({agreement,start,due})),fulfills={};
   for(const x of alternatives){
+   const ready=readinessFor(alternatives,x,at);
+   if(ready&&windows.some(w=>w.agreement===ready.contract&&w.due===ready.workAt))fulfills[roots[x.owner]+"-ready-work"]=ready.contract;
    const v=x.context,journey=v.kind==="destination"?v.journey:null;
    const work=v.kind==="employment"?{agreement:v.contract,due:v.workAt}:journey?.destination.kind==="workplace"?journey.activity?.workDuty:null;
    if(!work||!windows.some(w=>w.agreement===work.agreement&&w.due===work.due))continue;
@@ -179,7 +185,7 @@ function createTown({controls={},checkpoint=null,agencyModel=null,branch=checkpo
    blockedRegion:id=>Number.isSafeInteger(id)&&id<before?world.events(id-1,1)[0]?.region:null}):calendar;
  }
  let laborMarket=null;
- const competition=installActivityCompetition(scheduler,{commitments,motivation:daily?daily.motivation(motivation):motivation,...(daily?{actorMotivations:daily.actorMotivations(motivation,l)}:{}),instrumental:{horizonTicks:48,discountTicks:24,maxDepth:daily?.remoteEarningsUse?7:daily?.cargoDestinations&&daily?.purchaseDestinations?6:daily?.workReturnForecast?4:3,maxNodes:128},individualResources:daily?["cash","time","effort"]:["cash","time"],effortLedger:daily?ledger:null,...(daily?.obligationAnticipation?{anticipation:{configuration:{version:1,kind:daily.routeAwareObligations?"employment-route-calendar":"employment-calendar",lookahead:48n},project:anticipate}}:{}),...(daily?.workEarningsUse?{planVerification:{configuration:{version:1,kind:daily.remoteEarningsUse?"local-and-remote-earnings-use":"local-earnings-use"},verify:verifyEarningsPlan}}:{}),plan});
+ const competition=installActivityCompetition(scheduler,{commitments,motivation:daily?daily.motivation(motivation):motivation,...(daily?{actorMotivations:daily.actorMotivations(motivation,l)}:{}),instrumental:{horizonTicks:48,discountTicks:24,maxDepth:daily?.remoteEarningsUse?7:daily?.cargoDestinations&&daily?.purchaseDestinations?6:daily?.workReturnForecast?4:3,maxNodes:128},individualResources:daily?["cash","time","effort"]:["cash","time"],effortLedger:daily?ledger:null,...(daily?.obligationAnticipation?{anticipation:{configuration:{version:1,kind:daily.routeAwareObligations?"employment-route-calendar":"employment-calendar",lookahead:48n},project:anticipate}}:{}),...(daily?.workEarningsUse?{planVerification:{configuration:{version:1,kind:daily.workReadiness?"work-readiness":daily.remoteEarningsUse?"local-and-remote-earnings-use":"local-earnings-use"},verify:verifyEarningsPlan}}:{}),plan});
  const consumption=new HouseholdConsumption({world,households,trackNeeds:daily?.persistentFoodPressure??false,bindings:l.residences.map(h=>({id:h.id,household:{home:h.home,index:h.index},delivery:{region:h.home,stock:h.pantry},requirements,firstAt:day}))});
  installHouseholdConsumption(scheduler,consumption,{seed,execution:consumptionExecution});
  const onReturn=daily?(actor,id)=>agency.arrivals.recognize(actor,id):null;
@@ -188,6 +194,7 @@ function createTown({controls={},checkpoint=null,agencyModel=null,branch=checkpo
  function jobFor(c){const h=homes.get(c.actor),e=employers.get(c.employer),route=commuteRoute(l,h,e),firstAt=c.replaces===undefined?h.startAt+BigInt(route.length-1)+e.shift:ledger.serviceContract(c.id).openedAt+replacementLead(e);return {id:String(c.actor)+"-"+e.id+(c.replaces===undefined?"":":"+c.id),contract:c.id,firstAt,workEvery:day,competitive:true,...(daily?.localWork?{localWork:true}:{}),commute:{route,edgeTicks:1n,shiftTicks:e.shift},inputs:[stock(raw(e),2n,e.region)],outputs:[stock(supplier(e),2n,e.region)],requires:[cond(e.region,"work-"+e.id)],payDelay:1n,retryEvery:day,maxPayAttempts:4}}
  const employmentJobs=openingContracts.map(jobFor);
  const employmentProvider=installEmployment(scheduler,{ledger,commitments,competition,onReturn,...(daily?.workEarningsUse?{earningsForecast:localEarningsForecast}:{}),dynamicJobs:daily?.laborMarket??false,...(daily?.employmentExplanations?{onInterrupted:(actor,event)=>agency.employmentRelationship.onInterrupted(actor,event)}:{}),immediateInterruptions:daily?.immediateInterruptions??false,strandedReturns:daily?.strandedReturns??false,jobs:employmentJobs,payment:({contract,obligation})=>{const amount=min(obligation.remaining,ledger.account(acct(contract.debtor)).balance);return amount>0n?{id:obligation.id,reduction:amount,debtorAssent:true,offer:offer(contract.debtor,contract.worker,amount,"town earned compensation")}:null}},{seed});
+ const readinessProvider=daily?.workReadiness?installWorkReadiness(scheduler,{competition,commitments,ledger,forecast:readinessForecast,jobForContract:id=>{const c=contracts.find(x=>x.id===id);return c&&jobFor(c);}}):null;
  const employmentObligations=daily?.employmentDuties?installEmploymentObligations(scheduler,{ledger,jobs:employmentJobs,seed}):null;
  const employmentAttendance=daily?.employmentAttendance?installEmploymentAttendance(scheduler,{ledger,obligations:employmentObligations,jobs:employmentJobs,seed}):null;
  if(!l.financial)installCompetingProcurement(scheduler,{ledger,policies:l.merchants.map(m=>({id:m.id,buyer:m.actor,account:acct(m.actor),target:BigInt(l.controls.households)*2n,maxQuantity:BigInt(l.controls.households)*2n,firstAt:10n,every:day,suppliers:suppliersFor(l,m).map(e=>({procurement:m.id+"-"+e.id,seller:e.actor}))})),offer:({policy,supplier,state,quantity})=>({procurement:supplier.procurement,quantity,buyerAssent:true,offer:offer(policy.buyer,supplier.seller,quantity*state.quote.perLot,"town wholesale")}),score:({state,quantity})=>Number(quantity)/Number(state.quote.perLot)},{seed});
@@ -235,7 +242,27 @@ function createTown({controls={},checkpoint=null,agencyModel=null,branch=checkpo
   }
   return choices.sort((a,b)=>a.quantity!==b.quantity?a.quantity>b.quantity?-1:1:a.quantity*a.price!==b.quantity*b.price?a.quantity*a.price<b.quantity*b.price?-1:1:a.encounter!==b.encounter?a.encounter<b.encounter?-1:1:a.merchant<b.merchant?-1:a.merchant>b.merchant?1:0)[0]??null;
  }
+ function readinessForecast({actor,contract,workAt,arrival,region,shiftStart,rate,payDelay}){
+  const paidAt=workAt+payDelay,h=homes.get(actor),shiftEffort=effortProfiles.get(actor)?.scheduled?.shift;
+  if(!h||!shiftEffort||paidAt>=l.duration||paidAt-world.time>48n)return null;
+  const u=localEarningsForecast({actor,workplace:region,contract,workAt,rate,payDelay}),r=agency.previewKnownRoute({actor,kind:"home",site:"residence."+h.home,origin:region});
+  const homeRoute=r&&paidAt+r.travelTicks<l.duration&&paidAt+r.travelTicks-world.time<=48n?r:null;
+  return {version:1,actor,contract,region,arrival,workAt,shiftStart,paidAt,rate,shiftEffort,...(u?{earningsUse:u}:{}),...(homeRoute?{homeRoute}:{}),causes:[...new Set([arrival,contract,...(u?.causes??[]),...(homeRoute?.causes??[])])].sort((a,b)=>a-b)};
+ }
  function verifyEarningsPlan(d){
+  const alternatives=d.offers.map(o=>o.input).filter(x=>x?.context&&x.owner);
+  for(const o of d.offers){
+   const x=o.input,ready=x?.context&&readinessFor(alternatives,x,d.at);
+   if(!ready){
+    const root=d.input.graph.roots[o.id];
+    if(x?.context?.kind==="workReadiness"||root&&d.input.graph.actions.some(a=>a.id.startsWith(root+"-ready-")))return false;
+    continue;
+   }
+   if(!daily.workReadiness)return false;
+   const c=contracts.find(x=>x.id===ready.contract),job=c&&jobFor(c),contract=job&&ledger.serviceContract(job.contract),profile=effortProfiles.get(d.actor)?.scheduled,u=ready.earningsUse,b=u&&purchaseBindings.get(String(d.actor)+"-"+u.merchant);
+   if(!profile||!job)return false;
+   verifyReadinessGraph(world,{d,offer:o,ready,job,contract,home:homes.get(d.actor).home,...profile,duration:l.duration,binding:b,quote:b&&ledger.purchaseRoute(u.merchant,d.actor,b.tenderAccount),nextEncounter:nextProvisioningEncounter});
+  }
   for(const o of d.offers){
    const c=o.input?.context,j=c?.journey,a=j?.activity;
    if(a?.earningsUse){
@@ -335,7 +362,7 @@ function createTown({controls={},checkpoint=null,agencyModel=null,branch=checkpo
   const q=best.cargo.quantity;
   return {duration:best.duration,minimum:{heldCargo:q},delta:{heldCargo:-q,food:q},successBps:10000,cargo:best.cargo};
  }
- const agency=agencyModel?.install({scheduler,ledger,competition,commitments,households,layout:l,route:h=>routeCondition(l,h),seed,...(daily?.purchaseDestinations?{purchaseForecast}:{}),...(daily?.workDestinations?{workForecast}:{}),...(daily?.jobSearchDestinations?{onJobSearchArrival:({actor,search,arrival})=>laborMarket.arrivalInquiry({actor,search,arrival,expectedRevision:world.revision})}:{}),...(daily?.cargoDestinations?{cargoForecast}:{}),...(daily?.employmentExplanations?{employment:{ledger,obligations:employmentObligations,attendance:employmentAttendance,jobs:employmentJobs}}:{})});
+ const agency=agencyModel?.install({scheduler,ledger,competition,commitments,households,layout:l,route:h=>routeCondition(l,h),seed,...(daily?.purchaseDestinations?{purchaseForecast}:{}),...(daily?.workDestinations?{workForecast}:{}),...(readinessProvider?{onWorkplaceArrival:readinessProvider.arrive}:{}),...(daily?.jobSearchDestinations?{onJobSearchArrival:({actor,search,arrival})=>laborMarket.arrivalInquiry({actor,search,arrival,expectedRevision:world.revision})}:{}),...(daily?.cargoDestinations?{cargoForecast}:{}),...(daily?.employmentExplanations?{employment:{ledger,obligations:employmentObligations,attendance:employmentAttendance,jobs:employmentJobs}}:{})});
  if(daily?.laborMarket){
   function registerReplacement(c,live){
    const job=jobFor(c);

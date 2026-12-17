@@ -1,5 +1,6 @@
 // Project only routes present in the decision's recorded actor-owned offers.
 // No global route lookup, employer state or inference of reverse edges.
+import {readinessFor} from "./work-readiness.mjs";
 function routeSlackCalendar(calendar,{alternatives,roots,home,workplace,blockedRegion}){
  const arrivals={},links=new Map(),origins=new Set();
  function link(from,to,ticks){
@@ -14,6 +15,9 @@ function routeSlackCalendar(calendar,{alternatives,roots,home,workplace,blockedR
   const origin=j?.destination.origin??c.region??(c.localWork?c.workplace:c.kind==="return"?(c.from??blockedRegion(c.blocked)):home);
   if(typeof origin!=="string")throw Error("Unbound anticipated route origin");
   origins.add(origin);
+  const ready=readinessFor(alternatives,x,calendar.at);
+  if(ready?.homeRoute){known(ready.homeRoute);arrivals[id+"-ready-home"]=ready.homeRoute.region;}
+  if(ready?.earningsUse){known(ready.earningsUse.storageRoute);arrivals[id+"-ready-earnings-2"]=ready.earningsUse.storageRoute.region;}
   if(j){
    arrivals[id]=j.leg.region;
    if(j.route.status==="found"&&!j.exploratory&&!j.backtracking){
