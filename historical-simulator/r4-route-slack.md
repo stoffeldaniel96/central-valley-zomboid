@@ -88,3 +88,15 @@ A day-one run compared 75 decisions and 293 candidates: 19 scores changed,
 the selected root never changed. Workplace candidates remained ineligible
 in both rankings. This helps separate geographic evaluation from the distinct
 remaining prospective-income problem.
+
+Local Node v24.24.0 validation: the consolidated 1,294-test native suite
+passed without failures or skips for the geographic-calendar increment. The
+additional counterfactual regression and updated paired integration test
+also passed separately (1,295 expected consolidated at the follow-up).
+An uninterrupted eight-day smoke run of the enabled scenario conserved all
+six summary invariants at every daily boundary: 23 food lots consumed, 22
+produced, 40 wages paid, and 11/48 duties fulfilled. This is not the complete
+paired/sliced historical-replay workload. Compared to the earlier
+owner-supplied corrected provisioning baseline (22, 24, 43, 12), it is not
+an employment improvement. Keep the isolated sustained comparison and
+prospective earnings-use planning as the next steps.
