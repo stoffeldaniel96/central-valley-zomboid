@@ -1,3 +1,4 @@
+import {storageContinuation,validateStorageContinuationRoute,validateRankedProvisioningContinuation} from "./provisioning-continuation.mjs";
 import {verifySupplyAdvance} from "./supply-advance-valuation.mjs";
 import {ArrangementState,verifyTransferAppraisals} from "./arrangement-state.mjs";
 import {IntentionState} from "./intention-state.mjs";
@@ -579,6 +580,13 @@ class EconomicLedger{
       o?.operation!==d.selectedOperation||o.input.actor!==buyer||c?.kind!=="provisioning"||c.localPurchase!==true||c.merchant!==m.id||c.region!==region||
       c.price!==price.perLot||typeof c.maximum!=="bigint"||amount>c.maximum||!exactTerms(rankIndividualChoices(d.input),d.decision))throw Error("Invalid ranked local purchase");
    if(this.#world.entityHistory(buyer).some(x=>x.id>id&&x.id<before&&(x.kind==="transfer"||x.interactionId===merchantMechanism&&x.evidence?.request?.localDecision===id)))throw Error("Consumed or displaced local purchase decision");
+   if(c.completionQuantity!==undefined||c.storageRoute!==undefined){
+    const asset=slot.delivery?.portableAsset,free=asset?slot.delivery.carryLimit-(this.#portableQuantities.get(asset)??0n):0n,q=c.completionQuantity,step=o.input.duration;
+    if(!asset||typeof q!=="bigint"||q<=0n||q!==(c.maximum<free?c.maximum:free)||typeof step!=="bigint"||step<=0n)throw Error("Invalid local provisioning continuation quantity");
+    const home=slot.delivery.stops.at(-1).region,leg=this.#config.effort?.find(p=>p.actor===buyer)?.scheduled?.leg;
+    validateStorageContinuationRoute(this.#world,{route:c.storageRoute,actor:buyer,region,home,leg,choice:e,offer:o});
+    validateRankedProvisioningContinuation({choice:e,offer:o,root:{duration:step,minimum:{cash:c.maximum*c.price},delta:{cash:-c.maximum*c.price,cargo:c.maximum}},followups:storageContinuation({quantity:q,stepTicks:step,route:c.storageRoute})});
+   }
    localDecision=id;
   }
   let membershipCause=null;
@@ -836,6 +844,12 @@ class EconomicLedger{
        root?.delta.cargo!==-quantity||root.delta.heldCargo!==quantity||root.delta.food!==undefined||root.delta.ownedSupplies!==undefined||
        travel.length!==1||BigInt(travel[0].ticks)!==r.travelTicks||travel[0].minimum.effort!==r.travelEffort||travel[0].delta.effort!==-r.travelEffort||travel[0].successBps!==r.successBps||travel[0].delta.food!==undefined||
        deposit.length!==1||deposit[0].delta.heldCargo!==-quantity||deposit[0].delta.food!==quantity||deposit[0].delta.ownedSupplies!==undefined)throw Error("Invalid ranked pickup storage route forecast");
+   }
+   if(c.completionHome!==undefined){
+    if(c.completionHome!==true||!pickup||!c.storageRoute)throw Error("Invalid pickup completion forecast");
+    const leg=this.#config.effort?.find(p=>p.actor===buyer)?.scheduled?.leg,step=o.input.duration;
+    validateStorageContinuationRoute(this.#world,{route:c.storageRoute,actor:buyer,region,home:route.at(-1).region,leg,choice:e,offer:o});
+    validateRankedProvisioningContinuation({choice:e,offer:o,root:{duration:step,minimum:{cargo:quantity},delta:{cargo:-quantity,heldCargo:quantity},successBps:10000},followups:storageContinuation({quantity,stepTicks:step,route:c.storageRoute,alreadyPickedUp:true})});
    }
    localDecision=id;
   }

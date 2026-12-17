@@ -1,3 +1,4 @@
+import {storageContinuation} from "./provisioning-continuation.mjs";
 // H6I-D1: shared bounded synthetic town, not cloned economies.
 import {MacroWorld} from "./macro-world.mjs";
 import {HouseholdIndex} from "./households.mjs";
@@ -118,12 +119,25 @@ function createTown({controls={},checkpoint=null,agencyModel=null,branch=checkpo
    // A route-aware pickup uses the same perceived path as storage travel.
    // The legacy direct reference remains available only outside that mode.
    const route=c.storageRoute,effort=route?.travelEffort??ledger.configuration.effort.find(p=>p.actor===actor).scheduled.leg;
-   add(id+"-travel",Number(route?.travelTicks??c.travelTicks),{heldCargo:q,effort},{effort:-effort},[id],route?.successBps??(agency?agency.routeExpectation(actor,"return"):5000));
-   add(id+"-deposit",1,{heldCargo:q},{heldCargo:-q,food:q},[id+"-travel"]);
+   if(c.completionHome){
+    const suffix=storageContinuation({quantity:q,stepTicks:x.duration,route,alreadyPickedUp:true});
+    let previous=id;for(const [i,a] of suffix.entries()){const key=id+(i===0?"-travel":"-deposit");add(key,Number(a.duration),a.minimum,a.delta,[previous],a.successBps);previous=key;}
+   }else{
+    add(id+"-travel",Number(route?.travelTicks??c.travelTicks),{heldCargo:q,effort},{effort:-effort},[id],route?.successBps??(agency?agency.routeExpectation(actor,"return"):5000));
+    add(id+"-deposit",1,{heldCargo:q},{heldCargo:-q,food:q},[id+"-travel"]);
+   }
   }else add(id,Number(x.duration),{heldCargo:q},{heldCargo:-q,food:q});
  }
  else if(x.context.kind==="employment"){add(id,Number(x.duration),{},{});add(id+"-pay",1,{},{cash:x.context.rate},[id],8000);if(!x.context.localWork&&!portable)for(const m of destinations(l,h))if(food<h.size)shop(id+"-"+m.id,m,2*deliveryStops(l,h,m).length+1,cash+x.context.rate,[id+"-pay"])}
- else if(x.context.localPurchase){const m=merchants.get(x.context.merchant),quantity=x.context.maximum;add(id,Number(x.duration),{cash:quantity*m.price},{cash:-quantity*m.price,cargo:quantity},[],experience.expectation(actor,m.id).probabilityBps);}
+ else if(x.context.localPurchase){
+  const c=x.context,m=merchants.get(c.merchant),quantity=c.maximum;
+  add(id,Number(x.duration),{cash:quantity*m.price},{cash:-quantity*m.price,cargo:quantity},[],experience.expectation(actor,m.id).probabilityBps);
+  if(c.completionQuantity!==undefined){
+   let previous=id;for(const [i,a] of storageContinuation({quantity:c.completionQuantity,stepTicks:x.duration,route:c.storageRoute}).entries()){
+    const key=id+"-completion-"+i;add(key,Number(a.duration),a.minimum,a.delta,[previous],a.successBps);previous=key;
+   }
+  }
+ }
  else{const m=merchants.get(x.context.merchant),carried=sum(ledger.deliveryState(m.id,actor).stocks.slice(0,-1),s=>s.amount);if(carried>0n)add(id,Number(x.duration),{cargo:carried},{cargo:-carried,food:carried});else shop(id,m,Number(x.duration),cash,[])}}
  if(agency){
   const probability=agency.routeExpectation(actor);
@@ -182,7 +196,7 @@ function createTown({controls={},checkpoint=null,agencyModel=null,branch=checkpo
   installEncounterRepayment(scheduler,{ledger,commitments,encounters,offer,reserve:({actor})=>{const h=homes.get(actor),food=world.resource(h.home,h.pantry).amount;return maxFood(h.size,food)*l.merchants.reduce((p,m)=>min(p,m.price),l.merchants[0].price)}},{seed});
   for(const m of l.merchants){const suppliers=[...suppliersFor(l,m).map(e=>({procurement:m.id+"-"+e.id,seller:e.actor})),...(l.freight&&m.id==="grocer"?[{procurement:freightId,seller:l.employers[1].actor}]:[])];capital.set(m.id,installTownCapital(scheduler,{ledger,merchant:m,agreements:expenses.filter(x=>x.debtor===m.actor).map(x=>x.agreement),suppliers,target:BigInt(l.controls.households)*2n,offer},{seed}))}
  }
- const provisioningJourneys=l.residences.flatMap(h=>destinations(l,h).map(m=>({id:String(h.actor)+"-"+m.id,binding:binding(h,m),requirements,policy,tenderAccount:acct(h.actor),firstAt:h.startAt,idleTicks:20n,stepTicks:1n,maxQuantity:2n,...(daily?.localPurchase?{localPurchase:true}:{}),...(daily?.localDelivery?{localDelivery:true}:{}),departureEvery:day,departureOffsets:h.operator?[0n]:[0n,10n,16n],...(daily?.flexibleShopping?{departureWindowTicks:daily.shoppingWindowTicks}:{})})));
+ const provisioningJourneys=l.residences.flatMap(h=>destinations(l,h).map(m=>({id:String(h.actor)+"-"+m.id,binding:binding(h,m),requirements,policy,tenderAccount:acct(h.actor),firstAt:h.startAt,idleTicks:20n,stepTicks:1n,maxQuantity:2n,...(daily?.localPurchase?{localPurchase:true}:{}),...(daily?.provisioningContinuation?{purchaseContinuation:true}:{}),...(daily?.localDelivery?{localDelivery:true}:{}),departureEvery:day,departureOffsets:h.operator?[0n]:[0n,10n,16n],...(daily?.flexibleShopping?{departureWindowTicks:daily.shoppingWindowTicks}:{})})));
  installProvisioningJourneys(scheduler,{households,ledger,commitments,competition,onReturn,strandedReturns:daily?.cargoReturns??false,...(daily?.cargoDestinations?{pickupRoute:({actor,region})=>agency.previewKnownRoute({actor,kind:"storage",site:"storage."+region})}:{}),observeArrival:({world,buyer,merchant})=>experience.observe(buyer,merchant,{expectedRevision:world.revision}),journeys:provisioningJourneys,offers:({journey,maximum})=>{const m=merchants.get(journey.binding.merchant);return Array.from({length:Number(maximum)},(_,i)=>{const quantity=BigInt(i+1);return {id:String(quantity),request:{merchant:m.id,quantity,buyerAssent:true,offer:offer(journey.binding.buyer,m.actor,quantity*m.price,"town household supplies")}}})}},{seed});
  if(l.freight)installSupplierFreight(scheduler,{ledger,commitments,routes:[{id:"packer-east",carrier:l.employers[1].actor,buyer:l.merchants[0].actor,account:acct(l.merchants[0].actor),procurement:freightId,firstAt:11n,every:day,stepTicks:1n,capacity:BigInt(l.controls.households),reserve:0n,stops:[{region:west,stock:supplier(l.employers[1]),requires:[]},{region:crossing,stock:freightStock,requires:[crossCondition()]},{region:east,stock:remoteStock,requires:[crossCondition()]}]}],dispatch:({maximum})=>maximum,offer:({route,state,maximum})=>{
   if(l.financial)return capital.get("grocer").freightOffer(route.procurement);
@@ -213,11 +227,7 @@ function createTown({controls={},checkpoint=null,agencyModel=null,branch=checkpo
   if(!storageRoute||travelTicks+duration+storageRoute.travelTicks+2n*c.stepTicks>48n||encounter+storageRoute.travelTicks+3n*c.stepTicks>=l.duration)return activity;
   // The future collection is not yet owned. Conditional pickup consumes only
   // the projected checkout stock. Return and deposit are separate suffixes.
-  return {...activity,storageRoute,followups:[
-   {duration:c.stepTicks,minimum:{cargo:quantity},delta:{cargo:-quantity,heldCargo:quantity},successBps:10000},
-   {duration:storageRoute.travelTicks,minimum:{heldCargo:quantity,effort:storageRoute.travelEffort},delta:{effort:-storageRoute.travelEffort,atHome:1n},successBps:storageRoute.successBps},
-   {duration:c.stepTicks,minimum:{heldCargo:quantity},delta:{heldCargo:-quantity,food:quantity},successBps:10000}
-  ]};
+  return {...activity,storageRoute,followups:storageContinuation({quantity,stepTicks:c.stepTicks,route:storageRoute})};
  }
  // Forecast a reachable contracted shift from the very same job schedule
  // used for local admission. The forecast neither starts work nor reads

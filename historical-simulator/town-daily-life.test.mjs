@@ -4,6 +4,7 @@ import {readFileSync} from "node:fs";
 import {resolveCorpus} from "./shared-corpus.mjs";
 import {createAgencyTown} from "./town-agency.mjs";
 import {townSummary} from "./heterogeneous-town.mjs";
+import {storageContinuation,validateStorageContinuationRoute,validateRankedProvisioningContinuation} from "./provisioning-continuation.mjs";
 const corpus=resolveCorpus(JSON.parse(readFileSync(new URL("./corpus/cogr-source.v1.json",import.meta.url))));
 const town=(dailyLife={},checkpoint=null)=>createAgencyTown({corpus,dailyLife,checkpoint,controls:{households:4,days:4},informationValuation:{inspection:650000n}});
 test("travel and credited labor spend effort at the committed occurrence",()=>{
@@ -1338,4 +1339,69 @@ test("flexible shopping rejects invalid policy and forged off-window pending act
  assert.equal(task.at,1n);task.at=5n;
  const restored=flexibleTown(flexibleOptions,checkpoint);
  assert.throws(()=>restored.scheduler.advance(5n),/Invalid provisioning window boundary/);
+});
+
+const completionOptions={...fullProvisioningOptions,homeWeight:2,homeDestination:true,provisioningContinuation:true,flexibleShopping:true};
+const completionTown=(checkpoint=null,options={})=>createAgencyTown({corpus,checkpoint,controls:{households:4,days:4},confidence:1000000n,dailyLife:{...completionOptions,...options},informationValuation:{inspection:0n,recall:0n,evaluation:0n,comparison:0n,repeatSource:0n}});
+function completionOpening({knownStorage=true,knownReturn=true,closedReturn=false,options={}}={}){
+ const a=completionTown(null,options),w=a.world,nav=a.agency.discovery,observe=(node,edge)=>{while(!nav.sync({budget:2048}).complete){};nav.observe({actor:localActor,node,edge,mode:"walk",...revision(a)});};
+ a.agency.siteKnowledge.observe({actor:localActor,site:"residence."+localHome,...revision(a)});
+ if(knownStorage)a.agency.siteKnowledge.observe({actor:localActor,site:"storage."+localHome,...revision(a)});
+ localAt(a,localRegion);a.agency.siteKnowledge.observe({actor:localActor,site:merchantSite,...revision(a)});
+ if(knownReturn)observe(localRegion,"return."+localHome);
+ if(closedReturn)localCondition(a,localHome,"route-open",false);
+ return a;
+}
+const completionOffers=t=>t.world.entityHistory(localActor).flatMap(e=>(e.evidence?.cognitiveChoice?.offers??[]).filter(o=>o.input.context?.localPurchase===true).map(o=>({e,o})));
+test("local checkout and pickup retain conditional homebound provisioning value while actual custody and pantry effects remain separate",()=>{
+ const a=completionOpening(),b=completionTown(a.checkpoint());
+ assert.throws(()=>completionTown(a.checkpoint(),{provisioningContinuation:false}),/Incompatible/);
+ const sale=advanceUntil(a,b,()=>localSales(a)[0],4n);assert.ok(sale);
+ const choice=a.world.events(sale.evidence.request.localDecision-1,1)[0],d=choice.evidence.cognitiveChoice,o=d.offers.find(o=>o.id===d.decision.selected),c=o.input.context,q=c.completionQuantity,g=d.input.graph;
+ assert.ok(c.storageRoute);assert.equal(q,sale.evidence.request.quantity);
+ assert.deepEqual(c.storageRoute.nodes,[localRegion,localHome]);assert.ok(c.storageRoute.causes.every(id=>o.causes.includes(id)&&choice.causes.includes(id)));
+ const root=g.actions.find(x=>x.id===g.roots[o.id]),suffix=storageContinuation({quantity:q,stepTicks:o.input.duration,route:c.storageRoute}),expectedRoot={duration:o.input.duration,minimum:{cash:c.maximum*c.price},delta:{cash:-c.maximum*c.price,cargo:c.maximum}};
+ assert.equal(root.delta.food,undefined);assert.equal(root.delta.heldCargo,undefined);assert.equal(root.delta.atHome,undefined);
+ assert.equal(d.decision.candidates.find(x=>x.id===o.id).after.atHome,1n);
+ validateRankedProvisioningContinuation({choice,offer:o,root:expectedRoot,followups:suffix});
+ assert.equal(a.world.resource(localHome,"pantry").amount,0n);assert.equal(portableFlows(a).length,0);
+ const restored=completionTown(a.checkpoint()),pickup=advanceUntil(a,b,()=>portableFlows(a).find(e=>e.evidence.request.phase==="pickup"),12n);assert.ok(pickup);
+ localPair(b,restored,a.world.time);
+ const p=a.world.events(pickup.evidence.request.localDecision-1,1)[0],pd=p.evidence.cognitiveChoice,po=pd.offers.find(o=>o.id===pd.decision.selected),pg=pd.input.graph,pr=pg.actions.find(x=>x.id===pg.roots[po.id]),travel=pg.actions.find(x=>x.requires.includes(pr.id));
+ assert.equal(po.input.context.completionHome,true);assert.equal(travel.delta.atHome,1n);assert.equal(pr.delta.food,undefined);
+ assert.ok(pickup.id>sale.id);assert.ok(pickup.causes.includes(sale.id));assert.equal(a.world.resource(localHome,"pantry").amount,0n);
+ const deposit=advanceUntil(a,b,()=>portableFlows(a).find(e=>e.evidence.request.phase==="deposit"),20n);assert.ok(deposit);localPair(b,restored,a.world.time);
+ assert.ok(deposit.id>pickup.id);assert.equal(deposit.participants.region,localHome);assert.equal(a.world.resource(localHome,"pantry").amount,q);
+ assert.ok(a.world.entityHistory(localActor).some(e=>e.kind==="transfer"&&e.id>pickup.id&&e.id<deposit.id&&e.to===localHome));
+ for(const e of [choice,p])assert.deepEqual(restored.agency.concerns.replay(e.id).decision,e.evidence.cognitiveChoice.decision);
+ localPair(a,b,24n);localPair(b,restored,24n);
+ assert.ok(Object.values(townSummary(a).checks).every(Boolean));
+});
+test("local provisioning completion does not infer an unknown storage site or directed home route or observe a remote closure",()=>{
+ assert.throws(()=>completionTown(null,{homeDestination:false}),/provisioning continuation policy/);
+ for(const options of [{knownStorage:false},{knownReturn:false}]){
+  const a=completionOpening(options),b=completionTown(a.checkpoint());localPair(a,b,1n);
+  const offers=completionOffers(a);assert.ok(offers.length);
+  for(const {e,o} of offers){
+   assert.equal(o.input.context.storageRoute,undefined);const g=e.evidence.cognitiveChoice.input.graph,root=g.roots[o.id];
+   assert.ok(!g.actions.some(x=>x.requires.includes(root)));
+  }
+ }
+ const a=completionOpening(),b=completionOpening({closedReturn:true});
+ for(const t of [a,b])t.scheduler.advance(1n);
+ const get=t=>completionOffers(t).map(({o})=>({id:o.id,context:o.input.context}));
+ assert.ok(get(a).some(x=>x.context.storageRoute));
+ assert.deepEqual(get(b),get(a));
+});
+test("local continuation rejects forged route direction and altered hypothetical effects",()=>{
+ const a=completionOpening();a.scheduler.advance(1n);
+ const row=completionOffers(a).find(({o})=>o.input.context.storageRoute);assert.ok(row);
+ const {e,o}=row,c=o.input.context,leg=a.ledger.configuration.effort.find(p=>p.actor===localActor).scheduled.leg;
+ const evidence={route:c.storageRoute,actor:localActor,region:localRegion,home:localHome,leg,choice:e,offer:o};
+ validateStorageContinuationRoute(a.world,evidence);
+ assert.throws(()=>validateStorageContinuationRoute(a.world,{...evidence,route:{...c.storageRoute,nodes:[localHome,localRegion]}}),/route witness/);
+ const forged=structuredClone(e),d=forged.evidence.cognitiveChoice,g=d.input.graph,root=g.roots[o.id];
+ const args={choice:forged,offer:o,root:{duration:o.input.duration,minimum:{cash:c.maximum*c.price},delta:{cash:-c.maximum*c.price,cargo:c.maximum}},followups:storageContinuation({quantity:c.completionQuantity,stepTicks:o.input.duration,route:c.storageRoute})};
+ const pickup=g.actions.find(a=>a.requires.includes(root));pickup.delta.food=1n;
+ assert.throws(()=>validateRankedProvisioningContinuation(args),/ranked local provisioning continuation/);
 });

@@ -76,3 +76,21 @@ test("shopping-window pair isolates flexible sampling in identical obligation-aw
   assert.equal(Object.values(r.shopping.duties).reduce((a,b)=>a+b,0),t.contracts.length);
  }
 });
+
+test("local provisioning continuation repairs the reproducible empty-return loop without tuning the integrated town",()=>{
+ const scenarios=["provisioning-continuation-control","provisioning-continuation-enabled"],a=scenarios.map(scenario=>createR4Town({scenario}));
+ for(const t of a)provisioningOpening(t,{recognizeHome:true});
+ assert.deepEqual(a[0].world.checkpoint(),a[1].world.checkpoint());
+ assert.throws(()=>createR4Town({scenario:scenarios[1],checkpoint:a[0].checkpoint()}),/Incompatible/);
+ for(const [i,t] of a.entries()){
+  const scenario=scenarios[i],b=createR4Town({scenario,checkpoint:t.checkpoint()});
+  t.scheduler.advance(12n);while(!b.scheduler.advance(12n,{budget:31}).complete){};assert.deepEqual(t.checkpoint(),b.checkpoint());
+  const restored=createR4Town({scenario,checkpoint:b.checkpoint()});
+  t.scheduler.advance(24n);while(!restored.scheduler.advance(24n,{budget:31}).complete){};assert.deepEqual(t.checkpoint(),restored.checkpoint());
+  const r=auditR4Town(t,{requireSelection:false,shoppingWindow:4n});assert.deepEqual(auditR4Town(restored,{requireSelection:false,shoppingWindow:4n}),r);
+  assert.ok(Object.values(r.summary.checks).every(Boolean));
+  assert.equal(r.summary.consumed,i===1?6n:0n);
+  if(i===1)assert.ok(r.provisioning.actors.every(p=>p.checkout>0&&p.pickup>0&&p.deposit>0));
+  else assert.ok(r.provisioning.actors.every(p=>p.checkout===0&&p.pickup===0&&p.deposit===0));
+ }
+});

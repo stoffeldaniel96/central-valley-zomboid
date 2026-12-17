@@ -10,10 +10,10 @@ import {verifyDestinationTravel,destinationTravelMovement,destinationTravelStart
 const corpus=resolveCorpus(JSON.parse(readFileSync(new URL("./corpus/cogr-source.v1.json",import.meta.url))));
 const actor=0n,home="home-000",junction="journey-junction",alternate="journey-alternate",market="market";
 const owner="activity.destination-travel:rest-0",site="public-rest.market",alternativeOwner=owner+"-alternate",alternativeSite="public-rest."+alternate;
-const integratedScenarios=["provisioning","provisioning-moderate"],workReturnScenarios=["work-return-control","work-return-enabled"],shoppingScenarios=["shopping-window-control","shopping-window-enabled"],legacyScenarios=["ordinary","substitute","mixed"],scenarios=[...legacyScenarios,...integratedScenarios,...workReturnScenarios,...shoppingScenarios];
+const integratedScenarios=["provisioning","provisioning-moderate"],workReturnScenarios=["work-return-control","work-return-enabled"],shoppingScenarios=["shopping-window-control","shopping-window-enabled"],continuationScenarios=["provisioning-continuation-control","provisioning-continuation-enabled"],legacyScenarios=["ordinary","substitute","mixed"],scenarios=[...legacyScenarios,...integratedScenarios,...workReturnScenarios,...shoppingScenarios,...continuationScenarios];
 function createR4Town({scenario="ordinary",days=8,checkpoint=null}={}){
  if(!scenarios.includes(scenario)||!Number.isSafeInteger(days)||days<8||days>28)throw Error("Invalid R4 reference workload");
- const shopping=shoppingScenarios.includes(scenario),workReturn=workReturnScenarios.includes(scenario)||shopping,integrated=integratedScenarios.includes(scenario)||workReturn,substitute=scenario==="substitute"||scenario==="mixed",mixed=scenario==="mixed";
+ const continuation=continuationScenarios.includes(scenario),shopping=shoppingScenarios.includes(scenario)||continuation,workReturn=workReturnScenarios.includes(scenario)||shopping,integrated=integratedScenarios.includes(scenario)||workReturn,substitute=scenario==="substitute"||scenario==="mixed",mixed=scenario==="mixed";
  return createAgencyTown({corpus,checkpoint,controls:{households:4,days},confidence:substitute?1000000n:850000n,inspectionCost:substitute?1n:2n,
   informationValuation:substitute?{inspection:1000000n,recall:0n,evaluation:0n,comparison:0n,repeatSource:0n,exploration:0n,objectiveAbandonment:1000000n,objectiveReliefWeight:100,objectiveReadoption:1000000n,objectiveOpportunityWeight:100}:
    {inspection:650000n,exploration:500000n,objectiveDeferral:300000n,objectiveAbandonment:200000n,objectiveReadoption:500000n},
@@ -22,7 +22,7 @@ function createR4Town({scenario="ordinary",days=8,checkpoint=null}={}){
    objectiveReview:true,objectiveReadoption:true,alternativeRestSite:true,
    ...(integrated?{localWork:true,workDestinations:true,localPurchase:true,purchaseDestinations:true,portablePurchases:true,cargoDestinations:true,persistentFoodPressure:true,homeWeight:scenario==="provisioning-moderate"?0.5:2}:{}),
    ...(workReturn?{homeDestination:true,workReturnForecast:scenario==="work-return-enabled"||shopping}:{}),
-   ...(shopping?{employmentDuties:true,obligationAnticipation:true,flexibleShopping:scenario==="shopping-window-enabled"}:{}),
+   ...(shopping?{employmentDuties:true,obligationAnticipation:true,flexibleShopping:scenario==="shopping-window-enabled"||continuation,provisioningContinuation:scenario==="provisioning-continuation-enabled"}:{}),
    ...(substitute?{initial:5n,restEvery:1n,restRecovery:1n,awayRestRecovery:12n,awayRestDuration:1n,weight:mixed?0.4:40,...(mixed?{actorEnergyWeights:[{actor:0n,weight:40}]}:{})}:{})}});
 }
 function condition(t,region,id,value){
@@ -151,7 +151,7 @@ function auditR4Town(t,{requireSelection=true,shoppingWindow=null}={}){
 }
 function runR4Reference({scenario="ordinary",days=8,budget=31,compare=true}={}){
  if(!Number.isSafeInteger(budget)||budget<1||budget>100000||typeof compare!=="boolean")throw Error("Invalid R4 reference run budget");
- const options={scenario,days},a=createR4Town(options),shopping=shoppingScenarios.includes(scenario),workReturn=workReturnScenarios.includes(scenario)||shopping,integrated=integratedScenarios.includes(scenario)||workReturn,substitute=scenario==="substitute"||scenario==="mixed";
+ const options={scenario,days},a=createR4Town(options),shopping=shoppingScenarios.includes(scenario)||continuationScenarios.includes(scenario),workReturn=workReturnScenarios.includes(scenario)||shopping,integrated=integratedScenarios.includes(scenario)||workReturn,substitute=scenario==="substitute"||scenario==="mixed";
  if(substitute)opening(a);else if(integrated)provisioningOpening(a,{recognizeHome:workReturn});
  let b=compare?createR4Town({...options,checkpoint:a.checkpoint()}):null,passes=0;
  const advance=target=>{
@@ -177,7 +177,7 @@ function runR4Reference({scenario="ordinary",days=8,budget=31,compare=true}={}){
   daily.push({day,events:summary.events,produced:summary.produced,consumed:summary.consumed,earned:summary.earned,paid:summary.paid,outstanding:summary.outstanding,provisioning});
   if(b&&day===Math.floor(days/2))b=createR4Town({...options,checkpoint:b.checkpoint()});
  }
- const auditOptions={requireSelection:!integrated,...(shopping?{shoppingWindow:scenario==="shopping-window-enabled"?4n:1n}:{})},before=a.checkpoint(),result=auditR4Town(a,auditOptions);
+ const auditOptions={requireSelection:!integrated,...(shopping?{shoppingWindow:scenario==="shopping-window-control"?1n:4n}:{})},before=a.checkpoint(),result=auditR4Town(a,auditOptions);
  assert.deepEqual(a.checkpoint(),before);
  if(b)assert.deepEqual(auditR4Town(b,auditOptions),result);
  if(scenario==="ordinary")assert.ok(result.counts.workFlows>0&&result.counts.restCompletions>0);
@@ -200,4 +200,4 @@ function runR4Reference({scenario="ordinary",days=8,budget=31,compare=true}={}){
  }
  return {version:1,scenario,days,compare,passes,daily,...result};
 }
-export {createR4Town,auditR4Town,runR4Reference,provisioningOpening,integratedScenarios,workReturnScenarios,shoppingScenarios,legacyScenarios,scenarios};
+export {createR4Town,auditR4Town,runR4Reference,provisioningOpening,integratedScenarios,workReturnScenarios,shoppingScenarios,continuationScenarios,legacyScenarios,scenarios};

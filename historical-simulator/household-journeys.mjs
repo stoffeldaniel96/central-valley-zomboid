@@ -10,10 +10,11 @@ const cmp=(a,b)=>a<b?-1:a>b?1:0,min=(a,b)=>a<b?a:b;
 const links=xs=>[...new Set(xs.filter(Number.isSafeInteger))].sort((a,b)=>a-b);
 const same=(a,b)=>JSON.stringify(a,(_,v)=>typeof v==="bigint"?String(v)+"n":v)===JSON.stringify(b,(_,v)=>typeof v==="bigint"?String(v)+"n":v);
 function normalizeJourney(raw){
- plain(raw,["id","binding","requirements","policy","tenderAccount","firstAt","idleTicks","stepTicks","maxQuantity","departureEvery","departureOffsets","departureWindowTicks","encounterWaitTicks","localPurchase","localDelivery"]);
+ plain(raw,["id","binding","requirements","policy","tenderAccount","firstAt","idleTicks","stepTicks","maxQuantity","departureEvery","departureOffsets","departureWindowTicks","encounterWaitTicks","localPurchase","localDelivery","purchaseContinuation"]);
  const b=raw.binding;plain(b,["household","buyer","merchant","delivery"]);plain(b.household,["home","index"]);plain(b.delivery,["region","stock"]);
  plain(raw.policy,["motivation","bindings","tenderReserve"]);
  if(!token(raw.id)||!token(b.household.home)||typeof b.household.index!=="bigint"||b.household.index<0n||typeof b.buyer!=="bigint"||b.buyer<0n||!token(b.merchant)||!token(b.delivery.region)||!token(b.delivery.stock)||!token(raw.tenderAccount)||typeof raw.firstAt!=="bigint"||raw.firstAt<0n||!pos(raw.idleTicks)||!pos(raw.stepTicks)||!pos(raw.maxQuantity)||raw.maxQuantity>64n)throw Error("Invalid provisioning journey binding");
+ if(raw.purchaseContinuation!==undefined&&(raw.purchaseContinuation!==true||!raw.localPurchase))throw Error("Invalid local provisioning continuation policy");
  if(raw.localDelivery!==undefined&&(typeof raw.localDelivery!=="boolean"||raw.localDelivery&&!raw.localPurchase))throw Error("Invalid local delivery policy");
  if(raw.localPurchase!==undefined&&(typeof raw.localPurchase!=="boolean"||raw.localPurchase&&raw.encounterWaitTicks!==undefined))throw Error("Invalid local purchase policy");
  if(raw.encounterWaitTicks!==undefined&&(!pos(raw.encounterWaitTicks)||raw.encounterWaitTicks>10000n))throw Error("Invalid encounter shopping window");
@@ -74,6 +75,7 @@ function installProvisioningJourneys(scheduler,{households,ledger,journeys,offer
   const route=ledger.purchaseRoute(b.merchant,b.buyer,c.tenderAccount),prior=buyers.get(buyer),stockPrior=stocks.get(k),signature=JSON.stringify({household:b.household,delivery:b.delivery,requirements:c.requirements},(_,v)=>typeof v==="bigint"?String(v)+"n":v);
   if(specs.has(c.id)||seed&&c.firstAt<scheduler.time||prior&&(!competition||!route.sharedFinal||!prior.sharedFinal||prior.signature!==signature||prior.merchants.has(b.merchant))||stockPrior&&stockPrior.buyer!==buyer&&(!route.household||!stockPrior.household||stockPrior.signature!==signature))throw Error("Duplicate or past provisioning journey");
   if(!prior)buyers.set(buyer,{sharedFinal:route.sharedFinal===true,signature,merchants:new Set([b.merchant])});else prior.merchants.add(b.merchant);stocks.set(k,{buyer,household:route.household??null,signature});specs.set(c.id,c);
+  if(c.purchaseContinuation&&(!route.portableAsset||!pickupRoute))throw Error("Local provisioning continuation requires portable route projection");
   if(route.portableAsset&&(!c.localPurchase||c.localDelivery||!competition||!commitments||route.stops.length!==2))throw Error("Portable collection requires independent local purchase and custody activities");
   if(c.localDelivery&&(!strandedReturns||route.stops.length!==2))throw Error("Local delivery requires direct ranked return policy");
   if(route.household&&(route.household.home!==b.household.home||route.household.index!==b.household.index)||route.unit!==c.requirements.unit||route.stops.at(-1).region!==b.delivery.region||route.stops.at(-1).stock!==b.delivery.stock)throw Error("Journey does not match bound delivery route");
@@ -100,7 +102,14 @@ function installProvisioningJourneys(scheduler,{households,ledger,journeys,offer
   if(!q.complete||!q.shortfall||balance<route.quote.perLot)return null;
   const maximum=min(min(q.shortfall,min(route.carryLimit,c.maxQuantity)),balance/route.quote.perLot);
   if(maximum<=0n)return null;
-  return {actor:b.buyer,owner:rule+":"+c.id,duration:c.stepTicks,weight:1,context:{kind:"provisioning",localPurchase:true,merchant:b.merchant,region:person.region,target:q.target,available:q.available,outstanding:q.outstanding,shortfall:q.shortfall,balance,price:route.quote.perLot,maximum}};
+  let continuation={};
+  if(c.purchaseContinuation){
+   const v=ledger.deliveryState(b.merchant,b.buyer),completionQuantity=min(maximum,v.carryLimit-v.portable.quantity),revision=world.revision;
+   const storageRoute=completionQuantity>0n?pickupRoute({actor:b.buyer,merchant:b.merchant,region:b.delivery.region}):null;
+   if(world.revision!==revision)throw Error("Provisioning continuation mutated world");
+   if(storageRoute&&storageRoute.travelTicks+3n*c.stepTicks<=48n)continuation={completionQuantity,storageRoute};
+  }
+  return {actor:b.buyer,owner:rule+":"+c.id,duration:c.stepTicks,weight:1,context:{kind:"provisioning",localPurchase:true,merchant:b.merchant,region:person.region,target:q.target,available:q.available,outstanding:q.outstanding,shortfall:q.shortfall,balance,price:route.quote.perLot,maximum,...continuation}};
  }
  function checkout(world,c,route,q,person,maximum,predecessor={}){
   const b=c.binding,revision=world.revision;
@@ -284,7 +293,7 @@ function installProvisioningJourneys(scheduler,{households,ledger,journeys,offer
    if(w.revision!==revision)throw Error("Pickup route projection mutated world");
    // In route-aware mode an unknown path does not imply an invented trip.
    if(pickup&&pickupRoute&&!storageRoute)return null;
-   return {actor,owner:portableRule+":"+c.id+":"+phase,duration:c.stepTicks,weight:1,context:{kind:"portablePurchase",merchant:b.merchant,asset:a.asset.id,phase,region:p.region,home:destination.region,quantity,sourceEvent,custodyEvent:a.lastEvent,travelTicks:c.stepTicks,...(storageRoute?{storageRoute}: {})}};
+   return {actor,owner:portableRule+":"+c.id+":"+phase,duration:c.stepTicks,weight:1,context:{kind:"portablePurchase",merchant:b.merchant,asset:a.asset.id,phase,region:p.region,home:destination.region,quantity,sourceEvent,custodyEvent:a.lastEvent,travelTicks:c.stepTicks,...(storageRoute?{storageRoute,...(c.purchaseContinuation?{completionHome:true}:{})}: {})}};
   }
   competition.registerSource(portableRule,offerPortable,portablePriority);
   scheduler.register({id:portableRule,execute:({world,time,activation,schedule})=>{
