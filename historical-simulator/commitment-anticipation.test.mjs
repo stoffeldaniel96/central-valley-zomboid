@@ -41,3 +41,47 @@ test("calendar validation rejects stale, duplicated and forged physical effects"
  const unknown=input(1,{...calendar,fulfills:{work:2}});
  assert.throws(()=>rankIndividualChoices(unknown),/fulfillment/);
 });
+
+const geographic={...calendar,version:2,origin:"home",arrivals:{later:"workplace"},
+ windows:[{...calendar.windows[0],workplace:"workplace",travel:{home:1n}}]};
+test("route-aware calendar prices lost departure slack while preserving an early arrival and compatible work",()=>{
+ const f=input(1,geographic);
+ const quick=f.graph.actions.find(a=>a.id==="quick");quick.ticks=1;quick.minimum.time=1n;quick.delta.time=-1n;
+ f.choices.find(c=>c.id==="quick").costs.time=1n;
+ const r=rankIndividualChoices(f),candidate=id=>r.candidates.find(x=>x.id===id);
+ // Finishing at t11 leaves no strictly early arrival at t12.
+ assert.equal(candidate("quick").eligible,false);
+ // An early physical arrival at t11 allows a local suffix, not another
+ // automatic fulfillment merely from presence or from shopping.
+ assert.equal(candidate("later").after.dutyOpportunity,0n);
+ assert.equal(candidate("work").after.dutyOpportunity,2n);
+ const unknown=input(1,{...geographic,windows:[{...geographic.windows[0],travel:{}}]});
+ const q=unknown.graph.actions.find(a=>a.id==="quick");q.ticks=1;q.minimum.time=1n;q.delta.time=-1n;unknown.choices.find(c=>c.id==="quick").costs.time=1n;
+ assert.equal(rankIndividualChoices(unknown).candidates.find(c=>c.id==="quick").after.dutyOpportunity,1n);
+});
+test("route-aware calendar preserves a just-in-time stationary release but not a just-in-time arrival",()=>{
+ const a=input(0.01,{...geographic,origin:"workplace",arrivals:{quick:"workplace"}});
+ const b=input(0.01,{...geographic,origin:"workplace",arrivals:{}});
+ assert.equal(rankIndividualChoices(a).candidates.find(c=>c.id==="quick").after.dutyOpportunity,0n);
+ assert.equal(rankIndividualChoices(b).candidates.find(c=>c.id==="quick").after.dutyOpportunity,1n);
+});
+test("route-aware calendar validates geographic data and resolves each window only once",()=>{
+ const f=input(0.01,{...geographic,arrivals:{later:"home"}});
+ assert.equal(rankIndividualChoices(f).candidates.find(c=>c.id==="later").after.dutyOpportunity,0n);
+ assert.throws(()=>rankIndividualChoices(input(1,{...geographic,arrivals:{absent:"home"}})),/arrival binding/);
+ assert.throws(()=>rankIndividualChoices(input(1,{...geographic,windows:[{...geographic.windows[0],travel:{home:0n}}]})),/route slack/);
+});
+
+test("geographic calendar permits a strictly earlier arrival followed by the matching shift",()=>{
+ const c={...geographic,arrivals:{later:"workplace"},fulfills:{"later-buy":1}};
+ const f=input(1,c);
+ const work=f.graph.actions.find(a=>a.id==="later-buy");work.ticks=4;work.minimum.time=4n;work.delta.time=-4n;
+ const result=rankIndividualChoices(f).candidates.find(c=>c.id==="later");
+ assert.equal(result.eligible,true);assert.equal(result.after.dutyOpportunity,2n);
+ assert.deepEqual(result.path.map(a=>a.id),["later","later-buy"]);
+ // In a separate path, too-late arrival must not be resurrected by an
+ // otherwise explicitly bound prospective labor suffix.
+ const g=input(0.01,c);const travel=g.graph.actions.find(a=>a.id==="later");travel.ticks=2;travel.minimum.time=2n;travel.delta.time=-2n;
+ g.choices.find(a=>a.id==="later").costs.time=2n;
+ assert.equal(rankIndividualChoices(g).candidates.find(c=>c.id==="later").after.dutyOpportunity,0n);
+});

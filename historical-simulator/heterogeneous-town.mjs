@@ -1,3 +1,4 @@
+import {routeSlackCalendar} from "./obligation-route-slack.mjs";
 import {storageContinuation} from "./provisioning-continuation.mjs";
 // H6I-D1: shared bounded synthetic town, not cloned economies.
 import {MacroWorld} from "./macro-world.mjs";
@@ -170,10 +171,13 @@ function createTown({controls={},checkpoint=null,agencyModel=null,branch=checkpo
       journey&&journey.destination.site!=="workplace."+contract.policy)throw Error("Invalid anticipated work commitment");
    fulfills[roots[x.owner]+(journey?"-activity":"")]=work.agreement;
   }
-  return {version:1,at,windows,fulfills};
+  const calendar={version:1,at,windows,fulfills};
+  return daily.routeAwareObligations?routeSlackCalendar(calendar,{alternatives,roots,home:homes.get(actor).home,
+   workplace:agreement=>ledger.serviceContract(agreement).region,
+   blockedRegion:id=>Number.isSafeInteger(id)&&id<before?world.events(id-1,1)[0]?.region:null}):calendar;
  }
  let laborMarket=null;
- const competition=installActivityCompetition(scheduler,{commitments,motivation:daily?daily.motivation(motivation):motivation,...(daily?{actorMotivations:daily.actorMotivations(motivation,l)}:{}),instrumental:{horizonTicks:48,discountTicks:24,maxDepth:daily?.cargoDestinations&&daily?.purchaseDestinations?6:daily?.workReturnForecast?4:3,maxNodes:128},individualResources:daily?["cash","time","effort"]:["cash","time"],effortLedger:daily?ledger:null,...(daily?.obligationAnticipation?{anticipation:{configuration:{version:1,kind:"employment-calendar",lookahead:48n},project:anticipate}}:{}),plan});
+ const competition=installActivityCompetition(scheduler,{commitments,motivation:daily?daily.motivation(motivation):motivation,...(daily?{actorMotivations:daily.actorMotivations(motivation,l)}:{}),instrumental:{horizonTicks:48,discountTicks:24,maxDepth:daily?.cargoDestinations&&daily?.purchaseDestinations?6:daily?.workReturnForecast?4:3,maxNodes:128},individualResources:daily?["cash","time","effort"]:["cash","time"],effortLedger:daily?ledger:null,...(daily?.obligationAnticipation?{anticipation:{configuration:{version:1,kind:daily.routeAwareObligations?"employment-route-calendar":"employment-calendar",lookahead:48n},project:anticipate}}:{}),plan});
  const consumption=new HouseholdConsumption({world,households,trackNeeds:daily?.persistentFoodPressure??false,bindings:l.residences.map(h=>({id:h.id,household:{home:h.home,index:h.index},delivery:{region:h.home,stock:h.pantry},requirements,firstAt:day}))});
  installHouseholdConsumption(scheduler,consumption,{seed,execution:consumptionExecution});
  const onReturn=daily?(actor,id)=>agency.arrivals.recognize(actor,id):null;

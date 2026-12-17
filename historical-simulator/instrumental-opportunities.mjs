@@ -56,11 +56,11 @@ function compileInstrumental(raw,options){
   let best=null,nodes=0,complete=true;
   const ignore=new Set(["no active motivation","no demonstrated improvement"]);
   const discount=t=>limits.discountTicks/(limits.discountTicks+t);
-  function explore(state,a,done,path,ticks,score,survival){
+  function explore(state,a,done,path,ticks,score,survival,position){
    if(nodes>=limits.maxNodes){complete=false;return}
    if(ticks+a.ticks>limits.horizonTicks||a.successBps===0)return;
    const after=advance(state,a,done);if(!after)return;
-   advanceAnticipation(calendar,after,a,ticks);
+   const nextPosition=advanceAnticipation(calendar,after,a,ticks,position);
    nodes++;
    const step=model.evaluate({subject,current:measurements(state),after:measurements(after)});
    // Negative or zero intermediate relief is legitimate if the configured
@@ -71,9 +71,9 @@ function compileInstrumental(raw,options){
    const key=next.map(x=>x.id).join("|");
    if(value>1e-12&&(!best||value>best.score+1e-12||Math.abs(value-best.score)<=1e-12&&(elapsed<best.elapsed||elapsed===best.elapsed&&key<best.key)))best={score:value,path:next,elapsed,key,after};
    if(next.length>=limits.maxDepth)return;
-   for(const b of actions){if(!used.has(b.id)&&!rootIds.has(b.id))explore(after,b,used,next,elapsed,value,reach);if(!complete)break}
+   for(const b of actions){if(!used.has(b.id)&&!rootIds.has(b.id))explore(after,b,used,next,elapsed,value,reach,nextPosition);if(!complete)break}
   }
-  explore({...initial},root,new Set(),[],0,0,1);
+  explore({...initial},root,new Set(),[],0,0,1,calendar?.version===2?{location:calendar.origin,resolved:new Set()}:null);
   // Do not rank a partially searched root against fully searched roots.
   if(!complete)return {eligible:false,score:0,path:[],reason:"search-budget",nodes,complete};
   return best?{eligible:true,score:best.score,path:best.path,elapsed:best.elapsed,after:best.after,nodes,complete}:{eligible:false,score:0,path:[],reason:"no-demonstrated-delayed-improvement",nodes,complete};
