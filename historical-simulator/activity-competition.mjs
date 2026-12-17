@@ -12,7 +12,7 @@ const token=x=>typeof x==="string"&&x.length>0&&x.length<=200&&x.trim()===x;
 const cmp=(a,b)=>a<b?-1:a>b?1:0;
 const same=(a,b)=>JSON.stringify(a,(_,v)=>typeof v==="bigint"?String(v)+"n":v)===JSON.stringify(b,(_,v)=>typeof v==="bigint"?String(v)+"n":v);
 const identical=(a,b)=>encodeCheckpoint(a)===encodeCheckpoint(b);
-function installActivityCompetition(scheduler,{commitments,motivation,measure,instrumental=null,plan=null,exploration=null,evidence=null,individualResources=null,effortLedger=null,actorMotivations=[],anticipation=null,rule="activity.competition"}){
+function installActivityCompetition(scheduler,{commitments,motivation,measure,instrumental=null,plan=null,exploration=null,evidence=null,individualResources=null,effortLedger=null,actorMotivations=[],anticipation=null,planVerification=null,rule="activity.competition"}){
  if(!commitments||!token(rule)||instrumental===null&&typeof measure!=="function"||instrumental!==null&&typeof plan!=="function")throw Error("Invalid activity competition");
  if(exploration!==null&&typeof evidence!=="function")throw Error("Exploration requires an evidence adapter");
  // The generic ranker has no legacy allocation or exploration weighting.
@@ -21,6 +21,7 @@ function installActivityCompetition(scheduler,{commitments,motivation,measure,in
  const resources=individualResources===null?null:[...individualResources].sort(cmp);
  const sharedEffort=effortLedger!==null;
  if(sharedEffort&&(!resources?.includes("effort")||!effortLedger.boundTo(scheduler.world)))throw Error("Invalid shared activity ledger");
+ if(planVerification!==null&&(!sharedEffort||planVerification.configuration?.version!==1||typeof planVerification.verify!=="function"))throw Error("Invalid activity plan verification adapter");
  if(anticipation!==null&&(!sharedEffort||anticipation.configuration?.version!==1||typeof anticipation.project!=="function"))throw Error("Invalid activity anticipation adapter");
  function planned(actor,alternatives){
   const world=scheduler.world,graph=plan({world,actor,alternatives:structuredClone(alternatives)});
@@ -70,7 +71,7 @@ function installActivityCompetition(scheduler,{commitments,motivation,measure,in
  function scheduledOffers(actor,alternatives,graph){
   const input=individual(actor,alternatives,graph);
   return {sharedEffort,
-   offers:alternatives.map(x=>({id:x.owner,operation:x.context.kind==="rest"?restIntent:departure,input:{...x,at:epoch},view:{kind:x.context.kind},causes:[...new Set([...(x.context.recognition?.rows??[]).map(r=>r.sourceEvent),x.context.discovery?.event,x.context.siteReport?.event,...(x.context.localDelivery||x.context.kind==="portablePurchase"?[x.context.sourceEvent]:[]),...(x.context.journey?.causes??[]),...(x.context.storageRoute?.causes??[]),...(graph.calendar?.windows.map(w=>w.agreement)??[])].filter(Number.isSafeInteger))].sort((a,b)=>a-b)})),
+   offers:alternatives.map(x=>({id:x.owner,operation:x.context.kind==="rest"?restIntent:departure,input:{...x,at:epoch},view:{kind:x.context.kind},causes:[...new Set([...(x.context.recognition?.rows??[]).map(r=>r.sourceEvent),x.context.discovery?.event,x.context.siteReport?.event,...(x.context.localDelivery||x.context.kind==="portablePurchase"?[x.context.sourceEvent]:[]),...(x.context.journey?.causes??[]),...(x.context.storageRoute?.causes??[]),...(x.context.earningsUse?.causes??[]),...(graph.calendar?.windows.map(w=>w.agreement)??[])].filter(Number.isSafeInteger))].sort((a,b)=>a-b)})),
    compose:cognitive=>combineActivityChoices(input,cognitive,binding.configuration.duration,sharedEffort),
    remember({record,decision}){decisions.set(actor,{...summarizeRanking(decision),jointEvent:record.id})}
   };
@@ -78,7 +79,7 @@ function installActivityCompetition(scheduler,{commitments,motivation,measure,in
  function bindConcerns({scheduler:clock,commitments:shared,id,priority,duration,replay,record,ledger}){
   if(binding||!resources||sharedEffort&&ledger!==effortLedger||shared!==commitments||clock!==scheduler||!shared?.boundTo(clock.world)||
      [...priorities.values()].some(p=>!Number.isSafeInteger(p)||p<=priority))throw Error("Incompatible joint activity boundary");
-  const configuration={rule,id,priority,duration,...(sharedEffort?{sharedEffort:true}:{}),...(personalProfile.length?{actorMotivations:personalProfile}:{}),...(anticipation?{anticipation:structuredClone(anticipation.configuration)}:{})};
+  const configuration={rule,id,priority,duration,...(sharedEffort?{sharedEffort:true}:{}),...(personalProfile.length?{actorMotivations:personalProfile}:{}),...(anticipation?{anticipation:structuredClone(anticipation.configuration)}:{}),...(planVerification?{planVerification:structuredClone(planVerification.configuration)}:{})};
   function frontier(){
    refresh();
    return [...decisions.values()].filter(d=>d.jointEvent).map(d=>d.jointEvent).sort(cmp);
@@ -88,6 +89,7 @@ function installActivityCompetition(scheduler,{commitments,motivation,measure,in
   if(sharedEffort)operations.push(departureIntent(configuration,restIntent));
   return {operations,frontier,verifyInput(d){
    const alternatives=d.offers.filter(o=>scheduled(o.operation)).map(({input:{at,...x}})=>x);
+   if(planVerification&&alternatives.length&&planVerification.verify(d)!==true)return false;
    if(!anticipation||!alternatives.length)return d.input.graph?.calendar===undefined;
    const expected=anticipation.project({actor:d.actor,alternatives,roots:d.input.graph.roots,at:d.at,before:d.openingEventCount+1});
    return identical(expected,d.input.graph.calendar)&&d.offers.filter(o=>scheduled(o.operation)).every(o=>expected.windows.every(w=>o.causes.includes(w.agreement)));

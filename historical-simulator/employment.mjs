@@ -33,7 +33,8 @@ function normalizeEmployment(raw){
  }
  return structuredClone({...raw,inputs,outputs,requires,...(commute?{commute}:{})});
 }
-function installEmployment(scheduler,{ledger,jobs,payment,onReturn=null,onInterrupted=null,commitments=null,competition=null,immediateInterruptions=false,strandedReturns=false,dynamicJobs=false},{rule="employment",workPriority=5,payPriority=6,seed=true}={}){
+function installEmployment(scheduler,{ledger,jobs,payment,onReturn=null,onInterrupted=null,commitments=null,competition=null,immediateInterruptions=false,strandedReturns=false,dynamicJobs=false,earningsForecast=null},{rule="employment",workPriority=5,payPriority=6,seed=true}={}){
+ if(earningsForecast!==null&&typeof earningsForecast!=="function")throw Error("Invalid prospective earnings adapter");
  if(competition&&!commitments)throw Error("Activity competition requires commitments");
  if(onInterrupted!==null&&typeof onInterrupted!=="function")throw Error("Invalid employment interruption observer");
  if(typeof strandedReturns!=="boolean"||strandedReturns&&(!competition||!commitments))throw Error("Invalid stranded return policy");
@@ -118,7 +119,8 @@ function installEmployment(scheduler,{ledger,jobs,payment,onReturn=null,onInterr
      c.group!==undefined&&!world.groupMembershipBefore(c.group,s.worker).member)return null;
   const contract=ledger.serviceContract(c.contract);
   if(!serviceOccurrenceActive(contract,p.workAt))return null;
-  return {actor:s.worker,owner:s.owner,duration:q.shiftTicks,weight:1,context:{kind:"employment",localWork:true,contract:c.contract,workplace:s.region,workAt:p.workAt,rate:contract.rate,unit:contract.unit,shiftTicks:q.shiftTicks,travelTicks:0n}};
+  const earningsUse=earningsForecast?.({actor:s.worker,workplace:s.region,contract:c.contract,workAt:p.workAt,rate:contract.rate,payDelay:c.payDelay});
+  return {actor:s.worker,owner:s.owner,duration:q.shiftTicks,weight:1,context:{kind:"employment",localWork:true,contract:c.contract,workplace:s.region,workAt:p.workAt,rate:contract.rate,unit:contract.unit,shiftTicks:q.shiftTicks,travelTicks:0n,...(earningsUse?{earningsUse}:{})}};
  }
  const commuteTask=(s,at,phase,workAt,last=null)=>({key:"commute:"+s.c.id,at,priority:phase==="return"?payPriority+1:workPriority,payload:{kind:"commute",config:s.c,phase,workAt,last}});
  const edgeTask=(s,at,phase,workAt,last)=>({...commuteTask(s,at,phase,workAt,last),key:"edge:"+s.c.id});

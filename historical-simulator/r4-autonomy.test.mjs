@@ -1,5 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import {verifyEarningsUse} from "./earnings-use.mjs";
+import {nextProvisioningEncounter} from "./household-journeys.mjs";
 import {runR4Reference,createR4Town,provisioningOpening,auditR4Town} from "./r4-autonomy.mjs";
 test("R4 eight-day ordinary town preserves conservation and exact replay with combined objective policies",()=>{
  const progress=[],r=runR4Reference({scenario:"ordinary",days:8,onProgress:e=>progress.push(e)});
@@ -117,5 +119,44 @@ test("route slack pair shares opening reality and pins directed calendar project
    assert.ok(r.routeSlack.compared>0&&r.routeSlack.scoreChanged>0);
    assert.ok(r.routeSlack.byKind["destination.workplace"].candidates>0);
   }else assert.equal(r.routeSlack.decisions,0);
+ }
+});
+
+test("prospective local earnings use isolates wage-funded checkout and replays both identical openings",()=>{
+ const variants=["earnings-use-control","earnings-use-enabled"],a=variants.map(scenario=>createR4Town({scenario}));
+ for(const t of a)provisioningOpening(t,{recognizeHome:true});
+ assert.deepEqual(a[0].world.checkpoint(),a[1].world.checkpoint());
+ assert.throws(()=>createR4Town({scenario:variants[1],checkpoint:a[0].checkpoint()}),/Incompatible/);
+ for(const [i,t] of a.entries()){
+  const scenario=variants[i],b=createR4Town({scenario,checkpoint:t.checkpoint()});
+  t.scheduler.advance(24n);while(!b.scheduler.advance(24n,{budget:31}).complete){};assert.deepEqual(t.checkpoint(),b.checkpoint());
+  const restored=createR4Town({scenario,checkpoint:b.checkpoint()});
+  t.scheduler.advance(48n);while(!restored.scheduler.advance(48n,{budget:31}).complete){};assert.deepEqual(t.checkpoint(),restored.checkpoint());
+  const options={requireSelection:false,shoppingWindow:4n,routeSlack:true,earningsUse:true},r=auditR4Town(t,options);
+  assert.deepEqual(auditR4Town(restored,options),r);
+  assert.ok(Object.values(r.summary.checks).every(Boolean));
+  assert.ok(r.earningsUse.localShiftOffers>0);
+  assert.equal(r.earningsUse.wageFundedOffers>0,i===1);
+  for(const e of t.world.events()){
+   const d=e.evidence?.cognitiveChoice;
+   for(const o of d?.offers??[]){
+    const u=o.input?.context?.earningsUse;if(!u)continue;
+    const g=d.input.graph,id=g.roots[o.id],pay=g.actions.find(a=>a.id===id+"-pay"),checkout=g.actions.find(a=>a.id===id+"-earnings-0");
+    assert.ok(g.initial.cash<u.price*u.quantity&&g.initial.cash+pay.delta.cash>=u.price*u.quantity);
+    assert.deepEqual(checkout.requires,[pay.id]);
+    assert.equal(g.calendar.arrivals[id+"-earnings-2"],u.storageRoute.region);
+    assert.ok(u.causes.every(c=>e.causes.includes(c)&&c<e.id));
+    if(d.decision.selected===o.id)assert.equal(d.result.effect,null);
+    const h=t.layout.homes.find(h=>h.actor===d.actor),contract=t.ledger.serviceContract(o.input.context.contract),
+     employer=t.layout.employers.find(e=>e.id===contract.policy),job={firstAt:h.startAt+1n+employer.shift,workEvery:24n,payDelay:1n,commute:{shiftTicks:employer.shift}},
+     binding={firstAt:h.startAt,departureEvery:24n,departureOffsets:[0n,10n,16n],departureWindowTicks:4n,stepTicks:1n,maxQuantity:2n},
+     args={d,offer:o,job,contract,binding,quote:t.ledger.purchaseRoute(u.merchant,d.actor,"cash."+d.actor),home:h.home,leg:1n,shift:2n,duration:t.layout.duration,nextEncounter:nextProvisioningEncounter};
+    assert.equal(verifyEarningsUse(t.world,args),true);
+    const bad=structuredClone(args.offer);bad.input.context.earningsUse.merchantEvent=u.storageRoute.siteEvent;
+    assert.throws(()=>verifyEarningsUse(t.world,{...args,offer:bad}),/Invalid ranked prospective/);
+    const wrong=structuredClone(d);wrong.input.graph.actions.find(a=>a.id===checkout.id).delta.cargo++;
+    assert.throws(()=>verifyEarningsUse(t.world,{...args,d:wrong}),/Invalid ranked local provisioning continuation/);
+   }
+  }
  }
 });
