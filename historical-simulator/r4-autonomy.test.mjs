@@ -105,10 +105,15 @@ test("route slack pair shares opening reality and pins directed calendar project
   t.scheduler.advance(12n);while(!b.scheduler.advance(12n,{budget:31}).complete){};assert.deepEqual(t.checkpoint(),b.checkpoint());
   const restored=createR4Town({scenario,checkpoint:b.checkpoint()});
   t.scheduler.advance(24n);while(!restored.scheduler.advance(24n,{budget:31}).complete){};assert.deepEqual(t.checkpoint(),restored.checkpoint());
-  const r=auditR4Town(t,{requireSelection:false,shoppingWindow:4n});assert.deepEqual(auditR4Town(restored,{requireSelection:false,shoppingWindow:4n}),r);
+  const r=auditR4Town(t,{requireSelection:false,shoppingWindow:4n,routeSlack:true});assert.deepEqual(auditR4Town(restored,{requireSelection:false,shoppingWindow:4n,routeSlack:true}),r);
   assert.ok(Object.values(r.summary.checks).every(Boolean));
   const calendars=t.world.events().flatMap(e=>e.evidence?.cognitiveChoice?.input?.graph?.calendar??[]);
   assert.ok(calendars.length);assert.ok(calendars.every(c=>c.version===i+1));
-  if(i===1)assert.ok(calendars.some(c=>c.windows.some(w=>Object.keys(w.travel).length)&&Object.keys(c.arrivals).length));
+  if(i===1){
+   assert.ok(calendars.some(c=>c.windows.some(w=>Object.keys(w.travel).length)&&Object.keys(c.arrivals).length));
+   assert.equal(r.routeSlack.decisions,calendars.length);
+   assert.ok(r.routeSlack.compared>0&&r.routeSlack.scoreChanged>0);
+   assert.ok(r.routeSlack.byKind["destination.workplace"].candidates>0);
+  }else assert.equal(r.routeSlack.decisions,0);
  }
 });

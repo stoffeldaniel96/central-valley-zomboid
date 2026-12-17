@@ -74,3 +74,17 @@ admission. Broader learned route recall outside the available offers,
 flexible commitments, richer scheduling, endogenous labor demand and
 empirical valuation remain separate. H9E/H10 and Zomboid/Knox integration
 remain deferred.
+
+### Same-opening diagnostic
+
+The route-slack comparison also reports a bounded sample and per-kind counts
+of score and eligibility changes. For each recorded geographic calendar
+decision, compare its actual ranking with the same historical opening,
+resources, motivational forces, action graph and limits, replacing only the
+geographic calendar with its temporal version. The counterfactual is read-only,
+not a simulated alternate history or an adjustment to actual consequences.
+A day-one run compared 75 decisions and 293 candidates: 19 scores changed,
+15 cognitive alternatives lost eligibility, none gained eligibility, and
+the selected root never changed. Workplace candidates remained ineligible
+in both rankings. This helps separate geographic evaluation from the distinct
+remaining prospective-income problem.

@@ -5,7 +5,7 @@ import {readFileSync} from "node:fs";
 import {resolveCorpus} from "./shared-corpus.mjs";
 import {createAgencyTown} from "./town-agency.mjs";
 import {townSummary} from "./heterogeneous-town.mjs";
-import {summarizeR4Liveness,summarizeR4Provisioning,provisioningHoldings} from "./r4-liveness.mjs";
+import {summarizeR4Liveness,summarizeR4Provisioning,provisioningHoldings,summarizeR4RouteSlack} from "./r4-liveness.mjs";
 import {verifyDestinationTravel,destinationTravelMovement,destinationTravelStart,destinationTravelBlocked,destinationObjectiveActivity} from "./destination-travel.mjs";
 const corpus=resolveCorpus(JSON.parse(readFileSync(new URL("./corpus/cogr-source.v1.json",import.meta.url))));
 const actor=0n,home="home-000",junction="journey-junction",alternate="journey-alternate",market="market";
@@ -99,7 +99,7 @@ function shoppingCalendar(t,rows,window){
  assert.equal(Object.values(duties).reduce((a,b)=>a+b,0),t.employmentObligations.verifyHistory());
  return {window,actors:[...people.values()],duties};
 }
-function auditR4Town(t,{requireSelection=true,shoppingWindow=null}={}){
+function auditR4Town(t,{requireSelection=true,shoppingWindow=null,routeSlack=false}={}){
  const w=t.world,revision=w.revision,frontier=w.eventCount,summary=townSummary(t),rows=w.events(),counts={choices:0,selected:0,journeyStarts:0,journeyArrivals:0,obstructions:0,dispositions:0,restCompletions:0,workFlows:0};
  const profiles=new Map(t.ledger.configuration.effort.map(p=>[p.actor,p]));
  for(const e of rows){
@@ -147,7 +147,7 @@ function auditR4Town(t,{requireSelection=true,shoppingWindow=null}={}){
  const liveness=summarizeR4Liveness({rows,actors:[...profiles.keys()],produced:summary.produced,consumed:summary.consumed,workFlows:counts.workFlows});
  for(const p of liveness.actors){p.location=w.locate(p.actor).region;p.effort=t.ledger.effortState(p.actor);p.commitment=t.commitments.owner(p.actor);}
  const provisioning={actors:summarizeR4Provisioning({rows,actors:[...profiles.keys()]}),holdings:provisioningHoldings(t)};
- return {summary,counts,liveness,provisioning,...(shoppingWindow===null?{}:{shopping:shoppingCalendar(t,rows,shoppingWindow)})};
+ return {summary,counts,liveness,provisioning,...(routeSlack?{routeSlack:summarizeR4RouteSlack(rows)}:{}),...(shoppingWindow===null?{}:{shopping:shoppingCalendar(t,rows,shoppingWindow)})};
 }
 function runR4Reference({scenario="ordinary",days=8,budget=31,compare=true}={}){
  if(!Number.isSafeInteger(budget)||budget<1||budget>100000||typeof compare!=="boolean")throw Error("Invalid R4 reference run budget");
@@ -177,7 +177,7 @@ function runR4Reference({scenario="ordinary",days=8,budget=31,compare=true}={}){
   daily.push({day,events:summary.events,produced:summary.produced,consumed:summary.consumed,earned:summary.earned,paid:summary.paid,outstanding:summary.outstanding,provisioning});
   if(b&&day===Math.floor(days/2))b=createR4Town({...options,checkpoint:b.checkpoint()});
  }
- const auditOptions={requireSelection:!integrated,...(shopping?{shoppingWindow:scenario==="shopping-window-control"?1n:4n}:{})},before=a.checkpoint(),result=auditR4Town(a,auditOptions);
+ const auditOptions={requireSelection:!integrated,routeSlack:routeSlackScenarios.includes(scenario),...(shopping?{shoppingWindow:scenario==="shopping-window-control"?1n:4n}:{})},before=a.checkpoint(),result=auditR4Town(a,auditOptions);
  assert.deepEqual(a.checkpoint(),before);
  if(b)assert.deepEqual(auditR4Town(b,auditOptions),result);
  if(scenario==="ordinary")assert.ok(result.counts.workFlows>0&&result.counts.restCompletions>0);

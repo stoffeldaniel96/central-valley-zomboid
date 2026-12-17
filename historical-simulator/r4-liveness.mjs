@@ -128,4 +128,33 @@ function provisioningHoldings(t){
   return row;
  });
 }
-export {summarizeR4Liveness,summarizeR4Provisioning,provisioningHoldings};
+// At identical historical openings, project with only the geographic
+// calendar removed. This is not a rerun of alternative world history.
+function summarizeR4RouteSlack(rows){
+ const result={decisions:0,compared:0,incomplete:0,changedSelection:0,candidates:0,eligibilityGained:0,eligibilityLost:0,scoreChanged:0,samples:[]},byKind=new Map();
+ for(const e of rows){
+  const d=e.evidence?.cognitiveChoice,c=d?.input?.graph?.calendar;
+  if(d?.profile!=="town.approach"||c?.version!==2)continue;
+  result.decisions++;
+  const input={...d.input,graph:{...d.input.graph,calendar:{version:1,at:c.at,windows:c.windows.map(({agreement,start,due})=>({agreement,start,due})),fulfills:c.fulfills}}};
+  const prior=rankIndividualChoices(input);
+  if(!prior.complete||!d.decision.complete){result.incomplete++;continue;}
+  result.compared++;
+  if(prior.selected!==d.decision.selected)result.changedSelection++;
+  const original=new Map(prior.candidates.map(c=>[c.id,c]));
+  for(const offer of d.offers){
+   const a=original.get(offer.id),b=d.decision.candidates.find(c=>c.id===offer.id),v=offer.input?.context;
+   if(!a||!b)throw Error("Missing route slack comparison candidate");
+   const kind=v?.kind==="destination"?"destination."+v.journey.destination.kind:v?.kind??"cognitive";
+   const bucket=byKind.get(kind)??{candidates:0,eligibilityGained:0,eligibilityLost:0,scoreChanged:0};byKind.set(kind,bucket);
+   result.candidates++;bucket.candidates++;
+   const change=a.eligible===b.eligible?null:b.eligible?"eligibilityGained":"eligibilityLost";
+   if(change){result[change]++;bucket[change]++;}
+   const scoreChanged=Math.abs(a.score-b.score)>1e-12;
+   if(scoreChanged){result.scoreChanged++;bucket.scoreChanged++;}
+   if((change||scoreChanged)&&result.samples.length<12)result.samples.push({decision:e.id,actor:d.actor,offer:offer.id,kind,temporal:{eligible:a.eligible,score:a.score},geographic:{eligible:b.eligible,score:b.score}});
+  }
+ }
+ return {...result,byKind:Object.fromEntries([...byKind].sort(([a],[b])=>cmp(a,b)))};
+}
+export {summarizeR4Liveness,summarizeR4Provisioning,provisioningHoldings,summarizeR4RouteSlack};

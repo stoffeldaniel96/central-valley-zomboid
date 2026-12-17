@@ -1,6 +1,8 @@
+import {attachAnticipation} from "./commitment-anticipation.mjs";
+import {rankIndividualChoices} from "./individual-decision.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
-import {summarizeR4Liveness,summarizeR4Provisioning} from "./r4-liveness.mjs";
+import {summarizeR4Liveness,summarizeR4Provisioning,summarizeR4RouteSlack} from "./r4-liveness.mjs";
 const plan={complete:true,demand:3n,consumed:1n,shortfall:2n},binding={id:"home-000"};
 const food=[{id:1,interactionId:"household.consumption.v1",evidence:{firstEvent:1,sequence:0,binding,plan}},
  {id:2,activityId:"household.provisioning-shortfall.v1",evidence:{firstEvent:1,sequence:1,binding,plan}}];
@@ -53,4 +55,16 @@ test("provisioning funnel distinguishes selected intent, physical legs, conversi
  assert.equal(a.offers.storage.selected,1);assert.equal(a.offers.pickup.eligible,0);assert.equal(a.offers.pickup.reasons["no-demonstrated-delayed-improvement"],1);
  assert.equal(a.purchased,2n);assert.equal(a.pickedUp,2n);assert.equal(a.storageLegs,2);assert.equal(a.storageArrivals,1);assert.equal(a.deposited,1n);
  assert.equal(a.presentDemand,2n);assert.equal(a.consumed,1n);assert.equal(a.shortfall,1n);assert.equal(a.presentPeriods,1);assert.equal(b.absentPeriods,1);assert.deepEqual(rows,before);
+});
+
+
+test("route slack counterfactual compares the same historical opening without mutating the calendar",()=>{
+ const calendar={version:2,at:1n,origin:"home",arrivals:{},fulfills:{},windows:[{agreement:1,start:3n,due:5n,workplace:"market",travel:{home:1n}}]};
+ const graph=attachAnticipation({initial:{food:0n,time:6n},metrics:{food:{quantity:"food",unit:"ratio",scale:4n}},roots:{shop:"shop"},actions:[{id:"shop",ticks:1,requires:[],minimum:{time:1n},delta:{time:-1n,food:1n}}]},calendar);
+ const input={actor:0n,subject:{template:"human",state:"susceptible",tags:[]},opening:{actor:0n,revision:1,at:1n,quantities:graph.initial},resources:["time"],
+  motivation:{version:1,id:"reference",forces:[{id:"food",metric:"food",unit:"ratio",channel:"food",lower:1,scale:1},{id:"duty",metric:"dutyOpportunity",unit:"ratio",channel:"duty",lower:1,scale:1}],activation:[{force:"food",above:0},{force:"duty",above:0}],tradeoff:{channelWeights:{food:1,duty:1}}},
+  graph,limits:{horizonTicks:6,discountTicks:6,maxDepth:1,maxNodes:8},choices:[{id:"shop",costs:{time:1n}}]};
+ const decision=rankIndividualChoices(input),rows=[{id:1,evidence:{cognitiveChoice:{profile:"town.approach",actor:0n,input,decision,offers:[{id:"shop",input:{context:{kind:"provisioning"}}}]}}}];
+ const before=structuredClone(rows),r=summarizeR4RouteSlack(rows);
+ assert.equal(r.compared,1);assert.equal(r.changedSelection,1);assert.equal(r.eligibilityLost,1);assert.equal(r.byKind.provisioning.scoreChanged,1);assert.equal(r.samples[0].temporal.eligible,true);assert.equal(r.samples[0].geographic.eligible,false);assert.deepEqual(rows,before);
 });
