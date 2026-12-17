@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {combineActivityChoices,departureChoices} from "./activity-choice.mjs";
 import {rankIndividualChoices} from "./individual-decision.mjs";
+import {attachAnticipation} from "./commitment-anticipation.mjs";
 
 const limits={horizonTicks:6,discountTicks:6,maxDepth:2,maxNodes:32};
 function projection(id,quantity){
@@ -51,4 +52,22 @@ test("no improvement leaves a joint choice open and an incomplete search cannot 
  input.limits={...limits,maxNodes:1};
  const result=rankIndividualChoices(input);
  assert.equal(result.complete,false);assert.equal(result.selected,null);
+});
+
+test("joint cognitive time preserves or conflicts with the same forthcoming duty window as physical activities",()=>{
+ const p=work(),c=projection("read","knowledge");
+ p.graph=attachAnticipation(p.graph,{version:1,at:0n,windows:[{agreement:1,start:2n,due:3n}],fulfills:{income:1}});
+ p.opening.quantities=p.graph.initial;
+ p.motivation.forces.push({id:"duty",metric:"dutyOpportunity",channel:"duty",unit:"ratio",lower:1,scale:1});
+ p.motivation.activation.push({force:"duty",above:0});
+ p.motivation.tradeoff.channelWeights.duty=0.1;
+ const quick=rankIndividualChoices(combineActivityChoices(p,c,2n));
+ const slow=rankIndividualChoices(combineActivityChoices(p,c,3n));
+ const candidate=(r,id)=>r.candidates.find(x=>x.id===id);
+ assert.equal(candidate(quick,"read").after.dutyOpportunity,1n);
+ assert.equal(candidate(slow,"read").after.dutyOpportunity,0n);
+ assert.equal(candidate(slow,"commute").after.dutyOpportunity,2n);
+ assert.deepEqual(candidate(slow,"commute").path.map(a=>a.id),["commute","income"]);
+ assert.equal(p.graph.initial.dutyOpportunity,1n);
+ assert.deepEqual(c.graph.initial,{knowledge:0n});
 });
