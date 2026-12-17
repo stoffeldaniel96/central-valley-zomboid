@@ -2,7 +2,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {runR4Reference,createR4Town,provisioningOpening,auditR4Town} from "./r4-autonomy.mjs";
 test("R4 eight-day ordinary town preserves conservation and exact replay with combined objective policies",()=>{
- const r=runR4Reference({scenario:"ordinary",days:8});
+ const progress=[],r=runR4Reference({scenario:"ordinary",days:8,onProgress:e=>progress.push(e)});
+ assert.deepEqual(progress.map(e=>[e.phase,e.day]),[...Array.from({length:8},(_,i)=>["day",i+1]),["audit",8],["complete",8]]);
+ assert.ok(progress.every(e=>e.scenario==="ordinary"&&e.days===8&&e.compare));
  assert.equal(r.summary.time,192n);assert.equal(r.daily.length,8);
  assert.ok(r.counts.workFlows>0&&r.counts.restCompletions>0);
  assert.equal(r.liveness.classification,"economic-activity-observed");

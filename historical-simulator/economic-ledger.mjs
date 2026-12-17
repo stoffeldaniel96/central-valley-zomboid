@@ -579,7 +579,7 @@ class EconomicLedger{
       e.ranges.length!==1||e.ranges[0].start!==buyer||e.ranges[0].end!==buyer+1n||d?.actor!==buyer||d.selectedOperation!=="he.activity.departure-intent"||
       o?.operation!==d.selectedOperation||o.input.actor!==buyer||c?.kind!=="provisioning"||c.localPurchase!==true||c.merchant!==m.id||c.region!==region||
       c.price!==price.perLot||typeof c.maximum!=="bigint"||amount>c.maximum||!exactTerms(rankIndividualChoices(d.input),d.decision))throw Error("Invalid ranked local purchase");
-   if(this.#world.entityHistory(buyer).some(x=>x.id>id&&x.id<before&&(x.kind==="transfer"||x.interactionId===merchantMechanism&&x.evidence?.request?.localDecision===id)))throw Error("Consumed or displaced local purchase decision");
+   if(this.#world.entityHistory(buyer,id,{before,kinds:["transfer"],mechanisms:[merchantMechanism]}).some(x=>x.id>id&&x.id<before&&(x.kind==="transfer"||x.interactionId===merchantMechanism&&x.evidence?.request?.localDecision===id)))throw Error("Consumed or displaced local purchase decision");
    if(c.completionQuantity!==undefined||c.storageRoute!==undefined){
     const asset=slot.delivery?.portableAsset,free=asset?slot.delivery.carryLimit-(this.#portableQuantities.get(asset)??0n):0n,q=c.completionQuantity,step=o.input.duration;
     if(!asset||typeof q!=="bigint"||q<=0n||q!==(c.maximum<free?c.maximum:free)||typeof step!=="bigint"||step<=0n)throw Error("Invalid local provisioning continuation quantity");
@@ -802,7 +802,7 @@ class EconomicLedger{
       o?.operation!==d.selectedOperation||o.input.actor!==buyer||c?.kind!=="return"||c.localDelivery!==true||c.blocked!==undefined||c.merchant!==m.id||c.from!==from||c.home!==dest.region||
       c.cargo!==amount||!Number.isSafeInteger(c.sourceEvent)||c.sourceEvent!==source.lastEvent||c.sourceEvent>=r.decision||!choice.causes.includes(c.sourceEvent)||
       !exactTerms(rankIndividualChoices(d.input),d.decision))throw Error("Invalid ranked local delivery");
-   if(this.#world.entityHistory(buyer,r.decision).some(x=>x.id<before&&(x.kind==="transfer"||x.kind==="transition"&&!eligible.includes(x.to))))throw Error("Consumed or displaced local delivery decision");
+   if(this.#world.entityHistory(buyer,r.decision,{before,kinds:["transfer","transition"]}).some(x=>x.id<before&&(x.kind==="transfer"||x.kind==="transition"&&!eligible.includes(x.to))))throw Error("Consumed or displaced local delivery decision");
    deliveryContext={decision:r.decision};causes.push(r.decision);causes.sort((a,b)=>a-b);
   }
   return {evidence:{version:1,source:this.#config.source,request:{merchant:m.id,buyer,to:dest.region,quantity:amount,...(returnContext?{returnContext}:{}),...(deliveryContext?{deliveryContext}:{})},sourceStock:source,targetStock:target,checks},resources,causes:unique(causes),cargo:[{from:source.id,to:target.id,unit:m.unit,amount}]};
@@ -830,7 +830,7 @@ class EconomicLedger{
       c?.kind!=="portablePurchase"||c.merchant!==m.id||c.asset!==asset.id||c.region!==region||c.phase!==request.phase||c.quantity!==quantity||
       c.sourceEvent!==sourceEvent||c.custodyEvent!==opening.lastEvent||!o.causes.includes(sourceEvent)||!e.causes.includes(sourceEvent)||
       !exactTerms(rankIndividualChoices(d.input),d.decision))throw Error("Invalid ranked portable purchase");
-   if(this.#world.entityHistory(buyer,id).some(x=>x.id<before&&(x.kind==="transfer"||x.kind==="transition"&&!eligible.includes(x.to)||x.activityId==="shared.cognitive-choice.v1"||x.flowId===portableMechanism&&x.evidence?.request?.localDecision===id)))throw Error("Consumed or displaced portable purchase decision");
+   if(this.#world.entityHistory(buyer,id,{before,kinds:["transfer","transition"],mechanisms:["shared.cognitive-choice.v1",portableMechanism]}).some(x=>x.id<before&&(x.kind==="transfer"||x.kind==="transition"&&!eligible.includes(x.to)||x.activityId==="shared.cognitive-choice.v1"||x.flowId===portableMechanism&&x.evidence?.request?.localDecision===id)))throw Error("Consumed or displaced portable purchase decision");
    if(c.storageRoute!==undefined){
     const r=c.storageRoute,g=d.input.graph,root=g.actions.find(x=>x.id===g.roots[o.id]),travel=g.actions.filter(x=>x.requires.includes(root?.id)),deposit=g.actions.filter(x=>x.requires.includes(travel[0]?.id));
     const site=Number.isSafeInteger(r.siteEvent)&&r.siteEvent>0&&r.siteEvent<id?this.#world.events(r.siteEvent-1,1)[0]:null,v=site?.evidence?.situatedDiscovery;
@@ -1068,7 +1068,7 @@ class EconomicLedger{
  }
  // Only actual actor-owned history can interrupt a scheduled rest.
  #restInterruption(actor,start,before){
-  const w=this.#world,moved=w.entityHistory(actor,start).find(e=>e.id<before&&(e.kind==="transfer"||e.kind==="transition"&&!eligible.includes(e.to)))?.id??null;
+  const w=this.#world,moved=w.entityHistory(actor,start,{before,kinds:["transfer","transition"]}).find(e=>e.id<before&&(e.kind==="transfer"||e.kind==="transition"&&!eligible.includes(e.to)))?.id??null;
   const opening=w.events(start-1,1)[0],profile=this.#config.effort.find(p=>p.actor===actor),site=restTerms(profile,opening.region);
   if(!site?.condition)return moved;
   const changed=conditionDiscontinuities(w,[{region:site.region,id:site.condition,value:true}],start,before);

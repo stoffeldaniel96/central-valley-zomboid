@@ -91,7 +91,7 @@ function installEmployment(scheduler,{ledger,jobs,payment,onReturn=null,onInterr
   return e;
  }
  function shiftInterruptions(s,arrival){
-  const moved=world.entityHistory(s.worker,arrival.id).find(e=>e.kind==="transfer"||e.kind==="transition"&&!eligible.has(e.to));
+  const moved=world.entityHistory(s.worker,arrival.id,{kinds:["transfer","transition"]}).find(e=>e.kind==="transfer"||e.kind==="transition"&&!eligible.has(e.to));
   // A binary requirement that changed after arrival was unsatisfied at
   // some point, even if it is restored at the completion boundary.
   const changed=s.c.requires.flatMap(q=>{

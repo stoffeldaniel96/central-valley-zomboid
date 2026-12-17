@@ -98,7 +98,7 @@ function selectedOffer(world,actor,owner,decision,at,context){
   if(j.destination.kind!=="workplace"||j.destination.site!=="workplace."+c?.policy||agreement.id>=decision||
      agreement.interactionId!=="economy.service-agreement.v1"||!agreement.observation||!agreement.participants.some(p=>owned(p,actor))||
      c?.worker!==actor||c.region!==j.destination.region||c.accrual!=="automatic"||!j.causes.includes(agreement.id)||
-     world.entityHistory(actor).some(e=>e.id<decision&&e.interactionId==="economy.service-termination.v1"&&e.evidence?.request?.contract===agreement.id)||
+     world.entityHistory(actor,0,{before:decision,mechanisms:["economy.service-termination.v1"]}).some(e=>e.id<decision&&e.interactionId==="economy.service-termination.v1"&&e.evidence?.request?.contract===agreement.id)||
      !pos(a.minimum.effort)||!same(a.minimum,{effort:a.minimum.effort})||!same(a.delta,{effort:-a.minimum.effort,cash:c.rate})||
      a.successBps!==8000||!pos(a.duration)||at+j.route.expectedTravelTicks+a.duration>c.until||
      r.origin!==j.destination.region||r.site!=="residence."+r.region||site.id>=decision||
@@ -228,7 +228,7 @@ function startWitness(world,id){
 function disruptions(world,start,before){
  const {e,d}=start,p=d.actor;
  return links([...conditionDiscontinuities(world,d.requirements,e.id,before),
-  ...world.entityHistory(p,e.id).filter(x=>x.id<before&&(x.kind==="transfer"||x.kind==="transition"&&!["susceptible","resistant","incubating"].includes(x.to))).map(x=>x.id)]);
+  ...world.entityHistory(p,e.id,{before,kinds:["transfer","transition"]}).filter(x=>x.id<before&&(x.kind==="transfer"||x.kind==="transition"&&!["susceptible","resistant","incubating"].includes(x.to))).map(x=>x.id)]);
 }
 // The ledger invokes this on replay before charging its ordinary leg cost.
 function verifyDestinationTravel(world,e,legCost){
@@ -243,7 +243,7 @@ function verifyDestinationTravel(world,e,legCost){
 // Actor history supplies the last causal boundary. No second location or
 // active intention table; unrelated external movement breaks continuity.
 function priorBoundary(world,actor,owner,site,before=world.eventCount+1,allowHomeInquiry=false){
- const rows=world.entityHistory(actor).filter(e=>e.id<before);
+ const rows=world.entityHistory(actor,0,{before,kinds:["transfer"],mechanisms:[movement,blockedActivity,...(allowHomeInquiry?[homeArrival]:[])]}).filter(e=>e.id<before);
  for(let i=rows.length-1;i>=0;i--){
   const e=rows[i],v=e.evidence?.destinationTravel;
   if(allowHomeInquiry&&e.activityId===homeArrival&&e.evidence?.homeArrival?.home?.site===site){
@@ -344,7 +344,7 @@ function verifyHomeExplorationRoot(world,d,j,lineage){
  const {v,j:approach}=homeArrivalWitness(world,d.actor,root),h=v.home;
  if(j.destination.kind!=="home"||j.destination.source.kind!=="firsthand"||j.destination.source.event!==v.homeDiscovery||
     j.destination.site!==h.site||j.destination.profile!==h.profile||j.destination.region!==h.region||j.route.to!==h.node||j.route.mode!==approach.route.mode||
-    world.entityHistory(d.actor).some(e=>e.id>j.previous&&e.id<d.decision&&e.kind==="transfer"))
+    world.entityHistory(d.actor,j.previous,{before:d.decision,kinds:["transfer"]}).some(e=>e.id>j.previous&&e.id<d.decision&&e.kind==="transfer"))
   throw Error("Invalid home exploration lineage");
 }
 function createHomeArrivalCue({world,navigation,homeArrivals}){
@@ -367,7 +367,7 @@ function createHomeArrivalCue({world,navigation,homeArrivals}){
 // A newer actual survey supersedes the obstruction; no remote reads.
 function encounteredObservations(world,actor,known,mode,before=world.eventCount+1){
  const byEdge=new Map(known.map(k=>[k.observation.edge,structuredClone(k)]));
- for(const e of world.entityHistory(actor)){
+ for(const e of world.entityHistory(actor,0,{before,mechanisms:[blockedActivity]})){
   const v=e.evidence?.destinationTravel,k=byEdge.get(v?.edge);
   if(e.id>=before||e.activityId!==blockedActivity||!e.assessment||!owned(e,actor)||!token(v?.owner)||!k||e.id<=k.observation.sourceEvent||
      !Array.isArray(v.checks)||!v.checks.some(c=>c.actual?.value!==c.value))continue;
@@ -397,7 +397,7 @@ function createDestinationSurveyOptions({world,navigation,homeArrivals=null}){
    // The concern controller canonicalizes object keys; topic identity is
    // semantic, not checkpoint serialization order.
    if(!subject||topic.topologyVersion!==subject.topologyVersion||topic.edge!==subject.edge||topic.mode!==subject.mode||
-      world.locate(actor).region!==e.region||world.entityHistory(actor,v.arrival).some(x=>x.id>v.arrival&&x.kind==="transfer"))return [];
+      world.locate(actor).region!==e.region||world.entityHistory(actor,v.arrival,{kinds:["transfer"]}).some(x=>x.id>v.arrival&&x.kind==="transfer"))return [];
    const {d}=startWitness(world,event(world,v.arrival).evidence.destinationTravel.start),node=legOf(d.context.journey).to;
    const known=encounteredObservations(world,actor,navigation.knowledge(actor,{mode:topic.mode}),topic.mode);
    const route=planner.choose({actor,at:world.time,revision,from:node,to:v.home.node,mode:topic.mode,observations:known.map(k=>k.observation)});
@@ -501,7 +501,7 @@ function createDestinationObjectivePolicy({world,navigation,deferTicks=4n,readop
  }
  function historicalRoute(x,before,at){
   const map=new Map();
-  for(const e of world.entityHistory(x.actor)){
+  for(const e of world.entityHistory(x.actor,0,{before,mechanisms:[objectiveObservation]})){
    if(e.id>=before)break;
    if(e.activityId!==objectiveObservation||e.evidence?.discovery?.mode!==x.topic.mode)continue;
    const k=surveyFact(x.actor,e);if(k)map.set(k.observation.edge,k);

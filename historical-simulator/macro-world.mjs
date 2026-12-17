@@ -1213,11 +1213,24 @@ class MacroWorld {
     return {id:g.id,kind:g.kind,members:g.ranges.map(r=>({...r})),...this.#summarize(intersections)};
   }
   // Historical identity lookup is intentionally independent of current cohort merging.
-  entityHistory(ordinal,after=0){this.#assertBoundary();
+  // Optional exclusive event-ID frontier and union of event kinds/mechanisms.
+  // Apply the selector before cloning evidence (often much larger than the
+  // event header). Returned rows remain independent defensive copies.
+  entityHistory(ordinal,after=0,options={}){this.#assertBoundary();
     const id=quantity(ordinal,"entity ordinal");
     if(id>=this.#total||!Number.isSafeInteger(after)||after<0)throw new RangeError("Invalid history query");
+    if(!options||typeof options!=="object"||![Object.prototype,null].includes(Object.getPrototypeOf(options))||Object.keys(options).some(k=>!["before","kinds","mechanisms"].includes(k)))throw Error("Invalid entity history selector");
+    const {before=this.#events.length+1,kinds,mechanisms}=options;
+    if(!Number.isSafeInteger(before)||before<1||before>this.#events.length+1||
+       [kinds,mechanisms].some(xs=>xs!==undefined&&(!Array.isArray(xs)||Array.from(xs).some(x=>typeof x!=="string"||!x))))throw Error("Invalid entity history selector");
+    const byKind=new Set(kinds),byMechanism=new Set(mechanisms),filtered=kinds!==undefined||mechanisms!==undefined;
     const has=ranges=>(ranges??[]).some(r=>id>=r.start&&id<r.end);
-    const matches=[];for(const e of this.#events.range(after))if(has(e.ranges)||has(e.created)||(e.effects??[]).some(p=>has(p.ranges))||(Array.isArray(e.participants)?e.participants.some(p=>has(p.ranges)):has(e.participants?.ranges))||has(e.instructor?.ranges)||(e.supportingWorkers??[]).some(p=>has(p.ranges)))matches.push(structuredCopy(e));return matches;
+    const matches=[];
+    for(const e of this.#events.range(after,before-1)){
+      if(filtered&&!byKind.has(e.kind)&&!byMechanism.has(e.activityId)&&!byMechanism.has(e.interactionId)&&!byMechanism.has(e.flowId)&&!byMechanism.has(e.movementId)&&!byMechanism.has(e.opportunity?.id))continue;
+      if(has(e.ranges)||has(e.created)||(e.effects??[]).some(p=>has(p.ranges))||(Array.isArray(e.participants)?e.participants.some(p=>has(p.ranges)):has(e.participants?.ranges))||has(e.instructor?.ranges)||(e.supportingWorkers??[]).some(p=>has(p.ranges)))matches.push(structuredCopy(e));
+    }
+    return matches;
   }
   // Sparse domain projections can advance a cursor without cloning unrelated events.
   mechanismEvents(after,ids){this.#assertBoundary();if(!Number.isSafeInteger(after)||after<0||after>this.#events.length||!Array.isArray(ids)||ids.some(id=>typeof id!=="string"))throw Error("Invalid mechanism cursor");const wanted=new Set(ids),events=[];for(const e of this.#events.range(after)){if(wanted.has(e.activityId??e.interactionId??e.flowId??e.movementId??e.opportunity?.id))events.push(structuredCopy(e))}return {next:this.#events.length,events}}

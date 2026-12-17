@@ -172,7 +172,7 @@ function installEmploymentRelationship(scheduler,{ledger,obligations,attendance,
  function attemptExplanation(s,due,basis=null){
   const actor=s.duty.obligor,employer=s.duty.obligee,p=w.locate(actor),q=w.locate(employer);
   if(!eligible(p)||!eligible(q)||p.region!==q.region||commitments?.owner(actor)||commitments?.owner(employer))return;
-  basis??=w.entityHistory(actor).findLast(e=>e.activityId==="employment.shift-interrupted.v1"&&owned(e,actor)&&e.evidence?.contract===s.duty.agreement&&e.evidence.workBoundary===due);
+  basis??=w.entityHistory(actor,0,{mechanisms:["employment.shift-interrupted.v1"]}).findLast(e=>e.activityId==="employment.shift-interrupted.v1"&&owned(e,actor)&&e.evidence?.contract===s.duty.agreement&&e.evidence.workBoundary===due);
   if(!basis)return;
   sync();
   // An understood and appraised explanation is not repeated at the due

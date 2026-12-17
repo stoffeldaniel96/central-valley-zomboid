@@ -114,3 +114,29 @@ test("archive bounded index catch-up over compacted pages, including intervening
   same(incremental.discover({region:"a"}),whole.discover({region:"a"}));
   assert.throws(()=>incremental.syncPage({budget:-1}),/budget/);
 });
+
+test("entity history selectors preserve exact identity, mechanism unions, exclusive frontiers and copy isolation",()=>{
+  const f=createSupplyFixture({outage:true});f.scheduler.advance(12);
+  const original=f.w,cp=original.checkpoint(),w=MacroWorld.fromCheckpoint(cp,{historyPageRows:2,historyCachePages:1});
+  const mechanisms=e=>[e.activityId,e.interactionId,e.flowId,e.movementId,e.opportunity?.id];
+  const selectors=[{kinds:["transfer","transition"]},{mechanisms:["harvest","farm-town","eat"]},
+    {kinds:["transfer"],mechanisms:["harvest","eat"]},{kinds:[]},{mechanisms:[]}];
+  function check(){
+    for(const actor of [0n,1n]){
+      const all=original.entityHistory(actor);
+      for(const before of [1,Math.floor(w.eventCount/2)+1,w.eventCount+1])for(const after of [0,1,before,w.eventCount+5]){
+        same(w.entityHistory(actor,after,{before}),all.filter(e=>e.id>after&&e.id<before));
+        for(const q of selectors)same(w.entityHistory(actor,after,{...q,before}),all.filter(e=>e.id>after&&e.id<before&&(q.kinds?.includes(e.kind)||mechanisms(e).some(id=>q.mechanisms?.includes(id)))));
+      }
+    }
+  }
+  check();compactAll(w);w.clearHistoryCache();check();
+  const rows=w.entityHistory(0n,0,{kinds:["transfer"],mechanisms:["harvest","farm-town","eat"]});
+  assert.ok(rows.length);rows[0].reason="tampered";if(rows[0].ranges?.length)rows[0].ranges[0].start=999n;
+  same(w.checkpoint(),cp);
+  assert.throws(()=>w.entityHistory(0n,0,{before:w.eventCount+2}),/selector/);
+  assert.throws(()=>w.entityHistory(0n,0,{kinds:"transfer"}),/selector/);
+  assert.throws(()=>w.entityHistory(0n,0,{predicate:()=>true}),/selector/);
+  assert.throws(()=>w.entityHistory(0n,0,{mechanisms:Array(1)}),/selector/);
+  assert.throws(()=>w.entityHistory(0n,0,new Map()),/selector/);
+});

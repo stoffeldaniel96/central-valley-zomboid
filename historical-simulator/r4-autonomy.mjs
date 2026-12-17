@@ -149,10 +149,11 @@ function auditR4Town(t,{requireSelection=true,shoppingWindow=null,routeSlack=fal
  const provisioning={actors:summarizeR4Provisioning({rows,actors:[...profiles.keys()]}),holdings:provisioningHoldings(t)};
  return {summary,counts,liveness,provisioning,...(routeSlack?{routeSlack:summarizeR4RouteSlack(rows)}:{}),...(shoppingWindow===null?{}:{shopping:shoppingCalendar(t,rows,shoppingWindow)})};
 }
-function runR4Reference({scenario="ordinary",days=8,budget=31,compare=true}={}){
- if(!Number.isSafeInteger(budget)||budget<1||budget>100000||typeof compare!=="boolean")throw Error("Invalid R4 reference run budget");
+function runR4Reference({scenario="ordinary",days=8,budget=31,compare=true,onProgress=null}={}){
+ if(!Number.isSafeInteger(budget)||budget<1||budget>100000||typeof compare!=="boolean"||onProgress!==null&&typeof onProgress!=="function")throw Error("Invalid R4 reference run budget or progress observer");
  const options={scenario,days},a=createR4Town(options),shopping=shoppingScenarios.includes(scenario)||continuationScenarios.includes(scenario)||routeSlackScenarios.includes(scenario),workReturn=workReturnScenarios.includes(scenario)||shopping,integrated=integratedScenarios.includes(scenario)||workReturn,substitute=scenario==="substitute"||scenario==="mixed";
  if(substitute)opening(a);else if(integrated)provisioningOpening(a,{recognizeHome:workReturn});
+ const progress=(phase,day)=>onProgress?.({scenario,days,phase,day,compare});
  let b=compare?createR4Town({...options,checkpoint:a.checkpoint()}):null,passes=0;
  const advance=target=>{
   settle(a,target);
@@ -176,7 +177,9 @@ function runR4Reference({scenario="ordinary",days=8,budget=31,compare=true}={}){
   const provisioning={actors:summarizeR4Provisioning({rows:a.world.events(),actors:a.layout.homes.map(h=>h.actor)}),holdings:provisioningHoldings(a)};
   daily.push({day,events:summary.events,produced:summary.produced,consumed:summary.consumed,earned:summary.earned,paid:summary.paid,outstanding:summary.outstanding,provisioning});
   if(b&&day===Math.floor(days/2))b=createR4Town({...options,checkpoint:b.checkpoint()});
+  progress("day",day);
  }
+ progress("audit",days);
  const auditOptions={requireSelection:!integrated,routeSlack:routeSlackScenarios.includes(scenario),...(shopping?{shoppingWindow:scenario==="shopping-window-control"?1n:4n}:{})},before=a.checkpoint(),result=auditR4Town(a,auditOptions);
  assert.deepEqual(a.checkpoint(),before);
  if(b)assert.deepEqual(auditR4Town(b,auditOptions),result);
@@ -198,6 +201,7 @@ function runR4Reference({scenario="ordinary",days=8,budget=31,compare=true}={}){
   assert.equal(result.liveness.classification,"economic-activity-observed","Mixed town must demonstrate actual economic activity");
   assert.ok(result.liveness.actors.some(p=>p.actor!==actor&&p.opportunities.employment.selected>0));
  }
+ progress("complete",days);
  return {version:1,scenario,days,compare,passes,daily,...result};
 }
 export {createR4Town,auditR4Town,runR4Reference,provisioningOpening,integratedScenarios,workReturnScenarios,shoppingScenarios,continuationScenarios,routeSlackScenarios,legacyScenarios,scenarios};
