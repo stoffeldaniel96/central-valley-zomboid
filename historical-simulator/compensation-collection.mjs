@@ -36,11 +36,11 @@ function collectionActions(id,duration,collection){
  }
  return actions;
 }
-function installCompensationCollection(scheduler,{competition,commitments,ledger,jobs,seed=true,id="employment.collection",priority=10,continuation=null,paymentPriority=defaultPaymentPriority}){
+function installCompensationCollection(scheduler,{competition,commitments,ledger,jobs,seed=true,id="employment.collection",priority=10,continuation=null,paymentPriority=defaultPaymentPriority,payrollRule="employment"}){
  const w=scheduler.world,finishPriority=paymentPriority+1;
  if(typeof seed!=="boolean"||!competition||!commitments||!ledger||typeof ledger.serviceContract!=="function"||typeof ledger.obligation!=="function"||!ledger.boundTo(w)||
-    typeof ledger.openServiceObligations!=="function"||continuation!==null&&typeof continuation!=="function"||!Array.isArray(jobs)||!jobs.length||!Number.isSafeInteger(priority)||!Number.isSafeInteger(paymentPriority)||!token(id))throw Error("Invalid compensation collection provider");
- const config={version:1,id,priority,duration:1n,successBps:paymentSuccessBps,paymentPriority,finishPriority,scope:"credited-work-payment-boundary"};
+    typeof ledger.openServiceObligations!=="function"||continuation!==null&&typeof continuation!=="function"||!Array.isArray(jobs)||!jobs.length||!Number.isSafeInteger(priority)||!Number.isSafeInteger(paymentPriority)||!token(id)||!token(payrollRule))throw Error("Invalid compensation collection provider");
+ const config={version:1,id,priority,duration:1n,successBps:paymentSuccessBps,paymentPriority,finishPriority,payrollRule,scope:"credited-work-payment-boundary"};
  const jobsByContract=new Map(),credits=new Map(),creditCount=new Map();
  const key=(a,at)=>"collect:"+a+":"+at,finishKey=a=>"finish:"+a,owner=a=>id+":"+a;
  const bucket=(actor,contractId,create=false)=>{
@@ -168,22 +168,21 @@ function installCompensationCollection(scheduler,{competition,commitments,ledger
   const k=(time-base+job.retryEvery-1n)/job.retryEvery,attempt=k+1n;
   return attempt<=BigInt(job.maxPayAttempts)?base+job.retryEvery*k:null;
  }
- function expectedPendingAt(credit,job,time){
-  const base=credit.workAt+job.payDelay-1n;
-  if(base>time)return base;
-  const k=(time-base)/job.retryEvery+1n,attempt=k+1n;
-  if(attempt<=BigInt(job.maxPayAttempts))return base+job.retryEvery*k;
-  return base+job.retryEvery*BigInt(job.maxPayAttempts-1)+1n;
- }
-// Pending collection boundaries a credit may legitimately hold at `time`. The
- // first boundary strictly after `time` is pending once everything at `time` has
- // run; a boundary exactly at `time` may still be pending after a budget-limited
- // advance. A boundary before `time` means the credit should have retired.
- function pendingCandidates(credit,job,time){
-  const after=expectedPendingAt(credit,job,time);
-  if(after<time)return null;
-  const here=nextBoundary(credit,job,time);
-  return here===time&&after!==time?[after,time]:[after];
+ function expectedPendingAt(actor,credit,job,time,executedAt){
+  const base=credit.workAt+job.payDelay-1n,r=job.retryEvery,max=BigInt(job.maxPayAttempts);
+  const lastBoundary=base+r*(max-1n),retirement=lastBoundary+1n;
+  if(time>retirement)return null;
+  if(time===retirement)return executedAt(actor,time)?null:time;
+  if(time<base)return base;
+  const delta=time-base;
+  if(delta%r===0n){
+   const attempt=delta/r+1n;
+   if(attempt>max)return null;
+   if(!executedAt(actor,time))return time;
+   return time+(attempt<max?r:1n);
+  }
+  const boundary=base+((delta+r-1n)/r)*r;
+  return boundary<=lastBoundary?boundary:null;
  }
  function credited(payload){
   const {worker,contract,jobId,event,workAt,witness=null}=payload??{};
@@ -267,12 +266,12 @@ function installCompensationCollection(scheduler,{competition,commitments,ledger
    causes:[workEvent,ledgerEvent,waitStart],statement,applied:received?attempt.applied:null});
  }
  scheduler.register({id,saveState:()=>({
-  version:1,id,priority,duration:config.duration,successBps:config.successBps,paymentPriority,finishPriority,scope:config.scope,
+  version:1,id,priority,duration:config.duration,successBps:config.successBps,paymentPriority,finishPriority,payrollRule,scope:config.scope,
   credits:[...credits].flatMap(([actor,byActor])=>[...byActor].flatMap(([contract,bucket])=>[...bucket.values()].map(c=>({actor,contract:c.contract,workAt:c.workAt,workEvent:c.workEvent,witness:c.witness??null}))))
    .sort((a,b)=>a.actor<b.actor?-1:a.actor>b.actor?1:(a.contract-b.contract)||(a.workEvent-b.workEvent))
  }),
  loadState:s=>{
-  if(!s||typeof s!=="object"||s.version!==1||s.id!==id||s.priority!==priority||s.duration!==config.duration||s.successBps!==config.successBps||s.paymentPriority!==paymentPriority||s.finishPriority!==finishPriority||s.scope!==config.scope||!Array.isArray(s.credits))throw Error("Incompatible compensation collection profile");
+  if(!s||typeof s!=="object"||s.version!==1||s.id!==id||s.priority!==priority||s.duration!==config.duration||s.successBps!==config.successBps||s.paymentPriority!==paymentPriority||s.finishPriority!==finishPriority||s.payrollRule!==payrollRule||s.scope!==config.scope||!Array.isArray(s.credits))throw Error("Incompatible compensation collection profile");
   credits.clear();creditCount.clear();
   for(const c of s.credits){
    if(typeof c?.actor!=="bigint"||!Number.isSafeInteger(c.contract)||typeof c.workAt!=="bigint"||!Number.isSafeInteger(c.workEvent)||c.workEvent<1||c.workEvent>w.eventCount)throw Error("Invalid compensation recognition checkpoint");
@@ -284,15 +283,16 @@ function installCompensationCollection(scheduler,{competition,commitments,ledger
  },
  loaded:()=>{
   const expected=new Set();
+  const executedAt=(actor,at)=>scheduler.hasExecuted(id,key(actor,at),at,priority);
   for(const [actor,byActor] of credits)for(const [contractId,b] of byActor){
    const job=jobsByContract.get(contractId);if(!job)throw Error("Invalid compensation recognition checkpoint tasks");
    for(const c of b.values()){
-    const cands=pendingCandidates(c,job,w.time);
-    if(!cands||!cands.some(at=>scheduler.hasExplicit(id,key(actor,at))))throw Error("Invalid compensation recognition checkpoint tasks");
+    const at=expectedPendingAt(actor,c,job,w.time,executedAt);
+    if(at===null||!scheduler.hasExplicit(id,key(actor,at)))throw Error("Invalid compensation recognition checkpoint tasks");
     // The recognized work must correspond to a real earned obligation in the ledger.
     let o=null;try{o=ledger.obligation("service:"+contractId+":"+c.workEvent)}catch{}
     if(!o||o.creditor!==actor||o.origin?.kind!=="service"||o.origin.contract!==contractId||o.origin.event!==c.workEvent)throw Error("Invalid compensation recognition witness");
-    for(const at of cands)expected.add(key(actor,at));
+    expected.add(key(actor,at));
    }
   }
   for(const t of scheduler.pendingExplicit(id))if(t.key.startsWith("collect:")&&(typeof t.payload?.actor!=="bigint"||t.key!==key(t.payload.actor,t.at)||!expected.has(t.key)))throw Error("Invalid compensation recognition checkpoint tasks");
@@ -302,8 +302,11 @@ function installCompensationCollection(scheduler,{competition,commitments,ledger
   // registered contracts, never to journal history). Every provider-authored
   // obligation that still has a payment attempt ahead requires its credit.
   // Outstanding obligations without a future attempt (exhausted, or earned by
-  // other accrual) legitimately have no credit and are not an error.
-  for(const job of jobsByContract.values())for(const r of reconstructPayroll({ledger,world:w,job,time:w.time}))
+  // other accrual) legitimately have no credit and are not an error. A payment
+  // boundary exactly at the restoration tick is resolved from scheduler
+  // execution progress of the payroll activation, never assumed.
+  const execution=({job,workEvent,at})=>scheduler.hasExecuted(payrollRule,"pay:"+job.id+":"+workEvent,at,paymentPriority);
+  for(const job of jobsByContract.values())for(const r of reconstructPayroll({ledger,world:w,job,time:w.time,execution}))
    if(r.creditRequired&&!bucket(r.worker,r.contract)?.has(r.workEvent))throw Error("Incomplete compensation recognition checkpoint");
   sweepExpired(w.time);
  },execute({time,activation,schedule}){

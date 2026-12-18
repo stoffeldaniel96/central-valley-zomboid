@@ -50,8 +50,16 @@ function drainPlanner(factory,input){
   const iterator=plannerIterator(factory,{...input,batch:32});
   for(;;){const n=plannerNext(iterator);if(n.done)return n.value}
 }
+// Execution progress is recorded per scheduler tick as the exact set of
+// activation identities actually executed and their greatest total-order
+// cursor (at, priority, rule, key). A single order watermark would be
+// insufficient: a planner or callback may dynamically insert a same-tick task
+// ordered before the cursor after it advanced, and cancellation removes work
+// without executing it. Pending tasks at or below the cursor are therefore
+// legitimate if (and only if) they were (re-)inserted after the cursor passed;
+// providers that never do that reject same-tick duplicates against the cursor.
 class ActivationScheduler {
-  #world; #rules=new Map(); #explicit=new Map(); #explicitByRule=new Map(); #queue=new ActivationHeap(); #queueStats={refreshes:0,upserts:0,removals:0,legacyTasks:0,deltaTasks:0,deltaRemovals:0,deltaCalls:0}; #blocked=new Map(); #revisit=new Map(); #cacheRevision=null; #effectRevision=null; #dirty=true; #running=false; #lastSettled=null; #refreshPhase=null; #plannerToken={}; #plannerReading=false; #cooperativeTarget=null; #optionalReading=false;
+  #world; #rules=new Map(); #explicit=new Map(); #explicitByRule=new Map(); #queue=new ActivationHeap(); #queueStats={refreshes:0,upserts:0,removals:0,legacyTasks:0,deltaTasks:0,deltaRemovals:0,deltaCalls:0}; #blocked=new Map(); #revisit=new Map(); #cacheRevision=null; #effectRevision=null; #dirty=true; #running=false; #lastSettled=null; #refreshPhase=null; #plannerToken={}; #plannerReading=false; #cooperativeTarget=null; #optionalReading=false; #executionTick=null; #executed=new Map(); #executionCursor=null;
   constructor({world}){if(!world||typeof world.nextLifecycleDeadline!=="function")throw new Error("Macro world required");this.#world=world}
   get time(){return this.#world.time}
   get world(){return this.#world}
@@ -85,6 +93,40 @@ class ActivationScheduler {
   getExplicit(rule,key){this.#assertSchedulerBoundary(true);const t=this.#rules.has(rule)?this.#explicitByRule.get(rule)?.get(key):undefined;return t?simCopy(t):null}
   hasRule(rule){return this.#rules.has(rule)}
   hasExplicit(rule,key){this.#assertSchedulerBoundary(true);return this.#rules.has(rule)&&!!this.#explicitByRule.get(rule)?.has(key)}
+  // Read-only execution evidence for restoration validation. "Executed" is
+  // exact membership in the completed-activation set for the current tick;
+  // "passed" is whether the total-order cursor has reached the identity's
+  // position. Providers use the former to distinguish an executed boundary
+  // from a still-pending dynamic insertion, and the latter to reject a
+  // same-tick duplicate that could not legitimately pre-exist below the cursor.
+  hasExecuted(rule,key,at,priority){
+    this.#assertSchedulerBoundary(true);
+    const time=simTick(at),r=simId(rule),k=simId(key);
+    if(!Number.isSafeInteger(priority))throw Error("Invalid activation priority");
+    if(this.#executionTick!==this.time||time!==this.time)return false;
+    return this.#executed.has(JSON.stringify([priority,r,k]));
+  }
+  hasExecutionPassed(rule,key,at,priority){
+    this.#assertSchedulerBoundary(true);
+    const time=simTick(at),r=simId(rule),k=simId(key);
+    if(!Number.isSafeInteger(priority))throw Error("Invalid activation priority");
+    if(this.#executionTick!==this.time||!this.#executionCursor)return false;
+    return compareActivation({at:time,priority,rule:r,key:k},this.#executionCursor)<=0;
+  }
+  executionProgress(){this.#assertSchedulerBoundary(true);this.#syncExecution();return this.#progressSnapshot()}
+  #syncExecution(){
+    if(this.#executionTick!==this.time){this.#executionTick=this.time;this.#executed=new Map();this.#executionCursor=null}
+  }
+  #progressSnapshot(){
+    const executed=[...this.#executed.values()].sort(compareActivation).map(simCopy);
+    return {cursor:this.#executionCursor?simCopy(this.#executionCursor):null,executed};
+  }
+  #recordExecution(t){
+    this.#syncExecution();
+    const identity={at:t.at,priority:t.priority,rule:t.rule,key:t.key},k=JSON.stringify([t.priority,t.rule,t.key]);
+    if(!this.#executed.has(k))this.#executed.set(k,identity);
+    if(!this.#executionCursor||compareActivation(identity,this.#executionCursor)>0)this.#executionCursor=identity;
+  }
   #addExplicit(k,t){this.#explicit.set(k,t);let m=this.#explicitByRule.get(t.rule);if(!m)this.#explicitByRule.set(t.rule,m=new Map());m.set(t.key,t)}
   #removeExplicit(k,t){this.#explicit.delete(k);const m=this.#explicitByRule.get(t.rule);if(m){m.delete(t.key);if(!m.size)this.#explicitByRule.delete(t.rule)}}
 
@@ -101,18 +143,21 @@ class ActivationScheduler {
   // caller; executable closures are never serialized or evaluated from disk.
   checkpoint(){this.#assertSchedulerBoundary();
     if(this.#running)throw Error("Cannot checkpoint during advance");
-    this.#refresh();
+    this.#refresh();this.#syncExecution();
     const rules=[];
     for(const r of this.#rules.values()){
       if((r.plan||r.planDelta)&&!r.saveState)throw Error("Planner has no checkpoint hooks: "+r.id);
       rules.push({id:r.id,mode:r.planDelta?"delta":r.plan?"snapshot":"explicit",state:r.saveState?simCopy(r.saveState()):null,planned:[...r.planned.values()].map(simCopy)});
     }
-    return {format:"activation-scheduler",version:1,world:this.#world.id,time:this.time,revision:this.#world.revision,effectRevision:this.#world.effectRevision,rules,explicit:[...this.#explicit.values()].map(simCopy),blocked:[...this.#blocked.values()].map(simCopy)};
+    return {format:"activation-scheduler",version:2,world:this.#world.id,time:this.time,revision:this.#world.revision,effectRevision:this.#world.effectRevision,executionProgress:this.#progressSnapshot(),rules,explicit:[...this.#explicit.values()].map(simCopy),blocked:[...this.#blocked.values()].map(simCopy)};
   }
   restoreCheckpoint(snapshot){this.#assertSchedulerBoundary();
     if(this.#running||this.#cacheRevision!==null||this.#explicit.size||this.#queue.size)throw Error("Restore requires a newly configured empty scheduler");
     const s=simCopy(snapshot);
-    if(!s||s.format!=="activation-scheduler"||s.version!==1||s.world!==this.#world.id||s.time!==this.time||s.revision!==this.#world.revision||s.effectRevision!==this.#world.effectRevision||!Array.isArray(s.rules)||!Array.isArray(s.explicit)||!Array.isArray(s.blocked))throw Error("Scheduler checkpoint does not match world");
+    if(!s||typeof s!=="object"||Array.isArray(s)||s.format!=="activation-scheduler")throw Error("Scheduler checkpoint does not match world");
+    if(s.version!==2){if(s.version===1)throw Error("Scheduler checkpoint version 1 lacks execution progress; ambiguous restoration state is not accepted");throw Error("Unsupported scheduler checkpoint version: "+String(s.version))}
+    if(s.world!==this.#world.id||s.time!==this.time||s.revision!==this.#world.revision||s.effectRevision!==this.#world.effectRevision||!Array.isArray(s.rules)||!Array.isArray(s.explicit)||!Array.isArray(s.blocked))throw Error("Scheduler checkpoint does not match world");
+    if(!s.executionProgress||typeof s.executionProgress!=="object"||Array.isArray(s.executionProgress))throw Error("Invalid scheduler execution progress");
     const seen=new Set(),keys=new Set(),blocked=new Map(),staged=[];
     const validate=(raw,rule,source,allowPast=false)=>{
       if(raw.rule!==rule||raw.source!==source)throw Error("Invalid saved task ownership");
@@ -135,6 +180,27 @@ class ActivationScheduler {
       staged.push({rule,state:r.state,planned});
     }
     if(seen.size!==this.#rules.size)throw Error("Missing saved rule");
+    const progress=s.executionProgress;
+    if(Object.keys(progress).length!==2||!Object.hasOwn(progress,"cursor")||!Object.hasOwn(progress,"executed")||!Array.isArray(progress.executed))throw Error("Invalid scheduler execution progress");
+    const parseIdentity=(raw,label)=>{
+      if(!raw||typeof raw!=="object"||Array.isArray(raw))throw Error(label);
+      const fields=Object.keys(raw);
+      if(fields.length!==4||!["at","priority","rule","key"].every(k=>Object.hasOwn(raw,k)))throw Error(label);
+      const at=simTick(raw.at),priority=raw.priority,rule=simId(raw.rule),key=simId(raw.key);
+      if(!Number.isSafeInteger(priority)||at!==this.time||!seen.has(rule))throw Error(label);
+      return {at,priority,rule,key};
+    };
+    const executed=new Map();let previous=null;
+    for(const raw of progress.executed){
+      const identity=parseIdentity(raw,"Invalid scheduler execution progress identity");
+      if(previous&&compareActivation(previous,identity)>=0)throw Error("Invalid scheduler execution progress order");
+      previous=identity;executed.set(JSON.stringify([identity.priority,identity.rule,identity.key]),identity);
+    }
+    let executionCursor=null;
+    if(progress.cursor!==null){
+      executionCursor=parseIdentity(progress.cursor,"Invalid scheduler execution cursor");
+      if(!previous||compareActivation(previous,executionCursor)!==0)throw Error("Invalid scheduler execution cursor");
+    }else if(previous!==null)throw Error("Invalid scheduler execution cursor");
     const explicit=new Map();
     for(const raw of s.explicit){
       if(!seen.has(raw.rule))throw Error("Unknown explicit rule");
@@ -144,7 +210,8 @@ class ActivationScheduler {
     // A dormant key may outlive its last desired task, preserving prior wake semantics.
     for(const {rule,state,planned} of staged){if(rule.loadState)rule.loadState(state);rule.planned=planned;for(const t of planned.values())if(!blocked.has(this.#key(t)))this.#put(this.#key(t),t)}
     this.#explicit=explicit;this.#explicitByRule=new Map();for(const [k,t] of explicit){const m=this.#explicitByRule.get(t.rule)??new Map();if(!this.#explicitByRule.has(t.rule))this.#explicitByRule.set(t.rule,m);m.set(t.key,t);this.#put(k,t)}
-    this.#blocked=blocked;this.#cacheRevision=this.#world.revision;this.#effectRevision=this.#world.effectRevision;this.#dirty=false;
+    this.#blocked=blocked;this.#executionTick=this.time;this.#executed=executed;this.#executionCursor=executionCursor;
+    this.#cacheRevision=this.#world.revision;this.#effectRevision=this.#world.effectRevision;this.#dirty=false;
     for(const r of this.#rules.values())r.loaded?.();
     return this;
   }
@@ -347,6 +414,7 @@ class ActivationScheduler {
     if(t.source==="explicit")this.#removeExplicit(key,t);else this.#mark(t);
     try{rule.execute({world:this.#world,time:this.time,activation:simCopy(t),schedule:(id,raw)=>this.schedule(id,raw),wake:(id,key)=>this.wake(id,key)});}
     catch(e){this.#dirty=true;throw e}
+    this.#recordExecution(t);
     if(this.#world.revision===rev&&t.source==="planned")this.#blocked.set(key,t);
     work.commits+=this.#world.eventCount-before;work.activations++;work.units++;this.#dirty=true;
   }

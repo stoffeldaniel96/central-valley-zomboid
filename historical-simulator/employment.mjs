@@ -167,18 +167,19 @@ function installEmployment(scheduler,{ledger,jobs,payment,onReturn=null,onInterr
  // pending payroll tasks; no journal or cleared-obligation scan.
  function validatePayroll(){
   const time=world.time,valid=new Set();
-  for(const s of specs.values())for(const r of reconstructPayroll({ledger,world,job:s.c,time})){
+  const execution=({job,workEvent,at})=>scheduler.hasExecuted(rule,payKey(job.id,workEvent),at,payPriority);
+  for(const s of specs.values())for(const r of reconstructPayroll({ledger,world,job:s.c,time,execution})){
    if(r.authorship!=="provider")continue;
    const key=payKey(s.c.id,r.workEvent),t=scheduler.getExplicit(rule,key);
    if(t===null){if(r.required)throw Error("Incomplete payroll checkpoint");continue}
    const p=t.payload;
-   if(t.priority!==payPriority||p?.kind!=="pay"||p.event!==r.workEvent||!same(p.config,s.c)||!r.pending.some(x=>x.attempt===p.attempt&&x.at===t.at))throw Error("Invalid payroll checkpoint");
+   if(t.priority!==payPriority||p?.kind!=="pay"||p.event!==r.workEvent||!same(p.config,s.c)||!r.pending.some(x=>x.attempt===p.attempt&&x.at===t.at)||scheduler.hasExecutionPassed(rule,t.key,t.at,t.priority))throw Error("Invalid payroll checkpoint");
    valid.add(key);
   }
   for(const t of scheduler.pendingExplicit(rule)){
    const p=t.payload;if(p?.kind!=="pay")continue;
    const s=specs.get(p.config?.id);
-   if(!s||!same(p.config,s.c)||!Number.isSafeInteger(p.event)||!Number.isSafeInteger(p.attempt)||p.attempt<1||p.attempt>s.c.maxPayAttempts||t.key!==payKey(s.c.id,p.event)||t.priority!==payPriority)throw Error("Invalid payroll checkpoint");
+   if(!s||!same(p.config,s.c)||!Number.isSafeInteger(p.event)||!Number.isSafeInteger(p.attempt)||p.attempt<1||p.attempt>s.c.maxPayAttempts||t.key!==payKey(s.c.id,p.event)||t.priority!==payPriority||scheduler.hasExecutionPassed(rule,t.key,t.at,t.priority))throw Error("Invalid payroll checkpoint");
    let o;try{o=ledger.obligation("service:"+s.c.contract+":"+p.event)}catch{throw Error("Invalid payroll checkpoint")}
    if(o.origin?.kind!=="service"||o.origin.contract!==s.c.contract||o.origin.event!==p.event||o.creditor!==s.worker||t.at!==o.issuedAt+s.c.payDelay+BigInt(p.attempt-1)*s.c.retryEvery)throw Error("Invalid payroll checkpoint");
    if(o.status==="outstanding"&&!valid.has(t.key))throw Error("Invalid payroll checkpoint");

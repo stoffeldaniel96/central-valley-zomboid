@@ -1358,10 +1358,67 @@ test("restoring at every budget-limited step, including mid-tick payroll boundar
 });
 test("payroll phase reconstruction classifies scheduled, boundary and exhausted attempts exactly",()=>{
  const job={payDelay:2n,retryEvery:3n,maxPayAttempts:3};// attempts at 12, 15, 18 for issuedAt 10
- const p=t=>payrollPhase(job,10n,t);
+ const p=(t,ran)=>payrollPhase(job,10n,t,ran===undefined?null:()=>ran);
+ assert.throws(()=>payrollPhase(job,10n,12n),/requires execution progress at a payment boundary/,"ambiguous boundary must not be guessed");
  assert.deepEqual(p(5n),{phase:"scheduled",pending:[{attempt:1,at:12n}],required:true,creditRequired:true});
- assert.deepEqual(p(12n),{phase:"boundary",pending:[{attempt:1,at:12n},{attempt:2,at:15n}],required:true,creditRequired:true});
+ assert.deepEqual(p(12n,false),{phase:"boundary",pending:[{attempt:1,at:12n}],required:true,creditRequired:true});
+ assert.deepEqual(p(12n,true),{phase:"scheduled",pending:[{attempt:2,at:15n}],required:true,creditRequired:true});
  assert.deepEqual(p(13n),{phase:"scheduled",pending:[{attempt:2,at:15n}],required:true,creditRequired:true});
- assert.deepEqual(p(18n),{phase:"boundary",pending:[{attempt:3,at:18n}],required:false,creditRequired:false},"final attempt may or may not have run");
+ assert.deepEqual(p(15n,false),{phase:"boundary",pending:[{attempt:2,at:15n}],required:true,creditRequired:true});
+ assert.deepEqual(p(15n,true),{phase:"scheduled",pending:[{attempt:3,at:18n}],required:true,creditRequired:true});
+ assert.deepEqual(p(18n,false),{phase:"boundary",pending:[{attempt:3,at:18n}],required:true,creditRequired:true},"unexecuted final attempt is required, not ambiguous");
+ assert.deepEqual(p(18n,true),{phase:"exhausted",pending:[],required:false,creditRequired:false},"executed final attempt needs neither task nor credit");
  assert.deepEqual(p(19n),{phase:"exhausted",pending:[],required:false,creditRequired:false});
+});
+test("scheduler execution progress makes same-tick payroll attempt omission and duplication unrepresentable",()=>{
+ const {w,make}=employmentFixture(),a=make(w,true,()=>null);
+ let pendingFinal=null,executedFinal=null,multiTick=false,dueFinalCount=0,ranFinalCount=0;
+ for(let step=0;step<200;step++){
+  const time=a.scheduler.time;
+  const duePay=a.scheduler.pendingExplicit("employment").filter(t=>t.payload?.kind==="pay"&&t.at===time);
+  if(duePay.length>=2){
+   const cp=a.scheduler.checkpoint(),worldCp=w.checkpoint(),child=MacroWorld.fromCheckpoint(worldCp),b=make(child,false,()=>null);
+   b.scheduler.restoreCheckpoint(cp);assert.deepEqual(b.scheduler.checkpoint(),cp);multiTick=true;
+  }
+  const finals=duePay.filter(t=>t.payload.attempt===t.payload.config.maxPayAttempts);
+  dueFinalCount+=finals.length;
+  for(const t of finals)if(!pendingFinal&&!a.scheduler.hasExecuted(t.rule,t.key,t.at,t.priority)&&a.scheduler.pendingExplicit("employment").some(x=>x.key===t.key&&x.at===t.at))
+   pendingFinal={world:w.checkpoint(),scheduler:a.scheduler.checkpoint(),task:clonePlain(t)};
+  const r=a.scheduler.advance(12n,{budget:1});
+  const progress=a.scheduler.executionProgress();
+  for(const t of finals){
+   const ran=progress.executed.some(e=>e.rule===t.rule&&e.key===t.key&&e.priority===t.priority&&e.at===t.at);
+   if(ran)ranFinalCount++;
+   if(!pendingFinal&&!ran&&a.scheduler.pendingExplicit("employment").some(x=>x.key===t.key&&x.at===t.at))
+    pendingFinal={world:w.checkpoint(),scheduler:a.scheduler.checkpoint(),task:clonePlain(t)};
+   if(!executedFinal&&ran)
+    executedFinal={world:w.checkpoint(),scheduler:a.scheduler.checkpoint(),task:clonePlain(t)};
+  }
+  if(r.complete)break;
+ }
+ assert.ok(pendingFinal&&executedFinal,"fixture exercised unexecuted and executed final attempts: due="+dueFinalCount+" ran="+ranFinalCount+" pending="+!!pendingFinal+" executed="+!!executedFinal);
+ assert.ok(multiTick,"fixture included multiple same-tick payroll attempts");
+ const restore=which=>{
+  const child=MacroWorld.fromCheckpoint(which.world),b=make(child,false,()=>null);
+  b.scheduler.restoreCheckpoint(which.scheduler);return {child,b};
+ };
+ const legitPending=restore(pendingFinal);assert.deepEqual(legitPending.b.scheduler.checkpoint(),pendingFinal.scheduler);
+ const omitted=clonePlain(pendingFinal);omitted.scheduler.explicit=omitted.scheduler.explicit.filter(t=>!(t.rule==="employment"&&t.key===pendingFinal.task.key&&t.at===pendingFinal.task.at));
+ assert.throws(()=>make(MacroWorld.fromCheckpoint(pendingFinal.world),false,()=>null).scheduler.restoreCheckpoint(omitted.scheduler),/Incomplete payroll checkpoint/,"omitted unexecuted final attempt is rejected");
+ const legitDone=restore(executedFinal);assert.deepEqual(legitDone.b.scheduler.checkpoint(),executedFinal.scheduler);
+ const repeated=clonePlain(executedFinal);repeated.scheduler.explicit.push(clonePlain(executedFinal.task));
+ assert.throws(()=>make(MacroWorld.fromCheckpoint(executedFinal.world),false,()=>null).scheduler.restoreCheckpoint(repeated.scheduler),/Invalid payroll checkpoint/,"repeated executed final attempt is rejected");
+ // Repeated restoration across successive mid-run checkpoints continues exactly.
+ const ref=employmentFixture(),refRun=ref.make(ref.w,true,()=>null);refRun.scheduler.advance(12n);
+ let current=legitPending.b,child=legitPending.child;
+ for(let i=0;i<4;i++){
+  const r=current.scheduler.advance(12n,{budget:2});
+  const nextWorld=child.checkpoint(),nextChild=MacroWorld.fromCheckpoint(nextWorld),next=make(nextChild,false,()=>null);
+  next.scheduler.restoreCheckpoint(current.scheduler.checkpoint());
+  assert.deepEqual(next.scheduler.checkpoint(),current.scheduler.checkpoint(),"restored checkpoint "+i);
+  current=next;child=nextChild;
+  if(r.complete)break;
+ }
+ while(!current.scheduler.advance(12n,{budget:3}).complete){}
+ assert.deepEqual(child.checkpoint(),ref.w.checkpoint(),"restored continuation equals uninterrupted");
 });

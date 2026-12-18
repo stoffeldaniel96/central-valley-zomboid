@@ -23,6 +23,8 @@ function harness(){
    (!byMech||byMech.has(e.activityId??e.interactionId??e.flowId??e.movementId??e.opportunity?.id))));
  };
  const rules=new Map(),explicit=new Map(),sources=new Map();
+ let progress={tick:null,executed:new Set()};
+ const executedKey=(rule,key,priority)=>JSON.stringify([priority,rule,key]);
  const scheduler={
   world:w,
   register(def){rules.set(def.id,def)},
@@ -36,6 +38,8 @@ function harness(){
   hasRule(rule){return rules.has(rule)},
   getExplicit(rule,key){const t=explicit.get(JSON.stringify([rule,key]));return t?clone(t):null},
   pendingExplicit(rule){return [...explicit.values()].filter(t=>t.rule===rule).map(clone)},
+  hasExecuted(rule,key,at,priority){return progress.tick===w.time&&at===w.time&&progress.executed.has(executedKey(rule,key,priority))},
+  hasExecutionPassed(rule,key,at,priority){return this.hasExecuted(rule,key,at,priority)},
  };
  const competition={registerSource(id,fn,priority){sources.set(id,{fn,priority})},authorize(){return false},witness(){return null},verifyIntent(){return true}};
  const commitments={
@@ -74,9 +78,12 @@ function harness(){
  function run(task){
   const k=JSON.stringify([task.rule,task.key]);if(!explicit.has(k))throw Error("Missing explicit task");
   explicit.delete(k);w.time=task.at;
+  if(progress.tick!==w.time)progress={tick:w.time,executed:new Set()};
   rules.get(task.rule).execute({world:w,time:task.at,activation:clone(task),schedule:(id,raw)=>scheduler.schedule(id,raw),wake:()=>false});
+  progress.executed.add(executedKey(task.rule,task.key,task.priority));
  }
- return {w,events,contracts,obligations,locations,rules,explicit,sources,scheduler,competition,commitments,ledger,addContract,addWork,addObligation,job,install,tasks,run};
+ const resetProgress=(tick=null)=>progress={tick,executed:new Set()};
+ return {w,events,contracts,obligations,locations,rules,explicit,sources,scheduler,competition,commitments,ledger,addContract,addWork,addObligation,job,install,tasks,run,resetProgress};
 }
 
 test("compensation collection rolls schedules lazily and has no per-job or total recognition cap",()=>{
@@ -478,8 +485,16 @@ test("legitimate outstanding obligations without a pending attempt or recognitio
  const h=harness();const {work,oid}=credited(h);// attempts at 3 and 4
  const rule=h.rules.get("employment.collection"),saved=rule.saveState();
  for(const t of h.tasks())h.explicit.delete(JSON.stringify([t.rule,t.key]));
- // The final attempt may or may not have run at its own tick; afterwards the obligation is exhausted but still owed.
- for(const time of [4n,5n,50n])assert.doesNotThrow(loadedAt(h,time,saved,{credits:[]}),"exhausted/final-boundary at "+time);
+ // Before the final attempt executes at its own tick, both the attempt and its
+ // recognition credit are still required; an omitted final attempt is no longer ambiguous.
+ assert.throws(loadedAt(h,4n,saved,{credits:[]}),/Incomplete compensation recognition checkpoint/,"final attempt not yet executed requires recognition");
+ // After that attempt actually executed, the outstanding obligation is exhausted
+ // and legitimately needs neither pending attempt nor recognition credit.
+ h.rules.set("employment",{id:"employment",execute(){}});
+ h.scheduler.schedule("employment",{key:"pay:job-0:"+work,at:4n,priority:6,payload:{}});
+ h.run(h.tasks().length?h.tasks()[0]:{rule:"employment",key:"pay:job-0:"+work,at:4n,priority:6,payload:{}});
+ assert.doesNotThrow(loadedAt(h,4n,saved,{credits:[]}),"final attempt executed at the boundary needs no credit");
+ for(const time of [5n,50n])assert.doesNotThrow(loadedAt(h,time,saved,{credits:[]}),"exhausted at "+time);
  assert.equal(h.obligations.get(oid).status,"outstanding");
  // An obligation accrued by other (non-provider) work has no payroll expectation at all.
  const o=harness();credited(o);const other=o.addWork({jobId:"someone-else"});o.addObligation({workEvent:other,workAt:0n});
@@ -540,6 +555,35 @@ test("restoration validation reads only the open obligations, independent of set
  const small=measure(20),large=measure(20000);
  assert.equal(small,3,"one journal read per open provider obligation");
  assert.equal(large,small,"journal reads do not grow with 20,000 settled obligations");
+});
+test("execution progress resolves same-tick collection boundaries without repeated or omitted opportunities",()=>{
+ {const h=harness();credited(h);const rule=h.rules.get("employment.collection"),saved=rule.saveState(),t2=h.tasks().find(t=>t.at===2n);
+  assert.ok(t2);assert.doesNotThrow(loadedAt(h,2n,saved),"unexecuted boundary pending at restoration tick");
+  h.explicit.delete(JSON.stringify([t2.rule,t2.key]));
+  assert.throws(loadedAt(h,2n,saved),/Invalid compensation recognition checkpoint tasks/,"omitted unexecuted collection boundary is rejected");}
+ {const h=harness();credited(h);const rule=h.rules.get("employment.collection"),t2=h.tasks().find(t=>t.at===2n);
+  h.run(t2);assert.ok(h.tasks().some(t=>t.at===3n),"executed boundary schedules only the next boundary");
+  assert.doesNotThrow(loadedAt(h,2n,rule.saveState()),"executed boundary restores with its next boundary");
+  h.scheduler.schedule("employment.collection",{key:t2.key,at:2n,priority:10,payload:{actor:0n}});
+  assert.throws(loadedAt(h,2n,rule.saveState()),/Invalid compensation recognition checkpoint tasks/,"repeated executed boundary is rejected");}
+ {const h=harness();const {work}=credited(h);h.rules.set("employment",{id:"employment",execute(){}});const rule=h.rules.get("employment.collection");
+  h.run(h.tasks().find(t=>t.at===2n));h.run(h.tasks().find(t=>t.at===3n));
+  const cleanup=h.tasks().find(t=>t.at===4n);assert.ok(cleanup,"final boundary schedules cleanup at retirement tick");
+  h.scheduler.schedule("employment",{key:"pay:job-0:"+work,at:4n,priority:6,payload:{}});
+  h.w.time=4n;const withCredit=rule.saveState(),withCleanup=rule.saveState();
+  assert.doesNotThrow(()=>{h.w.time=4n;rule.loadState(withCredit);rule.loaded()},"unexecuted cleanup with final attempt still pending restores");
+  h.explicit.delete(JSON.stringify([cleanup.rule,cleanup.key]));
+  assert.throws(()=>{h.w.time=4n;rule.loadState(withCredit);rule.loaded()},/Invalid compensation recognition checkpoint tasks/,"omitted cleanup boundary is rejected");
+  h.scheduler.schedule("employment.collection",{key:cleanup.key,at:4n,priority:10,payload:cleanup.payload});void withCleanup;
+  h.run({rule:"employment",key:"pay:job-0:"+work,at:4n,priority:6,payload:{}});
+  assert.doesNotThrow(()=>{h.w.time=4n;rule.loadState(withCredit);rule.loaded()},"executed final attempt before cleanup restores");
+  const savedAfterPay=rule.saveState();h.run(cleanup);
+  const retiredState=rule.saveState();assert.equal(retiredState.credits.length,0,"executed cleanup retires recognition");
+  assert.doesNotThrow(()=>{h.w.time=4n;rule.loadState(retiredState);rule.loaded()},"retired state restores");
+  rule.loadState(withCredit);
+  h.scheduler.schedule("employment.collection",{key:cleanup.key,at:4n,priority:10,payload:cleanup.payload});
+  assert.throws(()=>{h.w.time=4n;rule.loaded()},/Invalid compensation recognition checkpoint tasks/,"executed cleanup cannot remain pending or retain a stale credit");
+  assert.throws(()=>rule.loadState({...withCredit,payrollRule:"other"}),/Incompatible compensation collection profile/);}
 });
 
 const clone2=x=>structuredClone(x);

@@ -36,24 +36,31 @@ function workWitness(w,{actor,contract:contractId,jobId,workAt,workEvent,region,
 const attemptAt=(job,issuedAt,n)=>issuedAt+job.payDelay+job.retryEvery*BigInt(n-1);
 
 // What payroll tasks must be pending at `time`. Tasks strictly before `time`
-// have certainly executed; one exactly at `time` may be either executed (so the
-// next attempt is pending, or none after the final attempt) or still pending
-// (a budget-limited advance can stop mid-tick). Both are legitimate states.
-function payrollPhase(job,issuedAt,time){
+// have certainly executed; an attempt exactly at `time` is resolved only from
+// authoritative scheduler execution progress. Without that evidence a boundary
+// classification is ambiguous and is rejected rather than guessed.
+function payrollPhase(job,issuedAt,time,boundaryExecuted=null){
  const max=job.maxPayAttempts,first=attemptAt(job,issuedAt,1),last=attemptAt(job,issuedAt,max);
  if(last<time)return {phase:"exhausted",pending:[],required:false,creditRequired:false};
  const n=time<=first?1:Number((time-first+job.retryEvery-1n)/job.retryEvery)+1,at=attemptAt(job,issuedAt,n);
  if(at>time)return {phase:"scheduled",pending:[{attempt:n,at}],required:true,creditRequired:true};
+ if(typeof boundaryExecuted!=="function")throw Error("Payroll reconstruction requires execution progress at a payment boundary");
+ const ran=boundaryExecuted(n,at);
+ if(typeof ran!=="boolean")throw Error("Invalid payroll execution progress");
+ if(!ran)return {phase:"boundary",pending:[{attempt:n,at}],required:true,creditRequired:true};
  const next=n<max?{attempt:n+1,at:time+job.retryEvery}:null;
- return {phase:"boundary",pending:[{attempt:n,at},...(next?[next]:[])],required:next!==null,creditRequired:next!==null};
+ return {phase:next?"scheduled":"exhausted",pending:next?[next]:[],required:next!==null,creditRequired:next!==null};
 }
 
 // Enumerate the authoritative open obligations of one job's contract (cost is
 // proportional to those open obligations, plus one journal read each) and
 // classify each. `job` supplies id, contract, payDelay, retryEvery and
-// maxPayAttempts; it never supplies obligation state.
-function reconstructPayroll({ledger,world,job,time=world.time}){
+// maxPayAttempts; it never supplies obligation state. `execution` is required
+// whenever an attempt boundary equals `time`: it receives the obligation
+// context and returns whether the scheduler actually executed that attempt.
+function reconstructPayroll({ledger,world,job,time=world.time,execution=null}){
  if(typeof ledger?.openServiceObligations!=="function")throw Error("Payroll reconstruction requires authoritative open-obligation evidence");
+ if(execution!==null&&typeof execution!=="function")throw Error("Invalid payroll execution progress resolver");
  const contract=ledger.serviceContract(job.contract),rows=[];
  if(contract.accrual!=="automatic"||contract.worker===undefined)return rows;
  for(const o of ledger.openServiceObligations(job.contract)){
@@ -62,9 +69,10 @@ function reconstructPayroll({ledger,world,job,time=world.time}){
   const workEvent=o.origin.event,workAt=o.origin.earnedAt;
   const authored=typeof workAt==="bigint"&&o.issuedAt===workAt&&workAt>=job.firstAt&&(workAt-job.firstAt)%job.workEvery===0n&&
    workWitness(world,{actor:contract.worker,contract:job.contract,jobId:job.id,workAt,workEvent,region:contract.region})!==null;
+  const boundaryExecuted=execution===null?null:(attempt,at)=>execution({job,worker:contract.worker,contract:job.contract,workEvent,issuedAt:o.issuedAt,attempt,at});
   rows.push({obligation:o.id,contract:job.contract,job:job.id,worker:contract.worker,workEvent,workAt,issuedAt:o.issuedAt,
    ledger:o.remaining<o.amount?"partially-settled":"outstanding",remaining:o.remaining,authorship:authored?"provider":"other-accrual",
-   ...(authored?payrollPhase(job,o.issuedAt,time):{phase:"unscheduled",pending:[],required:false,creditRequired:false})});
+   ...(authored?payrollPhase(job,o.issuedAt,time,boundaryExecuted):{phase:"unscheduled",pending:[],required:false,creditRequired:false})});
  }
  return rows;
 }
