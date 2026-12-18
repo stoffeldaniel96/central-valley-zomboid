@@ -2,6 +2,7 @@
 // actor-recognized compensation. Selection neither settles the debt nor
 // reserves a payment; the existing payroll provider remains the sole authority.
 import {validateStorageContinuationRoute} from "./provisioning-continuation.mjs";
+import {reconstructPayroll,workWitness} from "./payroll-reconstruction.mjs";
 const canonical=x=>Array.isArray(x)?x.map(canonical):x&&typeof x==="object"?Object.fromEntries(Object.keys(x).sort().map(k=>[k,canonical(x[k])])):x;
 const same=(a,b)=>JSON.stringify(canonical(a),(_,v)=>typeof v==="bigint"?String(v)+"n":v)===JSON.stringify(canonical(b),(_,v)=>typeof v==="bigint"?String(v)+"n":v);
 const token=x=>typeof x==="string"&&x.length>0&&x.length<=200&&x.trim()===x;
@@ -35,16 +36,10 @@ function collectionActions(id,duration,collection){
  }
  return actions;
 }
-function workWitness(w,{actor,contract:contractId,jobId,workAt,workEvent,region,before=w.eventCount+1}){
- const e=get(w,workEvent,before),d=e?.evidence;
- if(e?.id!==workEvent||e.kind!=="resource-flow"||e.flowKind!=="production"||e.at!==workAt||d?.employment!==jobId||d?.contract!==contractId||d?.workBoundary!==workAt||
-    e.participants?.region!==region||!own(e.participants,actor)||!eligible({template:e.participants?.template,state:e.participants?.state}))return null;
- return e;
-}
-function installCompensationCollection(scheduler,{competition,commitments,ledger,jobs,seed=true,id="employment.collection",priority=10,continuation=null,paymentPriority=defaultPaymentPriority,payrollRule="employment"}){
+function installCompensationCollection(scheduler,{competition,commitments,ledger,jobs,seed=true,id="employment.collection",priority=10,continuation=null,paymentPriority=defaultPaymentPriority}){
  const w=scheduler.world,finishPriority=paymentPriority+1;
  if(typeof seed!=="boolean"||!competition||!commitments||!ledger||typeof ledger.serviceContract!=="function"||typeof ledger.obligation!=="function"||!ledger.boundTo(w)||
-    continuation!==null&&typeof continuation!=="function"||!Array.isArray(jobs)||!jobs.length||!Number.isSafeInteger(priority)||!Number.isSafeInteger(paymentPriority)||!token(id)||!token(payrollRule))throw Error("Invalid compensation collection provider");
+    typeof ledger.openServiceObligations!=="function"||continuation!==null&&typeof continuation!=="function"||!Array.isArray(jobs)||!jobs.length||!Number.isSafeInteger(priority)||!Number.isSafeInteger(paymentPriority)||!token(id))throw Error("Invalid compensation collection provider");
  const config={version:1,id,priority,duration:1n,successBps:paymentSuccessBps,paymentPriority,finishPriority,scope:"credited-work-payment-boundary"};
  const jobsByContract=new Map(),credits=new Map(),creditCount=new Map();
  const key=(a,at)=>"collect:"+a+":"+at,finishKey=a=>"finish:"+a,owner=a=>id+":"+a;
@@ -180,6 +175,16 @@ function installCompensationCollection(scheduler,{competition,commitments,ledger
   if(attempt<=BigInt(job.maxPayAttempts))return base+job.retryEvery*k;
   return base+job.retryEvery*BigInt(job.maxPayAttempts-1)+1n;
  }
+// Pending collection boundaries a credit may legitimately hold at `time`. The
+ // first boundary strictly after `time` is pending once everything at `time` has
+ // run; a boundary exactly at `time` may still be pending after a budget-limited
+ // advance. A boundary before `time` means the credit should have retired.
+ function pendingCandidates(credit,job,time){
+  const after=expectedPendingAt(credit,job,time);
+  if(after<time)return null;
+  const here=nextBoundary(credit,job,time);
+  return here===time&&after!==time?[after,time]:[after];
+ }
  function credited(payload){
   const {worker,contract,jobId,event,workAt,witness=null}=payload??{};
   prepareCredit({worker,contract,jobId,workAt,witness});
@@ -222,13 +227,13 @@ function installCompensationCollection(scheduler,{competition,commitments,ledger
    }
   }
  }
- function recordOutcome({actor,time,stage,outcome,contract=null,paymentAt=null,obligationRows=null,wait=null,causes=[],ledgerEvent=null,statement=null,applied=null,remaining=null}){
+ function recordOutcome({actor,time,stage,outcome,contract=null,paymentAt=null,obligationRows=null,wait=null,causes=[],statement=null,applied=null}){
   if(typeof actor!=="bigint"||!token(stage)||!token(outcome))throw Error("Invalid compensation collection outcome");
   const person=w.locate(actor);if(person.template!=="human")return null;
   return w.recordAssessment({expectedRevision:w.revision,region:person.region,template:"human",state:person.state,ranges:[{start:actor,end:actor+1n}],
    activityId:outcomeActivity,reason:"Recorded outcome of a recognized compensation collection opportunity or payment attempt",
    causes:links(causes),evidence:{collectionOutcome:{version:1,at:time,stage,actor,outcome,...(contract!==null?{contract}:{}),...(paymentAt!==null?{paymentAt}:{}),...(wait!==null?{wait}:{}),
-    ...(obligationRows?{obligations:structuredClone(obligationRows)}:{}),...(ledgerEvent!==null?{ledgerEvent}:{}),...(statement?{employerStatement:structuredClone(statement)}:{}),...(applied!==null?{applied}:{}),...(remaining!==null?{remaining}:{})}}});
+    ...(obligationRows?{obligations:structuredClone(obligationRows)}:{}),...(statement?{employerStatement:structuredClone(statement)}:{}),...(applied!==null?{applied}:{})}}});
  }
  // Actor-owned observable outcome. Objective simulation facts (the debtor's
  // balance, remote location/eligibility, ledger refusal issues) are never
@@ -253,10 +258,13 @@ function installCompensationCollection(scheduler,{competition,commitments,ledger
    outcome="payment-not-received";
    if(typeof attempt.declaredReason==="string"&&attempt.declaredReason&&typeof attempt.debtor==="bigint")statement={by:attempt.debtor,reason:attempt.declaredReason,asserted:true};
   }
+  // The repayment event is an interaction the worker took part in, so it may
+  // appear as a causal link (provenance). Its identifier is not copied into the
+  // record's evidence, and the ledger's remaining balance is not read for it.
   const ledgerEvent=received?attempt.ledgerEvent??null:null;
   return recordOutcome({actor,time:attempt.at,stage:"attempt",outcome,contract:contractId,paymentAt:attempt.at,
    obligationRows:[{obligation:attempt.obligation,contract:contractId,workEvent,attempt:attempt.attempt}],wait:waitStart,
-   causes:[workEvent,ledgerEvent,waitStart],ledgerEvent,statement,applied:received?attempt.applied:null,remaining:received?attempt.remaining??null:null});
+   causes:[workEvent,ledgerEvent,waitStart],statement,applied:received?attempt.applied:null});
  }
  scheduler.register({id,saveState:()=>({
   version:1,id,priority,duration:config.duration,successBps:config.successBps,paymentPriority,finishPriority,scope:config.scope,
@@ -279,28 +287,24 @@ function installCompensationCollection(scheduler,{competition,commitments,ledger
   for(const [actor,byActor] of credits)for(const [contractId,b] of byActor){
    const job=jobsByContract.get(contractId);if(!job)throw Error("Invalid compensation recognition checkpoint tasks");
    for(const c of b.values()){
-    const at=expectedPendingAt(c,job,w.time);
-    if(at<=w.time)throw Error("Invalid compensation recognition checkpoint tasks");
-    const k=key(actor,at);if(!scheduler.hasExplicit(id,k))throw Error("Invalid compensation recognition checkpoint tasks");
-    expected.add(k);
+    const cands=pendingCandidates(c,job,w.time);
+    if(!cands||!cands.some(at=>scheduler.hasExplicit(id,key(actor,at))))throw Error("Invalid compensation recognition checkpoint tasks");
+    // The recognized work must correspond to a real earned obligation in the ledger.
+    let o=null;try{o=ledger.obligation("service:"+contractId+":"+c.workEvent)}catch{}
+    if(!o||o.creditor!==actor||o.origin?.kind!=="service"||o.origin.contract!==contractId||o.origin.event!==c.workEvent)throw Error("Invalid compensation recognition witness");
+    for(const at of cands)expected.add(key(actor,at));
    }
   }
-  for(const t of scheduler.pendingExplicit(id))if(t.key.startsWith("collect:")&&!expected.has(t.key))throw Error("Invalid compensation recognition checkpoint tasks");
-  // Completeness: every pending authoritative payroll attempt for a registered
-  // job whose obligation is still outstanding must have its recognition credit.
-  // Derived from the payroll rule's own pending tasks (one rule-indexed pass),
-  // independent of the saved credits and their collection tasks, so omitting a
-  // credit together with its pending task cannot pass validation.
-  // An unregistered payroll rule would make this check silently vacuous.
-  if(!scheduler.hasRule(payrollRule))throw Error("Compensation collection payroll rule is not registered");
-  for(const t of scheduler.pendingExplicit(payrollRule)){
-   const p=t.payload,cfg=p?.config;
-   if(p?.kind!=="pay"||!Number.isSafeInteger(p.event)||!Number.isSafeInteger(cfg?.contract))continue;
-   const job=jobsByContract.get(cfg.contract);if(!job||job.id!==cfg.id)continue;
-   let contract,o;try{contract=ledger.serviceContract(cfg.contract);o=ledger.obligation("service:"+cfg.contract+":"+p.event)}catch{continue}
-   if(contract.accrual!=="automatic"||contract.worker===undefined||o?.status!=="outstanding"||o.remaining<=0n||o.creditor!==contract.worker)continue;
-   if(!bucket(contract.worker,cfg.contract)?.has(p.event))throw Error("Incomplete compensation recognition checkpoint");
-  }
+  for(const t of scheduler.pendingExplicit(id))if(t.key.startsWith("collect:")&&(typeof t.payload?.actor!=="bigint"||t.key!==key(t.payload.actor,t.at)||!expected.has(t.key)))throw Error("Invalid compensation recognition checkpoint tasks");
+  // Completeness is established from authoritative economic evidence, not from
+  // any saved or scheduled component: the ledger's open service obligations
+  // for each registered job (cost proportional to the open obligations of
+  // registered contracts, never to journal history). Every provider-authored
+  // obligation that still has a payment attempt ahead requires its credit.
+  // Outstanding obligations without a future attempt (exhausted, or earned by
+  // other accrual) legitimately have no credit and are not an error.
+  for(const job of jobsByContract.values())for(const r of reconstructPayroll({ledger,world:w,job,time:w.time}))
+   if(r.creditRequired&&!bucket(r.worker,r.contract)?.has(r.workEvent))throw Error("Incomplete compensation recognition checkpoint");
   sweepExpired(w.time);
  },execute({time,activation,schedule}){
   const p=activation.payload;

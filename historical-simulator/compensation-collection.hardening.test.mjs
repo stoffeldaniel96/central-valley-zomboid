@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {installCompensationCollection,verifyCollectionGraph,collectionActions,collectionWaitStart,collectionWaitFinish,collectionOutcome} from "./compensation-collection.mjs";
 import {createR4Town,provisioningOpening,auditR4Town} from "./r4-autonomy.mjs";
+import {reconstructPayroll} from "./payroll-reconstruction.mjs";
 
 const clone=x=>structuredClone(x);
 
@@ -46,6 +47,8 @@ function harness(){
   boundTo(x){return x===w},
   serviceContract(id){const c=contracts.get(id);if(!c)throw Error("Unknown service contract");return c},
   obligation(id){const o=obligations.get(id);if(!o)throw Error("Unknown payment obligation");return o},
+  // Mirrors the authoritative ledger index: outstanding (incl. partially settled) service obligations of one contract.
+  openServiceObligations(contract){this.openReads=(this.openReads??0)+1;return [...obligations.values()].filter(o=>o.status==="outstanding"&&o.origin?.kind==="service"&&o.origin.contract===contract).map(clone)},
  };
  function addContract({id=1,actor=0n,debtor=9n,region="market",rate=3n,until=100000n,openedAt=0n}={}){
   contracts.set(id,{id,worker:actor,debtor,region,unit:"cash.unit",rate,until,openedAt,accrual:"automatic"});return id;
@@ -389,9 +392,14 @@ test("outcome assessments expose only observable facts; employer liquidity is an
  const failed=run({workerAtLocation:true,debtorAtLocation:true,outcome:"failed-economic-settlement",issues:["debtor balance 0"],ledgerEvent:77,applied:0n,remaining:3n});
  assert.equal(failed.outcome,"payment-not-received");
  for(const k of ["issues","ledgerEvent","employerStatement","applied","remaining"])assert.equal(failed[k],undefined,k);
- // An actual receipt is observable, including the amount and own remaining balance.
- const paid=run({workerAtLocation:true,debtorAtLocation:true,outcome:"partial-settlement",ledgerEvent:5,applied:2n,remaining:1n});
- assert.equal(paid.outcome,"partial-settlement");assert.equal(paid.applied,2n);assert.equal(paid.remaining,1n);assert.equal(paid.ledgerEvent,5);
+ // An actual receipt is observable (the amount), but the ledger's remaining balance and internal event
+ // identifier are not copied into the evidence: the repayment event is only a causal (provenance) link.
+ const h=harness();const {api}=credited(h);h.w.time=1n;
+ api.paymentAttempt({...base,workerAtLocation:true,debtorAtLocation:true,outcome:"partial-settlement",ledgerEvent:5,applied:2n,remaining:1n});
+ const record=h.events.find(e=>e.activityId===collectionOutcome),paid=record.evidence.collectionOutcome;
+ assert.equal(paid.outcome,"partial-settlement");assert.equal(paid.applied,2n);
+ for(const k of ["remaining","ledgerEvent"])assert.equal(paid[k],undefined,k);
+ assert.ok(record.causes.includes(5),"repayment event remains provenance");
 });
 test("integrated outcome journal never records unobserved employer liquidity or ledger refusal details",()=>{
  const t=createR4Town({scenario:"payment-collection-enabled"});provisioningOpening(t,{recognizeHome:true});
@@ -440,8 +448,167 @@ test("expired registrations without credits are released by expiry, not retained
  const rr=r.rules.get("employment.collection");rr.loadState(rr.saveState());rr.loaded();
  assert.deepEqual(rapi.stats(),{jobs:0,credits:0,expiryQueue:0});
 });
-test("restore validation refuses to run vacuously when the payroll rule is not registered",()=>{
+test("completeness validation requires authoritative open-obligation evidence and consults it on restore",()=>{
+ const h=harness();h.addContract({id:1,until:100n});
+ const noIndex={...h.ledger,openServiceObligations:undefined};
+ assert.throws(()=>installCompensationCollection(h.scheduler,{competition:h.competition,commitments:h.commitments,ledger:{...noIndex,boundTo:()=>true},jobs:[h.job()],seed:true}),/Invalid compensation collection provider/);
+ const {api}=credited(h);void api;
+ const rule=h.rules.get("employment.collection");h.ledger.openReads=0;
+ rule.loadState(rule.saveState());rule.loaded();
+ assert.equal(h.ledger.openReads,1,"one authoritative index read per registered job, independent of any saved or scheduled component");
+});
+
+// ---- Authoritative payroll reconstruction: checkpoint completeness, legitimate states, scaling ----
+function loadedAt(h,time,saved,patch={}){
+ const rule=h.rules.get("employment.collection");h.w.time=time;
+ rule.loadState({...saved,...patch});return ()=>rule.loaded();
+}
+test("coordinated omission of credit, collection task and payroll task is detected from ledger evidence alone",()=>{
+ const h=harness();credited(h);// deliberately no employment rule and no pay task
+ const rule=h.rules.get("employment.collection"),saved=rule.saveState();
+ for(const t of h.tasks())h.explicit.delete(JSON.stringify([t.rule,t.key]));
+ for(const time of [0n,2n,3n]){ // scheduled, scheduled, boundary-with-next
+  assert.throws(loadedAt(h,time,saved,{credits:[]}),/Incomplete compensation recognition checkpoint/,"omitted at "+time);
+ }
+ const oid="service:1:"+saved.credits[0].workEvent;
+ h.obligations.get(oid).status="settled";h.obligations.get(oid).remaining=0n;
+ assert.doesNotThrow(loadedAt(h,0n,saved,{credits:[]}),"a settled obligation needs no recognition");
+});
+test("legitimate outstanding obligations without a pending attempt or recognition restore cleanly",()=>{
+ const h=harness();const {work,oid}=credited(h);// attempts at 3 and 4
+ const rule=h.rules.get("employment.collection"),saved=rule.saveState();
+ for(const t of h.tasks())h.explicit.delete(JSON.stringify([t.rule,t.key]));
+ // The final attempt may or may not have run at its own tick; afterwards the obligation is exhausted but still owed.
+ for(const time of [4n,5n,50n])assert.doesNotThrow(loadedAt(h,time,saved,{credits:[]}),"exhausted/final-boundary at "+time);
+ assert.equal(h.obligations.get(oid).status,"outstanding");
+ // An obligation accrued by other (non-provider) work has no payroll expectation at all.
+ const o=harness();credited(o);const other=o.addWork({jobId:"someone-else"});o.addObligation({workEvent:other,workAt:0n});
+ const orule=o.rules.get("employment.collection");assert.equal(orule.saveState().credits.length,1);
+ assert.doesNotThrow(()=>orule.loaded(),"other-accrual obligation requires no credit");
+ void work;
+ // A partially settled obligation with an attempt ahead remains outstanding and still requires its credit.
+ const p=harness();const c=credited(p);p.obligations.get(c.oid).remaining=1n;
+ const prule=p.rules.get("employment.collection"),psaved=prule.saveState();
+ assert.doesNotThrow(loadedAt(p,0n,psaved));
+ for(const t of p.tasks())p.explicit.delete(JSON.stringify([t.rule,t.key]));
+ assert.throws(loadedAt(p,0n,psaved,{credits:[]}),/Incomplete compensation recognition checkpoint/);
+});
+test("restoration accepts a budget-limited mid-tick boundary and rejects only a genuinely stale credit",()=>{
+ const h=harness();const {work}=credited(h);// collect boundaries at 2,3 then retirement tick 4
+ const rule=h.rules.get("employment.collection"),saved=rule.saveState();
+ const first=h.tasks()[0];assert.equal(first.at,2n);
+ assert.doesNotThrow(loadedAt(h,2n,saved),"task at the restoration tick not yet executed");
+ h.run(first);// executes boundary 2 and schedules 3
+ assert.doesNotThrow(()=>{h.w.time=2n;rule.loaded()},"same tick after the task ran");
+ h.run(h.tasks().find(t=>t.at===3n));// schedules the retirement tick 4
+ assert.deepEqual(h.tasks().map(t=>Number(t.at)).sort(),[4]);
+ assert.doesNotThrow(()=>{h.w.time=3n;rule.loaded()},"retirement tick pending, last attempt boundary before it");
+ assert.doesNotThrow(()=>{h.w.time=4n;rule.loaded()},"retirement tick pending but not yet executed");
+ const stale=rule.saveState();assert.equal(stale.credits[0].workEvent,work);
+ assert.throws(loadedAt(h,6n,stale),/Invalid compensation recognition checkpoint tasks/,"credit that should have retired by now");
+});
+test("a collection task whose boundary disagrees with its key is rejected at restoration, not at execution",()=>{
  const h=harness();credited(h);
- const rule=h.rules.get("employment.collection");rule.loadState(rule.saveState());
- assert.throws(()=>rule.loaded(),/payroll rule is not registered/);
+ const rule=h.rules.get("employment.collection"),saved=rule.saveState();
+ assert.doesNotThrow(loadedAt(h,0n,saved));
+ const task=h.tasks()[0];assert.equal(task.key,"collect:0:"+task.at);
+ const live=[...h.explicit.values()].find(x=>x.key===task.key);live.at=task.at+1n;
+ assert.throws(loadedAt(h,0n,saved),/Invalid compensation recognition checkpoint tasks/);
+});
+test("duplicate recognition and scheduling are idempotent and a forged duplicate is rejected",()=>{
+ const h=harness();const {api,work}=credited(h);
+ const payload={worker:0n,contract:1,jobId:"job-0",event:work,workAt:0n,witness:null};
+ api.credited(payload);api.credited(payload);
+ assert.equal(api.stats().credits,1);assert.equal(h.tasks().length,1,"one pending boundary, not two");
+ const rule=h.rules.get("employment.collection"),saved=rule.saveState();
+ assert.throws(()=>rule.loadState({...saved,credits:[saved.credits[0],{...saved.credits[0]}]}),/Duplicate compensation recognition/);
+ assert.throws(()=>h.scheduler.schedule("employment.collection",{key:h.tasks()[0].key,at:2n,payload:{actor:0n}}),/Duplicate explicit/);
+});
+test("restoration validation reads only the open obligations, independent of settled history, and mutates nothing",()=>{
+ const measure=n=>{
+  const h=harness();h.addContract({id:1,until:10_000_000n});
+  const api=h.install({jobs:[h.job({payDelay:3n,retryEvery:1n,maxPayAttempts:2,workEvery:1n})]});
+  for(let i=0;i<n;i++){const wk=h.addWork({workAt:BigInt(i)}),oid=h.addObligation({workEvent:wk,workAt:BigInt(i)});h.obligations.get(oid).status="settled";h.obligations.get(oid).remaining=0n}
+  for(let i=n;i<n+3;i++){const wk=h.addWork({workAt:BigInt(i)});h.addObligation({workEvent:wk,workAt:BigInt(i)});h.w.time=BigInt(i);api.credited({worker:0n,contract:1,jobId:"job-0",event:wk,workAt:BigInt(i),witness:null})}
+  const rule=h.rules.get("employment.collection"),saved=rule.saveState();rule.loadState(saved);
+  let reads=0;const ev=h.w.events;h.w.events=(...a)=>{reads++;return ev(...a)};
+  const before=[h.events.length,h.w.revision];
+  rule.loaded();h.w.events=ev;
+  assert.deepEqual([h.events.length,h.w.revision],before,"validation is read-only");
+  return reads;
+ };
+ const small=measure(20),large=measure(20000);
+ assert.equal(small,3,"one journal read per open provider obligation");
+ assert.equal(large,small,"journal reads do not grow with 20,000 settled obligations");
+});
+
+const clone2=x=>structuredClone(x);
+function enabledTown(ticks){
+ const t=createR4Town({scenario:"payment-collection-enabled"});provisioningOpening(t,{recognizeHome:true});
+ for(let k=1n;k<=BigInt(ticks);k++)t.scheduler.advance(k);
+ return t;
+}
+test("real town: coordinated omission of credit, collection tasks and payroll tasks is rejected; payroll-only omission is rejected by the payroll provider",()=>{
+ const scenario="payment-collection-enabled",t=enabledTown(64),cp=t.checkpoint();
+ const col=cp.scheduler.rules.find(r=>r.id==="employment.collection").state;
+ const victim=col.credits[0].actor,events=new Set(col.credits.filter(c=>c.actor===victim).map(c=>c.workEvent));
+ const isVictimPay=e=>e.rule==="employment"&&e.payload?.kind==="pay"&&events.has(e.payload.event);
+ assert.ok(cp.scheduler.explicit.some(isVictimPay),"victim has pending authoritative payroll attempts");
+ const all=clone2(cp);
+ all.scheduler.rules.find(r=>r.id==="employment.collection").state.credits=col.credits.filter(c=>c.actor!==victim);
+ all.scheduler.explicit=all.scheduler.explicit.filter(e=>!(e.rule==="employment.collection"&&e.key.startsWith("collect:"+victim+":"))&&!isVictimPay(e));
+ assert.throws(()=>createR4Town({scenario,checkpoint:all}),/Incomplete compensation recognition checkpoint/,"credit + collection task + payroll task all omitted");
+ const payOnly=clone2(cp);payOnly.scheduler.explicit=payOnly.scheduler.explicit.filter(e=>!isVictimPay(e));
+ assert.throws(()=>createR4Town({scenario,checkpoint:payOnly}),/Incomplete payroll checkpoint/,"payroll task omitted alone");
+ const ok=createR4Town({scenario,checkpoint:cp});assert.deepEqual(ok.checkpoint(),cp);
+});
+test("real town: restoring mid-tick with an unexecuted collection boundary continues exactly and employment never copies pending tasks",()=>{
+ const scenario="payment-collection-enabled",t=createR4Town({scenario});provisioningOpening(t,{recognizeHome:true});
+ const frames=[],original=t.scheduler.pendingExplicit.bind(t.scheduler);
+ t.scheduler.pendingExplicit=rule=>{if(/[\\/]employment\.mjs/.test(new Error().stack.split("\n")[2]??""))frames.push(rule);return original(rule)};
+ assert.notEqual(t.scheduler.ruleState("employment.interruption"),null,"immediate-interruption guard is installed");
+ for(let k=1n;k<=64n;k++)t.scheduler.advance(k);
+ const at=t.scheduler.pendingExplicit("employment.collection").filter(x=>x.key.startsWith("collect:")).map(x=>x.at).sort((a,b)=>a<b?-1:a>b?1:0)[0];
+ t.scheduler.advance(at-1n);
+ let pending=null;
+ for(let i=0;i<20000&&pending===null;i++){
+  const r=t.scheduler.advance(at,{budget:1});
+  const now=t.scheduler.time;
+  if(now===at&&t.scheduler.pendingExplicit("employment.collection").some(x=>x.key.startsWith("collect:")&&x.at===now))pending=true;
+  if(r.complete)break;
+ }
+ assert.equal(pending,true,"reached a mid-tick state with an unexecuted collection boundary");
+ assert.deepEqual(frames,[],"employment guard uses keyed lookups, never pendingExplicit");
+ t.scheduler.pendingExplicit=original;
+ const cp=t.checkpoint(),r=createR4Town({scenario,checkpoint:cp});
+ assert.deepEqual(r.checkpoint(),cp,"restoration reproduces the in-flight state exactly");
+ const horizon=at+30n;
+ t.scheduler.advance(horizon);r.scheduler.advance(horizon);
+ assert.deepEqual(r.checkpoint(),t.checkpoint(),"restored continuation equals uninterrupted continuation");
+});
+test("real town: a history with many exhausted-but-outstanding obligations restores without any pending attempt for them",()=>{
+ const scenario="payment-collection-control",t=createR4Town({scenario});provisioningOpening(t,{recognizeHome:true});
+ for(let k=1n;k<=112n;k++)t.scheduler.advance(k);
+ const jobs=new Map();for(const x of t.scheduler.pendingExplicit("employment"))if(x.payload?.config?.id)jobs.set(x.payload.config.id,x.payload.config);
+ const rows=[...jobs.values()].flatMap(job=>reconstructPayroll({ledger:t.ledger,world:t.world,job,time:t.scheduler.time}));
+ const phases=rows.reduce((m,r)=>(m[r.phase]=(m[r.phase]??0)+1,m),{});
+ assert.ok(phases.exhausted>=1&&phases.scheduled>=1,JSON.stringify(phases));
+ assert.equal(rows.length,t.ledger.stats().obligations.outstanding,"every authoritative outstanding obligation is classified exactly once");
+ assert.equal(t.ledger.openObligationIndexSize(),rows.length);
+ const pendingPay=t.scheduler.pendingExplicit("employment").filter(x=>x.payload.kind==="pay").length;
+ assert.ok(pendingPay<rows.length,"outstanding obligations exceed pending payment attempts: exhausted ones legitimately have none");
+ const cp=t.checkpoint(),r=createR4Town({scenario,checkpoint:cp});assert.deepEqual(r.checkpoint(),cp);
+});
+test("real town: internal ledger identifiers stay provenance and validation never writes to the journal",()=>{
+ const t=enabledTown(96),rows=t.world.events().filter(e=>e.activityId===collectionOutcome);
+ assert.ok(rows.length>0);
+ const involves=(e,a)=>[...(e.ranges??[]),...(e.participants?.ranges??[]),...(Array.isArray(e.participants)?e.participants.flatMap(p=>p.ranges??[]):[])].some(r=>r.start<=a&&a<r.end);
+ for(const e of rows){
+  const actor=e.ranges[0].start,out=e.evidence.collectionOutcome;
+  for(const k of ["ledgerEvent","remaining","issues"])assert.equal(out[k],undefined,k);
+  for(const id of e.causes){const c=t.world.events(id-1,1)[0];assert.ok(c&&involves(c,actor),"cause "+id+" is an event the actor took part in")}
+ }
+ const cp=t.checkpoint(),events=t.world.eventCount,revision=t.world.revision;
+ const r=createR4Town({scenario:"payment-collection-enabled",checkpoint:cp});
+ assert.equal(r.world.eventCount,events);assert.equal(r.world.revision,revision);
 });

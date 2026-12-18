@@ -22,8 +22,13 @@ function normalizeDeferred(raw,{era,custody,terminals,credentials,units}){
  if(raw.extensions!==undefined){plain(raw.extensions,["maxExtraTicks","maxAmendments"]);const maxExtraTicks=integer(raw.extensions.maxExtraTicks),maxAmendments=raw.extensions.maxAmendments;if(maxExtraTicks<=0n||!Number.isSafeInteger(maxAmendments)||maxAmendments<1||maxAmendments>32)throw Error("Invalid obligation extension policy");extensions={maxExtraTicks,maxAmendments}}
  return {version:1,rules,...(extensions?{extensions}:{}),...(raw.services===undefined?{}:{services:normalizeServices(raw.services,units)}),...(raw.recurring===true?{recurring:true}:{})};
 }
+// Open (unsettled) obligations are indexed by an authoritative origin scope so
+// a payroll or other reconstruction can enumerate exactly the outstanding
+// obligations of one agreement without scanning cleared history or the journal.
+// The index is derived from the records below and rebuilt by journal replay.
+const openScope=r=>r?.origin?.kind==="service"&&Number.isSafeInteger(r.origin.contract)?"service:"+r.origin.contract:null;
 class DeferredPayments{
- #rules;#extensions;#records=new Map();#documents=new Map();#terminals;#counts={issued:0,cleared:0,failedPresentations:0,repayments:0};
+ #rules;#extensions;#records=new Map();#open=new Map();#documents=new Map();#terminals;#counts={issued:0,cleared:0,failedPresentations:0,repayments:0};
  constructor(profile){this.#extensions=profile.deferred.extensions;this.#rules=new Map(profile.deferred.rules.map(x=>[x.method,x]));this.#terminals=new Map(profile.terminals.map(x=>[x.id,x]))}
  rule(method){return this.#rules.get(method)}
  documentEvent(id){return this.#documents.get(id)??null}
@@ -32,7 +37,7 @@ class DeferredPayments{
   if(!rule||this.#documents.has(leg.credential))throw Error("Deferred document already issued or unsupported");
   return {id,method:leg.method,document:leg.credential,debtor:BigInt(a.owner.id),creditor:BigInt(b.owner.id),from:a.id,to:b.id,unit:a.unit,amount:leg.amount,issuedAt:at,earliestAt:at+rule.minimumDelay,expiresAt:at+rule.presentationWindow,status:"outstanding",lastEvent:id,presentations:0};
  }
- applyIssue(record){if(this.#records.has(record.id))throw Error("Duplicate payment obligation");this.#records.set(record.id,record);if(record.document!==null)this.#documents.set(record.document,record.id);this.#counts.issued++}
+ applyIssue(record){if(this.#records.has(record.id))throw Error("Duplicate payment obligation");this.#records.set(record.id,record);if(record.status==="outstanding"){const k=openScope(record);if(k){let m=this.#open.get(k);if(!m)this.#open.set(k,m=new Set());m.add(record.id)}}if(record.document!==null)this.#documents.set(record.document,record.id);this.#counts.issued++}
  state(id){if(!this.#records.has(id))throw Error("Unknown payment obligation");const o=this.#records.get(id);return structuredClone({...o,remaining:o.remaining??(o.status==="cleared"?0n:o.amount),mandateSuperseded:o.mandateSuperseded??false})}
  // The original signature authorizes exactly this amount and payee; no new
  // debtor attendance is invented. The creditor must physically present it.
@@ -60,7 +65,7 @@ class DeferredPayments{
   const causes=[...new Set([o.id,o.lastEvent,document.lastEvent,from.lastEvent,to.lastEvent,...checks.map(c=>c.lastEvent)].filter(Number.isSafeInteger))].sort((a,b)=>a-b);
   return {request:{id:o.id,actor,terminal:terminal.id},outcome,issues,checks,documentEvent:document.lastEvent,postings,causes};
  }
- applyPresentation(plan,event){const o=this.#records.get(plan.request.id);o.lastEvent=event;o.presentations++;if(plan.outcome==="cleared"){o.status="cleared";this.#counts.cleared++}else this.#counts.failedPresentations++}
+ applyPresentation(plan,event){const o=this.#records.get(plan.request.id);o.lastEvent=event;o.presentations++;if(plan.outcome==="cleared"){o.status="cleared";this.#close(o);this.#counts.cleared++}else this.#counts.failedPresentations++}
  extensionTerms(request,{at}){
   plain(request,["id","debtor","creditor","dueAt"]);
   const o=this.state(request.id),p=this.#extensions,original=o.origin?.dueAt,prior=o.effectiveDueAt??original,count=o.amendments??0;
@@ -85,8 +90,12 @@ class DeferredPayments{
   const o=this.#records.get(change.id);
   if(!change.applied)return;
   o.remaining=change.after;o.mandateSuperseded=change.mandateSuperseded;o.lastEvent=event;this.#counts.repayments++;
-  if(!o.remaining){o.status="cleared";this.#counts.cleared++}
+  if(!o.remaining){o.status="cleared";this.#close(o);this.#counts.cleared++}
  }
+ #close(o){const k=openScope(o),m=k?this.#open.get(k):null;if(m){m.delete(o.id);if(!m.size)this.#open.delete(k)}}
+ // Outstanding (including partially settled) obligations of one scope, in issue order.
+ open(scope){return [...(this.#open.get(scope)??[])].map(id=>this.state(id))}
+ openIndexSize(){let n=0;for(const m of this.#open.values())n+=m.size;return n}
  stats(){const units=new Map();for(const o of this.#records.values())if(o.status==="outstanding")units.set(o.unit,(units.get(o.unit)??0n)+(o.remaining??o.amount));return {...this.#counts,outstanding:this.#counts.issued-this.#counts.cleared,units:[...units].sort(([a],[b])=>cmp(a,b)).map(([unit,amount])=>({unit,payable:amount,receivable:amount}))}}
 }
 export {normalizeDeferred,DeferredPayments};

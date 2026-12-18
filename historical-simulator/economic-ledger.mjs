@@ -1199,6 +1199,10 @@ class EconomicLedger{
  }
  serviceContract(id){this.#sync();if(!this.#services)throw Error("Service contracts not enabled");return this.#services.state(id)}
  obligation(id){this.#sync();if(!this.#deferred)throw Error("Deferred payment profile not enabled");return this.#deferred.state(id)}
+ // Authoritative earned-and-unsettled obligations of one service contract (outstanding, including partially
+ // settled), in issue order. Cost is proportional to the open obligations of that contract, not to history.
+ openServiceObligations(contract){this.#sync();if(!this.#deferred||!this.#services)throw Error("Service obligations not enabled");this.#services.state(contract);return this.#deferred.open("service:"+contract)}
+ openObligationIndexSize(){this.#sync();if(!this.#deferred)throw Error("Deferred payment profile not enabled");return this.#deferred.openIndexSize()}
  custodyState(asset){this.#sync();if(!this.#custody)throw Error("Custody profile not enabled");return this.#custody.state(asset,id=>this.#lookup(id))}
  // Present-only authoritative location view, not a perception or load limit.
  custodyLocations(asset){this.#sync();if(!this.#custody)throw Error("Custody profile not enabled");return this.#custody.locatedState(asset,id=>this.#lookup(id),this.#world)}

@@ -2,6 +2,7 @@
 // Contracts, production and tender remain owned by the existing domain ledgers.
 import {serviceOccurrenceActive} from "./service-contracts.mjs";
 import {clauseTerms} from "./service-clauses.mjs";
+import {reconstructPayroll} from "./payroll-reconstruction.mjs";
 const eligible=new Set(["susceptible","resistant","incubating"]);
 const token=x=>typeof x==="string"&&x.length>0&&x.length<=200&&x.trim()===x;
 const positive=x=>typeof x==="bigint"&&x>0n;
@@ -155,7 +156,35 @@ function installEmployment(scheduler,{ledger,jobs,payment,onReturn=null,onInterr
   if(person.template!=="human"||!eligible.has(person.state)||person.region!==q.route[0].region||world.time!==p.workAt-s.travel-q.shiftTicks||!prospective&&(!c.requires.every(q=>world.condition(q.region,q.id)?.value===q.value)||!q.route[1].requires.every(q=>world.condition(q.region,q.id)?.value===q.value))||c.group!==undefined&&!world.groupMembershipBefore(c.group,actor).member)return null;
   return {actor,owner:s.owner,duration:s.duration,weight:1,context:{kind:"employment",contract:c.contract,workplace:s.region,workAt:p.workAt,rate:ledger.serviceContract(c.contract).rate,unit:ledger.serviceContract(c.contract).unit,shiftTicks:q.shiftTicks,travelTicks:s.travel*2n}};
  },workPriority);
- scheduler.register({id:rule,execute:({world,time,activation,schedule})=>{
+ // Restoration validation of payroll state against authoritative evidence.
+ // Forward: every provider-authored obligation the ledger still shows as
+ // outstanding and that has a payment attempt ahead must hold exactly the
+ // pending attempt its schedule implies (no assumption that every outstanding
+ // obligation has one: exhausted and other-accrual obligations legitimately do
+ // not). Reverse: every pending payroll task must bind to a real obligation
+ // with an exact attempt boundary, and an outstanding obligation's task must
+ // have been validated above. Cost: registered jobs + their open obligations +
+ // pending payroll tasks; no journal or cleared-obligation scan.
+ function validatePayroll(){
+  const time=world.time,valid=new Set();
+  for(const s of specs.values())for(const r of reconstructPayroll({ledger,world,job:s.c,time})){
+   if(r.authorship!=="provider")continue;
+   const key=payKey(s.c.id,r.workEvent),t=scheduler.getExplicit(rule,key);
+   if(t===null){if(r.required)throw Error("Incomplete payroll checkpoint");continue}
+   const p=t.payload;
+   if(t.priority!==payPriority||p?.kind!=="pay"||p.event!==r.workEvent||!same(p.config,s.c)||!r.pending.some(x=>x.attempt===p.attempt&&x.at===t.at))throw Error("Invalid payroll checkpoint");
+   valid.add(key);
+  }
+  for(const t of scheduler.pendingExplicit(rule)){
+   const p=t.payload;if(p?.kind!=="pay")continue;
+   const s=specs.get(p.config?.id);
+   if(!s||!same(p.config,s.c)||!Number.isSafeInteger(p.event)||!Number.isSafeInteger(p.attempt)||p.attempt<1||p.attempt>s.c.maxPayAttempts||t.key!==payKey(s.c.id,p.event)||t.priority!==payPriority)throw Error("Invalid payroll checkpoint");
+   let o;try{o=ledger.obligation("service:"+s.c.contract+":"+p.event)}catch{throw Error("Invalid payroll checkpoint")}
+   if(o.origin?.kind!=="service"||o.origin.contract!==s.c.contract||o.origin.event!==p.event||o.creditor!==s.worker||t.at!==o.issuedAt+s.c.payDelay+BigInt(p.attempt-1)*s.c.retryEvery)throw Error("Invalid payroll checkpoint");
+   if(o.status==="outstanding"&&!valid.has(t.key))throw Error("Invalid payroll checkpoint");
+  }
+ }
+ scheduler.register({id:rule,loaded:validatePayroll,execute:({world,time,activation,schedule})=>{
   const p=activation.payload,s=specs.get(p?.config?.id);
   if(!s||!same(p.config,s.c))throw Error("Invalid employment activation binding");
   const c=s.c,contract=ledger.serviceContract(c.contract);
@@ -331,12 +360,19 @@ function installEmployment(scheduler,{ledger,jobs,payment,onReturn=null,onInterr
   scheduler.register({id:guard,saveState:()=>({version:1,owner:rule,priority:guardPriority}),loadState:s=>{
    if(!same(s,{version:1,owner:rule,priority:guardPriority}))throw Error("Incompatible employment interruption profile");
   },plan({time}){
-   return scheduler.pendingExplicit(rule).flatMap(task=>{
-    const row=interrupted(task,time);
-    return row?[{key:task.key,at:time,priority:guardPriority,payload:payload(task,row)}]:[];
-   });
+   // Only a worker currently holding this job's commitment can be interrupted, and
+   // each job has exactly one keyed pending work task: look those up directly
+   // instead of copying every pending task (including all payroll attempts).
+   const out=[];
+   for(const s of specs.values()){
+    if(!s.c.commute||commitments.owner(s.worker)!==s.owner)continue;
+    const task=scheduler.getExplicit(rule,workKey(s.c.id));
+    const row=task&&interrupted(task,time);
+    if(row)out.push({key:task.key,at:time,priority:guardPriority,payload:payload(task,row)});
+   }
+   return out;
   },execute({time,activation,schedule}){
-   const task=scheduler.pendingExplicit(rule).find(t=>t.key===activation.key);
+   const task=scheduler.getExplicit(rule,activation.key);
    const row=task&&interrupted(task,time);
    if(!row||activation.priority!==guardPriority||!same(activation.payload,payload(task,row)))throw Error("Invalid pending shift interruption");
    const {s,person,arrival,interruptions,termination}=row,q=s.c.commute;

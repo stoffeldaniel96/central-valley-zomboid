@@ -8,6 +8,8 @@ import {planHouseholdPurchase} from "./household-provisioning.mjs";
 import {deriveProvisionTarget} from "./provisioning-target.mjs";
 import {ActivationScheduler} from "./activation.mjs";
 import {installEmployment} from "./employment.mjs";
+import {DeferredPayments} from "./deferred-payment.mjs";
+import {reconstructPayroll,payrollPhase} from "./payroll-reconstruction.mjs";
 import {installRecurringExpenses} from "./recurring-expenses.mjs";
 import {installProcurement} from "./procurement.mjs";
 import {installActivityCommitments} from "./activity-commitments.mjs";
@@ -1262,4 +1264,104 @@ test("shared household reserves aggregate separate merchants without counting th
  }
  assert.equal(ledger.account("receipt").balance,2n);assert.equal(w.resource("home-site","pantry").amount,2n);
  assert.deepEqual(new EconomicLedger(MacroWorld.fromCheckpoint(w.checkpoint()),c).stats(),ledger.stats());
+});
+
+// ---- Authoritative payroll reconstruction (open service-obligation index) ----
+const clonePlain=x=>structuredClone(x);
+function runEmployment(payment,until=12n){
+ const f=employmentFixture(),a=f.make(f.w,true,payment);a.scheduler.advance(until);return {...f,a};
+}
+const earnedAtPayment=plan=>({obligation})=>{const q=plan[String(obligation.origin.earnedAt)];return q===undefined||q===null?null:repayment(obligation.id,q)};
+test("open service-obligation index is exactly the earned and unsettled set, survives replay and never scans cleared history",()=>{
+ // work at 1 is paid in full, work at 3 only partially (two attempts), work at 5 never.
+ const {w,config,contract,a}=runEmployment(earnedAtPayment({1:250n,3:100n,5:null}));
+ const open=a.ledger.openServiceObligations(contract);
+ assert.deepEqual(open.map(o=>o.origin.earnedAt),[3n,5n]);
+ assert.deepEqual(open.map(o=>o.remaining),[50n,250n],"partially settled keeps its true remainder; unpaid keeps its full amount");
+ assert.ok(open.every(o=>o.status==="outstanding"));
+ assert.equal(a.ledger.stats().obligations.outstanding,2,"index size equals the ledger's own outstanding count");
+ assert.equal(a.ledger.openObligationIndexSize(),2);
+ const replay=new EconomicLedger(MacroWorld.fromCheckpoint(w.checkpoint()),config);
+ assert.deepEqual(replay.openServiceObligations(contract),open,"the index is rebuilt exactly by journal replay");
+ assert.throws(()=>a.ledger.openServiceObligations(contract+999),/Unknown service contract/);
+});
+test("deferred-payment open index retains only unsettled obligations regardless of cleared history",()=>{
+ const d=new DeferredPayments({deferred:{extensions:null,rules:[]},terminals:[]});
+ const rec=(contract,event)=>({id:"service:"+contract+":"+event,method:null,document:null,debtor:9n,creditor:1n,from:null,to:null,unit:"cent",amount:5n,issuedAt:BigInt(event),earliestAt:null,expiresAt:null,status:"outstanding",lastEvent:event,presentations:0,origin:{kind:"service",contract,event,earnedAt:BigInt(event)}});
+ const N=20000;
+ for(let i=1;i<=N;i++){const r=rec(7,i);d.applyIssue(r);if(i%5000!==0)d.applyRepayment({id:r.id,applied:5n,after:0n,mandateSuperseded:true},N+i)}
+ d.applyIssue(rec(8,N+1));
+ assert.equal(d.stats().outstanding,5,"four partial-history survivors in contract 7 plus one in contract 8");
+ assert.equal(d.openIndexSize(),5,"retained index is proportional to unsettled obligations, not to the 20,000 issued");
+ assert.deepEqual(d.open("service:7").map(o=>o.origin.event),[5000,10000,15000,20000]);
+ assert.deepEqual(d.open("service:8").map(o=>o.origin.event),[N+1]);
+ assert.deepEqual(d.open("service:9"),[]);
+ d.applyRepayment({id:"service:7:5000",applied:2n,after:3n,mandateSuperseded:true},N+9);
+ assert.equal(d.open("service:7")[0].remaining,3n,"partial settlement stays open with its remainder");
+ d.applyRepayment({id:"service:7:5000",applied:3n,after:0n,mandateSuperseded:true},N+10);
+ assert.equal(d.openIndexSize(),4);
+});
+test("restoration accepts legitimate outstanding obligations that have no pending payment attempt",()=>{
+ const {w,contract,job,make,a}=runEmployment(earnedAtPayment({1:250n,3:100n,5:null}));
+ assert.equal(a.scheduler.pendingExplicit("employment").filter(t=>t.payload.kind==="pay").length,0,"every bounded attempt has passed");
+ const rows=reconstructPayroll({ledger:a.ledger,world:w,job,time:w.time});
+ assert.deepEqual(rows.map(r=>[r.ledger,r.authorship,r.phase,r.required]),[["partially-settled","provider","exhausted",false],["outstanding","provider","exhausted",false]]);
+ const child=MacroWorld.fromCheckpoint(w.checkpoint()),b=make(child,false);
+ assert.doesNotThrow(()=>b.scheduler.restoreCheckpoint(a.scheduler.checkpoint()));
+ assert.equal(b.ledger.openServiceObligations(contract).length,2);
+});
+test("obligations accrued by non-provider work have no payroll expectation and restore without a pending attempt",()=>{
+ const {w,contract,job,make}=employmentFixture(),a=make(w,true,()=>null);
+ const person=w.locate(1n);
+ const manual=w.commitResourceFlow({expectedRevision:w.revision,flowId:"reference.paid-production",kind:"production",inputs:[{region:"world",id:"raw",unit:"lot",amount:1n}],outputs:[{region:"world",id:"product",unit:"lot",amount:1n}],requirements:[],
+  workers:{region:"world",template:"human",state:person.state,count:1n,ranges:[{start:1n,end:2n}]},reason:"Unscheduled manual work that happens to qualify",causes:[contract],evidence:{version:1}});
+ assert.equal(a.ledger.openServiceObligations(contract).length,1);
+ const [row]=reconstructPayroll({ledger:a.ledger,world:w,job,time:w.time});
+ assert.deepEqual([row.authorship,row.phase,row.required,row.creditRequired,row.workEvent],["other-accrual","unscheduled",false,false,manual.id]);
+ assert.equal(a.scheduler.pendingExplicit("employment").filter(t=>t.payload.kind==="pay").length,0);
+ const b=make(MacroWorld.fromCheckpoint(w.checkpoint()),false);
+ assert.doesNotThrow(()=>b.scheduler.restoreCheckpoint(a.scheduler.checkpoint()));
+});
+test("coordinated and single payroll checkpoint omissions or tampering are rejected against ledger evidence",()=>{
+ const {w,make}=employmentFixture(),a=make(w,true,()=>null);a.scheduler.advance(5n);
+ const cp=a.scheduler.checkpoint(),pays=cp.explicit.filter(t=>t.rule==="employment"&&t.payload?.kind==="pay");
+ assert.equal(pays.length,2,"work-3 second attempt and work-5 first attempt are pending");
+ const restore=mutate=>{const bad=clonePlain(cp);mutate(bad);return make(MacroWorld.fromCheckpoint(w.checkpoint()),false).scheduler.restoreCheckpoint(bad)};
+ assert.doesNotThrow(()=>restore(()=>{}));
+ for(const victim of pays)assert.throws(()=>restore(c=>{c.explicit=c.explicit.filter(t=>t.key!==victim.key)}),/Incomplete payroll checkpoint/,"single omission of "+victim.key);
+ assert.throws(()=>restore(c=>{c.explicit=c.explicit.filter(t=>!pays.some(p=>p.key===t.key))}),/Incomplete payroll checkpoint/,"all payroll attempts omitted while earned debt is outstanding");
+ const wrongAttempt=pays.find(t=>t.payload.attempt===1);
+ assert.throws(()=>restore(c=>{c.explicit.find(t=>t.key===wrongAttempt.key).payload.attempt=2}),/Invalid payroll checkpoint/,"attempt number inconsistent with its boundary");
+ assert.throws(()=>restore(c=>{c.explicit.find(t=>t.key===wrongAttempt.key).at+=1n}),/Invalid payroll checkpoint/,"attempt time shifted off its boundary");
+ assert.throws(()=>restore(c=>{c.explicit.push({...clonePlain(wrongAttempt),key:"pay:work:9999",payload:{...clonePlain(wrongAttempt.payload),event:9999}})}),/Invalid payroll checkpoint/,"payroll attempt for a nonexistent obligation");
+});
+test("a pending payroll attempt for a settled obligation is benign but duplicate scheduling is impossible",()=>{
+ const {w,make}=employmentFixture(),a=make(w,true);a.scheduler.advance(1n);
+ const cp=a.scheduler.checkpoint(),pay=cp.explicit.find(t=>t.payload?.kind==="pay");
+ assert.ok(pay);assert.throws(()=>a.scheduler.schedule("employment",{key:pay.key,at:pay.at,priority:pay.priority,payload:clonePlain(pay.payload)}),/[Dd]uplicate/);
+ const dup=clonePlain(cp);dup.explicit.push(clonePlain(pay));
+ assert.throws(()=>make(MacroWorld.fromCheckpoint(w.checkpoint()),false).scheduler.restoreCheckpoint(dup),/Duplicate saved task/);
+});
+test("restoring at every budget-limited step, including mid-tick payroll boundaries, equals uninterrupted continuation",()=>{
+ const ref=employmentFixture(),r=ref.make(ref.w,true,()=>null);r.scheduler.advance(12n);const final=ref.w.checkpoint();
+ const {w,make}=employmentFixture(),a=make(w,true,()=>null);
+ let steps=0,mid=0;
+ for(;;){
+  const done=a.scheduler.advance(12n,{budget:1}).complete;steps++;
+  const next=a.scheduler.next();if(next&&next.kind==="activation"&&next.at===w.time&&next.rule==="employment"&&next.payload?.kind==="pay")mid++;
+  const child=MacroWorld.fromCheckpoint(w.checkpoint()),b=make(child,false,()=>null);
+  b.scheduler.restoreCheckpoint(a.scheduler.checkpoint());
+  if(steps%4===0||done||next?.at===w.time){while(!b.scheduler.advance(12n,{budget:3}).complete){}assert.deepEqual(child.checkpoint(),final,"restored continuation at step "+steps)}
+  if(done)break;
+ }
+ assert.ok(steps>20&&mid>0,"exercised "+steps+" restoration points including "+mid+" unexecuted payroll boundaries");
+});
+test("payroll phase reconstruction classifies scheduled, boundary and exhausted attempts exactly",()=>{
+ const job={payDelay:2n,retryEvery:3n,maxPayAttempts:3};// attempts at 12, 15, 18 for issuedAt 10
+ const p=t=>payrollPhase(job,10n,t);
+ assert.deepEqual(p(5n),{phase:"scheduled",pending:[{attempt:1,at:12n}],required:true,creditRequired:true});
+ assert.deepEqual(p(12n),{phase:"boundary",pending:[{attempt:1,at:12n},{attempt:2,at:15n}],required:true,creditRequired:true});
+ assert.deepEqual(p(13n),{phase:"scheduled",pending:[{attempt:2,at:15n}],required:true,creditRequired:true});
+ assert.deepEqual(p(18n),{phase:"boundary",pending:[{attempt:3,at:18n}],required:false,creditRequired:false},"final attempt may or may not have run");
+ assert.deepEqual(p(19n),{phase:"exhausted",pending:[],required:false,creditRequired:false});
 });
