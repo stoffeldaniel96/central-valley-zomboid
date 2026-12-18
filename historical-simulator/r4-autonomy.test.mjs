@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {verifyReadinessGraph} from "./work-readiness.mjs";
+import {verifyCollectionGraph} from "./compensation-collection.mjs";
 import {validateRemoteEarningsGraph} from "./work-earnings-journey.mjs";
 import {verifyEarningsUse} from "./earnings-use.mjs";
 import {nextProvisioningEncounter} from "./household-journeys.mjs";
@@ -280,4 +281,100 @@ test("arrival-scoped readiness independently competes with leaving and rest, and
   }
  }
  assert.ok(checked>0&&rest>0);
+});
+
+function collectionJob(t,contractId){
+ const row=t.contracts.find(c=>c.id===contractId);if(!row)return null;
+ const h=t.layout.homes.find(h=>h.actor===row.actor),e=t.layout.employers.find(e=>e.id===row.employer);
+ return {id:String(row.actor)+"-"+e.id+(row.replaces===undefined?"":":"+row.id),contract:row.id,firstAt:h.startAt+1n+e.shift,workEvery:24n,payDelay:1n,retryEvery:24n,maxPayAttempts:4};
+}
+test("payment collection pair preserves opening reality, competes independently and restores an in-flight wait exactly",()=>{
+ const variants=["payment-collection-control","payment-collection-enabled"],a=variants.map(scenario=>createR4Town({scenario}));
+ for(const t of a)provisioningOpening(t,{recognizeHome:true});
+ assert.deepEqual(a[0].world.checkpoint(),a[1].world.checkpoint());
+ assert.throws(()=>createR4Town({scenario:variants[1],checkpoint:a[0].checkpoint()}),/Incompatible|Missing saved rule/);
+ const opts={requireSelection:false,earningsUse:true,remoteEarnings:true,routeSlack:true,shoppingWindow:4n,readiness:true,collection:true};
+ const control=a[0];control.scheduler.advance(78n);
+ const cr=auditR4Town(control,opts);
+ assert.equal(cr.collection.offered,0);assert.equal(cr.collection.started,0);
+ const t=a[1],w=t.world,b=createR4Town({scenario:variants[1],checkpoint:t.checkpoint()});
+ let boundary=null;
+ for(let tick=1n;tick<=78n;tick++){
+  t.scheduler.advance(tick);while(!b.scheduler.advance(tick,{budget:31}).complete){}
+  if(w.events().find(e=>e.at===tick&&e.activityId==="employment.compensation-wait-start.v1")){boundary=tick;break;}
+ }
+ assert.ok(boundary!==null);assert.deepEqual(b.checkpoint(),t.checkpoint());
+ const forged=structuredClone(t.checkpoint()),rule=forged.scheduler.rules.find(r=>r.id==="employment.collection");
+ assert.ok(rule?.state?.credits?.length>0);
+ rule.state.credits[0].workEvent+=1;
+ assert.throws(()=>createR4Town({scenario:variants[1],checkpoint:forged}),/Invalid compensation recognition|Invalid credited/);
+ const restored=createR4Town({scenario:variants[1],checkpoint:b.checkpoint()});
+ const target=boundary+24n;
+ t.scheduler.advance(target);while(!restored.scheduler.advance(target,{budget:31}).complete){}
+ assert.deepEqual(t.checkpoint(),restored.checkpoint());
+ const r=auditR4Town(t,opts);assert.deepEqual(auditR4Town(restored,opts),r);assert.ok(Object.values(r.summary.checks).every(Boolean));
+ assert.ok(r.collection.offered>0&&r.collection.eligible>0&&r.collection.selected>0);
+ assert.ok(Object.keys(r.collection.outcomes).length>0,"attempt outcomes are recorded in the journal");
+ assert.equal(r.collection.started,r.collection.selected);assert.equal(r.collection.finished,r.collection.started);
+ // Presence and collection are behavioral coverage; aggregate paid/outstanding
+ // improvement is an emergent economic outcome, not a general invariant.
+ const rows=w.events();
+ // Each wait interval is one completed voluntary presence step; no wage is forced.
+ for(const e of rows.filter(e=>e.activityId==="employment.compensation-wait-start.v1")){
+  const d=e.evidence.collection;assert.ok(d.decision<e.id);assert.equal(e.at+1n,d.due);
+  assert.ok(d.obligations.length>0&&d.obligations.every(o=>o.workEvent<d.decision&&o.amount>0n));assert.equal(e.causes.includes(d.decision),true);
+ }
+ for(const e of rows.filter(e=>e.activityId==="employment.compensation-wait-finish.v1")){
+  const s=rows[e.evidence.collection.start-1];
+  assert.equal(s.activityId,"employment.compensation-wait-start.v1");assert.equal(e.at,s.at+1n);assert.deepEqual(e.causes,[s.id]);assert.equal(e.region,s.region);
+ }
+ // Replay-verifiable recognition and rejection of tampered or guaranteed forecasts.
+ let checked=0;
+ for(const e of rows){
+  const d=e.evidence?.cognitiveChoice;if(!d)continue;
+  for(const o of d.offers){
+   if(o.input?.context?.kind!=="compensationCollection")continue;
+   const col=o.input.context.collection,args={d,offer:o,collection:col,ledger:t.ledger,jobForContract:id=>collectionJob(t,id),home:t.layout.homes.find(h=>h.actor===d.actor).home,leg:1n,duration:t.layout.duration};
+   assert.equal(verifyCollectionGraph(w,args),true);
+   if(col.homeRoute)assert.throws(()=>verifyCollectionGraph(w,{...args,home:"home-invalid"}),/Invalid ranked compensation collection/);
+   const changed=structuredClone(d),pay=changed.input.graph.actions.find(a=>a.id===changed.input.graph.roots[o.id]+"-collect-pay");
+   pay.successBps=10000;assert.throws(()=>verifyCollectionGraph(w,{...args,d:changed}),/Invalid ranked compensation collection/);
+   const bad=structuredClone(o);bad.input.context.collection.amount+=1n;
+   assert.throws(()=>verifyCollectionGraph(w,{...args,offer:bad}),/Invalid ranked compensation collection/);
+   checked++;
+  }
+ }
+ assert.ok(checked>0);
+ // Neither waiting nor withdrawal duplicates or double-settles an earned obligation.
+ const payroll=rows.filter(e=>e.interactionId==="economy.repayment.v1"&&e.evidence.outcome==="settled"&&!e.evidence.request.id.startsWith("recurring:"));
+ assert.equal(new Set(payroll.map(e=>e.evidence.request.id)).size,payroll.length);
+ assert.ok(!rows.some(e=>e.activityId?.startsWith("employment.compensation-wait")&&e.interactionId));
+});
+test("compensation collection cannot act before recognized work and a completed wait cannot force settlement",()=>{
+ const t=createR4Town({scenario:"payment-collection-enabled"}),w=t.world;
+ provisioningOpening(t,{recognizeHome:true});
+ t.scheduler.advance(4n);
+ assert.equal(w.events().filter(e=>e.flowId?.startsWith("town.production.")).length,0);
+ assert.equal(w.events().filter(e=>e.activityId==="employment.compensation-wait-start.v1").length,0);
+ let start=null,boundary=null;
+ for(let tick=5n;tick<=78n;tick++){
+  t.scheduler.advance(tick);
+  start=w.events().find(e=>e.at===tick&&e.activityId==="employment.compensation-wait-start.v1");
+  if(start){boundary=tick;break;}
+ }
+ assert.ok(start);assert.equal(start.at,boundary);
+ const d=start.evidence.collection,first=d.obligations[0];
+ assert.ok(first.workEvent<d.decision&&d.decision<start.id);
+ assert.ok(Object.values(auditR4Town(t,{requireSelection:false}).summary.checks).every(Boolean));
+ // The debtor leaves before the scheduled payment boundary. The resident's
+ // presence interval still ends honestly, but the ledger retains the debt.
+ const contract=t.ledger.serviceContract(first.contract),employer=t.layout.employers.find(e=>e.id===contract.policy);
+ const person=w.locate(employer.actor),away=t.layout.homes.find(h=>h.actor!==start.evidence.collection.actor).home;
+ w.transferEntity({ordinal:employer.actor,to:away,reason:"Withheld negative-control employer presence",expectedRevision:w.revision});
+ t.scheduler.advance(boundary+1n);
+ const rows=w.events();
+ assert.ok(rows.some(e=>e.at===boundary+1n&&e.activityId==="employment.compensation-wait-finish.v1"));
+ assert.equal(t.ledger.obligation(first.obligation).status,"outstanding");
+ assert.ok(t.ledger.obligation(first.obligation).remaining>0n);
+ assert.ok(!rows.some(e=>e.interactionId==="economy.repayment.v1"&&e.evidence.request.id===first.obligation));
 });

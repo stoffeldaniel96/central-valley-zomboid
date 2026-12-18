@@ -51,7 +51,7 @@ function drainPlanner(factory,input){
   for(;;){const n=plannerNext(iterator);if(n.done)return n.value}
 }
 class ActivationScheduler {
-  #world; #rules=new Map(); #explicit=new Map(); #queue=new ActivationHeap(); #queueStats={refreshes:0,upserts:0,removals:0,legacyTasks:0,deltaTasks:0,deltaRemovals:0,deltaCalls:0}; #blocked=new Map(); #revisit=new Map(); #cacheRevision=null; #effectRevision=null; #dirty=true; #running=false; #lastSettled=null; #refreshPhase=null; #plannerToken={}; #plannerReading=false; #cooperativeTarget=null; #optionalReading=false;
+  #world; #rules=new Map(); #explicit=new Map(); #explicitByRule=new Map(); #queue=new ActivationHeap(); #queueStats={refreshes:0,upserts:0,removals:0,legacyTasks:0,deltaTasks:0,deltaRemovals:0,deltaCalls:0}; #blocked=new Map(); #revisit=new Map(); #cacheRevision=null; #effectRevision=null; #dirty=true; #running=false; #lastSettled=null; #refreshPhase=null; #plannerToken={}; #plannerReading=false; #cooperativeTarget=null; #optionalReading=false;
   constructor({world}){if(!world||typeof world.nextLifecycleDeadline!=="function")throw new Error("Macro world required");this.#world=world}
   get time(){return this.#world.time}
   get world(){return this.#world}
@@ -80,15 +80,19 @@ class ActivationScheduler {
   // Bounded read-only explicit-task query for providers that need to
   // account for outstanding commitments. No checkpoint refresh or mutation.
   ruleState(rule){this.#assertSchedulerBoundary(true);const r=this.#rules.get(rule);return r?.saveState?simCopy(r.saveState()):null}
-  pendingExplicit(rule){this.#assertSchedulerBoundary(true);if(!this.#rules.has(rule))return [];return [...this.#explicit.values()].filter(t=>t.rule===rule).map(simCopy)}
+  pendingExplicit(rule){this.#assertSchedulerBoundary(true);if(!this.#rules.has(rule))return [];return [...(this.#explicitByRule.get(rule)?.values()??[])].map(simCopy)}
+  hasExplicit(rule,key){this.#assertSchedulerBoundary(true);return this.#rules.has(rule)&&!!this.#explicitByRule.get(rule)?.has(key)}
+  #addExplicit(k,t){this.#explicit.set(k,t);let m=this.#explicitByRule.get(t.rule);if(!m)this.#explicitByRule.set(t.rule,m=new Map());m.set(t.key,t)}
+  #removeExplicit(k,t){this.#explicit.delete(k);const m=this.#explicitByRule.get(t.rule);if(m){m.delete(t.key);if(!m.size)this.#explicitByRule.delete(t.rule)}}
 
-  register({id,plan,planDelta,planDeltaSteps,execute,saveState,loadState}){this.#assertSchedulerBoundary();
+  register({id,plan,planDelta,planDeltaSteps,execute,saveState,loadState,loaded}){this.#assertSchedulerBoundary();
     if(this.#running)throw new Error("Cannot register during advance");
     simId(id);if(this.#rules.has(id)||typeof execute!=="function"||(plan!==undefined&&typeof plan!=="function")||(planDelta!==undefined&&typeof planDelta!=="function")||(planDeltaSteps!==undefined&&typeof planDeltaSteps!=="function")||
       [plan,planDelta,planDeltaSteps].filter(x=>x!==undefined).length>1)throw new Error("Invalid activation rule");
     if((saveState===undefined)!==(loadState===undefined)||saveState!==undefined&&(typeof saveState!=="function"||typeof loadState!=="function"))throw Error("Invalid checkpoint hooks");
+    if(loaded!==undefined&&typeof loaded!=="function")throw Error("Invalid restore validation hook");
     if(planDeltaSteps)planDelta=input=>drainPlanner(planDeltaSteps,input);
-    this.#rules.set(id,{id,plan,planDelta,planDeltaSteps,execute,saveState,loadState,planned:new Map()});this.#dirty=true;
+    this.#rules.set(id,{id,plan,planDelta,planDeltaSteps,execute,saveState,loadState,loaded,planned:new Map()});this.#dirty=true;
   }
   // Capture at a settled synchronous boundary. Providers are rebound by the
   // caller; executable closures are never serialized or evaluated from disk.
@@ -136,8 +140,9 @@ class ActivationScheduler {
     }
     // A dormant key may outlive its last desired task, preserving prior wake semantics.
     for(const {rule,state,planned} of staged){if(rule.loadState)rule.loadState(state);rule.planned=planned;for(const t of planned.values())if(!blocked.has(this.#key(t)))this.#put(this.#key(t),t)}
-    this.#explicit=explicit;for(const [k,t] of explicit)this.#put(k,t);
+    this.#explicit=explicit;this.#explicitByRule=new Map();for(const [k,t] of explicit){const m=this.#explicitByRule.get(t.rule)??new Map();if(!this.#explicitByRule.has(t.rule))this.#explicitByRule.set(t.rule,m);m.set(t.key,t);this.#put(k,t)}
     this.#blocked=blocked;this.#cacheRevision=this.#world.revision;this.#effectRevision=this.#world.effectRevision;this.#dirty=false;
+    for(const r of this.#rules.values())r.loaded?.();
     return this;
   }
   #task(rule,raw,source){
@@ -158,9 +163,9 @@ class ActivationScheduler {
     const t=this.#task(rule,raw,"explicit"),k=this.#key(t);
     if(this.#explicit.has(k))throw new Error("Duplicate explicit activation");
     if(d.planned.has(t.key))throw new Error("Duplicate activation key");
-    this.#explicit.set(k,t);this.#put(k,t);this.#dirty=true;return simCopy(t);
+    this.#addExplicit(k,t);this.#put(k,t);this.#dirty=true;return simCopy(t);
   }
-  cancel(rule,key){this.#assertSchedulerBoundary();const k=JSON.stringify([rule,key]),removed=this.#explicit.delete(k);if(removed){this.#drop(k);this.#dirty=true}return removed}
+  cancel(rule,key){this.#assertSchedulerBoundary();const k=JSON.stringify([rule,key]),t=this.#explicit.get(k),removed=!!t;if(removed){this.#removeExplicit(k,t);this.#drop(k);this.#dirty=true}return removed}
   wake(rule,key){this.#assertSchedulerBoundary();if(!this.#rules.has(rule))throw new Error("Unknown activation rule");const k=JSON.stringify([rule,key]),t=this.#blocked.get(k);if(t){this.#blocked.delete(k);this.#mark(t)}this.#dirty=true;return !!t}
   #refreshNeeded(){return this.#refreshPhase!==null||this.#world.lifecyclePending===true||this.#dirty||this.#cacheRevision!==this.#world.revision}
   #deltaResult(delta,revisit){
@@ -336,7 +341,7 @@ class ActivationScheduler {
     if(next.kind==="lifecycle")throw new Error("Unresolved lifecycle deadline");
     const t=this.#queue.pop(),key=this.#key(t),rule=this.#rules.get(t.rule),rev=this.#world.revision;
     const before=this.#world.eventCount;
-    if(t.source==="explicit")this.#explicit.delete(key);else this.#mark(t);
+    if(t.source==="explicit")this.#removeExplicit(key,t);else this.#mark(t);
     try{rule.execute({world:this.#world,time:this.time,activation:simCopy(t),schedule:(id,raw)=>this.schedule(id,raw),wake:(id,key)=>this.wake(id,key)});}
     catch(e){this.#dirty=true;throw e}
     if(this.#world.revision===rev&&t.source==="planned")this.#blocked.set(key,t);

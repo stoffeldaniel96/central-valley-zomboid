@@ -71,7 +71,7 @@ function installActivityCompetition(scheduler,{commitments,motivation,measure,in
  function scheduledOffers(actor,alternatives,graph){
   const input=individual(actor,alternatives,graph);
   return {sharedEffort,
-   offers:alternatives.map(x=>({id:x.owner,operation:x.context.kind==="rest"?restIntent:departure,input:{...x,at:epoch},view:{kind:x.context.kind},causes:[...new Set([...(x.context.recognition?.rows??[]).map(r=>r.sourceEvent),x.context.discovery?.event,x.context.siteReport?.event,...(x.context.localDelivery||x.context.kind==="portablePurchase"?[x.context.sourceEvent]:[]),...(x.context.journey?.causes??[]),...(x.context.storageRoute?.causes??[]),...(x.context.earningsUse?.causes??[]),...(x.context.readiness?.causes??[]),...(graph.calendar?.windows.map(w=>w.agreement)??[])].filter(Number.isSafeInteger))].sort((a,b)=>a-b)})),
+   offers:alternatives.map(x=>({id:x.owner,operation:x.context.kind==="rest"?restIntent:departure,input:{...x,at:epoch},view:{kind:x.context.kind},causes:[...new Set([...(x.context.recognition?.rows??[]).map(r=>r.sourceEvent),x.context.discovery?.event,x.context.siteReport?.event,...(x.context.localDelivery||x.context.kind==="portablePurchase"?[x.context.sourceEvent]:[]),...(x.context.journey?.causes??[]),...(x.context.storageRoute?.causes??[]),...(x.context.earningsUse?.causes??[]),...(x.context.readiness?.causes??[]),...(x.context.collection?.causes??[]),...(graph.calendar?.windows.map(w=>w.agreement)??[])].filter(Number.isSafeInteger))].sort((a,b)=>a-b)})),
    compose:cognitive=>combineActivityChoices(input,cognitive,binding.configuration.duration,sharedEffort),
    remember({record,decision}){decisions.set(actor,{...summarizeRanking(decision),jointEvent:record.id})}
   };

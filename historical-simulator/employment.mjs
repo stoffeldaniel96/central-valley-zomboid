@@ -33,8 +33,11 @@ function normalizeEmployment(raw){
  }
  return structuredClone({...raw,inputs,outputs,requires,...(commute?{commute}:{})});
 }
-function installEmployment(scheduler,{ledger,jobs,payment,onReturn=null,onInterrupted=null,commitments=null,competition=null,immediateInterruptions=false,strandedReturns=false,dynamicJobs=false,earningsForecast=null},{rule="employment",workPriority=5,payPriority=6,seed=true}={}){
+function installEmployment(scheduler,{ledger,jobs,payment,onReturn=null,onInterrupted=null,onCredited=null,beforeCredited=null,onPaymentAttempt=null,commitments=null,competition=null,immediateInterruptions=false,strandedReturns=false,dynamicJobs=false,earningsForecast=null},{rule="employment",workPriority=5,payPriority=6,seed=true}={}) {
  if(earningsForecast!==null&&typeof earningsForecast!=="function")throw Error("Invalid prospective earnings adapter");
+ if(onCredited!==null&&typeof onCredited!=="function")throw Error("Invalid employment credit observer");
+ if(beforeCredited!==null&&typeof beforeCredited!=="function")throw Error("Invalid employment credit preflight");
+ if(onPaymentAttempt!==null&&typeof onPaymentAttempt!=="function")throw Error("Invalid employment payment attempt observer");
  if(competition&&!commitments)throw Error("Activity competition requires commitments");
  if(onInterrupted!==null&&typeof onInterrupted!=="function")throw Error("Invalid employment interruption observer");
  if(typeof strandedReturns!=="boolean"||strandedReturns&&(!competition||!commitments))throw Error("Invalid stranded return policy");
@@ -244,10 +247,30 @@ function installEmployment(scheduler,{ledger,jobs,payment,onReturn=null,onInterr
    const interruptedEvent=interruptions.length&&person.template==="human"&&eligible.has(person.state)?recordInterruptedShift(s,arrival,interruptions,time,person):null;
    const ready=interruptions.length===0&&(!commitments||c.commute?(!c.commute||commitments.owner(s.worker)===s.owner):commitments.owner(s.worker)===null)&&person.template==="human"&&eligible.has(person.state)&&person.region===s.region&&member&&c.requires.every(q=>world.condition(q.region,q.id)?.value===q.value)&&c.inputs.every(x=>world.resource(x.region,x.id)?.amount>=x.amount);
    if(ready&&ledger.canFundActivity?.(s.worker,BigInt(c.commute&&!local?c.commute.route.length-1:0),1n)!==false){
-    const e=world.commitResourceFlow({expectedRevision:world.revision,flowId:s.mechanism,kind:"production",inputs:c.inputs,outputs:c.outputs,requirements:c.requires,workers:{region:s.region,template:"human",state:person.state,count:1n,ranges:[{start:s.worker,end:s.worker+1n}],...(c.group===undefined?{}:{group:c.group})},reason:"Contracted individual performs finite productive work",causes:links([contract.id,contract.lastEvent,p.commuteEvent,p.localStart]),evidence:{version:1,employment:c.id,contract:c.contract,workBoundary:time,...(local?{localStart:p.localStart}:{})}});
-    const after=ledger.serviceContract(c.contract);
-    if(after.credited===contract.credited+1)schedule(rule,payTask(s,e.id,time+c.payDelay,1));
-    else if(after.credited!==contract.credited)throw Error("Unexpected employment accrual count");
+    const creditPayload={worker:s.worker,contract:c.contract,jobId:c.id,workAt:time,witness:p.localStart??p.commuteEvent??null};
+    let committed=null,observerPayload=null,creditFailure=null;
+    try{
+     // Preflight recognition before the authoritative production/obligation
+     // mutation so a rejected observation cannot leave a committed work event.
+     beforeCredited?.(creditPayload);
+     const e=world.commitResourceFlow({expectedRevision:world.revision,flowId:s.mechanism,kind:"production",inputs:c.inputs,outputs:c.outputs,requirements:c.requires,workers:{region:s.region,template:"human",state:person.state,count:1n,ranges:[{start:s.worker,end:s.worker+1n}],...(c.group===undefined?{}:{group:c.group})},reason:"Contracted individual performs finite productive work",causes:links([contract.id,contract.lastEvent,p.commuteEvent,p.localStart]),evidence:{version:1,employment:c.id,contract:c.contract,workBoundary:time,...(local?{localStart:p.localStart}:{})}});
+     committed=e;
+     const after=ledger.serviceContract(c.contract);
+     if(after.credited===contract.credited+1){schedule(rule,payTask(s,e.id,time+c.payDelay,1));observerPayload={...creditPayload,event:e.id};}
+     else if(after.credited!==contract.credited)throw Error("Unexpected employment accrual count");
+    }catch(e){creditFailure=e}
+    // Authoritative continuation (release/return or next work occurrence)
+    // must not be skipped because an optional recognition observer failed.
+    if(local){if(commitments.owner(s.worker)===s.owner)commitments.release(s.worker,s.owner);}
+    else if(c.commute){if(commitments.owner(s.worker)===s.owner)schedule(rule,edgeTask(s,time+c.payDelay+c.commute.edgeTicks,"return",time,p.commuteEvent??null));}
+    else if(time+c.workEvery<s.until)schedule(rule,workTask(s,time+c.workEvery));
+    if(creditFailure){
+     if(!committed&&!(c.commute&&!local)&&commitments?.owner(s.worker)===s.owner)commitments.release(s.worker,s.owner);
+     throw creditFailure;
+    }
+    if(observerPayload)onCredited?.(observerPayload);
+    if(interruptedEvent)onInterrupted?.(s.worker,interruptedEvent.id);
+    return;
    }
    if(local){if(commitments.owner(s.worker)===s.owner)commitments.release(s.worker,s.owner);}
    else if(c.commute){if(commitments.owner(s.worker)===s.owner)schedule(rule,edgeTask(s,time+c.payDelay+c.commute.edgeTicks,"return",time,p.commuteEvent??null));}
@@ -261,17 +284,33 @@ function installEmployment(scheduler,{ledger,jobs,payment,onReturn=null,onInterr
   if(o.status!=="outstanding")return;
   const revision=world.revision,request=payment({world,job:structuredClone(c),contract,obligation:o,attempt:p.attempt});
   if(world.revision!==revision)throw Error("Payroll offer provider mutated world");
+  let outcome=null,applied=0n,issues=null,ledgerEvent=null;
+  const worker=world.locate(s.worker);
+  let debtor=typeof o.debtor==="bigint"?world.locate(o.debtor):null;
+  const workerEligible=worker.template==="human"&&eligible.has(worker.state);
+  let debtorEligible=debtor!==null&&debtor.template==="human"&&eligible.has(debtor.state);
   if(request!==null&&request!==undefined&&request.debtorAssent===true){
    if(request.id!==id||request.offer?.seller!==s.worker||typeof request.reduction!=="bigint"||request.reduction<=0n||request.reduction>o.remaining||typeof request.offer?.buyer!=="bigint")throw Error("Payroll offer does not match earned obligation");
    if(typeof o.debtor==="bigint"&&request.offer.buyer!==o.debtor)throw Error("Payroll offer does not match debtor");
-   const debtor=world.locate(request.offer.buyer),worker=world.locate(s.worker);
-   if(debtor.ordinal!==worker.ordinal&&debtor.template==="human"&&worker.template==="human"&&eligible.has(debtor.state)&&eligible.has(worker.state)&&debtor.region===worker.region){
+   debtor=world.locate(request.offer.buyer);debtorEligible=debtor.template==="human"&&eligible.has(debtor.state);
+   if(debtor.ordinal!==worker.ordinal&&workerEligible&&debtorEligible&&debtor.region===worker.region){
     // Authority, acceptance, actual balance, method and custody are
     // independently checked by the economic ledger. No automatic payment.
-    ledger.repay(request,{expectedRevision:revision});
+    const result=ledger.repay(request,{expectedRevision:revision});
+    ledgerEvent=result.eventId;applied=result.change?.applied??0n;issues=result.issues??null;
+    outcome=result.outcome==="settled"?"settled":"failed-economic-settlement";
    }
+  }else if(request!==null&&request!==undefined&&request.debtorAssent!==true){
+   outcome=typeof request.reason==="string"&&request.reason.length>0&&request.reason.length<=200?request.reason:"refused-tender";
   }
-  if(ledger.obligation(id).status==="outstanding"&&p.attempt<c.maxPayAttempts)schedule(rule,payTask(s,p.event,time+c.retryEvery,p.attempt+1));
+  const after=ledger.obligation(id);
+  if(outcome==="settled"&&after.status==="outstanding")outcome="partial-settlement";
+  onPaymentAttempt?.({version:1,actor:s.worker,contract:c.contract,jobId:c.id,obligation:id,workEvent:p.event,attempt:p.attempt,at:time,
+   contractRegion:c.region,workerRegion:worker.region,debtorRegion:debtor?.region??null,workerAtLocation:worker.region===c.region,debtorAtLocation:debtor?.region===c.region,
+   workerEligible,debtorEligible,coLocated:debtor!==null&&debtor.ordinal!==worker.ordinal&&workerEligible&&debtorEligible&&debtor.region===worker.region,
+   outcome,ledgerOutcome:ledgerEvent===null?null:(outcome==="settled"||outcome==="partial-settlement"?"settled":"failed"),applied,status:after.status,remaining:after.remaining,
+   ...(ledgerEvent!==null?{ledgerEvent}:{}),...(issues?.length?{issues:structuredClone(issues)}:{})});
+  if(after.status==="outstanding"&&p.attempt<c.maxPayAttempts)schedule(rule,payTask(s,p.event,time+c.retryEvery,p.attempt+1));
  }});
  if(immediateInterruptions){
   const guard=rule+".interruption",guardPriority=1;

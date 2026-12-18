@@ -912,9 +912,9 @@ function employmentFixture(){
  config.settlement.deferred.services.push({id:"paid-production",kind:"resource-flow",mechanism:"reference.paid-production",unit:"deposit.cent",rate:250n,maxTicks:12n,accrual:"automatic"});
  const l=new EconomicLedger(w,config),contract=l.agreeService({policy:"paid-production",debtor:0n,worker:1n,duration:10n,debtorAssent:true,workerAssent:true},{expectedRevision:w.revision}).eventId;
  const job={id:"work",contract,firstAt:1n,workEvery:2n,inputs:[{region:"world",id:"raw",unit:"lot",amount:1n}],outputs:[{region:"world",id:"product",unit:"lot",amount:1n}],requires:[{region:"world",id:"work-open",value:true}],payDelay:1n,retryEvery:2n,maxPayAttempts:2};
- const make=(world=w,seed=true,payment=({obligation})=>repayment(obligation.id,obligation.remaining))=>{
+ const make=(world=w,seed=true,payment=({obligation})=>repayment(obligation.id,obligation.remaining),beforeCredited=null,onCredited=null,onPaymentAttempt=null)=>{
   const ledger=new EconomicLedger(world,config),scheduler=new ActivationScheduler({world});
-  installEmployment(scheduler,{ledger,jobs:[job],payment},{seed});return {ledger,scheduler};
+  installEmployment(scheduler,{ledger,jobs:[job],payment,beforeCredited,onCredited,onPaymentAttempt},{seed});return {ledger,scheduler};
  };
  return {w,config,contract,job,make};
 }
@@ -939,6 +939,42 @@ test("actual insufficient wage tender leaves debt outstanding after bounded retr
  const {w,make}=employmentFixture(),a=make(w,true,({obligation})=>repayment(obligation.id,obligation.remaining,"note.5",5n));
  a.scheduler.advance(12n);assert.equal(a.ledger.stats().obligations.outstanding,3);assert.equal(a.ledger.account("note.5.a").balance,4n);assert.equal(a.ledger.account("note.5.b").balance,0n);
  assert.equal(w.events().filter(e=>e.interactionId==="economy.repayment.v1").length,6);
+});
+test("recognition preflight failure leaves production uncommitted and creates no obligation",()=>{
+ const {w,make,contract}=employmentFixture();
+ const beforeProducts=w.events().filter(e=>e.flowId==="reference.paid-production").length;
+ const raw=w.resource("world","raw").amount,product=w.resource("world","product").amount;
+ const a=make(w,true,undefined,()=>{throw Error("recognition rejected before commit")});
+ assert.throws(()=>a.scheduler.advance(1n),/recognition rejected before commit/);
+ assert.equal(w.events().filter(e=>e.flowId==="reference.paid-production").length,beforeProducts);
+ assert.equal(w.resource("world","raw").amount,raw);assert.equal(w.resource("world","product").amount,product);
+ assert.equal(a.ledger.serviceContract(contract).credited,0);
+ assert.equal(a.ledger.stats().obligations.outstanding,0);
+});
+test("post-commit credit observer failure keeps authoritative work, pay and continuation state intact",()=>{
+ const {w,make,contract}=employmentFixture();
+ const a=make(w,true,undefined,null,()=>{throw Error("recognition observer failed after commit")});
+ assert.throws(()=>a.scheduler.advance(1n),/recognition observer failed after commit/);
+ const flow=w.events().find(e=>e.flowId==="reference.paid-production");
+ assert.ok(flow);assert.equal(a.ledger.serviceContract(contract).credited,1);
+ assert.equal(a.ledger.stats().obligations.outstanding,1);
+ const pending=a.scheduler.pendingExplicit("employment").map(t=>t.key);
+ assert.ok(pending.includes("pay:work:"+flow.id));
+ assert.ok(pending.some(k=>k.startsWith("work:")));
+});
+test("payroll refusal reasons and authoritative payment attempts are observable without changing authority",()=>{
+ const {w,make,contract}=employmentFixture();
+ const seen=[],a=make(w,true,()=>({debtorAssent:false,reason:"insufficient-liquidity"}),null,null,x=>seen.push(x));
+ a.scheduler.advance(2n);
+ assert.ok(seen.length>=1);
+ assert.ok(seen.every(x=>x.outcome==="insufficient-liquidity"&&x.actor===1n&&x.contract===contract));
+ assert.equal(a.ledger.stats().obligations.outstanding,1);
+ assert.equal(w.events().filter(e=>e.interactionId==="economy.repayment.v1").length,0);
+ const {w:w2,make:make2}=employmentFixture();
+ const attempts=[],b=make2(w2,true,undefined,null,null,x=>attempts.push(x));
+ b.scheduler.advance(2n);
+ assert.equal(attempts.length,1);assert.ok(["settled","partial-settlement"].includes(attempts[0].outcome));
+ assert.equal(b.ledger.stats().obligations.outstanding,0);
 });
 
 function procurementFixture(){
