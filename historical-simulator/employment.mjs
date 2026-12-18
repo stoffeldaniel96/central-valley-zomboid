@@ -284,7 +284,7 @@ function installEmployment(scheduler,{ledger,jobs,payment,onReturn=null,onInterr
   if(o.status!=="outstanding")return;
   const revision=world.revision,request=payment({world,job:structuredClone(c),contract,obligation:o,attempt:p.attempt});
   if(world.revision!==revision)throw Error("Payroll offer provider mutated world");
-  let outcome=null,applied=0n,issues=null,ledgerEvent=null;
+  let outcome=null,applied=0n,issues=null,ledgerEvent=null,declaredReason=null;
   const worker=world.locate(s.worker);
   let debtor=typeof o.debtor==="bigint"?world.locate(o.debtor):null;
   const workerEligible=worker.template==="human"&&eligible.has(worker.state);
@@ -301,15 +301,15 @@ function installEmployment(scheduler,{ledger,jobs,payment,onReturn=null,onInterr
     outcome=result.outcome==="settled"?"settled":"failed-economic-settlement";
    }
   }else if(request!==null&&request!==undefined&&request.debtorAssent!==true){
-   outcome=typeof request.reason==="string"&&request.reason.length>0&&request.reason.length<=200?request.reason:"refused-tender";
+   outcome="tender-declined";declaredReason=typeof request.reason==="string"&&request.reason.length>0&&request.reason.length<=200?request.reason:null;
   }
   const after=ledger.obligation(id);
   if(outcome==="settled"&&after.status==="outstanding")outcome="partial-settlement";
   onPaymentAttempt?.({version:1,actor:s.worker,contract:c.contract,jobId:c.id,obligation:id,workEvent:p.event,attempt:p.attempt,at:time,
-   contractRegion:c.region,workerRegion:worker.region,debtorRegion:debtor?.region??null,workerAtLocation:worker.region===c.region,debtorAtLocation:debtor?.region===c.region,
+   contractRegion:c.region,debtor:typeof o.debtor==="bigint"?o.debtor:null,workerRegion:worker.region,debtorRegion:debtor?.region??null,workerAtLocation:worker.region===c.region,debtorAtLocation:debtor?.region===c.region,
    workerEligible,debtorEligible,coLocated:debtor!==null&&debtor.ordinal!==worker.ordinal&&workerEligible&&debtorEligible&&debtor.region===worker.region,
    outcome,ledgerOutcome:ledgerEvent===null?null:(outcome==="settled"||outcome==="partial-settlement"?"settled":"failed"),applied,status:after.status,remaining:after.remaining,
-   ...(ledgerEvent!==null?{ledgerEvent}:{}),...(issues?.length?{issues:structuredClone(issues)}:{})});
+   ...(declaredReason!==null?{declaredReason}:{}),...(ledgerEvent!==null?{ledgerEvent}:{}),...(issues?.length?{issues:structuredClone(issues)}:{})});
   if(after.status==="outstanding"&&p.attempt<c.maxPayAttempts)schedule(rule,payTask(s,p.event,time+c.retryEvery,p.attempt+1));
  }});
  if(immediateInterruptions){

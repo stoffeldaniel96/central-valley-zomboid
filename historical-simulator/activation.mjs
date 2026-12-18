@@ -81,6 +81,9 @@ class ActivationScheduler {
   // account for outstanding commitments. No checkpoint refresh or mutation.
   ruleState(rule){this.#assertSchedulerBoundary(true);const r=this.#rules.get(rule);return r?.saveState?simCopy(r.saveState()):null}
   pendingExplicit(rule){this.#assertSchedulerBoundary(true);if(!this.#rules.has(rule))return [];return [...(this.#explicitByRule.get(rule)?.values()??[])].map(simCopy)}
+  // O(1) keyed copy of one pending explicit task (null when absent); avoids copying every pending task of a rule.
+  getExplicit(rule,key){this.#assertSchedulerBoundary(true);const t=this.#rules.has(rule)?this.#explicitByRule.get(rule)?.get(key):undefined;return t?simCopy(t):null}
+  hasRule(rule){return this.#rules.has(rule)}
   hasExplicit(rule,key){this.#assertSchedulerBoundary(true);return this.#rules.has(rule)&&!!this.#explicitByRule.get(rule)?.has(key)}
   #addExplicit(k,t){this.#explicit.set(k,t);let m=this.#explicitByRule.get(t.rule);if(!m)this.#explicitByRule.set(t.rule,m=new Map());m.set(t.key,t)}
   #removeExplicit(k,t){this.#explicit.delete(k);const m=this.#explicitByRule.get(t.rule);if(m){m.delete(t.key);if(!m.size)this.#explicitByRule.delete(t.rule)}}

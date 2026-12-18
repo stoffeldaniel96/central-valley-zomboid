@@ -967,7 +967,7 @@ test("payroll refusal reasons and authoritative payment attempts are observable 
  const seen=[],a=make(w,true,()=>({debtorAssent:false,reason:"insufficient-liquidity"}),null,null,x=>seen.push(x));
  a.scheduler.advance(2n);
  assert.ok(seen.length>=1);
- assert.ok(seen.every(x=>x.outcome==="insufficient-liquidity"&&x.actor===1n&&x.contract===contract));
+ assert.ok(seen.every(x=>x.outcome==="tender-declined"&&x.declaredReason==="insufficient-liquidity"&&x.actor===1n&&x.contract===contract));
  assert.equal(a.ledger.stats().obligations.outstanding,1);
  assert.equal(w.events().filter(e=>e.interactionId==="economy.repayment.v1").length,0);
  const {w:w2,make:make2}=employmentFixture();

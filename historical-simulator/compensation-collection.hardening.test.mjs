@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {installCompensationCollection,verifyCollectionGraph,collectionActions,collectionWaitStart,collectionWaitFinish} from "./compensation-collection.mjs";
+import {installCompensationCollection,verifyCollectionGraph,collectionActions,collectionWaitStart,collectionWaitFinish,collectionOutcome} from "./compensation-collection.mjs";
 import {createR4Town,provisioningOpening,auditR4Town} from "./r4-autonomy.mjs";
 
 const clone=x=>structuredClone(x);
@@ -32,6 +32,8 @@ function harness(){
    explicit.set(k,t);return clone(t);
   },
   hasExplicit(rule,key){return explicit.has(JSON.stringify([rule,key]))},
+  hasRule(rule){return rules.has(rule)},
+  getExplicit(rule,key){const t=explicit.get(JSON.stringify([rule,key]));return t?clone(t):null},
   pendingExplicit(rule){return [...explicit.values()].filter(t=>t.rule===rule).map(clone)},
  };
  const competition={registerSource(id,fn,priority){sources.set(id,{fn,priority})},authorize(){return false},witness(){return null},verifyIntent(){return true}};
@@ -314,4 +316,132 @@ test("incompatible commitment is recorded as a distinct opportunity outcome with
  assert.ok(outcome);assert.equal(outcome.evidence.collectionOutcome.stage,"opportunity");
  assert.equal(outcome.evidence.collectionOutcome.outcome,"incompatible-commitment");
  assert.equal(h.commitments.owner(0n),"other.commitment");
+});
+
+// ---- Acceptance-assessment corrections: completeness, observability, discovery, lifecycle ----
+const outcomesOf=h=>h.events.filter(e=>e.activityId==="employment.compensation-outcome.v1").map(e=>e.evidence.collectionOutcome);
+function credited(h,{retryEvery=1n,maxPayAttempts=2}={}){
+ h.addContract({id:1,until:100n});
+ const api=h.install({jobs:[h.job({retryEvery,maxPayAttempts,payDelay:3n})]});
+ const work=h.addWork(),oid=h.addObligation({workEvent:work,workAt:0n});
+ api.credited({worker:0n,contract:1,jobId:"job-0",event:work,workAt:0n,witness:null});
+ return {api,work,oid};
+}
+test("coordinated omission of a recognition credit and its pending task is rejected against authoritative payroll",()=>{
+ const h=harness();h.rules.set("employment",{id:"employment",execute(){}});
+ const {work}=credited(h);
+ h.scheduler.schedule("employment",{key:"pay:job-0:"+work,at:3n,payload:{kind:"pay",config:{id:"job-0",contract:1},event:work,attempt:1}});
+ const rule=h.rules.get("employment.collection"),saved=rule.saveState();
+ assert.equal(saved.credits.length,1);
+ assert.doesNotThrow(()=>{rule.loadState(saved);rule.loaded()},"intact checkpoint restores");
+ // Single omission (credit only) leaves an orphaned task; both omissions are internally consistent.
+ const dropCredit={...saved,credits:[]};
+ rule.loadState(dropCredit);assert.throws(()=>rule.loaded(),/Invalid compensation recognition checkpoint tasks/);
+ for(const t of h.tasks())h.explicit.delete(JSON.stringify([t.rule,t.key]));
+ rule.loadState(dropCredit);
+ assert.throws(()=>rule.loaded(),/Incomplete compensation recognition checkpoint/,"credit and pending collection task both omitted");
+ // A settled obligation with a still-pending payroll task does not require recognition.
+ h.obligations.get("service:1:"+work).status="settled";h.obligations.get("service:1:"+work).remaining=0n;
+ rule.loadState(dropCredit);assert.doesNotThrow(()=>rule.loaded());
+});
+test("coordinated omission is rejected when restoring a real town checkpoint and getExplicit is a keyed copy",()=>{
+ const scenario="payment-collection-enabled";
+ const t=createR4Town({scenario});provisioningOpening(t,{recognizeHome:true});
+ for(let tick=1n;tick<=64n;tick++)t.scheduler.advance(tick);
+ const cp=t.checkpoint();
+ const rules=cp.scheduler.rules.find(r=>r.id==="employment.collection");
+ assert.ok(rules.state.credits.length>1,"fixture has several recognized credits");
+ const victim=rules.state.credits[0].actor;
+ const bad=clone(cp),brule=bad.scheduler.rules.find(r=>r.id==="employment.collection");
+ brule.state.credits=brule.state.credits.filter(c=>c.actor!==victim);
+ bad.scheduler.explicit=bad.scheduler.explicit.filter(e=>!(e.rule==="employment.collection"&&e.key.startsWith("collect:"+victim+":")));
+ assert.throws(()=>createR4Town({scenario,checkpoint:bad}),/Incomplete compensation recognition checkpoint/);
+ const ok=createR4Town({scenario,checkpoint:cp});assert.deepEqual(ok.checkpoint(),cp);
+ const pending=cp.scheduler.explicit.find(e=>e.rule==="employment.collection"&&e.key.startsWith("collect:"));
+ const got=ok.scheduler.getExplicit("employment.collection",pending.key);
+ assert.equal(got.key,pending.key);got.payload.actor=-1n;
+ assert.notEqual(ok.scheduler.getExplicit("employment.collection",pending.key).payload.actor,-1n,"copy, not live reference");
+ assert.equal(ok.scheduler.getExplicit("employment.collection","collect:none"),null);
+ assert.equal(ok.scheduler.getExplicit("unknown.rule",pending.key),null);
+});
+test("outcome assessments expose only observable facts; employer liquidity is an attributed statement, never an objective cause",()=>{
+ const base={version:1,actor:0n,contract:1,jobId:"job-0",obligation:"service:1:1",workEvent:1,attempt:1,at:1n,debtor:9n,workerEligible:true,debtorEligible:true};
+ const run=attempt=>{
+  const h=harness();const {api}=credited(h);
+  h.w.time=1n;api.paymentAttempt({...base,...attempt});
+  const out=outcomesOf(h);assert.equal(out.length,1);return out[0];
+ };
+ // Remote worker: the employer's refusal, balance and location are unobservable.
+ const away=run({workerAtLocation:false,debtorAtLocation:true,outcome:"tender-declined",declaredReason:"insufficient-liquidity"});
+ assert.equal(away.outcome,"absent-from-payment-location");assert.equal(away.employerStatement,undefined);
+ assert.ok(!JSON.stringify(away,(_,v)=>typeof v==="bigint"?String(v):v).includes("liquidity"));
+ const awayEmployerAbsent=run({workerAtLocation:false,debtorAtLocation:false,outcome:"tender-declined",declaredReason:"insufficient-liquidity"});
+ assert.equal(awayEmployerAbsent.outcome,away.outcome,"remote employer presence must not change the worker's own record");
+ assert.deepEqual({...awayEmployerAbsent},{...away});
+ // Present worker, absent employer: no statement can have been made.
+ const absent=run({workerAtLocation:true,debtorAtLocation:false,outcome:"tender-declined",declaredReason:"insufficient-liquidity"});
+ assert.equal(absent.outcome,"counterparty-absent");assert.equal(absent.employerStatement,undefined);
+ // Present employer who declines with a stated reason: claim attributed to the employer, no objective cause.
+ const declined=run({workerAtLocation:true,debtorAtLocation:true,outcome:"tender-declined",declaredReason:"insufficient-liquidity"});
+ assert.equal(declined.outcome,"payment-not-received");
+ assert.deepEqual(declined.employerStatement,{by:9n,reason:"insufficient-liquidity",asserted:true});
+ // Settlement refusal details (ledger issues, event id, balances) never enter the worker's record.
+ const failed=run({workerAtLocation:true,debtorAtLocation:true,outcome:"failed-economic-settlement",issues:["debtor balance 0"],ledgerEvent:77,applied:0n,remaining:3n});
+ assert.equal(failed.outcome,"payment-not-received");
+ for(const k of ["issues","ledgerEvent","employerStatement","applied","remaining"])assert.equal(failed[k],undefined,k);
+ // An actual receipt is observable, including the amount and own remaining balance.
+ const paid=run({workerAtLocation:true,debtorAtLocation:true,outcome:"partial-settlement",ledgerEvent:5,applied:2n,remaining:1n});
+ assert.equal(paid.outcome,"partial-settlement");assert.equal(paid.applied,2n);assert.equal(paid.remaining,1n);assert.equal(paid.ledgerEvent,5);
+});
+test("integrated outcome journal never records unobserved employer liquidity or ledger refusal details",()=>{
+ const t=createR4Town({scenario:"payment-collection-enabled"});provisioningOpening(t,{recognizeHome:true});
+ for(let tick=1n;tick<=96n;tick++)t.scheduler.advance(tick);
+ const rows=t.world.events().filter(e=>e.activityId===collectionOutcome).map(e=>e.evidence.collectionOutcome);
+ assert.ok(rows.length>0);
+ const allowed=new Set(["settled","partial-settlement","payment-not-received","counterparty-absent","counterparty-ineligible","worker-ineligible","external-displacement","absent-from-payment-location","incompatible-commitment"]);
+ for(const r of rows){assert.ok(allowed.has(r.outcome),r.outcome);assert.equal(r.issues,undefined);if(r.outcome!=="settled"&&r.outcome!=="partial-settlement")assert.equal(r.ledgerEvent,undefined);}
+});
+test("payment attempts read the pending wait by key and never enumerate pending tasks",()=>{
+ const h=harness();const {api}=credited(h);
+ h.w.time=1n;
+ // Many unrelated simultaneous waits.
+ for(let a=1n;a<=300n;a++)h.scheduler.schedule("employment.collection",{key:"finish:"+a,at:5n,payload:{actor:a,start:10+Number(a),decision:1}});
+ h.scheduler.schedule("employment.collection",{key:"finish:0",at:5n,payload:{actor:0n,start:4,decision:1}});
+ let lookups=0;const get=h.scheduler.getExplicit;
+ h.scheduler.getExplicit=(...a)=>{lookups++;return get(...a)};
+ h.scheduler.pendingExplicit=()=>{throw Error("paymentAttempt must not enumerate pending tasks")};
+ api.paymentAttempt({version:1,actor:0n,contract:1,jobId:"job-0",obligation:"service:1:1",workEvent:1,attempt:1,at:1n,workerEligible:true,debtorEligible:true,workerAtLocation:false,debtorAtLocation:true,outcome:"tender-declined"});
+ assert.equal(lookups,1);
+ const out=outcomesOf(h);assert.equal(out.length,1);assert.equal(out[0].outcome,"external-displacement");assert.equal(out[0].wait,4);
+});
+test("expired registrations without credits are released by expiry, not retained or scanned",()=>{
+ const h=harness();
+ const jobs=[];for(let i=1;i<=500;i++){h.addContract({id:i,until:BigInt(10+i),actor:BigInt(i)});jobs.push(h.job({id:"job-"+i,contract:i}));}
+ const api=h.install({jobs,actor:1n});
+ assert.equal(api.stats().jobs,500);assert.equal(api.stats().credits,0);
+ h.w.time=260n;
+ api.paymentAttempt({actor:1n,contract:1,workEvent:1});
+ assert.equal(api.stats().jobs,250,"exactly the registrations whose contract ended by now are released");
+ h.w.time=1000n;api.paymentAttempt({actor:1n,contract:1,workEvent:1});
+ assert.deepEqual(api.stats(),{jobs:0,credits:0,expiryQueue:0});
+ // An expired registration backing an outstanding credit is retained until the credit retires.
+ const g=harness();g.addContract({id:1,until:3n});
+ const gapi=g.install({jobs:[g.job({retryEvery:5n,payDelay:5n,maxPayAttempts:3})]});
+ const work=g.addWork({workAt:0n}),oid=g.addObligation({workEvent:work,workAt:0n});
+ gapi.credited({worker:0n,contract:1,jobId:"job-0",event:work,workAt:0n,witness:null});
+ g.w.time=6n;gapi.paymentAttempt({actor:1n,contract:1,workEvent:1});
+ assert.deepEqual(gapi.stats(),{jobs:1,credits:1,expiryQueue:0},"expired contract keeps the registration while payment recognition is live");
+ g.obligations.get(oid).status="settled";g.obligations.get(oid).remaining=0n;
+ g.run(g.tasks().find(t=>t.key.startsWith("collect:")));
+ assert.deepEqual(gapi.stats(),{jobs:0,credits:0,expiryQueue:0},"released once the last credit retires");
+ // Restoration releases expired credit-free registrations as well.
+ const r=harness();r.rules.set("employment",{id:"employment",execute(){}});r.addContract({id:1,until:5n});r.w.time=50n;
+ const rapi=r.install({jobs:[r.job()]});
+ const rr=r.rules.get("employment.collection");rr.loadState(rr.saveState());rr.loaded();
+ assert.deepEqual(rapi.stats(),{jobs:0,credits:0,expiryQueue:0});
+});
+test("restore validation refuses to run vacuously when the payroll rule is not registered",()=>{
+ const h=harness();credited(h);
+ const rule=h.rules.get("employment.collection");rule.loadState(rule.saveState());
+ assert.throws(()=>rule.loaded(),/payroll rule is not registered/);
 });
